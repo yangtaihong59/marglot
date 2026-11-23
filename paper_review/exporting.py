@@ -10,7 +10,7 @@ from pathlib import Path
 from .store import STATUSES, Store, StoreError
 
 LANG_NAME = {"zh": "中文", "en": "英文", "both": "中英", "auto": "自动"}
-STATUS_NAME = {"open": "待处理", "addressed": "已处理", "declined": "不采纳"}
+STATUS_NAME = {"open": "待处理", "addressed": "已处理", "declined": "不采纳", "closed": "已接受"}
 UTC8 = timezone(timedelta(hours=8))
 
 
@@ -83,6 +83,7 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
     context, order = row_context(doc)
     rank = {pid: i for i, pid in enumerate(order)}
     notes.sort(key=lambda n: (rank.get(n["para_id"], len(rank)), n["id"]))
+    everything = {n["id"]: n for n in store.list()}
     header = (doc or {}).get("header", {})
     records = []
     for note in notes:
@@ -94,7 +95,30 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
             if then and current:
                 changed[lang] = then != current
         records.append({**note, "section": info.get("section", ""), "location": info.get("location", {}),
-                        "excerpt": info.get("excerpt", {}), "changed_since_note": changed})
+                        "excerpt": info.get("excerpt", {}), "changed_since_note": changed,
+                        "paras": [{"id": p, "section": context.get(p, {}).get("section", ""),
+                                   "location": context.get(p, {}).get("location", {})} for p in note["para_ids"]]})
+    # 对话串：选中的批注所属根批注与其全部追问（跨轮次），按根批注的文档顺序排列。
+    selected = {r["id"] for r in records}
+    root_ids = sorted({(n.get("parent_id") or n["id"]) for n in records if n["id"] in selected},
+                      key=lambda rid: (rank.get(everything[rid]["para_id"], len(rank)), rid))
+    threads = []
+    for rid in root_ids:
+        entries = [everything[rid]] + sorted((n for n in everything.values() if n.get("parent_id") == rid),
+                                              key=lambda n: n["id"])
+        threads.append({"root": rid, "entries": [{"id": n["id"], "selected": n["id"] in selected} for n in entries]})
+    context_notes = {}
+    for thread in threads:
+        for entry in thread["entries"]:
+            if not entry["selected"]:
+                n = everything[entry["id"]]
+                info = context.get(n["para_id"], {})
+                context_notes[entry["id"]] = {**n, "section": info.get("section", ""), "location": info.get("location", {}),
+                                              "changed_since_note": {}}
+    tag_summary: dict[str, list[int]] = {}
+    for r in records:
+        for tag in r.get("tags") or []:
+            tag_summary.setdefault(tag, []).append(r["id"])
     rounds = {r["round"]: r for r in store.rounds()}
     payload = {
         "schema": "paper_review.export.v1",
@@ -107,6 +131,9 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
         "sync_tag": (header.get("sync") or {}).get("tag"),
         "count": len(records),
         "annotations": records,
+        "threads": threads,
+        "context_notes": {str(k): v for k, v in context_notes.items()},
+        "tag_summary": tag_summary,
     }
     return payload, markdown(payload)
 
@@ -129,13 +156,18 @@ def markdown(payload: dict) -> str:
     if not payload["annotations"]:
         lines += ["（没有符合条件的批注。）", ""]
         return "\n".join(lines)
+    by_id = {n["id"]: n for n in payload["annotations"]}
+    extra = {int(k): v for k, v in (payload.get("context_notes") or {}).items()}
     current = None
-    for note in payload["annotations"]:
-        if note["para_id"] != current:
-            current = note["para_id"]
-            section = f" · {note['section']}" if note.get("section") else ""
+    for thread in payload.get("threads", []):
+        root = by_id.get(thread["root"]) or extra.get(thread["root"])
+        if root is None:
+            continue
+        if root["para_id"] != current:
+            current = root["para_id"]
+            section = f" · {root['section']}" if root.get("section") else ""
             lines += ["", f"## {current}{section}", ""]
-            loc = note.get("location") or {}
+            loc = root.get("location") or {}
             parts = []
             for lang in ("zh", "en"):
                 if lang in loc:
@@ -143,27 +175,50 @@ def markdown(payload: dict) -> str:
             if parts:
                 lines.append("位置：" + " · ".join(parts))
                 lines.append("")
-        flags = []
-        changed = note.get("changed_since_note") or {}
-        if any(changed.values()):
-            flags.append("批注后段落已改：" + "、".join(LANG_NAME[k] for k, v in changed.items() if v))
-        meta = f"**#{note['id']}** {STATUS_NAME.get(note['status'], note['status'])} · 第 {note['round']} 轮 · " \
-               f"{local_time(note['created_at'])}"
-        # 语言与类别只有旧批注里真正选过时才写出（新批注记为 auto / 其他）。
-        if note.get("category") and note["category"] != "其他":
-            meta += f" · 类别 {note['category']}"
-        if note.get("lang") and note["lang"] != "auto":
-            meta += f" · 针对{LANG_NAME.get(note['lang'], note['lang'])}"
-        lines.append(f"- {meta}" + (f"（{'；'.join(flags)}）" if flags else ""))
-        if note.get("quote"):
-            for quote_line in note["quote"].splitlines() or [""]:
-                lines.append(f"  > {quote_line}")
-        for text_line in note["text"].splitlines():
-            lines.append(f"  {text_line}" if text_line.strip() else "")
-        if note.get("reply"):
-            lines.append(f"  - 回复（{STATUS_NAME.get(note['status'], note['status'])}，{local_time(note.get('replied_at'))}）：{note['reply']}")
+        for index, entry in enumerate(thread["entries"]):
+            note = by_id.get(entry["id"]) or extra.get(entry["id"])
+            if note is None:
+                continue
+            lines += note_lines(note, followup=index > 0, context=not entry["selected"])
         lines.append("")
+    summary = payload.get("tag_summary") or {}
+    if summary:
+        lines += ["", "## 按标签汇总", ""]
+        for tag, ids in summary.items():
+            lines.append(f"- {tag}（{len(ids)}）：" + "、".join(f"#{i}" for i in ids))
     return "\n".join(lines).rstrip() + "\n"
+
+
+def note_lines(note: dict, followup: bool = False, context: bool = False) -> list[str]:
+    flags = []
+    changed = note.get("changed_since_note") or {}
+    if any(changed.values()):
+        flags.append("批注后段落已改：" + "、".join(LANG_NAME[k] for k, v in changed.items() if v))
+    status = STATUS_NAME.get(note["status"], note["status"])
+    head = f"**#{note['id']}** {status} · 第 {note['round']} 轮 · {local_time(note['created_at'])}"
+    if followup:
+        head = f"↳ 追问 " + head
+    if context:
+        head += " · （此前往复，供上下文）"
+    # 语言与类别只有旧批注里真正选过时才写出（新批注记为 auto / 其他）。
+    if note.get("category") and note["category"] != "其他":
+        head += f" · 类别 {note['category']}"
+    if note.get("lang") and note["lang"] != "auto":
+        head += f" · 针对{LANG_NAME.get(note['lang'], note['lang'])}"
+    if note.get("tags"):
+        head += " · 标签 " + "、".join(note["tags"])
+    indent = "  " if not followup else "    "
+    lines = [f"{'  ' if followup else ''}- {head}" + (f"（{'；'.join(flags)}）" if flags else "")]
+    if len(note.get("para_ids") or []) > 1:
+        lines.append(f"{indent}涉及段落：" + "、".join(note["para_ids"]))
+    if note.get("quote"):
+        for quote_line in note["quote"].splitlines() or [""]:
+            lines.append(f"{indent}> {quote_line}")
+    for text_line in note["text"].splitlines():
+        lines.append(f"{indent}{text_line}" if text_line.strip() else "")
+    if note.get("reply"):
+        lines.append(f"{indent}- 回复（{status}，{local_time(note.get('replied_at'))}）：{note['reply']}")
+    return lines
 
 
 def write_export(payload: dict, md: str, out_dir: Path) -> tuple[Path, Path]:

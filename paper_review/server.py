@@ -20,7 +20,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import gitinfo
+from . import gitinfo, pages as pagesmod
 from .config import LOOPBACK, Config, PaperConfig
 from .document import PaperState, manuscript_prefix
 from .store import Store, StoreError
@@ -111,7 +111,10 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         built = state.get(base_ref=base or None, include_supp=bool(supp), force=bool(refresh))
         doc = dict(built.doc)
         doc["signature"] = built.signature
-        doc["round"] = registry.store(pid).current_round()
+        store = registry.store(pid)
+        doc["round"] = store.current_round()
+        doc["pages"] = pagesmod.page_summary(registry.paper(pid).manuscript, registry.paper(pid).build_dir,
+                                             registry.paper(pid).page_limit, previous_pages(store))
         body = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
         return Response(body, media_type="application/json")
 
@@ -156,8 +159,10 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         store = registry.store(pid)
         payload = await json_body(request)
         try:
-            return store.create(**{k: payload.get(k) for k in ("para_id", "lang", "category", "quote", "text",
-                                                                "zh_sha", "en_sha") if k in payload})
+            note, created = store.create_idempotent(
+                **{k: payload.get(k) for k in ("para_id", "lang", "category", "quote", "text", "zh_sha", "en_sha",
+                                               "client_request_id", "tags", "para_ids") if k in payload})
+            return {**note, "deduplicated": not created}
         except StoreError as exc:
             raise store_error(exc) from None
 
@@ -178,6 +183,39 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         except StoreError as exc:
             raise store_error(exc) from None
         return {"deleted": aid}
+
+    @app.post("/api/papers/{pid}/annotations/{aid}/accept")
+    def accept_annotation(pid: str, aid: int) -> dict:
+        try:
+            return {"thread": registry.store(pid).accept(aid)}
+        except StoreError as exc:
+            raise store_error(exc) from None
+
+    @app.post("/api/papers/{pid}/annotations/{aid}/followup")
+    async def followup_annotation(pid: str, aid: int, request: Request) -> dict:
+        store = registry.store(pid)
+        payload = await json_body(request)
+        rid = payload.get("client_request_id")
+        try:
+            note = store.followup(aid, payload.get("text"), str(rid) if rid else None)
+            return {"followup": note, "thread": store.thread(aid)}
+        except StoreError as exc:
+            raise store_error(exc) from None
+
+    @app.get("/api/papers/{pid}/para-diff")
+    def para_diff(pid: str, para: str, base: str) -> dict:
+        """某段相对某个提交/同步点的行内对比（批注“改前与改后”）。base 不会触发整页返回，只回这一段。"""
+        if len(base) > 200 or base.startswith("-") or len(para) > 200:
+            raise HTTPException(400, "参数不合法")
+        state = registry.state(pid)
+        if gitinfo.resolve(cfg.repo, base) is None:
+            raise HTTPException(404, f"无法解析 {base}")
+        built = state.get(base_ref=base)
+        for row in built.doc["rows"]:
+            if (row.get("id") or row.get("key")) == para and not row.get("deleted"):
+                return {"base": base, "para": para, "changed": row.get("changed"), "diff": row.get("diff"),
+                        "base_note": built.doc["header"]["base"].get("note")}
+        raise HTTPException(404, "没有这个段落")
 
     @app.get("/api/papers/{pid}/reads")
     def reads(pid: str) -> dict:
@@ -217,9 +255,40 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
             submitted = store.submit_round(commit=head.get("commit"), sync_tag=tag, note=str(payload.get("note") or "")[:2000] or None)
         except StoreError as exc:
             raise store_error(exc) from None
+        write_event(registry.paper(pid), registry.state_root, submitted, store)
         return {"submitted": submitted, "current": store.current_round()}
 
     return app
+
+
+def previous_pages(store: Store) -> dict | None:
+    latest = store.latest_submitted()
+    raw = store.get_meta(f"pages_r{latest}") if latest else None
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def write_event(paper: PaperConfig, state_root: Path | None, submitted: dict, store: Store) -> Path | None:
+    """提交一轮后写事件文件（供统筹守望）：<state>/events/round-<轮>-<UTC>.json；顺带记下此刻页数。"""
+    from datetime import datetime, timezone
+
+    try:
+        pages = pagesmod.current_pages(paper.manuscript, paper.build_dir)
+        store.set_meta(f"pages_r{submitted['round']}", json.dumps(pages))
+        out = paper.state_dir(state_root) / "events"
+        out.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc)
+        event = {"event": "round_submitted", "paper": paper.id, "paper_dir": paper.name, "round": submitted["round"],
+                 "count": submitted["count"], "submitted_at": submitted.get("submitted_at"),
+                 "commit": submitted.get("commit_sha"), "sync_tag": submitted.get("sync_tag"),
+                 "note": submitted.get("note"), "written_at": stamp.isoformat(timespec="seconds")}
+        path = out / f"round-{submitted['round']}-{stamp.strftime('%Y%m%dT%H%M%SZ')}.json"
+        path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return path
+    except OSError:
+        return None
 
 
 async def json_body(request: Request) -> dict:

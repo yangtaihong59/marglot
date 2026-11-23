@@ -4,12 +4,13 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const LANG_NAME = { zh: '中文', en: '英文', both: '中英' };
-  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳' };
+  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
+  const TAGS = ['措辞', '逻辑', '数据核对', '删减', '引用'];
   const SYNC_BADGE = {
-    aligned: ['已同步', 'ok synced', '中英指纹一致（zh_en_sync check）'],
-    'en-pending': ['英文待同步', 'warn', '中文已改，英文编号行的 zh= 指纹未更新'],
-    'zh-only': ['仅中文', 'bad', '英文稿没有这个编号'],
-    'en-only': ['仅英文', 'bad', '中文稿没有这个编号'],
+    aligned: ['英文已同步', 'ok synced', '中英指纹一致（zh_en_sync check）'],
+    'en-pending': ['英文过期', 'warn', '中文已改，英文编号行的 zh= 指纹未更新'],
+    'zh-only': ['英文缺失', 'bad', '仅中文：英文稿没有这个编号'],
+    'en-only': ['中文缺失', 'bad', '仅英文：中文稿没有这个编号'],
     'en-drift': ['英文单边改动', 'warn', '中文未变而英文变了（需回写中文或登记仅英文润色）'],
     unmarked: ['未编号', 'plain', '没有 %%¶ 编号行的文字'],
     monolingual: ['单语', 'plain', '补充材料只有一种语言'],
@@ -19,7 +20,7 @@
   const S = {
     papers: [], pid: null, doc: null, base: null, supp: false,
     notes: [], notesBy: new Map(), rounds: [], reads: {}, notesStamp: '',
-    view: 'dual', filters: { changed: false, notes: false, unread: false, status: '', diff: false },
+    view: 'dual', filters: { changed: false, changedSide: '', notes: false, unread: false, status: '', diff: false },
     rowEls: [], scopes: [], selection: null, observer: null, refOptions: [], loading: false,
   };
 
@@ -42,14 +43,26 @@
   const rowDomId = (row, i) => (row.id ? 'p-' + row.id : 'r-' + i);
   const anchorId = (lang, key) => `L-${lang}-${key}`;
 
-  async function api(path, { method = 'GET', body } = {}) {
+  // retries：仅对幂等请求（带 client_request_id 的新建批注）使用；超时或网络错误时用同一个 body 重试。
+  async function api(path, { method = 'GET', body, retries = 0, timeoutMs = 0 } = {}) {
     const opts = { method, headers: {} };
     if (method !== 'GET') {
       opts.headers['X-Paper-Review'] = '1';
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body || {});
     }
-    const res = await fetch('api/' + path, opts);
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      const ctrl = timeoutMs ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        res = await fetch('api/' + path, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+        break;
+      } catch (err) {
+        if (attempt >= retries) { const e = new Error(ctrl && ctrl.signal.aborted ? '请求超时，请检查网络后重试' : `网络错误：${err.message}`); e.network = true; throw e; }
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      } finally { if (timer) clearTimeout(timer); }
+    }
     let data = null;
     try { data = await res.json(); } catch { data = null; }
     if (!res.ok) throw new Error((data && data.detail) || `${res.status} ${res.statusText}`);
@@ -95,6 +108,7 @@
 
   // ---------------------------------------------------------------- 偏好
   function applyPrefs() {
+    loadNv();
     S.view = prefs.get('view', 'dual');
     setView(S.view, false);
     setTheme(prefs.get('theme', 'auto'), false);
@@ -102,7 +116,7 @@
     setSize(prefs.get('size', 'm'), false);
     setWidth(prefs.get('width', 'm'), false);
     $('#s-ids').checked = prefs.get('ids', true);
-    $('#s-synced').checked = prefs.get('synced', false);
+    $('#s-synced').checked = prefs.get('synced', true);
     document.body.classList.toggle('hide-ids', !$('#s-ids').checked);
     document.body.classList.toggle('show-synced', $('#s-synced').checked);
     UI.autohide = prefs.get('autohide', true) !== false;
@@ -317,6 +331,7 @@
     const actions = {
       h: toggleBar, b: () => toggleSettings(), ',': () => toggleSettings(), t: toggleToc, n: toggleNotes,
       s: toggleNotesLayout, '?': () => openSettings('keys'),
+      j: () => jumpPending(1), k: () => jumpPending(-1),
     };
     const action = actions[ev.key];
     if (!action) return;
@@ -377,6 +392,8 @@
       const doc = await api(`papers/${S.pid}/document?${query(refresh ? { refresh: '1' } : {})}`);
       S.doc = doc;
       renderHeader();
+      updateDraftChip();
+      flushDrafts();
       loadRefs();
       await Promise.all([loadNotes(), loadReads()]);
       renderDoc();
@@ -393,6 +410,39 @@
     } finally {
       S.loading = false;
     }
+  }
+
+  function pagesLine() {
+    const pg = S.doc.pages;
+    if (!pg || pg.current.en.main == null) return '页数 –';
+    const d = pg.delta && pg.delta['en.main'];
+    return `页数 正文 ${pg.current.en.main}/${pg.limit}（余量 ${pg.margin}）` + (d === undefined ? '' : ` · 较上轮 ${d > 0 ? '+' : ''}${d}`) +
+      (pg.current.en.supp != null ? ` · 补充 ${pg.current.en.supp}` : '');
+  }
+
+  function renderPages() {
+    const chip = $('#pages-chip');
+    const pg = S.doc.pages;
+    if (!chip || !pg) return;
+    const en = pg.current.en;
+    const zh = pg.current.zh;
+    if (en.main == null) { chip.hidden = true; return; }
+    const fmt = (n) => (n == null ? '–' : n);
+    const delta = (key) => {
+      const d = pg.delta && pg.delta[key];
+      return d === undefined ? '' : (d === 0 ? '（与上轮持平）' : `（较上轮 ${d > 0 ? '+' : ''}${d}）`);
+    };
+    const margin = pg.margin;
+    chip.hidden = false;
+    chip.textContent = `正文 ${en.main}/${pg.limit} 页` + (en.supp != null ? ` · 补充 ${en.supp}` : '');
+    chip.classList.toggle('over', margin < 0);
+    chip.classList.toggle('tight', margin >= 0 && margin <= 0.5);
+    chip.title = `英文稿正文 ${en.main} 页，上限 ${pg.limit} 页，` + (margin >= 0 ? `余量 ${margin} 页` : `超出 ${-margin} 页`) + `${delta('en.main')}
+` +
+      `英文补充材料 ${fmt(en.supp)} 页${delta('en.supp')}
+中文稿正文 ${fmt(zh.main)} 页${delta('zh.main')}，补充 ${fmt(zh.supp)} 页${delta('zh.supp')}
+` +
+      (pg.previous ? '“上轮”为上一轮提交时的 PDF 页数' : '尚无上一轮的页数记录（提交下一轮时开始记录）');
   }
 
   function renderHeader() {
@@ -412,9 +462,11 @@
         (dirtyFiles.length ? ` <span class="warn" title="未提交的改动：\n${esc(dirtyFiles.join('\n'))}">+${dirtyFiles.length} 未提交</span>` : ''),
       sync,
       `对比基准 <code>${esc(h.base.ref)}</code>${h.base.short ? `（${esc(h.base.short)}）` : ''}`,
+      pagesLine(),
       `渲染 ${fmtTime(h.build.rendered_at)}，耗时 ${h.build.seconds}s`,
       `PDF 中 ${fmtTime(h.build.pdf.zh)} · 英 ${fmtTime(h.build.pdf.en)}（编号取自 .aux）`,
     ];
+    renderPages();
     $('#meta-info').innerHTML = lines.map((line) => `<div>${line}</div>`).join('');
   }
 
@@ -460,10 +512,18 @@
     S.rounds = data.rounds;
     S.notesStamp = notesStamp(S.notes, S.rounds);
     S.notesBy = new Map();
+    S.childrenOf = new Map();  // 追问（子回复）挂在根批注卡片里，不单独成卡
     for (const n of S.notes) {
+      if (n.parent_id) {
+        if (!S.childrenOf.has(n.parent_id)) S.childrenOf.set(n.parent_id, []);
+        S.childrenOf.get(n.parent_id).push(n);
+        continue;
+      }
       if (!S.notesBy.has(n.para_id)) S.notesBy.set(n.para_id, []);
       S.notesBy.get(n.para_id).push(n);
     }
+    fillNvSelects();
+    updateNvChip();
   }
   const notesStamp = (notes, rounds) => notes.length + '|' + notes.map((n) => n.updated_at).sort().pop() + '|' +
     rounds.map((r) => r.round + ':' + (r.submitted_at || '')).join(',');
@@ -507,7 +567,7 @@
       '<button class="btn ghost act-note" type="button">+ 批注</button></span>';
   }
 
-  const noteCountHtml = () => '<button class="badge note-count" type="button" hidden></button>';
+  const noteCountHtml = () => '<button class="badge note-count" type="button" hidden></button><button class="badge hist-count" type="button" hidden></button>';
 
   function headingHtml(row, i) {
     const tag = { part: 'h2', section: 'h2', subsection: 'h3', subsubsection: 'h4' }[row.level] || 'h4';
@@ -556,9 +616,47 @@
       `${head}${media}<div class="cells">${cellHtml(row, 'zh')}${cellHtml(row, 'en')}</div><div class="notes"></div></section>`;
   }
 
+  function foldBarHtml(rows, info) {
+    const list = rows.slice(info.first, info.last + 1);
+    const ids = list.map((r) => String(pidOf(r)).replace(/^h:[a-z]*:/, ''));
+    const n = list.length;
+    const missing = info.side === 'en' ? '英文' : '中文';
+    const range = n > 1 ? `（${ids[0]}…${ids[n - 1]}）` : `（${ids[0]}）`;
+    const states = {};
+    list.forEach((r) => { const st = r.sync && r.sync.state; if (st) states[st] = (states[st] || 0) + 1; });
+    const warns = list.reduce((c, r) => c + ((r.sync && r.sync.warnings) || []).length, 0);
+    const marks = Object.entries(states).map(([st, c]) => {
+      const [label, cls, tip] = SYNC_BADGE[st] || [st, 'plain', ''];
+      return `<span class="badge ${cls}" title="${esc(tip)}">${label}${c > 1 ? ' ×' + c : ''}</span>`;
+    }).join('') + (warns ? `<span class="badge warn" title="同步检查告警">检查 ${warns}</span>` : '');
+    return `<div class="fold-bar" data-run="${info.run}"><button type="button" class="fold-toggle" aria-expanded="false">` +
+      `<span class="fold-caret">▸</span><span class="fold-label">${missing}缺 ${n} 段${esc(range)}，点击展开</span></button><span class="fold-marks">${marks}</span></div>`;
+  }
+
   function renderDoc() {
     const rows = S.doc.rows;
-    $('#doc').innerHTML = rows.map((row, i) => (row.type === 'heading' ? headingHtml(row, i) : blockHtml(row, i))).join('');
+    // 单侧段落：连续只有中文或只有英文的段落合并成一个折叠条，缺失一侧默认不留空白占位。
+    const sideOf = (row) => (row.deleted || row.part === 'supp' ? null : (!row.zh && row.en ? 'zh' : (row.zh && !row.en ? 'en' : null)));
+    const runs = new Map();  // 行下标 -> { run, start, side, first, last }
+    let runNo = 0;
+    for (let i = 0; i < rows.length;) {
+      const side = sideOf(rows[i]);
+      if (!side) { i += 1; continue; }
+      let j = i;
+      while (j + 1 < rows.length && sideOf(rows[j + 1]) === side) j += 1;
+      runNo += 1;
+      for (let k = i; k <= j; k += 1) runs.set(k, { run: runNo, start: k === i, side, first: i, last: j });
+      i = j + 1;
+    }
+    $('#doc').innerHTML = rows.map((row, i) => {
+      const info = runs.get(i);
+      let html = row.type === 'heading' ? headingHtml(row, i) : blockHtml(row, i);
+      if (info) {
+        html = html.replace('<section class="row ', `<section data-run="${info.run}" class="row one-sided miss-${info.side} `);
+        if (info.start) html = foldBarHtml(rows, info) + html;
+      }
+      return html;
+    }).join('');
     S.rowEls = $$('#doc > .row');
     $('#doc').insertAdjacentHTML('beforeend',
       '<svg id="connector" aria-hidden="true" hidden><path d=""></path><circle r="3" cx="0" cy="0"></circle></svg>');
@@ -747,7 +845,11 @@
       let found = false;
       for (const root of quoteRoots(rowEl, note.lang)) {
         const hit = findQuote(root, note.quote);
-        if (hit) { wrapFound(hit, 'qmark', String(note.id)); found = true; break; }
+        if (hit) {
+          const ms = wrapFound(hit, 'qmark', String(note.id));
+          if (!noteVisible(note)) ms.forEach((m) => m.classList.add('dim'));
+          found = true; break;
+        }
       }
       const art = rowEl.querySelector(`.note[data-id="${note.id}"]`);
       if (art) art.classList.toggle('no-quote-match', !found);
@@ -971,20 +1073,68 @@
     else svg.setAttribute('hidden', '');
   }
 
-  // 点一条批注：它粘住并对齐到引文，滚到段落（不在视野内时）并闪一下段落与引文。
+  // 把元素滚到视口中部（不在可见区内才滚）。侧栏卡片随正文一起滚动（整页是唯一的滚动容器），
+  // 所以按元素的实际位置计算，批注再多也能准确定位。
+  function ensureVisible(el, { force = false } = {}) {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const top = headerOffset() + 12;
+    const bottom = window.innerHeight - 24;
+    if (!force && r.top >= top && r.bottom <= bottom) return;
+    const target = window.scrollY + r.top + Math.min(r.height, 200) / 2 - (top + bottom) / 2;
+    window.scrollTo({ top: Math.max(0, target), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  // 卡片位置在 rAF 里按锚点重排，所以等布局稳定后再对准。
+  function afterRail(fn) { scheduleRail(); requestAnimationFrame(() => requestAnimationFrame(fn)); }
+
+  // 点一条批注：它粘住并对齐到引文，滚到引文（不在视野内时）并闪一下段落与引文。
   function focusNote(id) {
-    const art = $(`.note[data-id="${id}"]`);
+    let art = $(`.note[data-id="${id}"]`);
+    if (!art) return;
+    const wasFolded = art.classList.contains('folded');
+    if (wasFolded) { NV.reveal.add(+id); const n = S.notes.find((x) => x.id === +id); const el = n && rowElOfNote(n); if (el) renderNotes(el); art = $(`.note[data-id="${id}"]`); }
     const row = art ? art.closest('#doc > .row') : null;
     if (!row) return;
     setRailSticky(id);
     setActive(id, { sticky: true });
-    const r = row.getBoundingClientRect();
-    const top = headerOffset();
-    if (r.top < top || r.top > window.innerHeight - 80) {
-      window.scrollTo({ top: window.scrollY + r.top - top - 12, behavior: 'smooth' });
-    }
+    const marks = marksFor(id);
+    afterRail(() => ensureVisible(marks[0] || row));
     pulse(row, 'flash');
-    marksFor(id).forEach((m) => pulse(m, 'pulse'));
+    marks.forEach((m) => pulse(m, 'pulse'));
+  }
+  // 点正文里的高亮：右栏卡片（必要时先临时显示）滚入视野并闪一下。
+  function focusFromMark(id, row) {
+    const revealed = revealNote(id);
+    if (UI.notes && !row.classList.contains('notes-open')) row.classList.add('notes-open');
+    const art = $(`.note[data-id="${id}"]`);
+    if (!art) return false;
+    setRailSticky(id);
+    setActive(+id, { sticky: true });
+    afterRail(() => { ensureVisible($(`.note[data-id="${id}"]`)); const a = $(`.note[data-id="${id}"]`); if (a) pulse(a, 'flash'); });
+    return revealed || true;
+  }
+
+  // 按正文顺序在可见的待处理批注间跳转（j 下一条，k 上一条）。
+  function jumpPending(dir) {
+    const order = new Map(S.doc.rows.map((r, i) => [pidOf(r), i]));
+    const list = S.notes.filter((n) => n.status === 'open' && !editable(n) && order.has(n.para_id))
+      .sort((a, b) => order.get(a.para_id) - order.get(b.para_id) || a.id - b.id);
+    if (!list.length) { toast('没有待处理的批注'); return; }
+    const cur = S.stickyNote != null ? list.findIndex((n) => n.id === +S.stickyNote) : -1;
+    let k;
+    if (cur >= 0) k = (cur + dir + list.length) % list.length;
+    else {
+      const line = window.scrollY + headerOffset();
+      k = dir > 0 ? list.findIndex((n) => { const el = rowElOfNote(n); return el && el.getBoundingClientRect().top + window.scrollY > line + 4; }) : -1;
+      if (dir < 0) { for (let i = list.length - 1; i >= 0; i -= 1) { const el = rowElOfNote(list[i]); if (el && el.getBoundingClientRect().top + window.scrollY < line - 4) { k = i; break; } } if (k < 0) k = list.length - 1; }
+      else if (k < 0) k = 0;
+    }
+    const n = list[k];
+    const el = rowElOfNote(n);
+    if (el && el.hidden) { toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
+    revealNote(n.id, false);
+    toast(`待处理 ${k + 1}/${list.length}：#${n.id}`);
+    focusNote(n.id);
   }
 
   // ---------------------------------------------------------------- 已读
@@ -1045,20 +1195,116 @@
     return ['zh', 'en'].some((l) => note[l + '_sha'] && row[l] && row[l].sha && note[l + '_sha'] !== row[l].sha);
   }
 
+  // ---- 批注可见性：轮次 + 状态筛选（默认“本轮 + 待处理”）。被筛掉的批注只在段落旁留一行“历史 n”，可展开；
+  // 点正文里被筛掉批注的高亮，会临时显示它（reveal）。
+  const NV = { round: 'focus', status: '', reveal: new Set(), hist: new Set() };
+  const NV_ROUNDS = { focus: '本轮 + 待处理', cur: '仅本轮', all: '全部轮次' };
+  function curRoundNo() { const c = currentRound(); return c && typeof c === 'object' ? c.round : c; }
+  function noteMatches(n) {
+    let ok;
+    if (NV.round === 'focus') ok = n.round === curRoundNo() || n.status === 'open';
+    else if (NV.round === 'cur') ok = n.round === curRoundNo();
+    else if (NV.round === 'all') ok = true;
+    else ok = n.round === Number(NV.round);
+    return ok && (!NV.status || n.status === NV.status);
+  }
+  const noteVisible = (n) => NV.reveal.has(n.id) || noteMatches(n);
+  function saveNv() { prefs.set('noteFilter', { round: NV.round, status: NV.status }); }
+  function loadNv() {
+    const v = prefs.get('noteFilter', null);
+    if (v && typeof v === 'object') {
+      if (typeof v.round === 'string' || typeof v.round === 'number') NV.round = String(v.round);
+      if (['', 'open', 'addressed', 'declined', 'closed'].includes(v.status)) NV.status = v.status;
+    }
+  }
+  function fillNvSelects() {
+    const r = $('#nv-round');
+    const opts = Object.entries(NV_ROUNDS).map(([k, v]) => `<option value="${k}">${v}</option>`);
+    for (const rd of S.rounds) opts.push(`<option value="${rd.round}">第 ${rd.round} 轮${rd.submitted_at ? '' : '（本轮）'}</option>`);
+    r.innerHTML = opts.join('');
+    if (![...r.options].some((o) => o.value === String(NV.round))) NV.round = 'focus';
+    r.value = String(NV.round);
+    $('#nv-status').value = NV.status;
+  }
+  function updateNvChip() {
+    const chip = $('#nv-chip');
+    if (!chip) return;
+    const open = S.notes.filter((n) => n.status === 'open' && !editable(n)).length;
+    const shown = S.notes.filter(noteVisible).length;
+    chip.hidden = S.notes.length === 0;
+    chip.textContent = `待处理 ${open} · 批注 ${shown}/${S.notes.length}`;
+    chip.title = `已提交且待统筹处理 ${open} 条；当前显示 ${shown}/${S.notes.length} 条（${NV_ROUNDS[NV.round] || '第 ' + NV.round + ' 轮'}${NV.status ? '，' + STATUS_NAME[NV.status] : ''}）。点击调整筛选`;
+    chip.classList.toggle('filtered', shown < S.notes.length);
+  }
+  function setNv(round, status) {
+    NV.round = round; NV.status = status;
+    NV.reveal.clear();
+    saveNv();
+    $('#nv-round').value = String(NV.round);
+    $('#nv-status').value = NV.status;
+    rerenderAllNotes();
+  }
+  const firstLine = (s, n = 46) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+  function foldedHtml(note) {
+    return `<article class="note folded st-${note.status}" data-id="${note.id}" title="点击展开这条批注">` +
+      `<span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span> ` +
+      `<span class="fold-meta">#${note.id} · 第 ${note.round} 轮</span> <span class="fold-text">${esc(firstLine(note.text))}</span></article>`;
+  }
+  function rowElOfNote(n) {
+    return S.rowEls.find((el) => { const r = S.doc.rows[+el.dataset.index]; return r && pidOf(r) === n.para_id; });
+  }
+  function revealNote(id, message) {
+    const n = S.notes.find((x) => x.id === +id);
+    if (!n || noteVisible(n)) return false;
+    NV.reveal.add(n.id);
+    const rowEl = rowElOfNote(n);
+    if (rowEl) { renderNotes(rowEl); renderTocCounts(); }
+    updateNvChip();
+    scheduleRail();
+    if (message !== false) toast('已切换显示：这条批注被当前筛选隐藏（第 ' + n.round + ' 轮，' + (STATUS_NAME[n.status] || n.status) + '）');
+    return true;
+  }
+
+  function replyHtml(note) {
+    if (note.reply) return `<div class="note-reply${note.reply.length > 140 ? ' clamp' : ''}"><span class="who">统筹回复</span>${esc(note.reply)}</div>` +
+      (note.reply.length > 140 ? '<button class="link reply-more" type="button">展开回复</button>' : '');
+    if (note.status !== 'open') return `<div class="note-reply"><span class="who">统筹</span>标记为${STATUS_NAME[note.status]}</div>`;
+    return '';
+  }
+  function threadHtml(note) {
+    return (S.childrenOf.get(note.id) || []).map((k) =>
+      `<div class="note-child st-${k.status}" data-cid="${k.id}"><div class="nc-meta"><span class="chip st-${k.status}">${STATUS_NAME[k.status] || k.status}</span>` +
+      `<span>#${k.id} · 追问 · 第 ${k.round} 轮 · ${fmtTime(k.created_at)}</span><span class="grow"></span>` +
+      (editable(k) ? '<button class="link danger act-del-child" type="button">删除</button>' : '') + '</div>' +
+      `<div class="note-text">${esc(k.text)}</div>${replyHtml(k)}</div>`).join('');
+  }
+  function threadActionsHtml(note) {
+    const kids = S.childrenOf.get(note.id) || [];
+    const last = kids.length ? kids[kids.length - 1] : note;
+    const judge = note.status !== 'closed' && last.reply && ['addressed', 'declined'].includes(last.status)
+      ? '<button class="btn small act-accept" type="button" title="接受统筹的处理，这条批注标为已接受">接受</button>' +
+        '<button class="btn small act-redo" type="button" title="追问或要求再改：作为这条批注的子回复，状态回到待处理">再改</button>' : '';
+    const r = roundOf(note.round);
+    const base = r && r.submitted_at ? (r.commit_sha || r.sync_tag) : '';
+    const diff = `<button class="link act-ndiff" type="button"${base ? '' : ' disabled'} title="${base ? `该段在第 ${note.round} 轮提交时（${esc(String(base).slice(0, 8))}）与现在的差异` : '本轮尚未提交，没有可对比的快照'}">改前 / 改后</button>`;
+    return `<div class="note-actions">${judge}<span class="grow"></span>${diff}</div>`;
+  }
+
   function noteHtml(note, row) {
     const actions = editable(note)
       ? '<button class="link act-edit" type="button">编辑</button><button class="link danger act-delete" type="button">删除</button>'
       : '<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">已提交</span>';
+    const multi = (note.para_ids || []).length > 1
+      ? `<span class="chip span" title="${esc(note.para_ids.join('、'))}">跨 ${note.para_ids.length} 段</span>` : '';
     const stale = (noteStale(note, row) ? '<span class="chip stale" title="批注之后这一段已经修改">段落已改</span>' : '') +
       (note.quote ? '<span class="chip stale quote-missing" title="引文在当前段落中找不到（段落可能已改）">引文未在段中</span>' : '');
-    let reply = '';
-    if (note.reply) reply = `<div class="note-reply"><span class="who">统筹回复</span>${esc(note.reply)}</div>`;
-    else if (note.status !== 'open') reply = `<div class="note-reply"><span class="who">统筹</span>标记为${STATUS_NAME[note.status]}</div>`;
+    const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
     return `<article class="note st-${note.status}" data-id="${note.id}">` +
       `<div class="note-meta"><span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span>` +
-      `<span>#${note.id} · 第 ${note.round} 轮 · ${fmtTime(note.created_at)}</span>${stale}<span class="grow"></span>${actions}</div>` +
+      `<span>#${note.id} · 第 ${note.round} 轮 · ${fmtTime(note.created_at)}</span>${multi}${stale}<span class="grow"></span>${actions}</div>` +
+      (tags ? `<div class="note-tags">${tags}</div>` : '') +
       (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
-      `<div class="note-text">${esc(note.text)}</div>${reply}</article>`;
+      `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note)}</article>`;
   }
 
   function renderNotes(el) {
@@ -1067,18 +1313,31 @@
     const box = el.querySelector('.notes');
     const editor = box.querySelector('.note-editor');
     const editingId = editor ? editor.dataset.noteId : null;
-    box.innerHTML = list.map((n) => noteHtml(n, row)).join('');
+    const shownList = list.filter(noteVisible);
+    const hiddenList = list.filter((n) => !noteVisible(n));
+    const histOpen = NV.hist.has(pidOf(row));
+    box.innerHTML = shownList.map((n) => noteHtml(n, row)).join('') + (histOpen ? hiddenList.map(foldedHtml).join('') : '');
     if (editor) {
       box.appendChild(editor);
       if (editingId) { const art = box.querySelector(`.note[data-id="${editingId}"]`); if (art) art.hidden = true; }
     }
     el.classList.toggle('has-notes', list.length > 0);
+    const hist = el.querySelector('.hist-count');
+    if (hist) {
+      hist.hidden = hiddenList.length === 0;
+      if (hiddenList.length) {
+        const by = {};
+        hiddenList.forEach((n) => { by[n.status] = (by[n.status] || 0) + 1; });
+        hist.textContent = `${histOpen ? '▾' : '▸'} 历史批注 ${hiddenList.length}`;
+        hist.title = '被当前筛选隐藏：' + Object.entries(by).map(([k, v]) => `${STATUS_NAME[k] || k} ${v}`).join('、') + '；点击展开或收起';
+      }
+    }
     if (S.railObserver) box.querySelectorAll(':scope > *').forEach((card) => S.railObserver.observe(card));
     const badge = el.querySelector('.note-count');
     if (badge) {
       const open = list.filter((n) => n.status === 'open').length;
-      badge.hidden = list.length === 0;
-      badge.textContent = `批注 ${list.length}`;
+      badge.hidden = shownList.length === 0;
+      badge.textContent = `批注 ${shownList.length}`;
       badge.title = `${list.length} 条批注（待处理 ${open}）；点击展开或收起本段批注`;
     }
     applyMarks(el, list);
@@ -1089,6 +1348,7 @@
     renderTocCounts();
     applyFilters();
     updateSubmit();
+    updateNvChip();
     if (S.stickyNote != null && !$(`.note[data-id="${S.stickyNote}"]`)) setActive(null, { force: true });
     scheduleRail();
   }
@@ -1106,7 +1366,7 @@
     scheduleRail();
   }
 
-  function openEditor(el, { lang = null, quote = '', note = null } = {}) {
+  function openEditor(el, { lang = null, quote = '', note = null, paras = [] } = {}) {
     $$('.note-editor').forEach((f) => { if (!f.querySelector('textarea[name="text"]').value.trim()) closeEditor(f); });
     const box = el.querySelector('.notes');
     const existing = box.querySelector('.note-editor');
@@ -1117,9 +1377,14 @@
     form.className = 'note-editor';
     if (note) form.dataset.noteId = note.id;
     form.dataset.quote = captured;
-    form.innerHTML =
+    form.dataset.paras = JSON.stringify(note ? [] : paras);
+    form.dataset.tags = JSON.stringify(note ? (note.tags || []) : []);
+    const spanHint = !note && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
+    const tagRow = '<div class="ed-tags" role="group" aria-label="分类标签（可多选）">' + TAGS.map((t) =>
+      `<button type="button" class="tag-pick" data-tag="${esc(t)}" aria-pressed="${note && (note.tags || []).includes(t) ? 'true' : 'false'}">${esc(t)}</button>`).join('') + '</div>';
+    form.innerHTML = spanHint +
       (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '') +
-      `<textarea name="text" rows="3" placeholder="写批注…" aria-label="批注内容" required>${esc(note ? note.text : '')}</textarea>` +
+      `<textarea name="text" rows="3" placeholder="写批注…" aria-label="批注内容" required>${esc(note ? note.text : '')}</textarea>` + tagRow +
       '<div class="ed-actions"><span class="hint">Enter 保存 · Shift+Enter 换行 · Esc 取消</span>' +
       '<button type="button" class="btn ghost cancel">取消</button><button type="submit" class="btn primary">保存</button></div>';
     if (note) { const art = box.querySelector(`.note[data-id="${note.id}"]`); if (art) art.hidden = true; }
@@ -1127,6 +1392,11 @@
     if (S.railObserver) S.railObserver.observe(form);
     el.classList.add('has-editor');
     form.querySelector('.cancel').addEventListener('click', () => closeEditor(form));
+    form.querySelectorAll('.tag-pick').forEach((b) => b.addEventListener('click', () => {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(on));
+      form.dataset.tags = JSON.stringify([...form.querySelectorAll('.tag-pick[aria-pressed="true"]')].map((x) => x.dataset.tag));
+    }));
     form.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(form); return; }
       // Enter 保存（输入法确认候选词时不算），Shift+Enter 换行；Ctrl/Cmd+Enter 也保存。
@@ -1138,6 +1408,7 @@
     form.addEventListener('submit', (ev) => { ev.preventDefault(); saveNote(el, form, note); });
     // 新批注：在段落中标出选中的引文。
     if (!note && captured) markLive(el, lang || 'auto', captured);
+    form.dataset.paraId = el.dataset.pid;
     scheduleRail();
     const text = form.querySelector('textarea[name="text"]');
     text.focus();
@@ -1145,26 +1416,51 @@
     form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
+  function newRequestId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  }
+
   async function saveNote(el, form, note) {
+    if (form.dataset.saving) return;  // 提交中：忽略重复点击与回车
     const row = S.doc.rows[+el.dataset.index];
     const text = form.querySelector('textarea[name="text"]').value;
     if (!text.trim()) { toast('批注内容不能为空', true); return; }
+    const buttons = form.querySelectorAll('button');
+    form.dataset.saving = '1';
+    buttons.forEach((b) => { b.disabled = true; });
     try {
       if (note) {
-        await api(`papers/${S.pid}/annotations/${note.id}`, { method: 'PATCH', body: { text } });
+        await api(`papers/${S.pid}/annotations/${note.id}`, { method: 'PATCH', body: { text, tags: JSON.parse(form.dataset.tags || '[]') } });
       } else {
-        await api(`papers/${S.pid}/annotations`, {
-          method: 'POST',
-          body: { text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
-                  en_sha: row.en && row.en.sha },
-        });
+        // 同一内容的重试沿用同一个请求 ID；内容改了才换新 ID。
+        if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
+        const body = { text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
+                       en_sha: row.en && row.en.sha, client_request_id: form.dataset.rid,
+                       tags: JSON.parse(form.dataset.tags || '[]') };
+        const paras = JSON.parse(form.dataset.paras || '[]');
+        if (paras.length > 1) body.para_ids = paras;
+        try {
+          await api(`papers/${S.pid}/annotations`, { method: 'POST', retries: 2, timeoutMs: 15000, body });
+        } catch (err) {
+          if (!err.network) throw err;
+          // 网络失败：暂存到浏览器，恢复后用原请求 ID 补发
+          addDraft({ pid: S.pid, rid: form.dataset.rid, body, text: firstLine(text), at: Date.now() });
+          closeEditor(form);
+          toast('网络失败，批注已暂存，恢复后自动补发（顶栏“待发送”）', true);
+          return;
+        }
       }
       await loadNotes();
       closeEditor(form);
       rerenderAllNotes();
       if (UI.notes) el.classList.add('notes-open');
       toast(note ? '批注已更新' : '批注已保存');
-    } catch (err) { toast(err.message, true); }
+    } catch (err) {
+      toast(err.message, true);
+      delete form.dataset.saving;
+      buttons.forEach((b) => { b.disabled = false; });
+    }
   }
 
   async function deleteNote(el, id) {
@@ -1175,6 +1471,117 @@
       rerenderAllNotes();
       toast('批注已删除');
     } catch (err) { toast(err.message, true); }
+  }
+
+  // ---- 离线草稿：网络失败时把新批注暂存在 localStorage（读写都 try/catch），恢复后用原请求 ID 补发。
+  let memDrafts = [];
+  function drafts() {
+    const stored = prefs.get('drafts', null);
+    return Array.isArray(stored) ? stored : memDrafts;
+  }
+  function saveDrafts(list) { memDrafts = list; prefs.set('drafts', list); updateDraftChip(); }
+  function addDraft(d) { saveDrafts([...drafts().filter((x) => x.rid !== d.rid), d]); }
+  function updateDraftChip() {
+    const chip = $('#draft-chip');
+    if (!chip) return;
+    const n = drafts().filter((d) => d.pid === S.pid).length;
+    chip.hidden = n === 0;
+    chip.textContent = `待发送 ${n} 条`;
+    chip.title = '网络失败时暂存在本浏览器的批注；恢复后自动补发（沿用原请求 ID，不会重复），点击立即重试';
+  }
+  let flushing = false;
+  async function flushDrafts() {
+    if (flushing || !S.pid) return;
+    const mine = drafts().filter((d) => d.pid === S.pid);
+    if (!mine.length) return;
+    flushing = true;
+    let sent = 0;
+    try {
+      for (const d of mine) {
+        try {
+          await api(`papers/${d.pid}/annotations`, { method: 'POST', timeoutMs: 15000, body: d.body });
+          saveDrafts(drafts().filter((x) => x.rid !== d.rid));
+          sent += 1;
+        } catch (err) {
+          if (err.network) break;  // 还没恢复：下次再试
+          saveDrafts(drafts().filter((x) => x.rid !== d.rid));  // 服务端拒绝（如本轮已提交的段落被删）：丢弃并提示
+          toast(`暂存批注被服务端拒绝：${err.message}`, true);
+        }
+      }
+    } finally { flushing = false; }
+    if (sent) {
+      await loadNotes();
+      rerenderAllNotes();
+      toast(`已补发 ${sent} 条暂存批注`);
+    }
+  }
+
+  // ---- 接受 / 再改 / 改前改后
+  async function acceptThread(id) {
+    try {
+      await api(`papers/${S.pid}/annotations/${id}/accept`, { method: 'POST' });
+      await loadNotes();
+      rerenderAllNotes();
+      toast('已接受，这条批注标为已接受');
+    } catch (err) { toast(err.message, true); }
+  }
+  function openFollowup(noteEl, note) {
+    let form = noteEl.querySelector('.followup-form');
+    if (form) { form.querySelector('textarea').focus(); return; }
+    form = document.createElement('form');
+    form.className = 'followup-form';
+    form.innerHTML = '<textarea rows="2" placeholder="继续追问或说明还要怎么改…" aria-label="追问内容" required></textarea>' +
+      '<div class="ed-actions"><span class="hint">Enter 发送 · Shift+Enter 换行 · Esc 取消</span><button type="button" class="btn ghost cancel">取消</button><button type="submit" class="btn primary">发送</button></div>';
+    noteEl.appendChild(form);
+    const ta = form.querySelector('textarea');
+    ta.focus();
+    scheduleRail();
+    form.querySelector('.cancel').addEventListener('click', () => { form.remove(); scheduleRail(); });
+    form.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); form.remove(); scheduleRail(); return; }
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); form.requestSubmit(); }
+    });
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (form.dataset.saving) return;
+      const text = ta.value.trim();
+      if (!text) return;
+      if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
+      form.dataset.saving = '1';
+      form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try {
+        await api(`papers/${S.pid}/annotations/${note.id}/followup`, { method: 'POST', retries: 2, timeoutMs: 15000,
+          body: { text, client_request_id: form.dataset.rid } });
+        await loadNotes();
+        rerenderAllNotes();
+        toast('追问已保存（本轮提交后交给统筹），这条批注回到待处理');
+      } catch (err) {
+        toast(err.message, true);
+        delete form.dataset.saving;
+        form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      }
+    });
+  }
+  async function toggleNoteDiff(noteEl, note) {
+    let box = noteEl.querySelector('.note-diff');
+    if (box) { box.hidden = !box.hidden; scheduleRail(); return; }
+    box = document.createElement('div');
+    box.className = 'note-diff';
+    box.textContent = '载入中…（首次需要按当时的提交解析稿件，约数秒）';
+    noteEl.appendChild(box);
+    scheduleRail();
+    const r = roundOf(note.round);
+    const base = r && (r.commit_sha || r.sync_tag);
+    try {
+      const d = await api(`papers/${S.pid}/para-diff?para=${encodeURIComponent(note.para_id)}&base=${encodeURIComponent(base)}`);
+      const parts = ['zh', 'en'].filter((l) => d.diff && d.diff[l]).map((l) =>
+        `<div class="nd-lang">${LANG_NAME[l]}</div><div class="diff">${d.diff[l]}</div>`);
+      box.innerHTML = `<div class="nd-head">第 ${note.round} 轮提交时（${esc(String(base).slice(0, 8))}）→ 现在：<del class="d">删去</del> <ins class="d">新增</ins></div>` +
+        (parts.join('') || '<div class="muted">该段自那一轮提交以来没有改动。</div>');
+    } catch (err) {
+      box.innerHTML = `<span class="warn">${esc(err.message)}</span>`;
+    }
+    scheduleRail();
   }
 
   function updateSubmit() {
@@ -1188,25 +1595,72 @@
     btn.title = `提交第 ${cur.round} 轮批注（${count} 条）` + (last ? `；第 ${last.round} 轮已于 ${fmtTime(last.submitted_at)} 提交` : '；提交后本轮锁定，交给统筹批量处理');
   }
 
+  // 提交页：按文档顺序、按段落分组列出本轮全部批注。
+  function roundNotesHtml(notes) {
+    const rows = S.doc.rows;
+    const info = new Map();
+    let section = '';
+    rows.forEach((row, i) => {
+      if (row.type === 'heading') {
+        const c = row.zh || row.en;
+        section = c ? `${c.number || ''} ${c.text || ''}`.trim() : '';
+      }
+      info.set(pidOf(row), { index: i, dom: rowDomId(row, i), label: row.unmarked ? '未编号' : pidOf(row), section });
+    });
+    const groups = new Map();
+    for (const n of notes) {
+      const g = groups.get(n.para_id) || { info: info.get(n.para_id) || { index: 1e9, dom: '', label: n.para_id, section: '' }, notes: [] };
+      g.notes.push(n);
+      groups.set(n.para_id, g);
+    }
+    const ordered = [...groups.values()].sort((a, b) => a.info.index - b.info.index);
+    return ordered.map((g) => {
+      const head = `<div class="sl-head"><a class="sl-jump" href="#${esc(g.info.dom)}" data-dom="${esc(g.info.dom)}" title="跳到该段落">${esc(g.info.label)}</a>` +
+        (g.info.section ? `<span class="sl-sec">${esc(g.info.section)}</span>` : '') + `<span class="sl-n">${g.notes.length} 条</span></div>`;
+      const items = g.notes.map((n) => {
+        const quote = n.quote ? `<div class="sl-quote">“${esc(n.quote.length > 90 ? n.quote.slice(0, 90) + '…' : n.quote)}”</div>` : '';
+        return `<div class="sl-note">${quote}<div class="sl-text">${esc(n.text)}</div>` +
+          `<span class="sl-status st-${esc(n.status)}">#${n.id} · ${esc(STATUS_NAME[n.status] || n.status)}</span></div>`;
+      }).join('');
+      return `<div class="sl-group">${head}${items}</div>`;
+    }).join('');
+  }
+
   async function submitRound() {
+    const btn = $('#submit-round');
+    if (btn.disabled) return;
     const cur = currentRound();
-    const count = S.notes.filter((n) => n.round === cur.round).length;
+    const notes = S.notes.filter((n) => n.round === cur.round);
+    const count = notes.length;
     if (!count) return;
     const dialog = $('#submit-dialog');
     $('#submit-title').textContent = `提交第 ${cur.round} 轮批注（${count} 条）`;
-    const open = S.notes.filter((n) => n.round === cur.round && n.status === 'open').length;
+    const open = notes.filter((n) => n.status === 'open').length;
     $('#submit-desc').textContent = `提交后本轮批注锁定（不再能编辑或删除），统筹据此批量修改；其中待处理 ${open} 条。之后新加的批注进入第 ${cur.round + 1} 轮。`;
+    const list = $('#submit-list');
+    list.innerHTML = roundNotesHtml(notes);
+    list.scrollTop = 0;
+    list.onclick = (ev) => {
+      const a = ev.target.closest('.sl-jump');
+      if (!a) return;
+      ev.preventDefault();
+      dialog.returnValue = 'cancel';
+      dialog.close();
+      if (a.dataset.dom) scrollToHash('#' + a.dataset.dom);
+    };
     $('#submit-note').value = '';
     dialog.returnValue = '';
     dialog.showModal();
     dialog.addEventListener('close', async () => {
       if (dialog.returnValue !== 'ok') return;
+      btn.disabled = true;  // 提交中禁用，防止重复点击
       try {
         const res = await api(`papers/${S.pid}/rounds/submit`, { method: 'POST', body: { note: $('#submit-note').value } });
         await loadNotes();
         rerenderAllNotes();
         toast(`第 ${res.submitted.round} 轮已提交（${res.submitted.count} 条）；新批注进入第 ${res.current.round} 轮`);
       } catch (err) { toast(err.message, true); }
+      updateSubmit();
     }, { once: true });
   }
 
@@ -1282,7 +1736,7 @@
         const row = S.doc.rows[i];
         if (!row) continue;
         if (isChanged(row) && row.type === 'block') changed += 1;
-        notes += (S.notesBy.get(pidOf(row)) || []).length;
+        notes += (S.notesBy.get(pidOf(row)) || []).filter(noteVisible).length;
         if (countable(row)) { total += 1; if (isRead(row)) read += 1; }
       }
       a.querySelector('.cnts').innerHTML = (changed ? `<span class="cnt cnt-chg" title="本轮修改 ${changed} 段">改 ${changed}</span>` : '') +
@@ -1297,7 +1751,10 @@
     const f = S.filters;
     let notes = S.notesBy.get(pidOf(row)) || [];
     if (f.status) notes = notes.filter((n) => n.status === f.status);
-    if (f.changed && !isChanged(row)) return false;
+    if (f.changed) {
+      if (f.changedSide === 'zh' || f.changedSide === 'en') { if (!(row.changed && row.changed[f.changedSide])) return false; }
+      else if (!isChanged(row)) return false;
+    }
     if ((f.notes || f.status) && notes.length === 0) return false;
     if (f.unread && (row.type !== 'block' || row.deleted || isRead(row))) return false;
     return true;
@@ -1339,11 +1796,11 @@
   }
 
   // 顶栏的筛选小标签：有筛选时才出现，点 × 去掉对应条件。
-  const FILTER_LABEL = { changed: '本轮修改', notes: '有批注', unread: '未读' };
+  const FILTER_LABEL = { changed: '只看本轮改过的段落', notes: '有批注', unread: '未读' };
   function renderFilterChips(summary) {
     const f = S.filters;
     const chips = [];
-    for (const key of ['changed', 'notes', 'unread']) if (f[key]) chips.push([key, FILTER_LABEL[key]]);
+    for (const key of ['changed', 'notes', 'unread']) if (f[key]) chips.push([key, FILTER_LABEL[key] + (key === 'changed' && f.changedSide ? `（仅${f.changedSide === 'zh' ? '中文' : '英文'}）` : '')]);
     if (f.status) chips.push(['status', `状态 ${STATUS_NAME[f.status] || f.status}`]);
     const box = $('#filter-chips');
     box.innerHTML = chips.map(([key, label]) => `<span class="chip-f" data-filter="${key}" title="${esc(summary)}">${esc(label)}` +
@@ -1426,11 +1883,28 @@
     const range = sel.getRangeAt(0);
     const a = cellOf(range.startContainer);
     const b = cellOf(range.endContainer);
-    if (!a || a !== b) { btn.hidden = true; S.selection = null; return; }
-    const quote = quoteOf(range);
-    if (!quote) { btn.hidden = true; S.selection = null; return; }
+    if (!a || !b) { btn.hidden = true; S.selection = null; return; }
     const rowEl = a.closest('.row');
-    S.selection = { index: +rowEl.dataset.index, lang: a.dataset.lang, quote };
+    const rowB = b.closest('.row');
+    let paras = [];
+    let quote;
+    if (a === b) {
+      quote = quoteOf(range);
+    } else if (rowEl && rowB && rowEl !== rowB && a.dataset.lang === b.dataset.lang) {
+      // 跨段：引文取第一段里被选中的部分；段落列表为起止之间所有可见段
+      const first = range.cloneRange();
+      first.setEnd(a, a.childNodes.length);
+      quote = quoteOf(first);
+      const i = +rowEl.dataset.index;
+      const j = +rowB.dataset.index;
+      for (let k = i; k <= j; k += 1) {
+        const r = S.doc.rows[k];
+        if (r && !r.deleted && !S.rowEls[k].hidden && (r.id || r.key)) paras.push(pidOf(r));
+      }
+      paras = paras.slice(0, 60);
+    } else { btn.hidden = true; S.selection = null; return; }
+    if (!quote && paras.length < 2) { btn.hidden = true; S.selection = null; return; }
+    S.selection = { index: +rowEl.dataset.index, lang: a.dataset.lang, quote, paras };
     const rect = range.getBoundingClientRect();
     btn.hidden = false;
     const w = btn.offsetWidth || 70;
@@ -1518,9 +1992,18 @@
     for (const [id, key] of Object.entries(filterInputs)) {
       $('#' + id).addEventListener('change', (ev) => { S.filters[key] = ev.target.checked; if (S.doc) applyFilters(); });
     }
+    $('#nv-round').addEventListener('change', (ev) => setNv(ev.target.value, NV.status));
+    $('#nv-status').addEventListener('change', (ev) => setNv(NV.round, ev.target.value));
+    $('#nv-reset').addEventListener('click', () => setNv('focus', ''));
+    $('#draft-chip').addEventListener('click', () => flushDrafts());
+    window.addEventListener('online', () => flushDrafts());
+    setInterval(() => flushDrafts(), 15000);
+    $('#nv-chip').addEventListener('click', (ev) => { ev.stopPropagation(); openSettings('notes'); });
+    $('#f-changed-side').addEventListener('change', (ev) => { S.filters.changedSide = ev.target.value; if (S.doc) applyFilters(); });
     $('#f-status').addEventListener('change', (ev) => { S.filters.status = ev.target.value; if (S.doc) applyFilters(); });
     $('#f-clear').addEventListener('click', () => {
-      S.filters = { changed: false, notes: false, unread: false, status: '', diff: S.filters.diff };
+      S.filters = { changed: false, changedSide: '', notes: false, unread: false, status: '', diff: S.filters.diff };
+      $('#f-changed-side').value = '';
       ['f-changed', 'f-notes', 'f-unread'].forEach((id) => { $('#' + id).checked = false; });
       $('#f-status').value = '';
       if (S.doc) applyFilters();
@@ -1591,7 +2074,19 @@
       const rowEl = target.closest('#doc > .row');
       if (target.closest('.act-note') && rowEl) {
         const sel = S.selection && S.selection.index === +rowEl.dataset.index ? S.selection : null;
-        openEditor(rowEl, sel ? { lang: sel.lang, quote: sel.quote } : {});
+        openEditor(rowEl, sel ? { lang: sel.lang, quote: sel.quote, paras: sel.paras || [] } : {});
+        return;
+      }
+      const fold = target.closest('.fold-toggle');
+      if (fold) {
+        const bar = fold.closest('.fold-bar');
+        const open = fold.getAttribute('aria-expanded') !== 'true';
+        fold.setAttribute('aria-expanded', String(open));
+        fold.querySelector('.fold-caret').textContent = open ? '▾' : '▸';
+        const label = fold.querySelector('.fold-label');
+        label.textContent = label.textContent.replace(open ? '点击展开' : '点击收起', open ? '点击收起' : '点击展开');
+        $$(`#doc > .row[data-run="${bar.dataset.run}"]`).forEach((r) => r.classList.toggle('run-open', open));
+        scheduleRail();
         return;
       }
       if (target.closest('.act-read') && rowEl) { toggleRead(rowEl); return; }
@@ -1602,9 +2097,27 @@
         setDiff(rowEl, on);
         return;
       }
+      if (target.closest('.hist-count') && rowEl) {
+        const pid = rowEl.dataset.pid;
+        if (NV.hist.has(pid)) NV.hist.delete(pid); else NV.hist.add(pid);
+        renderNotes(rowEl);
+        scheduleRail();
+        return;
+      }
+      if (target.closest('.reply-more')) {
+        const btn = target.closest('.reply-more');
+        const box = btn.previousElementSibling;
+        if (box) { const open = box.classList.toggle('clamp'); btn.textContent = open ? '展开回复' : '收起回复'; scheduleRail(); }
+        return;
+      }
       const noteEl = target.closest('.note');
       if (noteEl && rowEl) {
         const note = S.notes.find((n) => n.id === +noteEl.dataset.id);
+        const child = target.closest('.act-del-child');
+        if (child) { const cid = +child.closest('.note-child').dataset.cid; deleteNote(rowEl, cid); return; }
+        if (target.closest('.act-accept') && note) { acceptThread(note.id); return; }
+        if (target.closest('.act-redo') && note) { openFollowup(noteEl, note); return; }
+        if (target.closest('.act-ndiff') && note) { toggleNoteDiff(noteEl, note); return; }
         if (target.closest('.act-edit') && note) { openEditor(rowEl, { note }); return; }
         if (target.closest('.act-delete') && note) { deleteNote(rowEl, note.id); return; }
         const sel = window.getSelection();
@@ -1615,14 +2128,7 @@
       if (ids.length) {
         const at = ids.indexOf(RAIL.sticky);
         const id = at >= 0 ? ids[(at + 1) % ids.length] : ids[0];
-        const art = $(`.note[data-id="${id}"]`);
-        if (art) {
-          if (UI.notes && !rowEl.classList.contains('notes-open')) rowEl.classList.add('notes-open');
-          setRailSticky(id);
-          setActive(+id, { sticky: true });
-          pulse(art, 'flash');
-          return;
-        }
+        if (focusFromMark(id, rowEl)) return;
       }
       if (!target.closest('.notes')) setRailSticky(null);
       if (S.stickyNote != null) setActive(null, { force: true });
@@ -1672,7 +2178,7 @@
       if (!S.selection) return;
       const el = S.rowEls[S.selection.index];
       const sel = S.selection;
-      openEditor(el, { lang: sel.lang, quote: sel.quote });
+      openEditor(el, { lang: sel.lang, quote: sel.quote, paras: sel.paras || [] });
       window.getSelection().removeAllRanges();
       selBtn.hidden = true;
       S.selection = null;

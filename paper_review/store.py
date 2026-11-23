@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -16,9 +18,14 @@ CATEGORIES = ("措辞", "内容", "数字", "图表", "引用", "删改", "其�
 LANGS = ("zh", "en", "both", "auto")
 DEFAULT_LANG = "auto"
 DEFAULT_CATEGORY = "其他"
-STATUSES = ("open", "addressed", "declined")
+STATUSES = ("open", "addressed", "declined", "closed")  # closed：用户接受统筹的处理
+TAGS = ("措辞", "逻辑", "数据核对", "删减", "引用")
+MAX_PARAS = 60
 MAX_TEXT = 20000
 MAX_QUOTE = 5000
+# 幂等：客户端请求 ID 唯一；兜底：同段同引文同内容在窗口内重复提交视为网络重发。
+DEDUPE_WINDOW_SECONDS = 60
+REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,80}")
 
 ANNOTATIONS_TABLE = """
 CREATE TABLE IF NOT EXISTS annotations (
@@ -29,7 +36,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     category TEXT NOT NULL DEFAULT '其他' CHECK (category IN ('措辞', '内容', '数字', '图表', '引用', '删改', '其他')),
     quote TEXT,
     text TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'addressed', 'declined')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'addressed', 'declined', 'closed')),
     reply TEXT,
     round INTEGER NOT NULL,
     created_at TEXT NOT NULL,
@@ -37,14 +44,21 @@ CREATE TABLE IF NOT EXISTS annotations (
     author TEXT NOT NULL DEFAULT 'user',
     zh_sha TEXT,
     en_sha TEXT,
-    replied_at TEXT
+    replied_at TEXT,
+    client_request_id TEXT,
+    parent_id INTEGER,
+    tags TEXT,
+    para_ids TEXT
 );
 """
 COLUMNS = ("id, paper, para_id, lang, category, quote, text, status, reply, round, created_at, updated_at, author, "
-           "zh_sha, en_sha, replied_at")
+           "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids")
 
 SCHEMA = ANNOTATIONS_TABLE + """
 CREATE INDEX IF NOT EXISTS annotations_para ON annotations (paper, para_id);
+CREATE UNIQUE INDEX IF NOT EXISTS annotations_client_request
+    ON annotations (paper, client_request_id) WHERE client_request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS annotations_parent ON annotations (paper, parent_id);
 CREATE INDEX IF NOT EXISTS annotations_round ON annotations (paper, round, status);
 CREATE TABLE IF NOT EXISTS reads (
     paper TEXT NOT NULL,
@@ -74,6 +88,20 @@ class StoreError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+def note_from_row(row) -> dict:
+    """行 → 批注字典：tags / para_ids 存成 JSON 文本，读出时还原成列表（para_ids 含 para_id 自己）。"""
+    note = dict(row)
+    for key in ("tags", "para_ids"):
+        try:
+            value = json.loads(note.get(key) or "[]")
+        except ValueError:
+            value = []
+        note[key] = value if isinstance(value, list) else []
+    if note["para_id"] not in note["para_ids"]:
+        note["para_ids"] = [note["para_id"], *note["para_ids"]]
+    return note
 
 
 def now() -> str:
@@ -113,12 +141,19 @@ class Store:
                 raise
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
-        """旧库的 lang 约束不含 auto：先备份，再在一个事务内重建表（数据原样保留）。"""
-        def old_schema() -> bool:
+        """旧库先备份再迁移：缺列、lang 约束不含 auto 或 status 约束不含 closed 的，在一个事务内重建表（数据原样保留，新列为空）。"""
+        def table_sql() -> str | None:
             row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'annotations'").fetchone()
-            return bool(row) and "'auto'" not in row[0]
+            return row[0] if row else None
 
-        if not old_schema():
+        def outdated() -> bool:
+            sql = table_sql()
+            if not sql:
+                return False
+            return "'auto'" not in sql or "'closed'" not in sql or any(
+                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids"))
+
+        if not outdated():
             return
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         backup = self.path.with_name(f"{self.path.stem}.backup-{stamp}.sqlite")
@@ -129,10 +164,12 @@ class Store:
             dest.close()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if old_schema():  # 其他进程可能已经迁移过
+            if outdated():  # 其他进程可能已经迁移过
+                old_cols = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
+                common = ", ".join(c for c in COLUMNS.split(", ") if c in old_cols)
                 conn.execute("ALTER TABLE annotations RENAME TO annotations_old")
                 conn.execute(ANNOTATIONS_TABLE)
-                conn.execute(f"INSERT INTO annotations ({COLUMNS}) SELECT {COLUMNS} FROM annotations_old")
+                conn.execute(f"INSERT INTO annotations ({common}) SELECT {common} FROM annotations_old")
                 conn.execute("DROP TABLE annotations_old")
             conn.execute("COMMIT")
         except BaseException:
@@ -186,6 +223,16 @@ class Store:
             submitted["count"] = count
             return submitted
 
+    def get_meta(self, key: str) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                         (key, value))
+
     def round_submitted(self, conn: sqlite3.Connection, number: int) -> bool:
         row = conn.execute("SELECT submitted_at FROM rounds WHERE paper = ? AND round = ?", (self.paper, number)).fetchone()
         return bool(row and row["submitted_at"])
@@ -229,6 +276,17 @@ class Store:
             if quote and len(quote) > MAX_QUOTE:
                 raise StoreError(f"引文超过 {MAX_QUOTE} 字符")
             clean["quote"] = quote or None
+        if "tags" in fields:
+            tags = fields.get("tags") or []
+            if not isinstance(tags, list) or any(t not in TAGS for t in tags):
+                raise StoreError(f"tags 必须是 {'/'.join(TAGS)} 中的若干个")
+            clean["tags"] = json.dumps(list(dict.fromkeys(tags)), ensure_ascii=False)
+        if "para_ids" in fields:
+            extra = fields.get("para_ids") or []
+            if not isinstance(extra, list) or len(extra) > MAX_PARAS or any(
+                    not isinstance(p, str) or not p.strip() or len(p) > 200 for p in extra):
+                raise StoreError("para_ids 必须是段落编号列表（不超过 %d 个）" % MAX_PARAS)
+            clean["para_ids"] = json.dumps(list(dict.fromkeys(p.strip() for p in extra)), ensure_ascii=False)
         for key in ("zh_sha", "en_sha"):
             if key in fields:
                 value = fields.get(key)
@@ -236,25 +294,89 @@ class Store:
         return clean
 
     def create(self, **fields) -> dict:
+        return self.create_idempotent(**fields)[0]
+
+    def create_idempotent(self, **fields) -> tuple[dict, bool]:
+        """新建批注，返回 (批注, 是否新建)。
+
+        1. 带 client_request_id 且 (paper, id) 已存在：返回已有那条；
+        2. 否则同论文、同段、同引文、同内容、同一轮且创建不到 DEDUPE_WINDOW_SECONDS 秒：视为重发，返回已有那条。
+        """
         clean = self._validate(fields)
+        rid = fields.get("client_request_id")
+        if rid is not None and rid != "":
+            rid = str(rid)
+            if not REQUEST_ID_RE.fullmatch(rid):
+                raise StoreError("client_request_id 须为 8–80 位字母、数字、下划线或连字符")
+        else:
+            rid = None
         with self.transaction() as conn:
+            if rid:
+                row = conn.execute("SELECT * FROM annotations WHERE paper = ? AND client_request_id = ?",
+                                   (self.paper, rid)).fetchone()
+                if row is not None:
+                    return note_from_row(row), False
             current = self._current_round(conn)
+            quote = clean.get("quote")
+            now_dt = datetime.now(timezone.utc)
+            for row in conn.execute(
+                "SELECT * FROM annotations WHERE paper = ? AND round = ? AND para_id = ? AND text = ? "
+                "AND COALESCE(quote, '') = ? ORDER BY id DESC",
+                (self.paper, current["round"], clean["para_id"], clean["text"], quote or ""),
+            ).fetchall():
+                try:
+                    age = (now_dt - datetime.fromisoformat(row["created_at"])).total_seconds()
+                except ValueError:
+                    continue
+                if -5 <= age <= DEDUPE_WINDOW_SECONDS:
+                    return note_from_row(row), False
             stamp = now()
             cur = conn.execute(
                 """INSERT INTO annotations (paper, para_id, lang, category, quote, text, status, round, created_at,
-                                            updated_at, author, zh_sha, en_sha)
-                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)""",
-                (self.paper, clean["para_id"], clean["lang"], clean["category"], clean.get("quote"), clean["text"],
+                                            updated_at, author, zh_sha, en_sha, client_request_id, parent_id,
+                                            tags, para_ids)
+                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (self.paper, clean["para_id"], clean["lang"], clean["category"], quote, clean["text"],
                  current["round"], stamp, stamp, str(fields.get("author") or "user")[:40], clean.get("zh_sha"),
-                 clean.get("en_sha")),
+                 clean.get("en_sha"), rid, fields.get("parent_id"), clean.get("tags"), clean.get("para_ids")),
             )
-            return self._get(conn, cur.lastrowid)
+            return self._get(conn, cur.lastrowid), True
+
+    def backup(self) -> Path:
+        """在库同目录留一份 annotations.backup-<UTC>.sqlite。"""
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        target = self.path.with_name(f"{self.path.stem}.backup-{stamp}.sqlite")
+        with self.connect() as conn:
+            dest = sqlite3.connect(target)
+            try:
+                conn.backup(dest)
+            finally:
+                dest.close()
+        return target
+
+    def duplicate_groups(self) -> list[list[dict]]:
+        """疑似重复（只读）：同一轮、同段、同引文、同内容的批注，按 id 升序成组，只返回多于一条的组。"""
+        groups: dict[tuple, list[dict]] = {}
+        for note in self.list():
+            key = (note["round"], note["para_id"], note.get("quote") or "", note["text"], note.get("parent_id"))
+            groups.setdefault(key, []).append(note)
+        return [g for g in groups.values() if len(g) > 1]
+
+    def merge_duplicates(self) -> list[dict]:
+        """合并疑似重复：每组保留最小 id，其余删除（须先备份；仅由 CLI 在用户确认后调用）。返回被删除的批注。"""
+        removed: list[dict] = []
+        with self.transaction() as conn:
+            for group in self.duplicate_groups():
+                for note in group[1:]:
+                    conn.execute("DELETE FROM annotations WHERE paper = ? AND id = ?", (self.paper, note["id"]))
+                    removed.append(note)
+        return removed
 
     def _get(self, conn: sqlite3.Connection, annotation_id: int) -> dict:
         row = conn.execute("SELECT * FROM annotations WHERE paper = ? AND id = ?", (self.paper, annotation_id)).fetchone()
         if row is None:
             raise StoreError(f"批注 #{annotation_id} 不存在", 404)
-        return dict(row)
+        return note_from_row(row)
 
     def get(self, annotation_id: int) -> dict:
         with self.connect() as conn:
@@ -276,12 +398,12 @@ class Store:
             args.append(para_id)
         sql += " ORDER BY id"
         with self.connect() as conn:
-            return [dict(row) for row in conn.execute(sql, args).fetchall()]
+            return [note_from_row(row) for row in conn.execute(sql, args).fetchall()]
 
     def update(self, annotation_id: int, **fields) -> dict:
-        allowed = {k: v for k, v in fields.items() if k in ("lang", "category", "quote", "text")}
+        allowed = {k: v for k, v in fields.items() if k in ("lang", "category", "quote", "text", "tags")}
         if not allowed:
-            raise StoreError("没有可修改的字段（lang/category/quote/text）")
+            raise StoreError("没有可修改的字段（lang/category/quote/text/tags）")
         clean = self._validate(allowed, partial=True)
         with self.transaction() as conn:
             current = self._get(conn, annotation_id)
@@ -300,6 +422,46 @@ class Store:
             if self.round_submitted(conn, current["round"]):
                 raise StoreError(f"第 {current['round']} 轮已提交，批注 #{annotation_id} 不能删除", 409)
             conn.execute("DELETE FROM annotations WHERE paper = ? AND id = ?", (self.paper, annotation_id))
+
+    def _root(self, conn: sqlite3.Connection, note: dict) -> dict:
+        return self._get(conn, note["parent_id"]) if note.get("parent_id") else note
+
+    def thread(self, annotation_id: int) -> list[dict]:
+        """一条批注所在对话串：根批注在前，追问按编号升序。"""
+        with self.connect() as conn:
+            root = self._root(conn, self._get(conn, annotation_id))
+            rows = conn.execute("SELECT * FROM annotations WHERE paper = ? AND parent_id = ? ORDER BY id",
+                                (self.paper, root["id"])).fetchall()
+            return [root, *[note_from_row(r) for r in rows]]
+
+    def accept(self, annotation_id: int) -> list[dict]:
+        """用户接受统筹的处理：整串批注（根与追问）标为 closed，回复与历史原样保留。"""
+        with self.transaction() as conn:
+            root = self._root(conn, self._get(conn, annotation_id))
+            stamp = now()
+            conn.execute("UPDATE annotations SET status = 'closed', updated_at = ? WHERE paper = ? "
+                         "AND (id = ? OR parent_id = ?) AND status != 'declined'", (stamp, self.paper, root["id"], root["id"]))
+            conn.execute("UPDATE annotations SET status = 'closed', updated_at = ? WHERE paper = ? AND id = ?",
+                         (stamp, self.paper, root["id"]))
+            rows = conn.execute("SELECT * FROM annotations WHERE paper = ? AND (id = ? OR parent_id = ?) ORDER BY id",
+                                (self.paper, root["id"], root["id"])).fetchall()
+            return [note_from_row(r) for r in rows]
+
+    def followup(self, annotation_id: int, text: str, client_request_id: str | None = None) -> dict:
+        """“再改”：把追问作为原批注的子回复（挂在根批注下），根批注回到 open；返回新建的追问。"""
+        text = str(text or "").strip()
+        if not text:
+            raise StoreError("追问内容不能为空")
+        with self.connect() as conn:
+            root = self._root(conn, self._get(conn, annotation_id))
+        note, created = self.create_idempotent(para_id=root["para_id"], text=text, parent_id=root["id"],
+                                               client_request_id=client_request_id, zh_sha=root.get("zh_sha"),
+                                               en_sha=root.get("en_sha"))
+        if created:
+            with self.transaction() as conn:
+                conn.execute("UPDATE annotations SET status = 'open', updated_at = ? WHERE paper = ? AND id = ?",
+                             (now(), self.paper, root["id"]))
+        return note
 
     def reply(self, annotation_id: int, status: str, reply: str | None) -> dict:
         if status not in STATUSES:

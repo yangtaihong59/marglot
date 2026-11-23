@@ -1,11 +1,11 @@
 """命令行：serve / export / reply / rebuild / list。
 
 用法（在 tools/paper-review/ 下，或用 ./review 包装脚本在任意目录）：
-  python -m paper_review serve   --paper example --port 8790
-  python -m paper_review export  --paper example [--round N|latest|current|all] [--status open|...|all]
-  python -m paper_review reply   --paper example --id 3 --status addressed --reply "已改"
-  python -m paper_review reply   --paper example --batch replies.json
-  python -m paper_review rebuild --paper example [--base zh-en-sync/6] [--supp]
+  python -m paper_review serve   --paper my-paper --port 8790
+  python -m paper_review export  --paper my-paper [--round N|latest|current|all] [--status open|...|all]
+  python -m paper_review reply   --paper my-paper --id 3 --status addressed --reply "已改"
+  python -m paper_review reply   --paper my-paper --batch replies.json
+  python -m paper_review rebuild --paper my-paper [--base zh-en-sync/6] [--supp]
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from .store import Store, StoreError
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", type=Path, default=None, help="配置文件（默认项目目录中的 config.toml）")
+    parser.add_argument("--config", type=Path, default=None, help="配置文件（默认 tools/paper-review/config.toml）")
     parser.add_argument("--state-dir", type=Path, default=None,
                         help="批注库与缓存的根目录（默认各论文的 paper-session/review/；测试与演示用）")
 
@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(reply)
     reply.add_argument("--paper", required=True)
     reply.add_argument("--id", type=int, help="批注编号")
-    reply.add_argument("--status", choices=("open", "addressed", "declined"))
+    reply.add_argument("--status", choices=("open", "addressed", "declined", "closed"))
     reply.add_argument("--reply", default=None, help="回复内容（显示在网页批注下方）")
     reply.add_argument("--batch", type=Path, help='批量文件：[{"id": 3, "status": "addressed", "reply": "…"}, …]')
 
@@ -65,6 +65,13 @@ def build_parser() -> argparse.ArgumentParser:
     rebuild.add_argument("--supp", action="store_true", help="包含补充材料")
     rebuild.add_argument("--json", action="store_true", help="以 JSON 输出统计")
     rebuild.add_argument("--no-previews", action="store_true", help="不预先生成缺失的图片预览")
+
+    dedupe = sub.add_parser("dedupe", help="列出疑似重复批注（同轮、同段、同引文、同内容）；默认只读，--apply --yes 才合并")
+    add_common(dedupe)
+    dedupe.add_argument("--paper", required=True)
+    dedupe.add_argument("--dry-run", action="store_true", help="只列出不修改（默认行为）")
+    dedupe.add_argument("--apply", action="store_true", help="合并：每组保留最小编号，其余删除（先备份）")
+    dedupe.add_argument("--yes", action="store_true", help="确认执行 --apply")
 
     listing = sub.add_parser("list", help="列出白名单中的论文")
     add_common(listing)
@@ -88,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
             return reply(cfg, paper, args)
         if args.command == "rebuild":
             return rebuild(cfg, paper, args)
+        if args.command == "dedupe":
+            return dedupe(paper, args)
     except (KeyError, ValueError, StoreError, FileNotFoundError) as exc:
         message = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
         print(f"错误：{message}", file=sys.stderr)
@@ -193,6 +202,35 @@ def reply(cfg, paper, args) -> int:
         return 2
     result = store.reply(args.id, args.status, args.reply)
     print(json.dumps({"id": result["id"], "status": result["status"], "reply": result["reply"]}, ensure_ascii=False))
+    return 0
+
+
+def dedupe(paper, args) -> int:
+    store = open_store(paper, args.state_dir)
+    groups = store.duplicate_groups()
+    if not groups:
+        print("没有疑似重复批注")
+        return 0
+    for group in groups:
+        keep, rest = group[0], group[1:]
+        print(f"第 {keep['round']} 轮 · {keep['para_id']} · 保留 #{keep['id']}，重复 "
+              + "、".join(f"#{n['id']}" for n in rest) + f" · 创建 {keep['created_at']}")
+        print(f"    引文：{(keep.get('quote') or '（无）')[:60]}")
+        print(f"    内容：{keep['text'][:80]}")
+        for n in rest:
+            if n.get("reply"):
+                print(f"    #{n['id']} 已有回复：{n['reply'][:60]}")
+    total = sum(len(g) - 1 for g in groups)
+    print(f"共 {len(groups)} 组，可合并删除 {total} 条")
+    if args.apply and not args.dry_run:
+        if not args.yes:
+            print("未执行：合并会删除批注，请确认后加 --yes 重新运行", file=sys.stderr)
+            return 2
+        backup = store.backup()
+        removed = store.merge_duplicates()
+        print(f"已备份到 {backup}；删除 {len(removed)} 条：" + "、".join(f"#{n['id']}" for n in removed))
+    else:
+        print("只读模式，未修改任何数据（--apply --yes 才合并）")
     return 0
 
 

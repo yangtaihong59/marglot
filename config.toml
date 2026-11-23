@@ -10,3 +10,4 @@ id = "example"
 dir = "examples/demo-paper"
 manuscript = "manuscript"
 title = "示例论文"
+page_limit = 12

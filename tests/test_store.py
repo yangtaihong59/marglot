@@ -151,15 +151,15 @@ def test_export_reply_round_trip(store, tmp_path):
     assert markdown(export(store, None, "all", None)[0]).startswith("# 批注汇总")
 
 
-def test_cli_export_and_reply(cfg, tmp_path, capsys):
+def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
     """命令行：reply 写回、export 输出 JSON 与 Markdown 文件（使用临时状态目录，不碰真实批注库）。"""
     paper = cfg.paper("example")
     store = Store(paper.state_dir(tmp_path) / "annotations.sqlite", paper.name)
-    note = store.create(para_id="intro-01", lang="en", category="措辞", quote="beats", text="用 outperforms")
-    assert cli.main(["reply", "--paper", "example", "--state-dir", str(tmp_path), "--id", str(note["id"]),
+    note = store.create(para_id="res-01", lang="en", category="措辞", quote="beats", text="用 outperforms")
+    assert cli.main(["reply", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path), "--id", str(note["id"]),
                      "--status", "addressed", "--reply", "已改"]) == 0
     capsys.readouterr()
-    assert cli.main(["export", "--paper", "example", "--state-dir", str(tmp_path), "--round", "all",
+    assert cli.main(["export", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path), "--round", "all",
                      "--status", "addressed", "--out", str(tmp_path / "exports")]) == 0
     info = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert info["count"] == 1
@@ -167,5 +167,5 @@ def test_cli_export_and_reply(cfg, tmp_path, capsys):
     assert data["annotations"][0]["reply"] == "已改"
     assert data["annotations"][0]["location"]["en"]["file"].startswith("sections/")
     text = open(info["markdown"], encoding="utf-8").read()
-    assert "## intro-01" in text and "> beats" in text
-    assert cli.main(["reply", "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "open"]) == 2
+    assert "## res-01" in text and "> beats" in text
+    assert cli.main(["reply", "--config", str(cfg_path), "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "open"]) == 2

@@ -1,0 +1,120 @@
+"""对话串（接受 / 再改）、标签、跨段批注、closed 状态迁移、导出与事件文件。"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from paper_review.exporting import export
+from paper_review.store import Store, StoreError
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path / "annotations.sqlite", "demo-paper")
+
+
+def test_accept_closes_thread_and_keeps_reply(store):
+    a = store.create(para_id="p1", text="改一下")
+    store.reply(a["id"], "addressed", "已改")
+    closed = store.accept(a["id"])
+    assert closed[0]["status"] == "closed" and closed[0]["reply"] == "已改"
+    assert store.reply(a["id"], "closed", "ok")["status"] == "closed"  # 命令行可直接写 closed
+
+
+def test_followup_reopens_and_threads(store):
+    a = store.create(para_id="p1", quote="q", text="第一问")
+    store.reply(a["id"], "addressed", "第一次回复")
+    store.submit_round()
+    child = store.followup(a["id"], "还不够，再改")
+    assert child["parent_id"] == a["id"] and child["round"] == 2 and child["status"] == "open"
+    assert store.get(a["id"])["status"] == "open" and store.get(a["id"])["reply"] == "第一次回复"
+    # 对追问再追问仍挂在根下
+    store.reply(child["id"], "addressed", "第二次回复")
+    grandchild = store.followup(child["id"], "再来一次")
+    assert grandchild["parent_id"] == a["id"]
+    assert [n["id"] for n in store.thread(child["id"])] == [a["id"], child["id"], grandchild["id"]]
+    with pytest.raises(StoreError):
+        store.followup(a["id"], "  ")
+    # 同一请求 ID 重发不重复
+    again = store.followup(a["id"], "再来一次", client_request_id=None)
+    assert again["id"] == grandchild["id"]  # 60 s 窗口兜底
+    closed = store.accept(grandchild["id"])
+    assert {n["status"] for n in closed} == {"closed"}
+
+
+def test_tags_and_cross_paragraph(store):
+    n = store.create(para_id="p1", text="x", tags=["措辞", "引用", "措辞"], para_ids=["p1", "p2", "p3"])
+    assert n["tags"] == ["措辞", "引用"] and n["para_ids"] == ["p1", "p2", "p3"]
+    plain = store.create(para_id="p9", text="y")
+    assert plain["tags"] == [] and plain["para_ids"] == ["p9"]
+    with pytest.raises(StoreError):
+        store.create(para_id="p1", text="z", tags=["不存在"])
+    assert store.update(n["id"], tags=["删减"])["tags"] == ["删减"]
+
+
+def test_migration_to_closed_keeps_data(tmp_path):
+    path = tmp_path / "annotations.sqlite"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE annotations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, paper TEXT NOT NULL, para_id TEXT NOT NULL,
+            lang TEXT NOT NULL DEFAULT 'auto' CHECK (lang IN ('zh', 'en', 'both', 'auto')),
+            category TEXT NOT NULL DEFAULT '其他' CHECK (category IN ('措辞', '内容', '数字', '图表', '引用', '删改', '其他')),
+            quote TEXT, text TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'addressed', 'declined')),
+            reply TEXT, round INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            author TEXT NOT NULL DEFAULT 'user', zh_sha TEXT, en_sha TEXT, replied_at TEXT, client_request_id TEXT);
+        INSERT INTO annotations (paper, para_id, text, status, reply, round, created_at, updated_at)
+        VALUES ('demo-paper', 'p1', '旧', 'addressed', '好', 1, '2026-11-01T00:00:00+00:00', '2026-11-01T00:00:00+00:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+    store = Store(path, "demo-paper")
+    note = store.list()[0]
+    assert note["text"] == "旧" and note["reply"] == "好" and note["tags"] == [] and note["parent_id"] is None
+    assert list(tmp_path.glob("annotations.backup-*.sqlite"))
+    assert store.accept(note["id"])[0]["status"] == "closed"
+
+
+def test_export_threads_tags_and_paragraph_list(store):
+    a = store.create(para_id="p1", quote="q", text="问", tags=["逻辑"], para_ids=["p1", "p2"])
+    store.reply(a["id"], "addressed", "答一")
+    store.submit_round()
+    child = store.followup(a["id"], "再改")
+    payload, md = export(store, None, "all", "open")
+    assert [n["id"] for n in payload["annotations"]] == [a["id"], child["id"]]
+    assert payload["threads"][0]["root"] == a["id"] and len(payload["threads"][0]["entries"]) == 2
+    assert payload["tag_summary"] == {"逻辑": [a["id"]]}
+    assert "涉及段落：p1、p2" in md and "追问" in md and "答一" in md and "按标签汇总" in md
+    # 只导出追问所在的第 2 轮时，根批注作为上下文仍完整列出
+    payload2, md2 = export(store, None, 2, None)
+    assert [n["id"] for n in payload2["annotations"]] == [child["id"]]
+    assert "此前往复" in md2 and "答一" in md2
+
+
+def test_submit_writes_event_and_pages(cfg, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from paper_review.server import create_app
+
+    pid = cfg.papers[0].id
+    client = TestClient(create_app(cfg, pid, tmp_path), base_url="http://127.0.0.1")
+    h = {"X-Paper-Review": "1"}
+    client.post(f"/api/papers/{pid}/annotations", json={"para_id": "p1", "text": "x"}, headers=h)
+    res = client.post(f"/api/papers/{pid}/rounds/submit", json={}, headers=h).json()
+    files = list((tmp_path / pid / "events").glob("round-1-*.json"))
+    assert len(files) == 1
+    event = json.loads(files[0].read_text(encoding="utf-8"))
+    assert event["event"] == "round_submitted" and event["round"] == 1 and event["count"] == 1
+    assert event["paper"] == pid and event["submitted_at"] == res["submitted"]["submitted_at"]
+    # accept / followup 接口
+    nid = client.get(f"/api/papers/{pid}/annotations").json()["annotations"][0]["id"]
+    client.post(f"/api/papers/{pid}/rounds/submit", json={}, headers=h)  # 第 2 轮无批注：409，不影响
+    r = client.post(f"/api/papers/{pid}/annotations/{nid}/followup", json={"text": "追问"}, headers=h).json()
+    assert r["followup"]["parent_id"] == nid
+    assert client.post(f"/api/papers/{pid}/annotations/{nid}/accept", headers=h).json()["thread"][0]["status"] == "closed"

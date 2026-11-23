@@ -10,6 +10,15 @@ import pytest
 from paper_review.auxdata import CiteInfo, BibEntry, LabelInfo, parse_aux, parse_bbl
 from paper_review.render import BibResolver, RefResolver, Renderer, to_html
 
+XREF = re.compile(r'<a class="xref[^"]*" href="#L-(zh|en)-([^"]+)" title="[^"]*">([^<]*)</a>')
+CITE_RANGE = re.compile(r'\[<span class="cite" data-cite="([^"]+)">(\d+)</span>–<span class="cite" data-cite="([^"]+)">(\d+)</span>\]')
+
+
+def aux_for(paper, lang):
+    base = paper.manuscript / "zh" if lang == "zh" else paper.manuscript
+    return parse_aux(base / paper.build_dir / "main.aux"), parse_bbl(base / paper.build_dir / "main.bbl")
+
+
 class NoFigures:
     def register(self, lang, name):
         return None

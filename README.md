@@ -60,7 +60,17 @@ python -m paper_review reply --config config.local.toml --paper my-paper --id 1 
 python -m paper_review rebuild --config config.local.toml --paper my-paper
 ```
 
-页面支持已读进度、差异对比、批注侧栏、筛选、论文切换和快捷键。同步基准默认取已有同步点或 HEAD，也可配置 `default_base = "last-round"` 使用最近提交批注轮次的同步点。
+同步基准默认取已有同步点或 HEAD，也可配置 `default_base = "last-round"` 使用最近提交批注轮次的同步点；`page_limit` 设置英文正文页数上限（默认 12）。
+
+## 页面功能
+
+- **对照与对比**：中英逐段并排，相对对比基准标出“本轮修改”（中文逐字、英文逐词）；已读进度、论文切换、主题与版心设置。可在设置里只看中文、英文或任一侧本轮改过的段落。
+- **单侧段落折叠**：双栏视图中连续只有一种语言的段落合并成折叠条，标出同步状态与检查告警。
+- **批注与轮次**：选中文字批注，自动带引文；可跨段批注、加分类标签（措辞、逻辑、数据核对、删减、引用）。批注栏默认只显示“本轮 + 待处理”，可按轮次与状态筛选，历史批注折叠；点“提交批注”先看提交页（按段落分组），确认后锁定本轮。
+- **接受 / 再改**：统筹回复后可“接受”或“再改”（追问挂在原批注下形成对话串）；已提交批注可展开该段提交时与现在的行内差异。
+- **提交事件与页数**：提交时在 `<论文>/paper-session/review/events/` 写事件文件，供外部脚本守望；顶栏显示英文正文页数/上限（需要 `pdfinfo`，取自构建产物 PDF）。
+- **离线草稿与幂等**：网络失败时批注暂存在浏览器 localStorage，恢复后自动补发；后端用 `client_request_id` 对重复请求去重，命令行 `dedupe` 可列出并合并历史重复。
+- **快捷键**：`h` 顶栏、`b` 设置、`t` 目录、`n` 批注、`s` 批注位置、`j` / `k` 下一条 / 上一条待处理批注、`?` 帮助。
 
 ## 数据与安全
 
@@ -70,7 +80,8 @@ python -m paper_review rebuild --config config.local.toml --paper my-paper
 
 ```bash
 pip install -r requirements-dev.txt
+playwright install chromium   # 浏览器端测试需要；缺少时这些测试被跳过
 python -m pytest
 ```
 
-测试使用临时状态目录和临时 Git 仓库，不写真实论文。KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。
+测试在临时目录里生成虚构稿件仓库（含同步标签、单侧段落、插图、表格与 PDF），使用临时状态目录，不写真实论文。浏览器端测试还需要 `pdfinfo`（页数）与 `node`（KaTeX 检查）。KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。

@@ -23,6 +23,7 @@ class PaperConfig:
     build_dir: str = "build"
     title: str = ""
     default_base: str | None = None
+    page_limit: int = 12  # 正文页数上限（以英文稿计）
 
     @property
     def name(self) -> str:
@@ -90,6 +91,7 @@ def load(path: Path | None = None) -> Config:
                 build_dir=item.get("build_dir", "build"),
                 title=item.get("title", ""),
                 default_base=item.get("default_base") or None,
+                page_limit=int(item.get("page_limit", 12)),
             )
         )
     host = server.get("host", "127.0.0.1")
