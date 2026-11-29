@@ -9,8 +9,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from paper_review import cli, gitinfo
-from paper_review.server import check_host, create_app, server_config
+from marglot import cli, gitinfo
+from marglot.server import check_host, create_app, server_config
 
 HEADERS = {"X-Paper-Review": "1"}
 
@@ -124,7 +124,7 @@ def test_server_binds_localhost_only(cfg, tmp_path):
 def test_post_annotation_is_idempotent(cfg, tmp_path):
     from fastapi.testclient import TestClient
 
-    from paper_review.server import create_app
+    from marglot.server import create_app
 
     client = TestClient(create_app(cfg, cfg.papers[0].id, tmp_path), base_url="http://127.0.0.1")
     url = f"/api/papers/{cfg.papers[0].id}/annotations"
@@ -136,3 +136,33 @@ def test_post_annotation_is_idempotent(cfg, tmp_path):
     third = client.post(url, json={**body, "client_request_id": "abcdef12-0001"}, headers=headers).json()
     assert third["deduplicated"] is True  # 窗口内同内容兜底
     assert len(client.get(url).json()["annotations"]) == 1
+
+
+def test_index_fills_branding_placeholders(client):
+    from marglot import branding
+
+    text = client.get("/").text
+    assert "{{" not in text and f"<title>{branding.APP_TITLE}</title>" in text
+
+
+def test_branding_env_prefers_first_prefix(monkeypatch):
+    from marglot import branding
+
+    assert branding.ENV_PREFIXES == ("MARGLOT_", "PAPER_REVIEW_")
+    monkeypatch.setenv("PAPER_REVIEW_X_TEST", "old")
+    assert branding.env("X_TEST") == "old"
+    monkeypatch.setenv("MARGLOT_X_TEST", "new")
+    assert branding.env("X_TEST") == "new"
+    assert branding.env("X_MISSING", "d") == "d"
+
+
+def test_legacy_entry_forwards_with_notice():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    tool = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, "-m", "paper_review", "--help"], cwd=tool, capture_output=True, text=True,
+                         timeout=60)
+    assert run.returncode == 0 and "marglot" in run.stdout
+    assert "已改名为 Marglot · 朱批" in run.stderr and "python -m marglot" in run.stderr

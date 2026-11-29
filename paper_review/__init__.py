@@ -1,3 +1,4 @@
-"""论文中英对照审阅工具：解析 IEEE 双语稿件、渲染对照页面、收集批注并交给统筹批量处理。"""
+"""旧包名兼容层：本工具已更名为 Marglot · 朱批（原名 paper-review），代码在 marglot/。
 
-__version__ = "0.1.0"
+只为让旧启动命令 ``python -m paper_review ...`` 继续可用；新代码请 ``import marglot``，命令用 ``python -m marglot``。
+"""

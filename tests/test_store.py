@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from paper_review import cli
-from paper_review.exporting import export, load_batch, markdown
-from paper_review.store import Store, StoreError
+from marglot import cli
+from marglot.exporting import export, load_batch, markdown
+from marglot.store import Store, StoreError
 
 
 @pytest.fixture

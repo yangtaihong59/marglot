@@ -24,8 +24,8 @@ def post_note(url: str, **fields) -> dict:
 def live_url(cfg, tmp_path_factory):
     import uvicorn
 
-    from paper_review import gitinfo
-    from paper_review.server import create_app, server_config
+    from marglot import gitinfo
+    from marglot.server import create_app, server_config
 
     app = create_app(cfg, "example", tmp_path_factory.mktemp("ui-state"))
     # 布局测试使用正常的已提交基准，避免“无已提交轮次”的提示条改变顶栏高度。

@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from paper_review.config import load
-from paper_review.server import create_app
+from marglot.config import load
+from marglot.server import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 

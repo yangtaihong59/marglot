@@ -7,8 +7,8 @@ import subprocess
 
 import pytest
 
-from paper_review import document
-from paper_review.config import PaperConfig
+from marglot import document
+from marglot.config import PaperConfig
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def test_existing_default_modes_are_unchanged(review, configured, expected):
 
 def test_snapshot_records_worktree_without_touching_index(tmp_path):
     """提交轮次时的稿件快照：干净时就是 HEAD；有未提交改动时记下工作区内容，用 ref 保住，不动 .git/index。"""
-    from paper_review import gitinfo
+    from marglot import gitinfo
 
     repo = tmp_path / "repo"
     (repo / "paper" / "ms").mkdir(parents=True)

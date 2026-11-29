@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from paper_review.render import BibResolver, RefResolver, Renderer, to_html
-from paper_review.structure import Block, Heading, WorktreeProvider, walk_language
+from marglot.render import BibResolver, RefResolver, Renderer, to_html
+from marglot.structure import Block, Heading, WorktreeProvider, walk_language
 
 PAPERS = ["example"]
 
@@ -29,7 +29,7 @@ def our_paragraphs(paper, lang: str) -> list[tuple[str, str]]:
         if isinstance(item, Block) and not item.unmarked:
             out.append((item.id, item.sha))
         elif isinstance(item, Heading) and item.block_id:
-            from paper_review.texutil import fingerprint
+            from marglot.texutil import fingerprint
 
             out.append((item.block_id, fingerprint(item.raw)))
     return out
@@ -183,7 +183,7 @@ def test_unparseable_table_falls_back_to_source():
 
 def test_table_split_across_blocks_uses_env_context():
     """表题、表体、表注分属三块，靠跨块环境栈渲染。"""
-    from paper_review.structure import EnvEntry
+    from marglot.structure import EnvEntry
 
     caption = render(r"\caption{Split}\label{tab:s}\begin{tabular}{lc}", env=[EnvEntry("table", r"\begin{table}[!t]")])
     assert "Split" in caption and "cont-bottom" in caption
@@ -195,7 +195,7 @@ def test_table_split_across_blocks_uses_env_context():
 
 
 def test_list_items_continue_numbering_across_blocks():
-    from paper_review.structure import EnvEntry
+    from marglot.structure import EnvEntry
 
     html = render(r"\item Third item.", env=[EnvEntry("enumerate", r"\begin{enumerate}", items=2, parts=2)])
     assert 'start="3"' in html and "Third item." in html

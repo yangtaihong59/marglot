@@ -1,4 +1,6 @@
-# Paper Review：双语论文修改与审阅
+# Marglot · 朱批：双语论文修改与审阅
+
+> 原名 **paper-review**（2026-11-29 更名，旧仓库地址自动跳转）。Marglot 取 margin（页边）与 polyglot（多语）：在页边给多语稿件批注；中文名“朱批”取古人以朱笔在页边批注之意。
 
 一个面向 LaTeX 稿件的本地工具：以中文为主稿，用稳定段落编号同步英文，并在网页中逐段对照、批注和回复。一个服务可同时管理多篇论文，每篇论文下可有多个 LaTeX 文档（正文、补充材料、cover letter、审稿回复等）。页面仅监听回环地址，数学公式使用随仓库提供的 KaTeX，无需前端构建或 CDN。桌面、手机和 8–11 英寸平板各有专门的版式。
 
@@ -10,8 +12,8 @@
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m paper_review list
-python -m paper_review serve --paper example
+python -m marglot list
+python -m marglot serve --paper example
 ```
 
 浏览器访问 <http://127.0.0.1:8790/>。示例稿件是虚构文本，仅用于演示。端口被占用时可指定 `--port 8791` 或加 `--next-free`。远程机器使用 SSH 转发，在自己的电脑运行：
@@ -23,8 +25,18 @@ ssh -N -L 8790:127.0.0.1:8790 <服务器别名>
 如果通过私网反向代理（例如 `tailscale serve`）访问，服务默认拒绝非回环的 `Host`。可用环境变量放行指定主机名（不含端口，逗号分隔），其他主机名仍按 DNS 重绑定防护拒绝：
 
 ```bash
-PAPER_REVIEW_ALLOWED_HOSTS="myhost,myhost.example.ts.net" python -m paper_review serve --paper example
+MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.ts.net" python -m marglot serve --paper example
 ```
+
+旧变量名 `PAPER_REVIEW_ALLOWED_HOSTS` 仍然有效；两者都设置时以 `MARGLOT_` 为准。
+
+
+## 从 paper-review 升级
+
+- 命令改为 `python -m marglot …`（没有打包安装，因此没有单独的 console script）；旧命令 `python -m paper_review …` 仍可用，会先打印一行改名提示再转发。
+- 环境变量前缀改为 `MARGLOT_`，旧前缀 `PAPER_REVIEW_` 仍接受。
+- 已有数据无需迁移：`paper-review.toml` 文档清单、`paper-session/review/` 批注库、`refs/paper-review/...` 轮次快照、schema 字符串 `paper_review.*`、浏览器本地设置与 `X-Paper-Review` 请求头都保持原名。
+- 名字只在 `marglot/branding.py` 一处定义。
 
 ## 接入自己的稿件
 
@@ -47,15 +59,15 @@ title = "我的论文"
 `dir` 相对 `repo`，`manuscript` 相对论文目录；工具拒绝越过这些目录的路径。除显式登记外，`repo` 根目录下含 `paper-review.toml` 或 `manuscript*/main.tex` 的目录会被自动发现（`discover = false` 关闭），增删论文后刷新页面即可。运行时在子命令之后添加 `--config config.local.toml`，例如：
 
 ```bash
-python -m paper_review serve --config config.local.toml --paper my-paper
-python -m paper_review rebuild --config config.local.toml --paper my-paper
+python -m marglot serve --config config.local.toml --paper my-paper
+python -m marglot rebuild --config config.local.toml --paper my-paper
 ```
 
 默认同步工具是本仓库的 `scripts/zh_en_sync.py`；若配置 `[defaults] sync_tool` 或论文条目的 `sync_tool`，路径相对 `repo`（也可为绝对路径）。每篇稿件需要英文 `main.tex`、中文 `zh/main.tex`，及两边 `\input` 引用的内容；对应段落分别标 `%%¶ intro-01` 和 `%%¶ intro-01 zh=<中文指纹>`。两边用相同编号，编号不重用。工具可读取 `shared/`、`glossary.tsv`、各语言的 `.aux` / `.bbl` 与图片。它是面向此约定的 LaTeX 渲染器，不保证支持全部宏；未知宏会显示出来供检查。
 
 ### 多个文档
 
-每篇论文的文档清单取自 `<论文>/paper-review.toml`（`python -m paper_review init-docs --paper my-paper [--write]` 可生成）：
+每篇论文的文档清单取自 `<论文>/paper-review.toml`（`python -m marglot init-docs --paper my-paper [--write]` 可生成）：
 
 ```toml
 [[docs]]
@@ -89,10 +101,10 @@ en = "response.tex"
 5. 在网页选择段落、添加批注并提交一轮；用命令行 `export` 导出，处理后用 `reply` 写回，再用 `rebuild` 刷新。随仓库附有供 AI 使用的 `.agents/skills/paper-zh-en-sync/SKILL.md`。
 
 ```bash
-python -m paper_review export --config config.local.toml --paper my-paper --round latest [--doc main]
-python -m paper_review reply --config config.local.toml --paper my-paper --id 1 --status addressed --reply '已修改'
-python -m paper_review rebuild --config config.local.toml --paper my-paper [--doc supp | --all] [--compile]
-python -m paper_review rebuild --config config.local.toml --all-papers
+python -m marglot export --config config.local.toml --paper my-paper --round latest [--doc main]
+python -m marglot reply --config config.local.toml --paper my-paper --id 1 --status addressed --reply '已修改'
+python -m marglot rebuild --config config.local.toml --paper my-paper [--doc supp | --all] [--compile]
+python -m marglot rebuild --config config.local.toml --all-papers
 ```
 
 对比基准默认取已有同步点或 HEAD。配置 `default_base = "last-round"` 时，基准是**最近一轮提交批注时页面上的稿件**：依次取该轮记录的工作区快照、提交时的 HEAD、同步 tag；“和上一轮对比”因此只标出这一轮之后的改动。`page_limit` 设置英文正文页数上限（默认 12）。
@@ -122,7 +134,7 @@ python -m paper_review rebuild --config config.local.toml --all-papers
 - **状态**：作者存疑 > 未核实 / 已失效 > 有分歧（各模型结论不全是 support）> 已核实（AI 全为 support 且作者确认）> 待作者确认。
 - **页面**：主张所在句加点线下划线和小徽标；点开是证据抽屉（桌面右侧、手机底部），作者可“确认 / 有问题 / 撤销”。顶栏胶囊打开证据总览（按节或按状态分组、按状态筛选，点行跳到该句）。网页对稿件目录只读，唯一例外是作者确认追加到 `attestations.jsonl`。
 
-命令行（`./review` 为仓库根目录的包装脚本，等同 `python -m paper_review`）：
+命令行（`./review` 为仓库根目录的包装脚本，等同 `python -m marglot`）：
 
 ```bash
 ./review evidence para    --paper my-paper --para intro-02 [--lang zh]    # 段落的网页文字：锚点原句照它写

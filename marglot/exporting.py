@@ -173,7 +173,7 @@ def markdown(payload: dict) -> str:
         lines.append(f"本轮提交于 {local_time(info['submitted_at'])}（UTC+8）。")
     elif payload["round"] != "all":
         lines.append("本轮尚未提交（用户可能仍在批注）。")
-    lines += ["", "回复：`python -m paper_review reply --paper <论文> --id <编号> --status addressed|declined --reply \"…\"`。", ""]
+    lines += ["", "回复：`python -m marglot reply --paper <论文> --id <编号> --status addressed|declined --reply \"…\"`。", ""]
     if not payload["annotations"]:
         lines += ["（没有符合条件的批注。）", ""]
         return "\n".join(lines)

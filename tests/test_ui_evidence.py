@@ -10,14 +10,14 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from test_ui import browser, open_page  # noqa: E402,F401,F811
 
-from paper_review import evidence as ev  # noqa: E402
+from marglot import evidence as ev  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def ev_url(cfg, tmp_path_factory):
     import uvicorn
 
-    from paper_review.server import create_app, server_config
+    from marglot.server import create_app, server_config
 
     root = tmp_path_factory.mktemp("ev-repo")
     paper = cfg.paper("example")

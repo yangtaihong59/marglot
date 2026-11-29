@@ -11,8 +11,8 @@ sys.path.insert(0, str(TOOL))
 sys.path.insert(0, str(TOOL / "tests"))
 
 from demo_repo import build_demo  # noqa: E402
-from paper_review import config as configmod  # noqa: E402
-from paper_review.document import PaperState  # noqa: E402
+from marglot import config as configmod  # noqa: E402
+from marglot.document import PaperState  # noqa: E402
 
 
 @pytest.fixture(scope="session")

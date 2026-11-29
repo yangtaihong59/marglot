@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from paper_review import floats
-from paper_review.structure import Block, EnvEntry
+from marglot import floats
+from marglot.structure import Block, EnvEntry
 
 FIG = "\\begin{figure}[!t]\\includegraphics{a.pdf}\\caption{A}\\label{fig:%s}\\end{figure}"
 

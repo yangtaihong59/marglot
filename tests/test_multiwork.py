@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from paper_review import cli, config as configmod
-from paper_review.document import PaperState
-from paper_review.server import create_app
-from paper_review.store import Store
+from marglot import cli, config as configmod
+from marglot.document import PaperState
+from marglot.server import create_app
+from marglot.store import Store
 
 H = {"X-Paper-Review": "1"}
 

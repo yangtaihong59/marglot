@@ -21,7 +21,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import builds, config, evidence_routes, gitinfo, pages as pagesmod
+from . import branding, builds, config, evidence_routes, gitinfo, pages as pagesmod
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
 from .store import DOC_RE, Store, StoreError
@@ -30,9 +30,18 @@ STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 CSRF_HEADER = "x-paper-review"
 HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$", re.I)
 # 额外允许的 Host 名（不含端口），用于经 tailscale serve 等私网反代访问；仍校验 Host，防 DNS 重绑定。
-# 环境变量 PAPER_REVIEW_ALLOWED_HOSTS，逗号分隔，例如 "myhost,myhost.example.ts.net"。
-EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("PAPER_REVIEW_ALLOWED_HOSTS", "").split(",") if h.strip()}
+# 环境变量 MARGLOT_ALLOWED_HOSTS（旧名 PAPER_REVIEW_ALLOWED_HOSTS 仍接受，新名优先），逗号分隔，
+# 例如 "myhost,myhost.example.ts.net"。
+EXTRA_HOSTS = {h.strip().lower() for h in (branding.env("ALLOWED_HOSTS") or "").split(",") if h.strip()}
 
+
+
+def index_html() -> str:
+    """index.html 里的 {{APP_TITLE}} 等占位符换成 branding 中的名字。"""
+    text = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for key, value in branding.html_placeholders().items():
+        text = text.replace("{{" + key + "}}", value)
+    return text
 
 def host_allowed(host: str) -> bool:
     if HOST_RE.match(host):
@@ -91,7 +100,7 @@ class Registry:
 
 def create_app(cfg: Config, default_paper: str | None = None, state_root: Path | None = None,
                evidence_repo: Path | None = None) -> FastAPI:
-    app = FastAPI(title="paper-review", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title=branding.APP_NAME, docs_url=None, redoc_url=None, openapi_url=None)
     registry = Registry(cfg, state_root)
     app.state.registry = registry
 
@@ -146,8 +155,8 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
     evidence_routes.register(app, registry, evidence_repo, get_built)
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    def index() -> Response:
+        return Response(index_html(), media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/papers")
     def papers() -> dict:
@@ -168,7 +177,7 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         """把当前文档清单写成 paper-review.toml 文本（只返回文本，不写文件；用 CLI init-docs --write 落盘）。"""
         paper = registry.paper(pid)
         return {"path": paper.name + "/" + config.DECLARATION, "toml": config.declaration_toml(paper),
-                "command": f"python -m paper_review init-docs --paper {paper.name} --write"}
+                "command": f"python -m marglot init-docs --paper {paper.name} --write"}
 
     @app.get("/api/papers/{pid}/document")
     def document(pid: str, base: str | None = None, supp: int = 0, refresh: int = 0, doc: str | None = None) -> Response:

@@ -1,15 +1,15 @@
 """命令行：serve / export / reply / rebuild / dedupe / init-docs / list。
 
 用法（在 tools/paper-review/ 下，或用 ./review 包装脚本在任意目录）：
-  python -m paper_review serve   --paper my-paper --port 8790
-  python -m paper_review export  --paper my-paper [--round N|latest|current|all] [--status open|...|all]
-  python -m paper_review reply   --paper my-paper --id 3 --status addressed --reply "已改"
-  python -m paper_review reply   --paper my-paper --batch replies.json
-  python -m paper_review rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
-  python -m paper_review rebuild --all-papers                     # 全部论文的全部文档
-  python -m paper_review init-docs --paper my-paper [--write] # 生成 paper-review.toml（文档清单）
-  python -m paper_review list                                      # 论文与各自的文档
-  python -m paper_review evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
+  python -m marglot serve   --paper my-paper --port 8790
+  python -m marglot export  --paper my-paper [--round N|latest|current|all] [--status open|...|all]
+  python -m marglot reply   --paper my-paper --id 3 --status addressed --reply "已改"
+  python -m marglot reply   --paper my-paper --batch replies.json
+  python -m marglot rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
+  python -m marglot rebuild --all-papers                     # 全部论文的全部文档
+  python -m marglot init-docs --paper my-paper [--write] # 生成 paper-review.toml（文档清单）
+  python -m marglot list                                      # 论文与各自的文档
+  python -m marglot evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import config as configmod
 from . import evidence_cli
+from . import branding
 from .store import Store, StoreError
 
 
@@ -36,7 +37,7 @@ def add_common(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="paper_review", description="中英双语论文审阅工具",
+    parser = argparse.ArgumentParser(prog=branding.PACKAGE, description=f"{branding.APP_NAME}：{branding.APP_TAGLINE}",
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -183,7 +184,7 @@ def serve(cfg, paper, args) -> int:
     for path in server_files:
         write_server_file(path, host, port)
     shown = f"[{host}]" if ":" in host else host
-    print(f"论文审阅服务：http://{shown}:{port}/  （默认论文 {paper.name}）", flush=True)
+    print(f"{branding.APP_NAME_ZH}服务：http://{shown}:{port}/  （默认论文 {paper.name}）", flush=True)
     print(f"远程查看：ssh -L {port}:127.0.0.1:{port} <本机主机名>，再在浏览器打开 http://127.0.0.1:{port}/", flush=True)
     try:
         uvicorn.Server(server_config(app, host, port)).run()
@@ -375,7 +376,7 @@ def init_docs(paper, args) -> int:
     target = paper.dir / DECLARATION
     if not args.write:
         print(text)
-        print(f"# 写入：python -m paper_review init-docs --paper {paper.name} --write", file=sys.stderr)
+        print(f"# 写入：python -m marglot init-docs --paper {paper.name} --write", file=sys.stderr)
         return 0
     if target.exists() and not args.force:
         print(f"错误：{target} 已存在（加 --force 覆盖）", file=sys.stderr)

@@ -1,4 +1,6 @@
-# 论文审阅前端设计说明（第二版）
+# Marglot · 朱批 前端设计说明（第二版）
+
+> 原名 paper-review 的审阅前端。工具名不写死在页面里：`<title>` 与浏览器标签后缀由服务端按 `marglot/branding.py` 填入（`index.html` 的 `{{APP_TITLE}}` 等占位符）。
 
 本文件是 `static/` 下界面的设计约定。tokens 定义在 `app.css` 开头的 `:root` 中（浅色一套，深色在
 `prefers-color-scheme: dark` 与 `[data-theme="dark"]` 下各覆盖一次，两处取值相同）。新组件只引用 token，

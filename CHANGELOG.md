@@ -1,5 +1,9 @@
 # 更新记录
 
+## 2026-11-29
+
+- 更名为 Marglot（原 paper-review），中文名“朱批”。命令改为 `python -m marglot`，旧命令 `python -m paper_review` 打印提示后转发；环境变量前缀改为 `MARGLOT_`（旧前缀 `PAPER_REVIEW_` 仍接受）。批注库、轮次快照、`paper-review.toml` 等已有数据保持原名，无需迁移。
+
 ## 2026-11（第三次同步）
 
 - 多篇论文与多个文档：一个服务管理多篇论文（显式登记 + 自动发现），每篇论文可有正文、补充材料、cover letter、审稿回复等多个 LaTeX 文档；`paper-review.toml` 声明文档清单，`init-docs` 生成；批注、已读按文档分开，轮次按论文；可选按声明的命令编译并显示构建状态。

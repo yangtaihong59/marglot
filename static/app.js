@@ -1,8 +1,11 @@
-// 论文审阅工具前端（无构建步骤；KaTeX 为本地 vendor）。
+// Marglot · 朱批（原 paper-review）前端（无构建步骤；KaTeX 为本地 vendor）。
 'use strict';
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  // 工具名由服务端按 marglot/branding.py 填进 <meta name="application-name">，前端不写死。
+  const APP_SHORT = (() => { const v = document.querySelector('meta[name="application-name"]')?.dataset.short || '';
+    return v && !v.startsWith('{{') ? v : '审阅'; })();
   const LANG_NAME = { zh: '中文', en: '英文', both: '中英' };
   const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
   const TAGS = ['措辞', '逻辑', '数据核对', '删减', '引用'];
@@ -613,7 +616,7 @@
   function renderHeader() {
     const h = S.doc.header;
     const dname = (S.doc.document && S.doc.document.id !== 'main') ? `${S.doc.document.name} · ` : '';
-    document.title = `${dname}${S.doc.paper.name || h.title.zh || h.title.en || S.doc.paper.dir} · 审阅`;
+    document.title = `${dname}${S.doc.paper.name || h.title.zh || h.title.en || S.doc.paper.dir} · ${APP_SHORT}`;
     const name = $('#short-name');
     name.textContent = shortName(S.doc);
     name.title = [h.title.zh, h.title.en].filter(Boolean).join('\n') + '\n（点击回到开头）';

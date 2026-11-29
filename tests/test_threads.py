@@ -7,8 +7,8 @@ import sqlite3
 
 import pytest
 
-from paper_review.exporting import export
-from paper_review.store import Store, StoreError
+from marglot.exporting import export
+from marglot.store import Store, StoreError
 
 
 @pytest.fixture
@@ -100,7 +100,7 @@ def test_export_threads_tags_and_paragraph_list(store):
 def test_submit_writes_event_and_pages(cfg, tmp_path):
     from fastapi.testclient import TestClient
 
-    from paper_review.server import create_app
+    from marglot.server import create_app
 
     pid = cfg.papers[0].id
     client = TestClient(create_app(cfg, pid, tmp_path), base_url="http://127.0.0.1")

@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from paper_review import cli
-from paper_review.store import Store, StoreError
+from marglot import cli
+from marglot.store import Store, StoreError
 
 RID = "11111111-2222-4333-8444-555555555555"
 

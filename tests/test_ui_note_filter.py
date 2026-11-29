@@ -15,8 +15,8 @@ from test_ui import browser, open_page, sentence_quotes  # noqa: E402,F401
 def live(cfg, tmp_path_factory):
     import uvicorn
 
-    from paper_review import gitinfo
-    from paper_review.server import create_app, server_config
+    from marglot import gitinfo
+    from marglot.server import create_app, server_config
 
     app = create_app(cfg, "example", tmp_path_factory.mktemp("ui-filter-state"))
     store = app.state.registry.store("example")

@@ -17,8 +17,8 @@ sync_api = pytest.importorskip("playwright.sync_api")
 def site(tmp_path_factory):
     import uvicorn
 
-    from paper_review import config as configmod
-    from paper_review.server import create_app, server_config
+    from marglot import config as configmod
+    from marglot.server import create_app, server_config
 
     root = tmp_path_factory.mktemp("multiwork-ui")
     repo = root / "repo"
