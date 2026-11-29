@@ -1,0 +1,80 @@
+/* Marglot 配色：纸面灰白、墨色正文、蓝色作链接与强调；朱砂色只留给批注与印章。
+   暗色跟随 VitePress 的 .dark 类。 */
+:root {
+  --mg-paper: #f5f6f8;
+  --mg-sheet: #ffffff;
+  --mg-ink: #1a2130;
+  --mg-muted: #5d6677;
+  --mg-rule: #d9dee6;
+  --mg-wash: #eef1f5;
+  --mg-zhu: #c2321c;
+  --mg-zhu-wash: #fbeae6;
+  --mg-blue: #2a4f86;
+  --mg-add: #e5f2e7;
+  --mg-add-ink: #1f6b35;
+  --mg-del: #f7e3e3;
+  --mg-del-ink: #9b2a2a;
+  --mg-f-display: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --mg-f-body: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --mg-f-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  --vp-font-family-base: var(--mg-f-body);
+  --vp-font-family-mono: var(--mg-f-mono);
+  --vp-c-brand-1: #2a4f86;
+  --vp-c-brand-2: #3a63a0;
+  --vp-c-brand-3: #2a4f86;
+  --vp-c-brand-soft: rgba(42, 79, 134, 0.12);
+  --vp-c-bg: var(--mg-sheet);
+  --vp-c-bg-alt: var(--mg-paper);
+  --vp-c-text-1: var(--mg-ink);
+  --vp-c-text-2: var(--mg-muted);
+  --vp-c-divider: var(--mg-rule);
+  --vp-button-brand-bg: var(--mg-ink);
+  --vp-button-brand-border: var(--mg-ink);
+  --vp-button-brand-text: var(--mg-paper);
+  --vp-button-brand-hover-bg: #2c3547;
+  --vp-button-brand-hover-border: #2c3547;
+  --vp-button-brand-hover-text: var(--mg-paper);
+}
+
+.dark {
+  --mg-paper: #11151c;
+  --mg-sheet: #181e27;
+  --mg-ink: #e5e8ee;
+  --mg-muted: #9aa3b3;
+  --mg-rule: #2b333f;
+  --mg-wash: #1f2630;
+  --mg-zhu: #f0664c;
+  --mg-zhu-wash: #3a1f1b;
+  --mg-blue: #8fb2e8;
+  --mg-add: #173323;
+  --mg-add-ink: #8ad3a0;
+  --mg-del: #3a1e22;
+  --mg-del-ink: #f09a9a;
+
+  --vp-c-brand-1: #8fb2e8;
+  --vp-c-brand-2: #a9c4ee;
+  --vp-c-brand-3: #6f97d6;
+  --vp-c-brand-soft: rgba(143, 178, 232, 0.16);
+  --vp-c-bg: #11151c;
+  --vp-c-bg-alt: #0d1117;
+  --vp-c-bg-soft: #181e27;
+  --vp-button-brand-hover-bg: #c9ced8;
+  --vp-button-brand-hover-border: #c9ced8;
+}
+
+/* 文档页：标题用衬线，批注提示块用朱砂色 */
+.vp-doc h1,
+.vp-doc h2 {
+  font-family: var(--mg-f-display);
+  font-weight: 900;
+}
+.vp-doc .custom-block.tip {
+  border-left: 3px solid var(--mg-blue);
+}
+.vp-doc .mg-off {
+  color: var(--vp-c-text-2);
+  font-weight: 600;
+  font-size: 0.85em;
+  white-space: nowrap;
+}

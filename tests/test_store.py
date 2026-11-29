@@ -7,7 +7,7 @@ import json
 import pytest
 
 from marglot import cli
-from marglot.exporting import export, load_batch, markdown
+from marglot.ext.export_md.exporting import export, load_batch, markdown
 from marglot.store import Store, StoreError
 
 

@@ -7,8 +7,14 @@ import re
 
 import pytest
 
-from marglot.auxdata import CiteInfo, BibEntry, LabelInfo, parse_aux, parse_bbl
-from marglot.render import BibResolver, RefResolver, Renderer, to_html
+from marglot.ext.latex.auxdata import (
+    BibEntry,
+    CiteInfo,
+    LabelInfo,
+    parse_aux,
+    parse_bbl,
+)
+from marglot.ext.latex.render import BibResolver, RefResolver, Renderer, to_html
 
 XREF = re.compile(r'<a class="xref[^"]*" href="#L-(zh|en)-([^"]+)" title="[^"]*">([^<]*)</a>')
 CITE_RANGE = re.compile(r'\[<span class="cite" data-cite="([^"]+)"(?: data-cites="[^"]*")?>(\d+)</span>–<span class="cite" data-cite="([^"]+)"(?: data-cites="[^"]*")?>(\d+)</span>\]')

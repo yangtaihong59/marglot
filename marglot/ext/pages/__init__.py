@@ -1,0 +1,25 @@
+"""内置插件 pages：正文与各文档的 PDF 页数、距页数上限的余量、与上一轮的页数差。
+
+- 后端：``document.payload`` 钩子给 /document 响应加 ``pages`` 字段；订阅 ``round.submitted``，
+  把此刻各文档页数记入批注库 meta（键 ``pages_r<n>[:doc]``，与改造前相同）；
+- 前端：顶栏页数胶囊与“信息”里的页数一行（static/pages.js）。
+配置沿用 config.toml 的 ``[[papers]] page_limit`` 与 paper-review.toml 的 ``page_limit``。
+"""
+
+from __future__ import annotations
+
+from . import count as pagesmod
+from ...plugins import Plugin, PluginContext
+
+
+def _setup(ctx: PluginContext) -> None:
+    ctx.add_hook("document.payload", lambda paper, doc, store, payload: {"pages": pagesmod.payload_pages(paper, doc, store)})
+    ctx.on("round.submitted", lambda paper, submitted, store, **_: pagesmod.record_pages(paper, submitted, store))
+    ctx.add_script("static/pages.js")
+
+
+PAGES = Plugin(
+    name="pages", version="1", summary="PDF 页数、页数上限余量与较上一轮的页数差（顶栏胶囊与信息栏）",
+    setup=_setup,
+    capabilities=("exec:pdfinfo（读构建产物 PDF 的页数）", "write:批注库 meta pages_r<n>[:doc]（提交一轮时）"),
+)

@@ -5,59 +5,12 @@ from __future__ import annotations
 
 import json
 import re
-import threading
-import time
 import urllib.request
 
 import pytest
 
 sync_api = pytest.importorskip("playwright.sync_api")
-
-
-def post_note(url: str, **fields) -> dict:
-    request = urllib.request.Request(url + "api/papers/example/annotations", data=json.dumps(fields).encode(), method="POST",
-                                     headers={"X-Paper-Review": "1", "Content-Type": "application/json"})
-    return json.loads(urllib.request.urlopen(request, timeout=30).read())
-
-
-@pytest.fixture(scope="module")
-def live_url(cfg, tmp_path_factory):
-    import uvicorn
-
-    from marglot import gitinfo
-    from marglot.server import create_app, server_config
-
-    app = create_app(cfg, "example", tmp_path_factory.mktemp("ui-state"))
-    # 布局测试使用正常的已提交基准，避免“无已提交轮次”的提示条改变顶栏高度。
-    paper = cfg.paper("example")
-    tags = [tag for tag in gitinfo.sync_tags_for(paper.manuscript) if gitinfo.resolve(cfg.repo, tag)]
-    store = app.state.registry.store("example")
-    store.create(para_id="front-01", text="上一轮 UI 测试批注")
-    store.submit_round(commit=gitinfo.resolve(cfg.repo, tags[-2]), sync_tag=tags[-2])
-    server = uvicorn.Server(server_config(app, "127.0.0.1", 0))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    for _ in range(200):
-        if server.started:
-            break
-        time.sleep(0.05)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    url = f"http://127.0.0.1:{port}/"
-    post_note(url, para_id="intro-02", lang="zh", category="措辞", text="UI 测试批注")
-    yield url
-    server.should_exit = True
-    thread.join(timeout=10)
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_api.sync_playwright() as p:
-        try:
-            instance = p.chromium.launch()
-        except Exception as exc:  # noqa: BLE001 - 没有可用的 chromium 时跳过
-            pytest.skip(f"chromium 不可用：{exc}")
-        yield instance
-        instance.close()
+from conftest import post_note  # noqa: E402
 
 
 def classes(page) -> set[str]:

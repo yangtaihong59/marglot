@@ -3,58 +3,61 @@
 安全边界：
 - 只监听回环地址（127.0.0.1 / localhost / ::1），远程查看用 SSH 端口转发；
 - 校验 Host 头只能是回环名，防 DNS 重绑定；写操作要求自定义请求头 X-Paper-Review，防跨站请求；
-- 论文只来自 config.toml 白名单；图片只按登记过的编号提供；不接受任意文件路径；
-- 稿件源文件、构建产物、Git 只读；写入只发生在批注库（以及 paper-session/review/ 下的预览缓存）；
-  唯一例外是作者确认证据，只追加到 <论文>/evidence/attestations.jsonl。
+- 论文只来自 config.toml 白名单；不接受任意文件路径；
+- 稿件源文件、构建产物、Git 只读；核心只写批注库与 paper-session/review/；插件的写入范围见各自的 capabilities。
+
+核心只挂核心路由（论文、文档、批注、已读、轮次、插件清单）；其余路由、守卫、存储都由插件经钩子提供，
+核心不按名字认插件。
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import branding, builds, config, evidence_routes, gitinfo, pages as pagesmod
+from . import branding, config, gitinfo, tools
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
+from .plugins import PluginError, PluginHost, available_plugins
 from .store import DOC_RE, Store, StoreError
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
-CSRF_HEADER = "x-paper-review"
-HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$", re.I)
-# 额外允许的 Host 名（不含端口），用于经 tailscale serve 等私网反代访问；仍校验 Host，防 DNS 重绑定。
-# 环境变量 MARGLOT_ALLOWED_HOSTS（旧名 PAPER_REVIEW_ALLOWED_HOSTS 仍接受，新名优先），逗号分隔，
-# 例如 "myhost,myhost.example.ts.net"。
-EXTRA_HOSTS = {h.strip().lower() for h in (branding.env("ALLOWED_HOSTS") or "").split(",") if h.strip()}
 
 
-
-def index_html() -> str:
-    """index.html 里的 {{APP_TITLE}} 等占位符换成 branding 中的名字。"""
+def index_html(plugins: PluginHost | None = None) -> str:
+    """index.html 里的 {{APP_TITLE}} 等占位符换成 branding 中的名字；{{PLUGIN_STYLES}} / {{PLUGIN_SCRIPTS}}
+    换成已启用插件的样式与脚本（按插件依赖顺序，位于 plugins.js 之后、app.js 之前）。"""
     text = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     for key, value in branding.html_placeholders().items():
         text = text.replace("{{" + key + "}}", value)
+    def links(items):
+        return "\n".join(f'<link rel="stylesheet" href="{s}">' for s in items)
+
+    def tags(items):
+        return "\n".join(f'<script defer src="{s}"></script>' for s in items)
+
+    host = plugins
+    text = text.replace("{{PLUGIN_EARLY_STYLES}}", links(host.styles(early=True) if host else []))
+    text = text.replace("{{PLUGIN_EARLY_SCRIPTS}}", tags(host.scripts(early=True) if host else []))
+    text = text.replace("{{PLUGIN_STYLES}}", links(host.styles() if host else []))
+    text = text.replace("{{PLUGIN_SCRIPTS}}", tags(host.scripts() if host else []))
+    text = text.replace("{{PLUGIN_NAMES}}", " ".join(host.enabled) if host else "")
     return text
-
-def host_allowed(host: str) -> bool:
-    if HOST_RE.match(host):
-        return True
-    name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
-    return name.lower() in EXTRA_HOSTS
-
 
 class Registry:
     """每篇论文、每个文档的渲染缓存与每篇论文的批注库（惰性创建）。论文与文档清单每次请求重新读取。"""
 
-    def __init__(self, cfg: Config, state_root: Path | None):
+    def __init__(self, cfg: Config, state_root: Path | None, plugins: PluginHost | None = None):
         self.cfg = cfg
+        self.plugins = plugins
+        self.open_store = plugins.hook("store.open") if plugins else None
         self.state_root = state_root
         self.states: dict[tuple[str, str], PaperState] = {}
         self.stores: dict[str, Store] = {}
@@ -82,7 +85,8 @@ class Registry:
             key = (paper.id, did)
             state = self.states.get(key)
             if state is None or state.paper.dir != paper.dir:
-                state = self.states[key] = PaperState(paper, self.cfg.repo, paper.state_dir(self.state_root), did)
+                state = self.states[key] = PaperState(paper, self.cfg.repo, paper.state_dir(self.state_root), did,
+                                                      plugins=self.plugins)
             else:
                 state.paper = paper
             return state
@@ -91,26 +95,39 @@ class Registry:
         paper = self.paper(pid)
         with self.lock:
             if paper.id not in self.stores:
-                self.stores[paper.id] = Store(paper.state_dir(self.state_root) / "annotations.sqlite", paper.name)
+                path = paper.state_dir(self.state_root) / "annotations.sqlite"
+                # 存储插件（钩子 store.open）；没有宿主时（直接构造 Registry）用 SQLite。
+                self.stores[paper.id] = self.open_store(paper, path) if self.open_store else Store(path, paper.name)
             return self.stores[paper.id]
 
     def state_dir(self, pid: str) -> Path:
         return self.paper(pid).state_dir(self.state_root)
 
 
-def create_app(cfg: Config, default_paper: str | None = None, state_root: Path | None = None,
-               evidence_repo: Path | None = None) -> FastAPI:
+def create_app(cfg: Config, default_paper: str | None = None, state_root: Path | None = None, *,
+               plugins=None, plugin_table: dict | None = None, **options) -> FastAPI:
+    """plugins：可用插件（默认内置清单 marglot.builtin.BUILTIN；测试或第三方可显式传入）；
+    plugin_table：覆盖 config.toml 的 [plugins]；其余关键字参数作为宿主运行参数（ctx.options）交给插件，
+    如命令行 serve 上插件登记的参数。"""
     app = FastAPI(title=branding.APP_NAME, docs_url=None, redoc_url=None, openapi_url=None)
-    registry = Registry(cfg, state_root)
+    table = plugin_table if plugin_table is not None else cfg.extra.get("plugins", {})
+    if plugins is None:
+        from .builtin import BUILTIN
+
+        plugins = available_plugins(BUILTIN, table)
+    host = PluginHost(plugins, table, {**options, "state_root": state_root})
+    check_required(host)
+    guards = host.hooks("http.guard")
+    registry = Registry(cfg, state_root, host)
     app.state.registry = registry
+    app.state.plugins = host
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        host = request.headers.get("host", "")
-        if not host_allowed(host):
-            return JSONResponse({"detail": "只接受本机回环地址的请求（请通过 SSH 端口转发访问）"}, status_code=403)
-        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.headers.get(CSRF_HEADER) != "1":
-            return JSONResponse({"detail": "缺少请求头 X-Paper-Review: 1"}, status_code=403)
+        for check in guards:  # 第一个守卫来自 essential 插件（Host 白名单、CSRF 头），其后是追加的守卫
+            denied = check(request)
+            if denied is not None:
+                return denied
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -144,19 +161,26 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         items = []
         for doc in docs:
             state = registry.states.get((paper.id, doc.id))
-            items.append({**doc.as_dict(paper.dir), "counts": counts.get(doc.id, {}),
-                          "status": builds.doc_status(paper, doc, state_dir, state.last if state else None)})
+            item = {**doc.as_dict(paper.dir), "counts": counts.get(doc.id, {})}
+            for extra in host.hooks("doc.status"):  # 插件给的附加字段（如构建状态）
+                item.update(extra(paper, doc, state_dir, state.last if state else None))
+            items.append(item)
         known = {d.id for d in docs}
         orphans = {k: v for k, v in counts.items() if k not in known}
         return {"paper": {"id": paper.id, "dir": paper.name}, "docs": items, "declared": info["declared"],
                 "declaration": paper.name + "/" + config.DECLARATION, "errors": info["errors"],
                 "orphans": orphans}
 
-    evidence_routes.register(app, registry, evidence_repo, get_built)
+    host.mount(app, {"registry": registry, "get_built": get_built, "cfg": cfg})
 
     @app.get("/")
     def index() -> Response:
-        return Response(index_html(), media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+        return Response(index_html(host), media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/plugins")
+    def plugin_list() -> dict:
+        return {"plugins": host.describe(), "enabled": host.enabled, "errors": host.errors[-20:],
+                "tools": {"declared": tools.declared(), "recent": tools.recent(30)}}
 
     @app.get("/api/papers")
     def papers() -> dict:
@@ -172,13 +196,6 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
     def docs(pid: str) -> dict:
         return doc_entries(registry.paper(pid))
 
-    @app.get("/api/papers/{pid}/docs/declaration")
-    def declaration(pid: str) -> dict:
-        """把当前文档清单写成 paper-review.toml 文本（只返回文本，不写文件；用 CLI init-docs --write 落盘）。"""
-        paper = registry.paper(pid)
-        return {"path": paper.name + "/" + config.DECLARATION, "toml": config.declaration_toml(paper),
-                "command": f"python -m marglot init-docs --paper {paper.name} --write"}
-
     @app.get("/api/papers/{pid}/document")
     def document(pid: str, base: str | None = None, supp: int = 0, refresh: int = 0, doc: str | None = None) -> Response:
         state = registry.state(pid, doc)
@@ -189,13 +206,8 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         payload["signature"] = built.signature
         store = registry.store(pid)
         payload["round"] = store.current_round()
-        dconf = state.doc
-        if dconf.id == "main":
-            paper = registry.paper(pid)
-            payload["pages"] = pagesmod.page_summary(dconf.root, dconf.build_dir, dconf.page_limit or paper.page_limit,
-                                                     previous_pages(store, "main"))
-        else:
-            payload["pages"] = pagesmod.doc_page_summary(dconf, previous_pages(store, dconf.id))
+        for extra in host.hooks("document.payload"):  # 插件给的附加字段
+            payload.update(extra(registry.paper(pid), state.doc, store, payload))
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         return Response(body, media_type="application/json")
 
@@ -204,12 +216,16 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         state = registry.state(pid, doc)
         return {"signature": state.current_signature(base or None, bool(supp))}
 
+    def need_compiler(compile_: int) -> None:
+        if compile_ and host.hook("doc.compile") is None:
+            raise HTTPException(404, "没有启用提供编译的插件（钩子 doc.compile）")
+
     def rebuild_one(pid: str, did: str, base: str | None, supp: bool, compile_: bool) -> dict:
         paper = registry.paper(pid)
         state = registry.state(pid, did)
         out: dict = {"paper": paper.id, "doc": state.doc_id}
         if compile_:
-            out["compile"] = builds.compile_doc(paper, state.doc, paper.state_dir(state_root))
+            out["compile"] = host.hook("doc.compile")(paper, state.doc, paper.state_dir(state_root))
         try:
             built = state.get(base_ref=base or None, include_supp=supp, force=True)
             out.update({"ok": True, "signature": built.signature, "stats": summary(built.stats)})
@@ -221,6 +237,7 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
     def rebuild(pid: str, base: str | None = None, supp: int = 0, doc: str | None = None, compile: int = 0) -> dict:
         """重新解析（compile=1 时先按声明的 build 命令编译）。doc=all 重建这篇论文的全部文档。"""
         paper = registry.paper(pid)
+        need_compiler(compile)
         if doc == "all":
             results = [rebuild_one(pid, d.id, base, False, bool(compile)) for d in paper.docs()[0]]
             return {"results": results, "ok": all(r["ok"] for r in results)}
@@ -231,36 +248,12 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
 
     @app.post("/api/rebuild-all")
     def rebuild_all(compile: int = 0) -> dict:
+        need_compiler(compile)
         results = []
         for paper in cfg.papers:
             for d in paper.docs()[0]:
                 results.append(rebuild_one(paper.id, d.id, None, False, bool(compile)))
         return {"results": results, "ok": all(r["ok"] for r in results)}
-
-    @app.get("/api/papers/{pid}/refs")
-    def refs(pid: str) -> dict:
-        paper = registry.paper(pid)
-        options = []
-        submitted = [r for r in registry.store(pid).rounds() if r.get("submitted_at")]
-        for r in reversed(submitted[-6:]):
-            ref = r.get("snapshot_sha") or r.get("commit_sha")
-            if ref and gitinfo.resolve(cfg.repo, ref):
-                what = "快照" if r.get("snapshot_sha") else "HEAD"
-                options.append({"ref": ref, "label": f"第 {r['round']} 轮提交时（{what} {ref[:7]}）",
-                                "group": "批注轮次", "available": True})
-        return {"options": options + gitinfo.ref_options(cfg.repo, manuscript_prefix(paper, cfg.repo),
-                                                         paper.manuscript, paper.name)}
-
-    @app.get("/api/papers/{pid}/figures/{fid}.png")
-    def figure(pid: str, fid: str, doc: str | None = None) -> FileResponse:
-        if not re.fullmatch(r"[0-9a-f]{16}", fid):
-            raise HTTPException(404, "图片编号不合法")
-        state = registry.state(pid, doc)
-        path = state.figures.preview(fid)
-        if path is None or not path.is_file():
-            raise HTTPException(404, "没有这张图的预览")
-        media = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-        return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
 
     # -- 批注 ----------------------------------------------------------------
     @app.get("/api/papers/{pid}/annotations")
@@ -322,21 +315,6 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         except StoreError as exc:
             raise store_error(exc) from None
 
-    @app.get("/api/papers/{pid}/para-diff")
-    def para_diff(pid: str, para: str, base: str, doc: str | None = None) -> dict:
-        """某段相对某个提交/同步点的行内对比（批注“改前与改后”）。base 不会触发整页返回，只回这一段。"""
-        if len(base) > 200 or base.startswith("-") or len(para) > 200:
-            raise HTTPException(400, "参数不合法")
-        state = registry.state(pid, doc)
-        if gitinfo.resolve(cfg.repo, base) is None:
-            raise HTTPException(404, f"无法解析 {base}")
-        built = get_built(state, base, False, False)
-        for row in built.doc["rows"]:
-            if (row.get("id") or row.get("key")) == para and not row.get("deleted"):
-                return {"base": base, "para": para, "changed": row.get("changed"), "diff": row.get("diff"),
-                        "base_note": built.doc["header"]["base"].get("note")}
-        raise HTTPException(404, "没有这个段落")
-
     @app.get("/api/papers/{pid}/reads")
     def reads(pid: str, doc: str | None = None) -> dict:
         return {"reads": registry.store(pid).reads(registry.doc(pid, doc).id)}
@@ -365,14 +343,8 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         paper = registry.paper(pid)
         payload = await json_body(request)
         head = gitinfo.head(cfg.repo)
-        tag = None
-        state_file = paper.doc("main").root / "SYNC.json" if "main" in {d.id for d in paper.docs()[0]} \
-            else paper.manuscript / "SYNC.json"
-        if state_file.is_file():
-            try:
-                tag = json.loads(state_file.read_text(encoding="utf-8")).get("tag")
-            except ValueError:
-                tag = None
+        sync_tag = host.hook("round.sync_tag")  # 稿件当前的同步点（没有提供者时不记）
+        tag = sync_tag(paper) if sync_tag else None
         # 记下此刻页面所渲染的稿件（工作区，含未提交改动），作为下一轮“和上一轮对比”的基准。
         number = store.current_round()["round"]
         snap = gitinfo.snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo),
@@ -383,49 +355,10 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
                                            note=str(payload.get("note") or "")[:2000] or None, snapshot=snap)
         except StoreError as exc:
             raise store_error(exc) from None
-        write_event(registry.paper(pid), registry.state_root, submitted, store)
+        host.emit("round.submitted", paper=paper, state_dir=paper.state_dir(state_root), submitted=submitted, store=store)
         return {"submitted": submitted, "current": store.current_round()}
 
     return app
-
-
-def previous_pages(store: Store, doc: str = "main") -> dict | None:
-    latest = store.latest_submitted()
-    key = f"pages_r{latest}" if doc == "main" else f"pages_r{latest}:{doc}"
-    raw = store.get_meta(key) if latest else None
-    try:
-        return json.loads(raw) if raw else None
-    except ValueError:
-        return None
-
-
-def write_event(paper: PaperConfig, state_root: Path | None, submitted: dict, store: Store) -> Path | None:
-    """提交一轮后写事件文件（供统筹守望）：<state>/events/round-<轮>-<UTC>.json；顺带记下此刻页数。"""
-    from datetime import datetime, timezone
-
-    try:
-        docs = paper.docs()[0]
-        for doc in docs:
-            pages = pagesmod.doc_pages(doc)
-            key = f"pages_r{submitted['round']}" if doc.id == "main" else f"pages_r{submitted['round']}:{doc.id}"
-            store.set_meta(key, json.dumps(pages))
-        per_doc = {k: v.get("total", 0) for k, v in store.doc_counts().items()}
-        round_counts: dict[str, int] = {}
-        for note in store.list(round=submitted["round"]):
-            round_counts[note["doc"]] = round_counts.get(note["doc"], 0) + 1
-        out = paper.state_dir(state_root) / "events"
-        out.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc)
-        event = {"event": "round_submitted", "paper": paper.id, "paper_dir": paper.name, "round": submitted["round"],
-                 "count": submitted["count"], "docs": round_counts, "doc_totals": per_doc,
-                 "submitted_at": submitted.get("submitted_at"),
-                 "commit": submitted.get("commit_sha"), "sync_tag": submitted.get("sync_tag"),
-                 "note": submitted.get("note"), "written_at": stamp.isoformat(timespec="seconds")}
-        path = out / f"round-{submitted['round']}-{stamp.strftime('%Y%m%dT%H%M%SZ')}.json"
-        path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return path
-    except OSError:
-        return None
 
 
 async def json_body(request: Request) -> dict:
@@ -450,6 +383,20 @@ def summary(stats: dict) -> dict:
         "unknown_macros": {lang: stats["render"][lang]["unknown_macros"] for lang in ("zh", "en")},
         "changed": stats["changed"],
     }
+
+
+def check_required(host: PluginHost) -> None:
+    """核心要求：essential 插件都已启用；第一个访问守卫来自 essential 插件（别的守卫只能追加在它之后）；
+    恰有一个存储插件（钩子 store.open）。"""
+    essential = [p.name for p in host.available if p.essential]
+    missing = [name for name in essential if name not in host.enabled]
+    if missing:
+        raise PluginError(f"插件 {'、'.join(missing)} 必须启用（访问控制；别的访问插件只能在它之后追加）")
+    owners = host.hook_owners("http.guard")
+    if not owners or owners[0] not in essential:
+        raise PluginError(f"访问守卫的顺序不对：必需插件（{'、'.join(essential) or '无'}）的守卫必须排在最前，现在是 {owners}")
+    if host.hook("store.open") is None:
+        raise PluginError("没有启用存储插件（钩子 store.open），批注无处保存")
 
 
 def check_host(host: str) -> str:

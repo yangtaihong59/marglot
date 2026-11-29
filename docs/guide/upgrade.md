@@ -1,0 +1,37 @@
+# 从 paper-review 升级
+
+Marglot 原名 **paper-review**，2026-11-29 更名，旧仓库地址会自动跳转。升级不需要迁移任何数据。
+
+## 改了什么
+
+- **命令**：改为 `python -m marglot …`。Marglot 没有打包安装，因此没有单独的 console script。旧命令 `python -m paper_review …` 仍然可用：它会在标准错误打印一行改名提示，再转发到新入口。
+- **环境变量**：前缀改为 `MARGLOT_`，例如 `MARGLOT_ALLOWED_HOSTS`。旧前缀 `PAPER_REVIEW_` 仍然接受，两者都设置时以 `MARGLOT_` 为准。
+- **名字定义**：英文名、中文名、页面标题、环境变量前缀等只在 `marglot/branding.py` 一处定义。
+
+## 没改什么
+
+下面这些持久化的标识**保留旧名**，否则已有的批注、证据与轮次快照会对不上：
+
+| 标识 | 位置 |
+|---|---|
+| `paper-review.toml` | 论文目录下的文档清单 |
+| `paper-session/review/` | 批注库与缓存目录 |
+| `refs/paper-review/<论文目录>/round-<轮>` | 每轮的稿件快照引用 |
+| `paper_review.*.v*` | 导出、批注、证据等数据的 schema 字符串 |
+| `paper-review:` | 浏览器 localStorage 键前缀（视图偏好、草稿等） |
+| `X-Paper-Review` | 写请求必须携带的请求头 |
+
+所以旧的批注库、导出文件和浏览器里记住的设置，在 Marglot 下原样可用。
+
+## 插件化之后 {#plugins}
+
+2026-11-29 之后，Marglot 的功能逐步改成了插件（见[插件总览](../plugins/)）。对已有用户最需要注意的一点是：**公开版默认关闭**了 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events` 六个插件。如果你之前在用编译按钮、中英同步徽标、证据核实或提交事件，在配置里把它们打开即可恢复原来的行为：
+
+```toml
+[plugins]
+enable = ["builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events"]
+```
+
+## 兼容的旧链接
+
+旧链接 `?paper=<目录名>`、`?paper=<id>&supp=1` 继续可用；新链接形如 `?paper=<id>&doc=supp`。

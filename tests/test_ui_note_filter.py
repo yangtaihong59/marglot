@@ -8,7 +8,7 @@ import time
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from test_ui import browser, open_page, sentence_quotes  # noqa: E402,F401
+from test_ui import open_page, sentence_quotes  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -16,12 +16,13 @@ def live(cfg, tmp_path_factory):
     import uvicorn
 
     from marglot import gitinfo
+    from marglot.ext import diff_rounds
     from marglot.server import create_app, server_config
 
     app = create_app(cfg, "example", tmp_path_factory.mktemp("ui-filter-state"))
     store = app.state.registry.store("example")
     paper = cfg.paper("example")
-    tags = [tag for tag in gitinfo.sync_tags_for(paper.manuscript) if gitinfo.resolve(cfg.repo, tag)]
+    tags = [tag for tag in diff_rounds.sync_tags_for(paper.manuscript) if gitinfo.resolve(cfg.repo, tag)]
     server = uvicorn.Server(server_config(app, "127.0.0.1", 0))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

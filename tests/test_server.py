@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from marglot import cli, gitinfo
+from marglot.ext.diff_rounds import sync_tags_for
 from marglot.server import check_host, create_app, server_config
 
 HEADERS = {"X-Paper-Review": "1"}
@@ -22,10 +23,13 @@ def client(cfg, tmp_path_factory):
         yield c
 
 
-def test_index_and_papers(client):
+def test_index_and_papers(demo_cfg, tmp_path):
+    """论文清单：登记的在前、自动发现的在后（用固定的虚构稿件仓库，不受主 checkout 里新增论文目录的影响）。"""
+    client = TestClient(create_app(demo_cfg, "demo", tmp_path / "state"), base_url="http://127.0.0.1")
     assert client.get("/").status_code == 200
     data = client.get("/api/papers").json()
-    assert data["default"] == "example" and {p["id"] for p in data["papers"]} == {"example"}
+    assert data["default"] == "demo"
+    assert [(p["id"], p["source"]) for p in data["papers"]] == [("demo", "config"), ("2026-demo-notes", "discovered")]
 
 
 def test_host_header_must_be_loopback(client):
@@ -52,7 +56,7 @@ def test_allowlist_and_figures(client, cfg):
     assert client.get("/api/papers/..%2F..%2Fetc/document").status_code == 404
     doc = client.get("/api/papers/example/document").json()
     paper = cfg.paper("example")
-    available = [tag for tag in gitinfo.sync_tags_for(paper.manuscript) if gitinfo.resolve(cfg.repo, tag)]
+    available = [tag for tag in sync_tags_for(paper.manuscript) if gitinfo.resolve(cfg.repo, tag)]
     # 隔离批注库尚无提交轮次，应退回本稿倒数第二个本地同步点。
     assert doc["header"]["base"]["ref"] == available[-2]
     assert "无已提交轮次" in doc["header"]["base"]["note"]

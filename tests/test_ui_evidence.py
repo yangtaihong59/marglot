@@ -8,9 +8,9 @@ import time
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from test_ui import browser, open_page  # noqa: E402,F401,F811
+from test_ui import open_page  # noqa: E402
 
-from marglot import evidence as ev  # noqa: E402
+from marglot.ext.evidence import evidence as ev  # noqa: E402
 
 
 @pytest.fixture(scope="module")

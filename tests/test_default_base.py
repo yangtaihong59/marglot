@@ -9,6 +9,9 @@ import pytest
 
 from marglot import document
 from marglot.config import PaperConfig
+from marglot.ext import diff_rounds
+from marglot.ext.latex.pipeline import Rendered
+from marglot.model import Item
 
 
 @pytest.fixture
@@ -30,7 +33,7 @@ def review(tmp_path):
     manuscript = paper_dir / "manuscript-ieee"
     manuscript.mkdir(parents=True)
     (manuscript / "SYNC.md").write_text("\n".join(f"## zh-en-sync/{n}" for n in range(1, 4)))
-    paper = PaperConfig("test", paper_dir, manuscript, repo / "unused.py", default_base="last-round")
+    paper = PaperConfig("test", paper_dir, manuscript, default_base="last-round")
     return paper, repo, commits
 
 
@@ -55,7 +58,7 @@ def test_latest_submitted_round_uses_its_commit_not_stale_tag_read_only(review):
         ("other-paper", 99, "2026-11-10", "zh-en-sync/3", commits[2]),
     ])
     before = path.read_bytes()
-    assert document.default_base(paper, repo) == (commits[2], commits[2], "")
+    assert diff_rounds.default_base(paper, repo) == (commits[2], commits[2], "")
     assert path.read_bytes() == before
 
 
@@ -68,13 +71,13 @@ def test_snapshot_preferred_over_commit_and_tag(review):
                      "sync_tag TEXT, commit_sha TEXT, snapshot_sha TEXT)")
         conn.execute("INSERT INTO rounds VALUES (?, 1, '2026-11-09', 'zh-en-sync/1', ?, ?)",
                      (paper.name, commits[2], commits[1]))
-    assert document.default_base(paper, repo) == (commits[1], commits[1], "")
+    assert diff_rounds.default_base(paper, repo) == (commits[1], commits[1], "")
 
 
 def test_missing_commit_uses_round_tag(review):
     paper, repo, commits = review
     write_rounds(paper, [(paper.name, 1, "2026-11-09", "zh-en-sync/1", "0" * 40)])
-    ref, commit, note = document.default_base(paper, repo)
+    ref, commit, note = diff_rounds.default_base(paper, repo)
     assert (ref, commit) == ("zh-en-sync/1", commits[0])
     assert "commit_sha" in note and "zh-en-sync/1" in note
 
@@ -83,7 +86,7 @@ def test_missing_commit_uses_round_tag(review):
 def test_no_submitted_round_uses_previous_sync_tag(review, submitted_at):
     paper, repo, commits = review
     write_rounds(paper, [(paper.name, 1, submitted_at, "zh-en-sync/1", commits[0])])
-    ref, commit, note = document.default_base(paper, repo)
+    ref, commit, note = diff_rounds.default_base(paper, repo)
     assert (ref, commit) == ("zh-en-sync/2", commits[1])
     assert "无已提交轮次" in note and "退回自动规则" in note
 
@@ -92,14 +95,14 @@ def test_no_submitted_round_uses_previous_sync_tag(review, submitted_at):
 def test_unavailable_tag_and_commit_use_old_rule(review, tag, sha):
     paper, repo, commits = review
     write_rounds(paper, [(paper.name, 1, "2026-11-09", tag, sha)])
-    ref, commit, note = document.default_base(paper, repo)
+    ref, commit, note = diff_rounds.default_base(paper, repo)
     assert (ref, commit) == ("zh-en-sync/2", commits[1])
     assert "commit_sha" in note and "退回自动规则" in note
 
 
 def test_missing_database_is_not_created(review):
     paper, repo, commits = review
-    ref, commit, note = document.default_base(paper, repo)
+    ref, commit, note = diff_rounds.default_base(paper, repo)
     assert (ref, commit) == ("zh-en-sync/2", commits[1])
     assert "批注库不存在" in note
     assert not paper.state_dir().exists()
@@ -110,7 +113,7 @@ def test_unreadable_database_uses_old_rule(review):
     path = paper.state_dir() / "annotations.sqlite"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"invalid sqlite database")
-    ref, commit, note = document.default_base(paper, repo)
+    ref, commit, note = diff_rounds.default_base(paper, repo)
     assert (ref, commit) == ("zh-en-sync/2", commits[1])
     assert "读取批注库失败" in note
     assert path.read_bytes() == b"invalid sqlite database"
@@ -123,8 +126,8 @@ def test_state_override_and_submission_invalidate_cached_default(review, tmp_pat
     path = write_rounds(paper, [(paper.name, 1, "2026-11-08", "zh-en-sync/1", commits[0])], state_dir)
     calls = []
 
-    def build(paper, repo, figures, base_ref, include_supp, state_dir, doc=None):
-        base = document.default_base(paper, repo, state_dir)
+    def build(paper, repo, base_ref, include_supp, state_dir, doc=None, plugins=None, ext=None):
+        base = diff_rounds.default_base(paper, repo, state_dir)
         calls.append(base)
         return document.Built({"base": base}, "", 0, {})
 
@@ -147,7 +150,7 @@ def test_state_override_and_submission_invalidate_cached_default(review, tmp_pat
 def test_existing_default_modes_are_unchanged(review, configured, expected):
     paper, repo, commits = review
     paper.default_base = configured
-    ref, commit, note = document.default_base(paper, repo)
+    ref, commit, note = diff_rounds.default_base(paper, repo)
     assert ref == expected and commit == commits[int(expected.rsplit("/", 1)[1]) - 1]
     assert note == ""
 
@@ -183,21 +186,20 @@ def test_snapshot_records_worktree_without_touching_index(tmp_path):
     assert git("rev-parse", "HEAD") == head
 
 
-def _entry(pid: str, text: str):
+def _entry(pid: str, text: str) -> Item:
     from types import SimpleNamespace
 
-    item = SimpleNamespace(id=pid, env=[], unmarked=False, part="main", file="sections/x.tex", line=1, sha="s")
-    render = SimpleNamespace(flags=set(), media=[], labels=[])
     toks = [(ch, ch) for ch in text]
-    return {"type": "block", "item": item, "render": render, "html": text, "visible": True, "tokens": toks}
+    return Item(type="block", id=pid, file="sections/x.tex", line=1, sha="s", html=text, tokens=toks,
+                source=SimpleNamespace(env=[]), native={"render": SimpleNamespace(flags=set()), "nodes": []})
 
 
 def test_paragraph_deleted_in_one_language_is_marked():
     """回归：中文删掉、英文还在的段（尚未同步）原先不标改动，属于漏报。"""
     base = {"zh": {"b:ana-05": _entry("ana-05", "冲击响应")}, "en": {"b:ana-05": _entry("ana-05", "Shock")}}
-    row = document.block_row("b:ana-05", None, _entry("ana-05", "Shock"), base, True, {})
+    row = document.block_row("b:ana-05", None, _entry("ana-05", "Shock"), base, True, {}, Rendered)
     assert row["changed"] == {"zh": "deleted", "en": None}
     assert row["diff"]["zh"] == '<del class="d">冲击响应</del>' and "en" not in row["diff"]
     # 两侧都没有基准（新段）或基准也没有该语言时不误标删除
-    row = document.block_row("b:new", None, _entry("new", "x"), {"zh": {}, "en": {}}, True, {})
+    row = document.block_row("b:new", None, _entry("new", "x"), {"zh": {}, "en": {}}, True, {}, Rendered)
     assert row["changed"] == {"zh": None, "en": "added"}

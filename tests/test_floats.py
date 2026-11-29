@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from marglot import floats
-from marglot.structure import Block, EnvEntry
+from marglot.ext.floats import relocate as floats
+from marglot.ext.latex.structure import Block, EnvEntry
 
 FIG = "\\begin{figure}[!t]\\includegraphics{a.pdf}\\caption{A}\\label{fig:%s}\\end{figure}"
 

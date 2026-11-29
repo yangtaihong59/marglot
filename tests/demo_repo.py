@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GIT = ["git", "-c", "user.name=Review Test", "-c", "user.email=review@example.invalid", "-c", "commit.gpgsign=false"]
 
-_spec = importlib.util.spec_from_file_location("zh_en_sync_demo", ROOT / "scripts" / "zh_en_sync.py")
+_spec = importlib.util.spec_from_file_location("zh_en_sync_demo", ROOT / "marglot" / "ext" / "zh_en_sync" / "zh_en_sync.py")
 _sync = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = _sync
 _spec.loader.exec_module(_sync)
@@ -162,6 +162,9 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.check_output([*GIT, "-C", str(repo), *args], text=True).strip()
 
 
+PLUGINS_ALL_ON = '["zh-en-sync", "sync-badges", "builds", "evidence", "evidence-ui", "round-events"]'
+
+
 def build_demo(tmp: Path) -> Path:
     """返回 config.toml 路径。仓库内：demo-paper/manuscript，三个同步点（zh-en-sync/1..3，另有 /7 指向 HEAD）。"""
     repo = tmp / "repo"
@@ -193,7 +196,8 @@ def build_demo(tmp: Path) -> Path:
     git(repo, "tag", "zh-en-sync/7")
     write_manuscript(manuscript, 2)  # 工作区中的当前稿：相对 zh-en-sync/2 有修改
     cfg = tmp / "config.toml"
-    cfg.write_text(f'repo = "{repo}"\n[server]\nhost = "127.0.0.1"\nport = 8790\n'
+    # 与插件化之前的行为一致：启用全部内置插件（含公开版默认关闭的）；公开默认集合由 test_integration 覆盖。
+    cfg.write_text(f'repo = "{repo}"\n[plugins]\nenable = {PLUGINS_ALL_ON}\n[server]\nhost = "127.0.0.1"\nport = 8790\n'
                    '[[papers]]\nid = "example"\nname = "DEMO"\ndir = "demo-paper"\nmanuscript = "manuscript"\ntitle = "示例论文"\npage_limit = 12\ndefault_base = "last-round"\n',
                    encoding="utf-8")
     return cfg

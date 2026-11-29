@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from marglot import cli, config as configmod
 from marglot.document import PaperState
+from conftest import tbl
 from marglot.server import create_app
 from marglot.store import Store
 
@@ -65,6 +66,8 @@ def sandbox(tmp_path):
     mini_paper(repo, "2030-b", letter=False)
     cfg_path = write(tmp_path / "config.toml", f"""
         repo = "{repo}"
+        [plugins]
+        enable = ["builds", "zh-en-sync", "evidence", "evidence-ui", "round-events"]
         [server]
         port = 8790
         """)
@@ -162,7 +165,9 @@ def test_compile_runs_declared_command(sandbox):
         en = "main.tex"
         build = { en = ["python3", "-c", "import pathlib; pathlib.Path('build').mkdir(exist_ok=True); pathlib.Path('build/main.pdf').write_text('x')"] }
         """)
-    client = TestClient(create_app(cfg, "2030-b", state), base_url="http://127.0.0.1")
+    # python3 不在 builds 默认允许的编译命令里，须在 [plugins.builds] tools 中显式追加（P2 外部命令白名单）
+    client = TestClient(create_app(cfg, "2030-b", state, plugin_table=tbl(builds={"tools": ["python3"]})),
+                        base_url="http://127.0.0.1")
     res = client.post("/api/papers/2030-b/rebuild?compile=1", headers=H).json()
     assert res["compile"]["ok"] and (repo / "2030-b" / "manuscript-ieee" / "build" / "main.pdf").is_file()
     st = client.get("/api/papers/2030-b/docs").json()["docs"][0]["status"]

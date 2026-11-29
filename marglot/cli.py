@@ -22,25 +22,29 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import config as configmod
-from . import evidence_cli
 from . import branding
-from .store import Store, StoreError
+from . import config as configmod
+from . import store as storemod
+from .plugins import CliCommand, PluginError, PluginHost, available_plugins
+from .store import StoreError
+
+
+def builtin_plugins() -> tuple:
+    """内置插件清单（显式名单在 marglot.builtin；核心只经它拿到默认可用的插件）。"""
+    from .builtin import BUILTIN
+
+    return BUILTIN
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", type=Path, default=None, help="配置文件（默认 tools/paper-review/config.toml）")
     parser.add_argument("--repo", type=Path, default=None,
-                        help="稿件仓库根目录（默认取 config.toml 的 repo）")
+                        help="papers 仓库根目录（默认取 config.toml 的 repo，即本工具所在仓库；预览新版时可指向主 checkout）")
     parser.add_argument("--state-dir", type=Path, default=None,
                         help="批注库与缓存的根目录（默认各论文的 paper-session/review/；测试与演示用）")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=branding.PACKAGE, description=f"{branding.APP_NAME}：{branding.APP_TAGLINE}",
-                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
-
+def add_serve(sub, add_common) -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="启动本机审阅服务（只监听 127.0.0.1）")
     add_common(serve)
     serve.add_argument("--paper", default=None,
@@ -48,64 +52,102 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=None, help="端口（默认 config.toml 的 server.port）")
     serve.add_argument("--host", default=None, help="监听地址，只能是 127.0.0.1 / localhost / ::1")
     serve.add_argument("--next-free", action="store_true", help="端口被占用时依次尝试后续端口")
+    return serve
 
-    export = sub.add_parser("export", help="导出批注：JSON + 按段落分组的 Markdown 摘要")
-    add_common(export)
-    export.add_argument("--paper", required=True)
-    export.add_argument("--doc", default="all", help="只导出某个文档（main/supp/…），默认全部文档")
-    export.add_argument("--round", default="latest", help="轮次：整数、latest（默认，最近提交的一轮）、current、all")
-    export.add_argument("--status", default="all", help="open / addressed / declined / all（默认）")
-    export.add_argument("--out", type=Path, default=None, help="输出目录（默认 <state>/exports/）")
-    export.add_argument("--print", dest="print_format", choices=("md", "json", "none"), default="none",
-                        help="同时把 Markdown 或 JSON 打到标准输出")
-    export.add_argument("--no-locations", action="store_true", help="不渲染稿件（导出不带段落位置与摘录）")
 
-    reply = sub.add_parser("reply", help="写回处理状态与回复（单条或批量 JSON）")
-    add_common(reply)
-    reply.add_argument("--paper", required=True)
-    reply.add_argument("--id", type=int, help="批注编号")
-    reply.add_argument("--status", choices=("open", "addressed", "declined", "closed"))
-    reply.add_argument("--reply", default=None, help="回复内容（显示在网页批注下方）")
-    reply.add_argument("--batch", type=Path, help='批量文件：[{"id": 3, "status": "addressed", "reply": "…"}, …]')
-
+def add_rebuild(sub, add_common) -> None:
     rebuild = sub.add_parser("rebuild", help="重新解析与渲染（稿件修改后），打印统计并通知运行中的服务")
     add_common(rebuild)
     rebuild.add_argument("--paper", default=None)
     rebuild.add_argument("--doc", default=None, help="文档 id（默认 main）")
     rebuild.add_argument("--all", action="store_true", help="重建这篇论文的全部文档")
     rebuild.add_argument("--all-papers", action="store_true", help="重建全部论文的全部文档")
+    # --compile 由提供钩子 doc.compile 的插件执行；--no-previews 交给钩子 doc.rebuilt 的提供者。两个参数都留在
+    # 核心解析器里，使帮助文本不随插件开关变化。
     rebuild.add_argument("--compile", action="store_true", help="先按 paper-review.toml 的 build 命令编译")
     rebuild.add_argument("--base", default=None, help="对比基准 ref（默认：本稿上一个同步 tag）")
     rebuild.add_argument("--supp", action="store_true", help="正文后接补充材料一起解析（旧用法；也可用 --doc supp）")
     rebuild.add_argument("--json", action="store_true", help="以 JSON 输出统计")
     rebuild.add_argument("--no-previews", action="store_true", help="不预先生成缺失的图片预览")
 
-    dedupe = sub.add_parser("dedupe", help="列出疑似重复批注（同轮、同段、同引文、同内容）；默认只读，--apply --yes 才合并")
-    add_common(dedupe)
-    dedupe.add_argument("--paper", required=True)
-    dedupe.add_argument("--dry-run", action="store_true", help="只列出不修改（默认行为）")
-    dedupe.add_argument("--apply", action="store_true", help="合并：每组保留最小编号，其余删除（先备份）")
-    dedupe.add_argument("--yes", action="store_true", help="确认执行 --apply")
 
-    init = sub.add_parser("init-docs", help="把当前（自动猜测的）文档清单写成 <论文>/paper-review.toml")
-    add_common(init)
-    init.add_argument("--paper", required=True)
-    init.add_argument("--write", action="store_true", help="写入文件（默认只打印）")
-    init.add_argument("--force", action="store_true", help="已有 paper-review.toml 时覆盖")
-
-    evidence_cli.add_parser(sub, add_common)
-    serve.add_argument("--evidence-repo", type=Path, default=None,
-                       help="证据库所在的 papers checkout（默认同 --repo；预览时可指向工作树）")
-
+def add_list(sub, add_common) -> None:
     listing = sub.add_parser("list", help="列出论文与各自的文档")
     add_common(listing)
+
+
+# 核心子命令；插件子命令按各自的 order 插在中间。
+CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10), CliCommand("rebuild", add_rebuild, None, "", 40),
+                 CliCommand("list", add_list, None, "", 90))
+
+
+def preparse(argv: list[str] | None) -> argparse.Namespace:
+    """在构造完整解析器之前先读出 --config / --repo（子命令前后都可以写，也接受 --config=…）。"""
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--config", type=Path, default=None)
+    pre.add_argument("--repo", type=Path, default=None)
+    known, _ = pre.parse_known_args(sys.argv[1:] if argv is None else argv)
+    return known
+
+
+def plugin_table(argv: list[str] | None) -> dict:
+    """--config 指定的（不给时默认的）config.toml 的 [plugins]，决定命令行上有哪些插件子命令。
+
+    显式给了 --config 而读不到时报错（PluginError），不悄悄退回默认集合——否则那份配置点名的第三方插件的
+    子命令会变成“无效的选择”；没给 --config 时默认配置读不到则为空表，即内置默认集合。"""
+    known = preparse(argv)
+    try:
+        return configmod.load(known.config, known.repo).extra.get("plugins", {})
+    except (OSError, ValueError, KeyError) as exc:
+        if known.config is not None:
+            raise PluginError(f"读取配置 {known.config} 失败：{exc}") from None
+        return {}
+
+
+def build_parser(table: dict | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=branding.PACKAGE, description=f"{branding.APP_NAME}：{branding.APP_TAGLINE}",
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    # 子命令之前的 --config / --repo（帮助里不列出，与子命令上的同名参数等价）。
+    parser.add_argument("--config", dest="global_config", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--repo", dest="global_repo", type=Path, default=None, help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    # 插件提供的子命令与 serve 参数（解析时登记全部内置插件与 --config 点名的第三方插件；
+    # 是否启用在 main 里按同一份配置的 [plugins] 判断）。
+    parse_host = parser_host(table)
+    serve = None
+    for cmd in sorted([*CORE_COMMANDS, *parse_host.commands().values()], key=lambda c: c.order):
+        made = cmd.add_parser(sub, add_common)
+        if cmd.name == "serve":
+            serve = made
+    for add in parse_host.serve_args():
+        add(serve)
     return parser
 
 
+def parser_host(table: dict | None = None) -> PluginHost:
+    """全部内置插件（加上 [plugins] enable 点名的第三方插件）都启用的宿主，只用于构造命令行解析器。"""
+    plugins = available_plugins(builtin_plugins(), table)
+    return PluginHost(plugins, {"enable": [p.name for p in plugins if not p.default]})
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    try:
+        table = plugin_table(argv)
+        parse_host = parser_host(table)
+    except PluginError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    args = build_parser(table).parse_args(argv)
+    args.config = getattr(args, "config", None) or args.global_config
+    args.repo = getattr(args, "repo", None) or args.global_repo
     try:
         cfg = configmod.load(args.config, args.repo)
+        table = cfg.extra.get("plugins", {})
+        host = PluginHost(available_plugins(builtin_plugins(), table), table)
+        storemod.CLI_OPENER = host.hook("store.open")
+        plugin_cmd = parse_host.commands().get(args.command)
+        if plugin_cmd is not None and plugin_cmd.plugin not in host.enabled:
+            raise PluginError(f"命令 {args.command} 属于插件 {plugin_cmd.plugin}，它在 config.toml 的 [plugins] 中未启用")
         if args.command == "list":
             for paper in cfg.papers:
                 docs, info = paper.docs()
@@ -115,8 +157,11 @@ def main(argv: list[str] | None = None) -> int:
                 for error in info["errors"]:
                     print(f"  警告：{error}")
             return 0
+        if args.command == "rebuild" and args.compile and host.hook("doc.compile") is None:
+            owner = "、".join(parse_host.hook_owners("doc.compile")) or "提供钩子 doc.compile 的插件"
+            raise PluginError(f"--compile 需要插件 {owner}（钩子 doc.compile），它在 config.toml 的 [plugins] 中未启用")
         if args.command == "rebuild" and args.all_papers:
-            return rebuild_all(cfg, args)
+            return rebuild_all(cfg, args, host)
         if args.command in ("serve",) and not args.paper:
             if not cfg.papers:
                 raise KeyError("没有可用的论文")
@@ -127,27 +172,15 @@ def main(argv: list[str] | None = None) -> int:
             paper = cfg.paper(args.paper)
         if args.command == "serve":
             return serve(cfg, paper, args)
-        if args.command == "export":
-            return export(cfg, paper, args)
-        if args.command == "reply":
-            return reply(cfg, paper, args)
         if args.command == "rebuild":
-            return rebuild(cfg, paper, args)
-        if args.command == "dedupe":
-            return dedupe(paper, args)
-        if args.command == "init-docs":
-            return init_docs(paper, args)
-        if args.command == "evidence":
-            return evidence_cli.run(cfg, paper, args)
+            return rebuild(cfg, paper, args, host)
+        if plugin_cmd is not None:
+            return host.commands()[args.command].run(cfg, paper, args)
     except (KeyError, ValueError, StoreError, FileNotFoundError, OSError) as exc:
         message = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
         print(f"错误：{message}", file=sys.stderr)
         return 2
     return 0
-
-
-def open_store(paper, state_dir: Path | None) -> Store:
-    return Store(paper.state_dir(state_dir) / "annotations.sqlite", paper.name)
 
 
 def port_free(host: str, port: int) -> bool:
@@ -179,7 +212,10 @@ def serve(cfg, paper, args) -> int:
         else:
             print("错误：找不到空闲端口", file=sys.stderr)
             return 2
-    app = create_app(cfg, paper.id, args.state_dir, args.evidence_repo.resolve() if args.evidence_repo else None)
+    # 插件登记的 serve 参数原样作为宿主运行参数交给插件（ctx.options）。
+    core = {"command", "config", "repo", "state_dir", "paper", "port", "host", "next_free", "global_config", "global_repo"}
+    options = {k: v for k, v in vars(args).items() if k not in core}
+    app = create_app(cfg, paper.id, args.state_dir, **options)
     server_files = [p.state_dir(args.state_dir) / "server.json" for p in cfg.papers]
     for path in server_files:
         write_server_file(path, host, port)
@@ -201,118 +237,38 @@ def serve(cfg, paper, args) -> int:
 
 def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp: bool = False,
               doc: str | None = None):
-    from .document import PaperState
+    """旧入口（实现已移到核心 marglot.document.build_doc，插件请直接用那里的）。"""
+    from .document import build_doc as impl
 
-    state = PaperState(paper, cfg.repo, paper.state_dir(state_dir), paper.doc(doc).id)
-    return state, state.get(base_ref=base, include_supp=supp)
-
-
-def export(cfg, paper, args) -> int:
-    from .exporting import export as do_export
-    from .exporting import write_export
-
-    from .exporting import resolve_round
-
-    store = open_store(paper, args.state_dir)
-    doc_filter = None if args.doc in (None, "", "all") else paper.doc(args.doc).id
-    known = paper.docs()[0]
-    names = {d.id: d.name for d in known}
-    rendered: dict = {d.id: None for d in known}
-    status = None if args.status in (None, "", "all") else args.status
-    wanted = {n["doc"] for n in store.list(round=resolve_round(store, args.round), status=status, doc=doc_filter)}
-    if not args.no_locations:
-        for did in [d for d in rendered if d in wanted]:
-            try:
-                _, built = build_doc(cfg, paper, args.state_dir, doc=did)
-                rendered[did] = built.doc
-            except Exception as exc:  # noqa: BLE001 - 稿件渲染失败不影响导出批注本身
-                print(f"警告：{did} 渲染失败，导出不含该文档的段落位置：{exc}", file=sys.stderr)
-    payload, md = do_export(store, rendered.get("main"), args.round, args.status, docs=rendered,
-                            doc_filter=doc_filter, doc_names=names)
-    out_dir = args.out or paper.state_dir(args.state_dir) / "exports"
-    json_path, md_path = write_export(payload, md, out_dir)
-    if args.print_format == "md":
-        print(md)
-    elif args.print_format == "json":
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
-    else:
-        print(json.dumps({"count": payload["count"], "round": payload["round"], "status": payload["status"],
-                          "json": str(json_path), "markdown": str(md_path)}, ensure_ascii=False))
-    return 0
+    return impl(cfg, paper, state_dir, base, supp, doc)
 
 
-def reply(cfg, paper, args) -> int:
-    from .exporting import load_batch
-
-    store = open_store(paper, args.state_dir)
-    if args.batch:
-        results = store.reply_many(load_batch(args.batch))
-        print(json.dumps({"updated": [r["id"] for r in results]}, ensure_ascii=False))
-        return 0
-    if args.id is None or args.status is None:
-        print("错误：单条回复需要 --id 与 --status（或用 --batch 文件）", file=sys.stderr)
-        return 2
-    result = store.reply(args.id, args.status, args.reply)
-    print(json.dumps({"id": result["id"], "status": result["status"], "reply": result["reply"]}, ensure_ascii=False))
-    return 0
-
-
-def dedupe(paper, args) -> int:
-    store = open_store(paper, args.state_dir)
-    groups = store.duplicate_groups()
-    if not groups:
-        print("没有疑似重复批注")
-        return 0
-    for group in groups:
-        keep, rest = group[0], group[1:]
-        print(f"第 {keep['round']} 轮 · {keep['para_id']} · 保留 #{keep['id']}，重复 "
-              + "、".join(f"#{n['id']}" for n in rest) + f" · 创建 {keep['created_at']}")
-        print(f"    引文：{(keep.get('quote') or '（无）')[:60]}")
-        print(f"    内容：{keep['text'][:80]}")
-        for n in rest:
-            if n.get("reply"):
-                print(f"    #{n['id']} 已有回复：{n['reply'][:60]}")
-    total = sum(len(g) - 1 for g in groups)
-    print(f"共 {len(groups)} 组，可合并删除 {total} 条")
-    if args.apply and not args.dry_run:
-        if not args.yes:
-            print("未执行：合并会删除批注，请确认后加 --yes 重新运行", file=sys.stderr)
-            return 2
-        backup = store.backup()
-        removed = store.merge_duplicates()
-        print(f"已备份到 {backup}；删除 {len(removed)} 条：" + "、".join(f"#{n['id']}" for n in removed))
-    else:
-        print("只读模式，未修改任何数据（--apply --yes 才合并）")
-    return 0
-
-
-def rebuild(cfg, paper, args) -> int:
+def rebuild(cfg, paper, args, host: PluginHost) -> int:
     if args.all:
         targets = [d.id for d in paper.docs()[0]]
     else:
         targets = [paper.doc(args.doc).id]
     code = 0
     for did in targets:
-        code = max(code, rebuild_one(cfg, paper, did, args))
+        code = max(code, rebuild_one(cfg, paper, did, args, host))
     return code
 
 
-def rebuild_all(cfg, args) -> int:
+def rebuild_all(cfg, args, host: PluginHost) -> int:
     code = 0
     for paper in cfg.papers:
         for doc in paper.docs()[0]:
-            code = max(code, rebuild_one(cfg, paper, doc.id, args))
+            code = max(code, rebuild_one(cfg, paper, doc.id, args, host))
     return code
 
 
-def rebuild_one(cfg, paper, did: str, args) -> int:
-    from . import builds
+def rebuild_one(cfg, paper, did: str, args, host: PluginHost) -> int:
     from .server import summary
 
     state_dir = paper.state_dir(args.state_dir)
     compiled = None
     if args.compile:
-        compiled = builds.compile_doc(paper, paper.doc(did), state_dir)
+        compiled = host.hook("doc.compile")(paper, paper.doc(did), state_dir)
         if compiled.get("skipped"):
             print(f"{paper.name}/{did}：未编译（{compiled['reason']}）", file=sys.stderr)
         elif not compiled["ok"]:
@@ -326,11 +282,10 @@ def rebuild_one(cfg, paper, did: str, args) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"错误：{paper.name}/{did} 解析失败：{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    previews = []
-    if not args.no_previews:
-        for fid in list(state.figures.items):
-            path = state.figures.preview(fid)
-            previews.append({"id": fid, "file": str(state.figures.items[fid].source), "preview": str(path) if path else None})
+    # 插件的附加输出（钩子 doc.rebuilt，如预先生成图片预览）：JSON 字段与文字行。
+    reports = [report(state, built, args) for report in state.plugins.hooks("doc.rebuilt")]
+    extra_fields = {k: v for r in reports for k, v in (r.get("fields") or {}).items()}
+    extra_lines = [line for r in reports for line in (r.get("lines") or [])]
     cache = state_dir / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     suffix = "" if did == "main" else f"-{did}"
@@ -341,7 +296,7 @@ def rebuild_one(cfg, paper, did: str, args) -> int:
     notified = notify_server(state_dir, paper.id, args.base, supp, did)
     if args.json:
         print(json.dumps({"paper": paper.id, "doc": did, "summary": summary(stats), "stats": stats,
-                          "previews": previews, "notified": notified, "compile": compiled,
+                          **extra_fields, "notified": notified, "compile": compiled,
                           "base": built.doc["header"]["base"]}, ensure_ascii=False, indent=2, default=str))
         return 0
     base = built.doc["header"]["base"]
@@ -360,29 +315,11 @@ def rebuild_one(cfg, paper, did: str, args) -> int:
         print("  同步检查：本文档未参与")
     else:
         print(f"  同步检查：{'可用' if sync['ok'] else '不可用'}，退出码 {sync['exit']}，告警 {dict(sync['warnings'])}")
-    if previews:
-        missing = [p for p in previews if not p["preview"]]
-        print(f"  图片预览 {len(previews) - len(missing)}/{len(previews)}")
+    for line in extra_lines:
+        print(line)
     if compiled and not compiled.get("skipped"):
         print(f"  编译：{'成功' if compiled['ok'] else '失败'}，{compiled['seconds']} s")
     print(f"  快照：{cache / f'document{suffix}.json'}；" + ("已通知运行中的服务" if notified else "未发现运行中的服务"))
-    return 0
-
-
-def init_docs(paper, args) -> int:
-    from .config import DECLARATION, declaration_toml
-
-    text = declaration_toml(paper)
-    target = paper.dir / DECLARATION
-    if not args.write:
-        print(text)
-        print(f"# 写入：python -m marglot init-docs --paper {paper.name} --write", file=sys.stderr)
-        return 0
-    if target.exists() and not args.force:
-        print(f"错误：{target} 已存在（加 --force 覆盖）", file=sys.stderr)
-        return 2
-    target.write_text(text, encoding="utf-8")
-    print(f"已写入 {target}")
     return 0
 
 

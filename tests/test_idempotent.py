@@ -109,8 +109,10 @@ def test_duplicate_groups_and_cli_dedupe(store, tmp_path, cfg, capsys):
     assert len(groups) == 1 and [n["id"] for n in groups[0]] == [1, 2]
 
     paper = cfg.papers[0]
-    cli_store = cli.open_store
-    cli.open_store = lambda p, d: store
+    from marglot import store as storemod
+
+    cli_store = storemod.open_store
+    storemod.open_store = lambda p, d: store
     try:
         assert cli.main(["dedupe", "--paper", paper.id, "--dry-run"]) == 0
         assert len(store.list()) == 3  # 只读
@@ -118,6 +120,6 @@ def test_duplicate_groups_and_cli_dedupe(store, tmp_path, cfg, capsys):
         assert len(store.list()) == 3
         assert cli.main(["dedupe", "--paper", paper.id, "--apply", "--yes"]) == 0
     finally:
-        cli.open_store = cli_store
+        storemod.open_store = cli_store
     assert [n["id"] for n in store.list()] == [1, 3]
     assert list(store.path.parent.glob("annotations.backup-*.sqlite"))

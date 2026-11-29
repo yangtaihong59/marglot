@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="朱批">
+  <rect x="2" y="2" width="28" height="28" rx="3" fill="none" stroke="#C2321C" stroke-width="2.4"/>
+  <text x="16" y="14.2" text-anchor="middle" font-family="Noto Serif SC, Songti SC, STSong, serif" font-weight="900" font-size="10.5" fill="#C2321C">朱</text>
+  <text x="16" y="25.6" text-anchor="middle" font-family="Noto Serif SC, Songti SC, STSong, serif" font-weight="900" font-size="10.5" fill="#C2321C">批</text>
+</svg>

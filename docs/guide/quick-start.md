@@ -1,0 +1,67 @@
+# 快速开始
+
+Marglot 是一个本机运行的网页服务：读取 Git 仓库里的 LaTeX 稿件，把中文主稿和英文稿逐段并排显示，让你在段落上批注。它只监听回环地址，页面不访问任何 CDN，也不需要前端构建。
+
+## 准备
+
+- Python **3.11** 或更高版本，以及 Git。
+- 可选：`pdftoppm` 与 `pdfinfo`（poppler-utils），用来生成 PDF 插图预览、显示页数。缺少时对应功能不可用，其余照常。
+
+```bash
+git clone https://github.com/yangtaihong59/marglot.git
+cd marglot
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## 启动
+
+仓库自带一篇虚构的示例论文（`examples/demo-paper`），可以直接打开：
+
+```bash
+python -m marglot list                    # 列出已登记的论文与各自的文档
+python -m marglot serve --paper example   # 默认端口 8790，只监听 127.0.0.1
+```
+
+然后在浏览器打开 <http://127.0.0.1:8790/>。
+
+- `--paper` 只决定默认打开哪篇；其他论文和文档在页面左上角的“论文 ▾ / 文档 ▾”里切换，不用重启。
+- 端口被占用时，用 `--port 8791` 指定，或加 `--next-free` 顺延到下一个空闲端口。
+- 想接入自己的稿件，见[配置](./configuration)。
+
+::: tip 包装脚本
+仓库根目录的 `./review` 等同于 `python -m marglot`，可以在任意目录调用，例如 `path/to/marglot/review export --paper example`。
+:::
+
+## 在远程机器上用 {#remote}
+
+服务只监听回环地址，远程查看请用 SSH 端口转发。在自己的电脑上运行：
+
+```bash
+ssh -N -L 8790:127.0.0.1:8790 <服务器别名>
+```
+
+再打开 <http://127.0.0.1:8790/> 即可。如果要经私网反向代理访问，见[安全与访问](./security#allowed-hosts)。
+
+## 让服务常驻
+
+服务需要长期运行时，可以放进 tmux。建议用独立的 tmux socket（`-L`），以免误操作你自己的其他 tmux 会话；`env -u TMUX` 让命令在已有的 tmux 里也能执行：
+
+```bash
+cd /path/to/marglot
+env -u TMUX tmux -L marglot new-session -d -s marglot \
+  "bash --noprofile --norc -c 'source .venv/bin/activate && exec python -m marglot serve --paper example'"
+
+env -u TMUX tmux -L marglot ls                          # 查看
+env -u TMUX tmux -L marglot attach -t marglot           # 看输出，Ctrl-b d 退出
+env -u TMUX tmux -L marglot kill-session -t marglot     # 停止；重启即先停再启动
+```
+
+`bash --noprofile --norc` 避免交互式 shell 配置（例如启动菜单）吞掉命令。用 systemd 用户服务等其他方式常驻也可以，只要监听地址保持为回环。
+
+## 下一步
+
+- [稿件组织](./manuscript)：中文主稿、段落编号与文档清单。
+- [一轮审阅](./workflow)：从批注到回复的完整流程。
+- [插件总览](../plugins/)：哪些功能默认开启，怎么开关。

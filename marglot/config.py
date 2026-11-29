@@ -1,4 +1,7 @@
-"""读取 config.toml 与各论文目录的 paper-review.toml：论文、文档、同步工具与服务端口。
+"""读取 config.toml 与各论文目录的 paper-review.toml：论文、文档与服务端口。
+
+插件的设置在 ``[plugins.<名字>]``（经 ``ctx.config`` 读取）；插件化之前就有的旧键（如 ``[defaults]`` /
+``[[papers]]`` 里的浮动体与同步工具选项）原样保留在 ``PaperConfig.settings`` 中，由对应插件读取，核心不解释它们。
 
 论文（“工作”）来源：
 - config.toml 的 [[papers]] 显式登记（可设简称 id、default_base、page_limit 等）；
@@ -29,7 +32,7 @@ DOC_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 DOC_KINDS = ("manuscript", "supplement", "cover-letter", "response", "attachment", "other")
 KIND_NAMES = {"manuscript": "正文", "supplement": "补充材料", "cover-letter": "Cover letter",
               "response": "审稿回复", "attachment": "附件", "other": "其他"}
-# 自动发现与猜测时跳过的目录（旧稿归档、产物、视频工程等）。
+# 自动发现与猜测时跳过的目录（旧稿归档、产物、视频工程、图片目录等；是文件系统目录名，与插件无关）。
 SKIP_DIRS = {"archive", "build", "node_modules", "paper-session", "video", "figures", "sections", "supp", "shared",
              "fonts", "tools", "previews", ".git", "__pycache__", "materials"}
 GUESS_PATTERNS = (
@@ -96,20 +99,23 @@ class DocConfig:
                 "sync": self.sync, "page_limit": self.page_limit, "source": self.source}
 
 
+# config.toml 里核心自己解释的论文键；其余键（[defaults] 与 [[papers]] 合并，论文覆盖默认）进 PaperConfig.settings。
+CORE_PAPER_KEYS = {"id", "dir", "manuscript", "build_dir", "title", "name", "default_base", "page_limit"}
+
+
 @dataclass
 class PaperConfig:
     id: str
     dir: Path
     manuscript: Path
-    sync_tool: Path
     build_dir: str = "build"
     title: str = ""
     default_base: str | None = None
     page_limit: int = 12  # 正文页数上限（以英文稿计）
     source: str = "config"  # config / discovered
     display_name: str = ""  # config.toml 的 name：界面显示的论文名
-    floats: str = "logical"  # logical：图表按段落逻辑位置显示；source：按 LaTeX 源码位置
-    float_prefix_rule: bool = True  # 段号前缀错位的浮动体移回同前缀段落（见 floats.py 规则 2）
+    # 插件读取的旧键（[defaults] 与 [[papers]] 中核心不解释的键，论文覆盖默认；值保持 TOML 原样）。
+    settings: dict = field(default_factory=dict)
 
     @property
     def name(self) -> str:
@@ -229,7 +235,7 @@ def guess_docs(paper: PaperConfig) -> list[DocConfig]:
         if en or zh:
             docs.append(DocConfig(
                 id=did, name=KIND_NAMES[kind], kind=kind, root=ms, zh=zh, en=en, build_dir=paper.build_dir,
-                sync=bool(zh and en and paper.sync_tool.is_file()),
+                sync=bool(zh and en),
                 page_limit=paper.page_limit if did == "main" else None, source="guessed", order=len(docs)))
     known = {(ms / d.main(lang)).resolve() for d in docs for lang in d.langs()}
     candidates: list[Path] = []
@@ -311,9 +317,8 @@ class Config:
     port: int = 8790
     path: Path = DEFAULT_CONFIG
     extra: dict = field(default_factory=dict)
-    sync_default: Path | None = None
     discover: bool = True
-    float_defaults: dict = field(default_factory=dict)
+    defaults: dict = field(default_factory=dict)  # [defaults]（自动发现的论文用它作 settings）
 
     def __post_init__(self):
         self._lock = threading.Lock()
@@ -363,8 +368,7 @@ class Config:
             if manuscript is None and not (path / DECLARATION).is_file():
                 continue
             found.append(PaperConfig(id=path.name, dir=path, manuscript=(manuscript or path).resolve(),
-                                     sync_tool=self.sync_default or path, source="discovered",
-                                     **self.float_defaults))
+                                     source="discovered", settings=dict(self.defaults)))
         return found
 
     def paper(self, key: str) -> PaperConfig:
@@ -394,10 +398,7 @@ def load(path: Path | None = None, repo: Path | None = None) -> Config:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     repo = (repo or (path.parent / data.get("repo", "../.."))).resolve()
     server = data.get("server", {})
-    defaults = data.get("defaults", {})
-    sync_path = defaults.get("sync_tool")
-    sync_default = (repo / sync_path).resolve() if sync_path else TOOL_DIR / "scripts" / "zh_en_sync.py"
-    float_defaults = float_options(defaults, {"floats": "logical", "float_prefix_rule": True})
+    defaults = dict(data.get("defaults", {}))
     papers = []
     for item in data.get("papers", []):
         paper_dir = (repo / item["dir"]).resolve()
@@ -406,31 +407,21 @@ def load(path: Path | None = None, repo: Path | None = None) -> Config:
         manuscript = (paper_dir / item.get("manuscript", "manuscript-ieee")).resolve()
         if not manuscript.is_relative_to(paper_dir):
             raise ValueError(f"稿件目录必须在论文目录内：{item}")
-        sync_tool = (repo / item["sync_tool"]).resolve() if item.get("sync_tool") else sync_default
         papers.append(
             PaperConfig(
                 id=item.get("id", paper_dir.name),
                 dir=paper_dir,
                 manuscript=manuscript,
-                sync_tool=sync_tool,
                 build_dir=item.get("build_dir", "build"),
                 title=item.get("title", ""),
                 display_name=str(item.get("name", "")).strip(),
                 default_base=item.get("default_base") or None,
                 page_limit=int(item.get("page_limit", 12)),
-                **float_options(item, float_defaults),
+                settings={**defaults, **{k: v for k, v in item.items() if k not in CORE_PAPER_KEYS}},
             )
         )
     host = server.get("host", "127.0.0.1")
     if host not in LOOPBACK:
         raise ValueError(f"config.toml 的 server.host 只能是本机回环地址：{host}")
     return Config(repo=repo, configured=papers, host=host, port=int(server.get("port", 8790)), path=path, extra=data,
-                  sync_default=sync_default, discover=bool(data.get("discover", True)), float_defaults=float_defaults)
-
-
-def float_options(table: dict, fallback: dict) -> dict:
-    """浮动体排版选项：floats = "logical" | "source"，float_prefix_rule = true | false。"""
-    floats = table.get("floats", fallback["floats"])
-    if floats not in ("logical", "source"):
-        raise ValueError(f"floats 只能是 logical 或 source：{floats}")
-    return {"floats": floats, "float_prefix_rule": bool(table.get("float_prefix_rule", fallback["float_prefix_rule"]))}
+                  discover=bool(data.get("discover", True)), defaults=defaults)

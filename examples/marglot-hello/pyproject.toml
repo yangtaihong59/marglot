@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marglot-hello"
+version = "0.1.0"
+description = "Marglot 示例第三方插件：/api/x-hello、hello 命令、订阅 round.submitted"
+requires-python = ">=3.10"
+
+[project.entry-points."marglot.plugins"]
+hello = "marglot_hello:PLUGIN"
+
+[tool.setuptools]
+packages = ["marglot_hello"]

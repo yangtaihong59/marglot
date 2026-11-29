@@ -12,7 +12,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-TOOL = Path(__file__).resolve().parents[1] / "scripts" / "zh_en_sync.py"
+TOOL = Path(__file__).resolve().parents[1] / "marglot" / "ext" / "zh_en_sync" / "zh_en_sync.py"
 SPEC = importlib.util.spec_from_file_location("zh_en_sync", TOOL)
 sync = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = sync

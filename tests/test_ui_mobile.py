@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from test_ui import browser, live_url, open_page  # noqa: E402,F401
+from test_ui import open_page  # noqa: E402
 
 PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
 

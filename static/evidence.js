@@ -1,5 +1,6 @@
 // 证据与双重核实：正文中的主张标记、证据抽屉（原文/翻译/原图/签名/作者确认）、筛选与总览。
-// 由 app.js 以 window.PREvidence(ctx) 创建；ctx 提供 api、esc、findQuote、toast 与当前状态 S。
+// 内置插件 evidence-ui（后端插件 evidence 提供 /api/papers/{pid}/evidence…）：以 Marglot.plugin 注册，
+// 由插件核心（static/plugins.js）用 ctx 创建；ctx 提供 api、esc、findQuote、toast、closeSettings、reload 与当前状态 S。
 (function () {
   'use strict';
 
@@ -17,7 +18,7 @@
     ['awaiting-author', '待作者确认'], ['problem', '失效或失锚'], ['verified', '已核实'], ['author-rejected', '作者存疑'],
   ];
 
-  window.PREvidence = function (ctx) {
+  function create(ctx) {
     const { api, esc, findQuote, toast } = ctx;
     const E = { claims: [], byPara: new Map(), byId: new Map(), statuses: {}, counts: {}, open: null };
 
@@ -143,9 +144,9 @@
       el.className = 'ev-drawer';
       el.hidden = true;
       el.setAttribute('aria-label', '证据');
-      document.body.appendChild(el);
+      ctx.mountDrawer(el);  // 插槽 drawer：抽屉的挂载点
       el.addEventListener('click', onDrawerClick);
-      if (window.PRUI) window.PRUI.attachSheetDrag(el, '.sheet-grab');
+      ctx.attachSheetDrag(el, '.sheet-grab');
       return el;
     }
 
@@ -413,7 +414,7 @@
         if (row) { dlg.close(); jumpTo(row.dataset.claim); }
       });
       dlg.showModal();
-      if (window.PRUI && window.PRUI.isMobile()) window.PRUI.attachSheetDrag(dlg, '.sheet-grab');
+      if (ctx.isMobile()) ctx.attachSheetDrag(dlg, '.sheet-grab');
     }
 
     function jumpTo(id) {
@@ -460,5 +461,33 @@
     });
 
     return { load, decorate, rowHas, openClaim, close, overview, jump, FILTERS, state: E };
-  };
+  }
+
+  // 插件钩子：设置里的筛选、跳转按钮由本插件插进 index.html 的插槽，快捷键说明经 keyHelp 声明；插件关闭时这些界面一并消失。
+  const BTN = (id, title, text) => `<button type="button" class="btn touch-only" id="${id}" title="${title}">${text}</button>`;
+  window.Marglot.plugin('evidence-ui', (ctx) => {
+    const ev = create(ctx);
+    return {
+      api: ev,
+      load: ({ pid, docId }) => ev.load(pid, docId),
+      decorateRow: (el, row) => ev.decorate(el, row),
+      filters: [{
+        key: 'evidence', label: '证据', aria: '证据核实状态', options: FILTERS,
+        test: (row, value) => ev.rowHas(row, value),
+        chip: (value) => `证据 ${(FILTERS.find(([v]) => v === value) || [0, value])[1]}`,
+      }],
+      hotkeys: { e: () => ev.jump(1), E: () => ev.jump(-1) },
+      keyHelp: [{ order: 65, keys: '<kbd>e</kbd> / <kbd>E</kbd>', text: '跳到下一条 / 上一条待作者确认或有分歧的证据，并打开证据抽屉' }],
+      tapIgnore: '.ev-mark, .ev-badge',  // 手机上轻点主张标记打开抽屉，不算选中段落
+      slots: {
+        'jump-actions': BTN('act-ev-prev', '上一条待作者确认的证据（E）', '证据 ↑') + BTN('act-ev-next', '下一条待作者确认的证据（e）', '证据 ↓'),
+        'filters-foot': '<button id="ev-overview-btn" class="link" type="button">证据总览</button>',
+      },
+      mount() {
+        document.getElementById('ev-overview-btn').addEventListener('click', () => { ctx.closeSettings(); ev.overview(); });
+        document.getElementById('act-ev-prev').addEventListener('click', () => { ctx.closeSettings(); ev.jump(-1); });
+        document.getElementById('act-ev-next').addEventListener('click', () => { ctx.closeSettings(); ev.jump(1); });
+      },
+    };
+  });
 })();

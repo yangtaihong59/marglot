@@ -12,3 +12,8 @@ dir = "examples/demo-paper"
 manuscript = "manuscript"
 title = "示例论文"
 page_limit = 12
+
+# 插件：公开版默认关闭 builds、zh-en-sync、sync-badges、evidence、evidence-ui、round-events（见 PLUGINS.md）。
+# 需要时取消注释并按需删减：
+# [plugins]
+# enable = ["zh-en-sync", "sync-badges"]

@@ -7,8 +7,14 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from marglot import evidence as ev
-from marglot.evidence_extract import cite_claims, dedupe_against, extract, ledger_matches, parse_ledger
+from marglot.ext.evidence import evidence as ev
+from marglot.ext.evidence.extract import (
+    cite_claims,
+    dedupe_against,
+    extract,
+    ledger_matches,
+    parse_ledger,
+)
 from marglot.server import create_app
 
 HEADERS = {"X-Paper-Review": "1"}
@@ -184,8 +190,8 @@ def test_cite_claims_in_table_use_cell_or_row():
 
 
 def test_references_bib_manifest_and_search(tmp_path):
-    from marglot.auxdata import parse_bib_entries
-    from marglot.evidence_extract import References
+    from marglot.ext.evidence.extract import References
+    from marglot.ext.latex.auxdata import parse_bib_entries
 
     paper = tmp_path / "paper"
     (paper / "materials" / "references" / "pdfs").mkdir(parents=True)
@@ -268,7 +274,7 @@ def test_api_list_confirm_and_media(cfg, tmp_path):
 
 
 def test_refnotes_template_lock_and_append(tmp_path):
-    from marglot.refnotes import RefNotes
+    from marglot.ext.evidence.refnotes import RefNotes
 
     notes = RefNotes(tmp_path)
     src = {"bib": "x2020", "title": "The X Filter", "authors": ["Jane Doe"], "year": "2020", "doi": "10.1/x",

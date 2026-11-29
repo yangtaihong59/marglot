@@ -1,0 +1,39 @@
+# 安全与访问
+
+Marglot 是单人、本机使用的工具，不是面向公网的多用户服务。它的安全边界很简单：只让本机访问，只读稿件，只写自己的数据目录。这些规则由基座插件 `access-loopback` 执行，它必须启用，关掉时服务拒绝启动。
+
+## 只监听回环地址
+
+`serve` 只接受 `127.0.0.1`、`localhost` 或 `::1` 作为监听地址，写成其他地址会直接拒绝启动。远程使用请走 SSH 端口转发（见[快速开始](./quick-start#remote)），**不要把服务直接暴露到公网**。
+
+## Host 白名单 {#allowed-hosts}
+
+即使只监听回环，恶意网页也可能借 DNS 重绑定把自己的域名解析到 `127.0.0.1` 来访问服务。为此 Marglot 检查每个请求的 `Host` 头，默认只接受回环名。
+
+如果你确实要经私网反向代理（例如内网的 nginx 或其他私网代理）访问，用环境变量显式放行代理使用的主机名（不含端口，逗号分隔）：
+
+```bash
+MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.internal" python -m marglot serve --paper my-paper
+```
+
+其他主机名仍然拒绝。旧变量名 `PAPER_REVIEW_ALLOWED_HOSTS` 仍然有效。
+
+## 写请求头
+
+所有写操作（新建批注、提交一轮、标记已读等）都必须带请求头 `X-Paper-Review: 1`。浏览器的跨站表单和简单请求带不了自定义头，这样可以挡住跨站请求伪造。页面自己的脚本会自动带上；用脚本调接口时记得加。
+
+## 读写范围
+
+- 论文只来自配置里的显式登记或仓库根目录的自动发现；文档路径限定在论文目录内，图片只按解析时登记的编号提供，静态文件只来自 `static/`。不接受任意路径。
+- 稿件源文件、构建产物和 Git 工作区一律**只读**。写入只发生在 `<论文>/paper-session/review/`。
+- 例外都要你主动触发：
+  - 提交一轮时，在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存稿件快照（不碰 `.git/index`，不随普通 push 推送）；
+  - `init-docs --write` 写 `paper-review.toml`；
+  - 启用 `builds` 插件并点“编译并解析”（或 `rebuild --compile`）时，按 `paper-review.toml` 声明的命令编译。命令以参数列表执行、不经 shell，可执行文件要在白名单里。**只对自己信任的稿件仓库启用 `builds`**；
+  - 启用 `evidence` 插件后，作者在网页上确认证据时，追加写入 `<论文>/evidence/attestations.jsonl`。
+
+## 外部命令
+
+所有外部命令（git、pdfinfo、pdftoppm、pdftotext、latexmk、同步脚本）都只经一个入口执行：参数必须是列表、不经 shell、标准输入为空、必须给超时，可执行文件必须由调用它的插件事先声明。未声明的命令会被拒绝。`GET /api/plugins` 列出每个插件声明的命令和最近 30 次调用记录（包括被拒绝的）。
+
+插件作者需要遵守的约定见[插件作者指南](../plugins/authoring#run-tool)。

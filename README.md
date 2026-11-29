@@ -1,5 +1,7 @@
 # Marglot · 朱批：双语论文修改与审阅
 
+文档站：<https://yangtaihong59.github.io/marglot/>
+
 > 原名 **paper-review**（2026-11-29 更名，旧仓库地址自动跳转）。Marglot 取 margin（页边）与 polyglot（多语）：在页边给多语稿件批注；中文名“朱批”取古人以朱笔在页边批注之意。
 
 一个面向 LaTeX 稿件的本地工具：以中文为主稿，用稳定段落编号同步英文，并在网页中逐段对照、批注和回复。一个服务可同时管理多篇论文，每篇论文下可有多个 LaTeX 文档（正文、补充材料、cover letter、审稿回复等）。页面仅监听回环地址，数学公式使用随仓库提供的 KaTeX，无需前端构建或 CDN。桌面、手机和 8–11 英寸平板各有专门的版式。
@@ -63,7 +65,7 @@ python -m marglot serve --config config.local.toml --paper my-paper
 python -m marglot rebuild --config config.local.toml --paper my-paper
 ```
 
-默认同步工具是本仓库的 `scripts/zh_en_sync.py`；若配置 `[defaults] sync_tool` 或论文条目的 `sync_tool`，路径相对 `repo`（也可为绝对路径）。每篇稿件需要英文 `main.tex`、中文 `zh/main.tex`，及两边 `\input` 引用的内容；对应段落分别标 `%%¶ intro-01` 和 `%%¶ intro-01 zh=<中文指纹>`。两边用相同编号，编号不重用。工具可读取 `shared/`、`glossary.tsv`、各语言的 `.aux` / `.bbl` 与图片。它是面向此约定的 LaTeX 渲染器，不保证支持全部宏；未知宏会显示出来供检查。
+中英同步脚本随包分发：`marglot/ext/zh_en_sync/zh_en_sync.py`（只依赖 Python 标准库）；若配置 `[plugins.zh-en-sync] tool`、`[defaults] sync_tool` 或论文条目的 `sync_tool`，路径相对 `repo`（也可为绝对路径）。页面上的逐段同步徽标需要启用 `zh-en-sync` 与 `sync-badges` 插件（见下文“插件”）。每篇稿件需要英文 `main.tex`、中文 `zh/main.tex`，及两边 `\input` 引用的内容；对应段落分别标 `%%¶ intro-01` 和 `%%¶ intro-01 zh=<中文指纹>`。两边用相同编号，编号不重用。工具可读取 `shared/`、`glossary.tsv`、各语言的 `.aux` / `.bbl` 与图片。它是面向此约定的 LaTeX 渲染器，不保证支持全部宏；未知宏会显示出来供检查。
 
 ### 多个文档
 
@@ -90,14 +92,14 @@ root = "letters"
 en = "response.tex"
 ```
 
-没有声明文件时按常见文件名猜测（`main.tex`、`supplementary.tex`，以及文件名含 cover / response / rebuttal / letter / appendix 的 `.tex`）。只有一种语言的文档固定为单语视图。批注、已读和对比基准按文档分开；批注轮次按论文计，一次提交覆盖全部文档。声明了 `build` 时，可在“设置 → 信息 → 文档与构建”中“编译并解析”，命令以参数列表在主文件所在目录运行，日志写在 `paper-session/review/builds/`。
+没有声明文件时按常见文件名猜测（`main.tex`、`supplementary.tex`，以及文件名含 cover / response / rebuttal / letter / appendix 的 `.tex`）。只有一种语言的文档固定为单语视图。批注、已读和对比基准按文档分开；批注轮次按论文计，一次提交覆盖全部文档。声明了 `build` 并启用 `builds` 插件时，可在“设置 → 信息 → 文档与构建”中“编译并解析”，命令以参数列表在主文件所在目录运行，日志写在 `paper-session/review/builds/`。
 
 ## 修改流程
 
-1. 在中文主稿修改后，执行 `python scripts/zh_en_sync.py changes --root <稿件目录> --since <同步点> --output <输出前缀>`，检查新增、改动、删除和调序。
-2. 同步英文并人工核对译义、数学式和引用，逐段更新英文编号行的中文 SHA。指纹算法与 `scripts/zh_en_sync.py` 的 `fingerprint()` 一致；不要批量盖章绕过翻译核对。
-3. 执行 `python scripts/zh_en_sync.py check --root <稿件目录> --json`。退出码 0 表示通过，1 表示有告警，2 表示运行错误。检查数字和引用集合、术语及漂移，不能替代人工核对。
-4. 按稿件自己的构建说明编译中英文 PDF，再用 `report --root <稿件目录> --since <同步点> --zh-pdf <中文PDF> --en-pdf <英文PDF>` 生成比较报告。页面上限通过 `sync-config.json` 的 `max_pages` 设置，缺省为 18；报告与检查无告警后可用 `mark-synced` 创建快照和 `zh-en-sync/*` 标签。此操作修改 Git 对象和标签，不会 push；首次同步和参数参见 `python scripts/zh_en_sync.py --help` 及各子命令的 `--help`。
+1. 在中文主稿修改后，执行 `python marglot/ext/zh_en_sync/zh_en_sync.py changes --root <稿件目录> --since <同步点> --output <输出前缀>`，检查新增、改动、删除和调序。
+2. 同步英文并人工核对译义、数学式和引用，逐段更新英文编号行的中文 SHA。指纹算法与 `marglot/ext/zh_en_sync/zh_en_sync.py` 的 `fingerprint()` 一致；不要批量盖章绕过翻译核对。
+3. 执行 `python marglot/ext/zh_en_sync/zh_en_sync.py check --root <稿件目录> --json`。退出码 0 表示通过，1 表示有告警，2 表示运行错误。检查数字和引用集合、术语及漂移，不能替代人工核对。
+4. 按稿件自己的构建说明编译中英文 PDF，再用 `report --root <稿件目录> --since <同步点> --zh-pdf <中文PDF> --en-pdf <英文PDF>` 生成比较报告。页面上限通过 `sync-config.json` 的 `max_pages` 设置，缺省为 18；报告与检查无告警后可用 `mark-synced` 创建快照和 `zh-en-sync/*` 标签。此操作修改 Git 对象和标签，不会 push；首次同步和参数参见 `python marglot/ext/zh_en_sync/zh_en_sync.py --help` 及各子命令的 `--help`。
 5. 在网页选择段落、添加批注并提交一轮；用命令行 `export` 导出，处理后用 `reply` 写回，再用 `rebuild` 刷新。随仓库附有供 AI 使用的 `.agents/skills/paper-zh-en-sync/SKILL.md`。
 
 ```bash
@@ -118,7 +120,7 @@ python -m marglot rebuild --config config.local.toml --all-papers
 - **引用悬停**：`\cite` 编号取自各语言 `.aux`，悬停显示 `.bbl` 中的条目；压缩后的引用组（如 [17–19]）悬停列出组内全部文献。
 - **批注与轮次**：选中文字批注，自动带引文；可跨段批注、加分类标签。批注栏默认只显示“本轮 + 待处理”，可按轮次与状态筛选，历史批注折叠；点“提交批注”先看提交页（按文档、段落分组），确认后锁定本轮。
 - **接受 / 再改**：处理方回复后可“接受”或“再改”（追问挂在原批注下形成对话串）；已提交批注可展开该段提交时与现在的行内差异。
-- **提交事件与页数**：提交时在 `<论文>/paper-session/review/events/` 写事件文件，供外部脚本守望；顶栏显示英文正文页数/上限（需要 `pdfinfo`）。
+- **提交事件与页数**：启用 `round-events` 插件时，提交后在 `<论文>/paper-session/review/events/` 写事件文件，供外部脚本守望；顶栏显示英文正文页数/上限（需要 `pdfinfo`）。
 - **离线草稿与幂等**：网络失败时批注暂存在浏览器 localStorage，恢复后自动补发；后端用 `client_request_id` 去重，命令行 `dedupe` 可合并历史重复。
 - **手机与平板**：手机（≤ 900 px）为单栏正文 + 底部工具栏，轻点段落浮出操作条（批注、已读、对比、看另一语言），批注、目录、设置、提交都是可下滑关闭的底部抽屉，左右滑动切换中 / 双 / 英，避开刘海与手势条。8–11 英寸触屏平板竖屏单栏、横屏常驻目录。
 - **快捷键与按钮**：`h` 顶栏、`b` 设置、`t` 目录、`n` 批注、`s` 批注位置、`j` / `k` 下一条 / 上一条待处理批注、`e` / `E` 下一条 / 上一条待确认证据、`?` 帮助；快捷键功能在目录与顶栏都有对应的可见按钮。
@@ -127,7 +129,7 @@ python -m marglot rebuild --config config.local.toml --all-papers
 
 ## 证据与双重核实（可选）
 
-用来核实稿件中的实质性内容：对某篇文献的描述、正文里的数字、图表。每条“主张”挂在某段的一句话（或一个引用）上，附结构化证据，再经过两道核实：AI 签名（可多次、多模型交叉）与作者在网页上确认。不使用时没有任何影响。
+用来核实稿件中的实质性内容：对某篇文献的描述、正文里的数字、图表。需要在配置里启用 `evidence` 与 `evidence-ui` 插件。每条“主张”挂在某段的一句话（或一个引用）上，附结构化证据，再经过两道核实：AI 签名（可多次、多模型交叉）与作者在网页上确认。不使用时没有任何影响。
 
 - **存储**：`<论文>/evidence/claims/c0001.json`（一条主张一个文件，schema `paper_review.claim.v1`：类型、锚点段落与原句、引用键、证据项：原文摘录与翻译、原图、数据来源、图表数据）与只追加的 `<论文>/evidence/attestations.jsonl`（AI 签名、机械检查、作者确认）。这两者建议随稿件进 Git 以便审查；原图、截图、候选与本地 PDF 放 `<论文>/paper-session/evidence/`（不入库）。
 - **哈希与失效**（`hash_v = 2`）：每条核实记录带被核实内容的 SHA-256（类型、复述、中文引文、引用键、全部证据项；不含备注、段落编号和英文引文）。主张或证据一改，旧签名和作者确认全部失效；英文引文变化只作提示（“英文引文已变 / 英文未同步”），不让签名失效。“签名”是带内容哈希的核实记录，不是密码学签名，防篡改靠 Git 历史。
@@ -157,6 +159,25 @@ python -m marglot rebuild --config config.local.toml --all-papers
 
 可选约定：`extract` 会把 `\devnum{}` 数字匹配到稿件目录的 `numbers_ledger.md`，把图表关联到 `materials/figure-scripts/` 里的脚本；`sources` 会读取 `materials/references/manifest.json`（引用键 → 本地 PDF）。没有这些文件时相应部分为空。
 
+## 插件
+
+除核心（论文与文档注册、段落模型与中英对齐、批注存储协议、HTTP 与事件总线、插件加载）外，功能都是插件，内置 24 个，实现在 `marglot/ext/<插件>/`。公开版默认关闭下面几个，需要时在配置里点名：
+
+| 插件 | 作用 | 为什么默认关 |
+|---|---|---|
+| `builds` | 文档面板的“编译并解析”、`rebuild --compile` | 会执行 `paper-review.toml` 声明的编译命令 |
+| `zh-en-sync`、`sync-badges` | 逐段中英同步状态与页面徽标 | 依赖中英同步的编号与指纹约定 |
+| `evidence`、`evidence-ui` | 证据与双重核实 | 依赖本地 PDF 与证据库 |
+| `round-events` | 提交一轮后写事件文件 | 供外部脚本守望，单人使用时用不上 |
+
+```toml
+[plugins]
+enable  = ["zh-en-sync", "sync-badges"]   # 打开默认关闭的插件，或点名已安装的第三方插件
+disable = ["drafts"]                      # 关掉默认开启的插件
+```
+
+名字写错或依赖缺失时服务在启动时直接报错。运行中的服务可用 `GET /api/plugins` 查看全部插件、启用状态、钩子与外部命令声明。第三方插件经 entry points 组 `marglot.plugins` 分发，只在 `enable` 里点名才加载；写法见 [PLUGINS.md](PLUGINS.md) 与示例 `examples/marglot-hello/`，完整说明见[文档站](https://yangtaihong59.github.io/marglot/plugins/)。
+
 ## 数据与安全
 
 批注、已读状态、缓存、导出与编译日志保存在 `<论文>/paper-session/review/`；请将 `paper-session/` 加入自己论文仓库的 `.gitignore`。网页只读取稿件；写入只发生在该目录，以及作者确认证据时追加的 `<论文>/evidence/attestations.jsonl`。声明了 `build` 并点“编译并解析”（或 `rebuild --compile`）时会运行声明的编译命令，请只对自己信任的稿件仓库启用。提交一轮时会在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存当时的工作区快照（不碰 `.git/index`，不随普通 push 推送）。服务仅接受回环监听和回环 Host（及 `PAPER_REVIEW_ALLOWED_HOSTS` 显式放行的主机名），写请求需要专用请求头；它不是面向公网的多用户服务，不要直接暴露到公网。
@@ -169,4 +190,11 @@ playwright install chromium   # 浏览器端测试需要；缺少时这些测试
 python -m pytest
 ```
 
-测试在临时目录里生成虚构稿件仓库（含同步标签、单侧段落、插图、表格、参考文献与 PDF）和虚构的多论文、多文档仓库，使用临时状态目录，不写真实论文。浏览器端测试覆盖桌面、手机与平板版式，还需要 `pdfinfo`（页数）与 `node`（KaTeX 检查）。KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。
+测试在临时目录里生成虚构稿件仓库（另有固定的虚构稿件 `tests/fixtures/demo-repo/`）（含同步标签、单侧段落、插图、表格、参考文献与 PDF）和虚构的多论文、多文档仓库，使用临时状态目录，不写真实论文。浏览器端测试覆盖桌面、手机与平板版式，还需要 `pdfinfo`（页数）与 `node`（KaTeX 检查）。文档站本地构建（需要 Node.js 20+ 与 pnpm，版本由 `package.json` 的 `packageManager` 指定，可经 corepack 调用）：
+
+```bash
+corepack pnpm install
+corepack pnpm docs:build      # 或 docs:dev 本地预览
+```
+
+KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。

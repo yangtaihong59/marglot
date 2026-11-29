@@ -6,3 +6,7 @@ __pycache__/
 */paper-session/
 **/build/
 config.local.toml
+# 文档站（VitePress）的依赖与构建产物
+node_modules/
+docs/.vitepress/dist/
+docs/.vitepress/cache/

@@ -1,0 +1,345 @@
+"""插件核心：注册、依赖解析、生命周期、事件与扩展点登记（设计见任务目录 DESIGN-plugins.md）。
+
+核心只做四件事：
+1. 收集插件声明（``Plugin``，冻结数据类）——内置插件在 ``marglot.builtin`` 显式列出，第三方插件由调用方显式传入
+   或经 entry points 点名加载；不做目录扫描、不按配置里的字符串动态 import。核心模块只认钩子、事件与服务，
+   不按名字认插件（唯一的名单在 ``marglot.builtin``）。
+2. 按配置决定启用集合（``[plugins] enable / disable``），按 ``requires`` 拓扑排序；缺依赖或依赖被禁用时直接报错（fail closed）。
+3. 依次调用 ``setup(ctx)``，插件通过 ``PluginContext`` 登记自己的扩展：HTTP 路由、命令行子命令、``serve`` 参数、
+   前端脚本与样式、事件处理器、对其他插件公开的服务。
+4. 事件总线：``emit`` 把核心事件（如 ``round.submitted``）分发给订阅者；处理器出错只记入 ``errors``，不影响核心请求。
+
+插件之间不互相导入私有符号：要用别的插件的能力，声明 ``requires`` 后经 ``ctx.service(<插件>, <名字>)`` 取。
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+
+from . import tools
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable, Sequence
+
+ENTRY_GROUP = "marglot.plugins"  # 第三方插件的 entry points 组；只加载 [plugins] enable 里点名的
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+# 资产路径：只允许 static/ 下的相对路径（由 StaticFiles 提供，受 CSP script-src 'self' 约束）。
+ASSET_RE = re.compile(r"^static/[A-Za-z0-9_./-]+\.(?:js|css)$")
+# 核心发出的事件（原型只接了 round.submitted；其余见 DESIGN-plugins.md 的事件表）；
+# 插件也可以发、订阅已启用插件命名空间下的事件（"<插件名>.<事件>"）。
+CORE_EVENTS = frozenset({"round.submitted"})
+# 核心钩子：核心在固定位置调用，插件按合同返回结果（与事件不同，钩子的返回值会被核心使用；异常照常外抛）。
+#   doc.status(paper, doc, state_dir, parsed) -> dict       文档清单每一项的附加字段（如构建状态 {"status": …}）
+#   doc.compile(paper, doc, state_dir) -> dict              按声明编译一个文档（至多一个插件提供）
+#   document.payload(paper, doc, store, payload) -> dict    /document 响应的附加字段（返回要合并的字段）
+#   文档流水线（marglot.document.build；pipe 是 document.Pipeline；条目与渲染结果的合同见 marglot.model）：
+#   doc.source(pipe, provider|None, lang) -> env           文档源：一种语言的遍历结果（provider 为 None 时给空环境）
+#   doc.render(pipe, env, lang, assets, base=False) -> Rendered   渲染一种语言
+#   doc.assets(pipe, envs) -> assets|None                   渲染前准备图片等资源（没有提供者时渲染器拿到 None）
+#   doc.sync(pipe) -> {check, per_id, global, header}       逐段同步状态（没有提供者时各行不带 sync）
+#   doc.base(pipe) -> {name, commit, note, error, rendered} 对比基准（没有提供者时不标改动）
+#   doc.rows(pipe, rows, item_of) -> (rows, warnings)       行变换，按插件依赖顺序串联（如浮动体重排）
+#   doc.finish(pipe, envs, payload) -> None                 收尾：给 /document 响应补字段（如公式宏表）
+#   doc.signature(paper, repo, state_dir, ext) -> [str]     页面版本指纹的附加部分（如图片源文件、默认基准）
+#   doc.rebuilt(state, built, args) -> {fields, lines}      命令行 rebuild 的附加输出（JSON 字段与文字行）
+#   round.sync_tag(paper) -> str|None                       提交一轮时记下的同步点
+#   store.open(paper, path) -> AnnotationStore              批注库后端（必须恰有一个提供者；协议见 store.AnnotationStore）
+#   http.guard(request) -> Response|None                    访问守卫，按插件依赖顺序串联，任何一个返回响应即拒绝；
+#                                                          第一个守卫必须来自 essential 插件（见 Plugin.essential）
+CORE_HOOKS = {"doc.status": "many", "doc.compile": "one", "document.payload": "many",
+              "doc.source": "one", "doc.render": "one", "doc.assets": "one", "doc.sync": "one", "doc.base": "one",
+              "doc.rows": "many", "doc.finish": "many", "doc.signature": "many", "doc.rebuilt": "many",
+              "round.sync_tag": "one", "store.open": "one", "http.guard": "many"}
+
+
+class PluginError(ValueError):
+    """声明、配置或依赖错误（启动时即报，不静默跳过）。"""
+
+
+@dataclass(frozen=True)
+class Plugin:
+    name: str
+    version: str
+    summary: str
+    setup: Callable[["PluginContext"], None]
+    requires: tuple[str, ...] = ()
+    default: bool = True               # 未在配置里提到时是否启用（公开版默认集合）
+    capabilities: tuple[str, ...] = ()  # 声明性：写入哪些目录、执行哪些外部命令（见 DESIGN-plugins.md 安全一节）
+    essential: bool = False            # 必须启用（disable 时启动报错）；访问守卫链的第一个守卫只能来自这类插件。
+    #                                    只对宿主的内置清单生效：entry points 加载的第三方插件不能声明 essential。
+
+    def __post_init__(self):
+        if not NAME_RE.match(self.name):
+            raise PluginError(f"插件名不合法：{self.name!r}")
+        for dep in self.requires:
+            if not NAME_RE.match(dep):
+                raise PluginError(f"插件 {self.name} 的依赖名不合法：{dep!r}")
+
+
+@dataclass
+class CliCommand:
+    name: str
+    add_parser: Callable  # (subparsers, add_common) -> None
+    run: Callable         # (cfg, paper, args) -> int
+    plugin: str = ""
+    order: int = 70       # 帮助文本中的位置（核心：serve 10、rebuild 40、list 90；同值按登记顺序）
+
+
+@dataclass
+class Contributions:
+    routes: list[Callable] = field(default_factory=list)       # (app, services) -> None
+    commands: list[CliCommand] = field(default_factory=list)
+    serve_args: list[Callable] = field(default_factory=list)   # (serve_parser) -> None
+    scripts: list[str] = field(default_factory=list)
+    styles: list[str] = field(default_factory=list)
+    early_scripts: list[str] = field(default_factory=list)  # 放在核心脚本（readscope.js、plugins.js）之前，如第三方库
+    early_styles: list[str] = field(default_factory=list)   # 放在 app.css 之前，使核心样式可以覆盖
+
+
+class PluginContext:
+    """传给 ``setup`` 的登记接口。``config`` 是 config.toml 的 ``[plugins.<名字>]`` 表（只读拷贝）。"""
+
+    def __init__(self, host: "PluginHost", plugin: Plugin, config: dict, options: dict):
+        self._host = host
+        self.plugin = plugin
+        self.name = plugin.name
+        self.config = dict(config)
+        self.options = options  # 宿主传入的运行参数（命令行 serve 的参数等），按键取，没有时为 None
+        self.extra_tools: frozenset[str] = frozenset()
+
+    # -- 后端扩展点 --
+    def add_routes(self, register: Callable) -> None:
+        self._host._contrib(self.name).routes.append(register)
+
+    def add_command(self, name: str, add_parser: Callable, run: Callable, order: int = 70) -> None:
+        self._host._add_command(CliCommand(name, add_parser, run, self.name, order))
+
+    def add_hook(self, hook: str, fn: Callable) -> None:
+        """登记核心钩子（见 CORE_HOOKS）。"""
+        self._host._add_hook(self.name, hook, fn)
+
+    def add_serve_args(self, add: Callable) -> None:
+        self._host._contrib(self.name).serve_args.append(add)
+
+    # -- 前端扩展点 --
+    def add_script(self, path: str, early: bool = False) -> None:
+        c = self._host._contrib(self.name)
+        (c.early_scripts if early else c.scripts).append(_asset(path, self.name))
+
+    def add_style(self, path: str, early: bool = False) -> None:
+        c = self._host._contrib(self.name)
+        (c.early_styles if early else c.styles).append(_asset(path, self.name))
+
+    # -- 事件与服务 --
+    def on(self, event: str, handler: Callable) -> None:
+        self._host._subscribe(self.name, event, handler)
+
+    def provide(self, key: str, value: Any) -> None:
+        self._host.services[(self.name, key)] = value
+
+    # -- 外部命令（只允许 capabilities 里 exec: 声明过的可执行文件，见 marglot.tools）--
+    def run_tool(self, argv, **kw):
+        return tools.run(self.name, argv, extra=self.extra_tools, **kw)
+
+    def allow_tools(self, names) -> None:
+        """把用户在本插件配置命名空间里写的命令追加进白名单（如 [plugins.<名字>] tools = ["make"]），
+        只对这个宿主有效；/api/plugins 的 extra_tools 会列出来。"""
+        self.extra_tools = self.extra_tools | tools.clean_names(self.name, names)
+        self._host.extra_tools[self.name] = sorted(self.extra_tools)
+
+    def service(self, plugin: str, key: str) -> Any:
+        if plugin not in self.plugin.requires:
+            raise PluginError(f"插件 {self.name} 未声明依赖 {plugin}，不能取它的服务 {key}")
+        try:
+            return self._host.services[(plugin, key)]
+        except KeyError:
+            raise PluginError(f"插件 {plugin} 没有提供服务 {key}") from None
+
+
+def _asset(path: str, owner: str) -> str:
+    if not ASSET_RE.match(path) or ".." in path:
+        raise PluginError(f"插件 {owner} 的前端资源路径不合法：{path!r}（只允许 static/ 下的 .js/.css）")
+    return path
+
+
+def entry_point_plugins(names: Iterable[str]) -> list[Plugin]:
+    """按名字从 entry points 组 marglot.plugins 加载第三方插件（只加载点名的；名字须与 Plugin.name 相同）。
+
+    entry point 由已安装包的元数据声明（pyproject 的 [project.entry-points."marglot.plugins"]），
+    这里不接受配置里写的模块路径字符串，也不扫描目录。
+    """
+    from importlib.metadata import entry_points
+
+    wanted = list(dict.fromkeys(names))
+    if not wanted:
+        return []
+    found = {ep.name: ep for ep in entry_points(group=ENTRY_GROUP)}
+    out = []
+    for name in wanted:
+        ep = found.get(name)
+        if ep is None:
+            raise PluginError(f"[plugins] enable 点名了 {name}，但没有找到已安装的插件（entry points 组 {ENTRY_GROUP}）")
+        plugin = ep.load()
+        if not isinstance(plugin, Plugin) or plugin.name != name:
+            raise PluginError(f"entry point {name} 必须指向 name={name!r} 的 marglot.plugins.Plugin，实际是 {plugin!r}")
+        if plugin.essential:
+            raise PluginError(f"第三方插件 {name} 不能声明 essential（只有内置插件可以）")
+        out.append(plugin)
+    return out
+
+
+def available_plugins(builtin: Sequence[Plugin], table: dict | None) -> tuple[Plugin, ...]:
+    """内置插件，加上 [plugins] enable 里点名、而内置清单里没有的第三方插件（经 entry points 加载）。"""
+    names = {p.name for p in builtin}
+    extra = [n for n in (table or {}).get("enable", []) or [] if n not in names]
+    return (*builtin, *entry_point_plugins(extra))
+
+
+def enabled_names(available: Sequence[Plugin], table: dict | None) -> list[str]:
+    """``[plugins]`` 表：enable = [...] 追加默认关闭的插件，disable = [...] 关掉插件；其余取 Plugin.default。"""
+    table = table or {}
+    names = {p.name for p in available}
+    enable = list(table.get("enable", []) or [])
+    disable = list(table.get("disable", []) or [])
+    for key in enable + disable:
+        if key not in names:
+            raise PluginError(f"[plugins] 里的插件不存在：{key}；可选：{', '.join(sorted(names))}")
+    clash = set(enable) & set(disable)
+    if clash:
+        raise PluginError(f"[plugins] 同时 enable 与 disable：{', '.join(sorted(clash))}")
+    for p in available:
+        if p.essential and p.name in disable:
+            raise PluginError(f"插件 {p.name} 必须启用（{p.summary}），不能在 [plugins] disable 里关闭")
+    return [p.name for p in available if (p.default or p.name in enable) and p.name not in disable]
+
+
+def resolve_order(available: Sequence[Plugin], wanted: Iterable[str]) -> list[Plugin]:
+    """按依赖拓扑排序；被启用插件的依赖未启用时报错（不自动拉起，避免隐式启用）。"""
+    by_name: dict[str, Plugin] = {}
+    for plugin in available:
+        if plugin.name in by_name:
+            raise PluginError(f"插件重名：{plugin.name}")
+        by_name[plugin.name] = plugin
+    wanted = list(dict.fromkeys(wanted))
+    chosen = set(wanted)
+    for name in wanted:
+        for dep in by_name[name].requires:
+            if dep not in by_name:
+                raise PluginError(f"插件 {name} 依赖的 {dep} 不存在")
+            if dep not in chosen:
+                raise PluginError(f"插件 {name} 依赖 {dep}，但 {dep} 未启用（在 [plugins] 里一起启用或一起禁用）")
+    order: list[Plugin] = []
+    state: dict[str, int] = {}
+
+    def visit(name: str, path: tuple[str, ...]) -> None:
+        if state.get(name) == 2:
+            return
+        if state.get(name) == 1:
+            raise PluginError("插件循环依赖：" + " → ".join(path + (name,)))
+        state[name] = 1
+        for dep in by_name[name].requires:
+            visit(dep, path + (name,))
+        state[name] = 2
+        order.append(by_name[name])
+
+    for name in wanted:
+        visit(name, ())
+    return order
+
+
+class PluginHost:
+    def __init__(self, available: Sequence[Plugin], table: dict | None = None, options: dict | None = None):
+        self.available = tuple(available)
+        for plugin in self.available:
+            tools.declare(plugin.name, plugin.capabilities)
+        table = dict(table or {})
+        self.order = resolve_order(self.available, enabled_names(self.available, table))
+        self.enabled = [p.name for p in self.order]
+        self.options = dict(options or {})
+        self.services: dict[tuple[str, str], Any] = {}
+        self.errors: list[dict] = []
+        self._contribs: dict[str, Contributions] = {}
+        self._handlers: dict[str, list[tuple[str, Callable]]] = {}
+        self._commands: dict[str, CliCommand] = {}
+        self._hooks: dict[str, list[tuple[str, Callable]]] = {}
+        self.extra_tools: dict[str, list[str]] = {}
+        for plugin in self.order:
+            ns = table.get(plugin.name, {})
+            if not isinstance(ns, dict):
+                raise PluginError(f"[plugins.{plugin.name}] 必须是表")
+            self._contribs[plugin.name] = Contributions()
+            plugin.setup(PluginContext(self, plugin, ns, self.options))
+
+    # -- 登记（PluginContext 调用）--
+    def _contrib(self, name: str) -> Contributions:
+        return self._contribs[name]
+
+    def _add_command(self, cmd: CliCommand) -> None:
+        if cmd.name in self._commands:
+            raise PluginError(f"命令 {cmd.name} 已被插件 {self._commands[cmd.name].plugin} 占用")
+        self._commands[cmd.name] = cmd
+        self._contribs[cmd.plugin].commands.append(cmd)
+
+    def _add_hook(self, owner: str, hook: str, fn: Callable) -> None:
+        kind = CORE_HOOKS.get(hook)
+        if kind is None:
+            raise PluginError(f"插件 {owner} 登记了未知钩子 {hook}；可选：{', '.join(sorted(CORE_HOOKS))}")
+        have = self._hooks.setdefault(hook, [])
+        if kind == "one" and have:
+            raise PluginError(f"钩子 {hook} 只能由一个插件提供，已被 {have[0][0]} 占用")
+        have.append((owner, fn))
+
+    def _subscribe(self, owner: str, event: str, handler: Callable) -> None:
+        if event not in CORE_EVENTS and not any(event.startswith(p + ".") for p in self.enabled):
+            raise PluginError(f"插件 {owner} 订阅了未知事件 {event}")
+        self._handlers.setdefault(event, []).append((owner, handler))
+
+    # -- 宿主使用 --
+    def mount(self, app, services: dict) -> None:
+        for plugin in self.order:
+            for register in self._contribs[plugin.name].routes:
+                register(app, services)
+
+    def emit(self, event: str, **payload) -> list:
+        """同步分发；单个处理器异常不外抛（记入 errors 并打到 stderr），返回各处理器的返回值。"""
+        results = []
+        for owner, handler in self._handlers.get(event, []):
+            try:
+                results.append(handler(**payload))
+            except Exception as exc:  # noqa: BLE001 - 插件故障不拖垮核心请求
+                self.errors.append({"plugin": owner, "event": event, "error": f"{type(exc).__name__}: {exc}"})
+                print(f"插件 {owner} 处理事件 {event} 失败：{type(exc).__name__}: {exc}", file=sys.stderr)
+        return results
+
+    def hooks(self, hook: str) -> list[Callable]:
+        """某个钩子的全部实现（按插件依赖顺序）。"""
+        return [fn for _, fn in self._hooks.get(hook, [])]
+
+    def hook_owners(self, hook: str) -> list[str]:
+        return [owner for owner, _ in self._hooks.get(hook, [])]
+
+    def hook(self, hook: str) -> Callable | None:
+        """单一提供者的钩子；没有插件提供时为 None（对应功能整体关闭）。"""
+        found = self._hooks.get(hook)
+        return found[0][1] if found else None
+
+    def scripts(self, early: bool = False) -> list[str]:
+        return [s for p in self.order for s in getattr(self._contribs[p.name], "early_scripts" if early else "scripts")]
+
+    def styles(self, early: bool = False) -> list[str]:
+        return [s for p in self.order for s in getattr(self._contribs[p.name], "early_styles" if early else "styles")]
+
+    def commands(self) -> dict[str, CliCommand]:
+        return dict(self._commands)
+
+    def serve_args(self) -> list[Callable]:
+        return [a for p in self.order for a in self._contribs[p.name].serve_args]
+
+    def describe(self) -> list[dict]:
+        on = set(self.enabled)
+        return [{"name": p.name, "version": p.version, "summary": p.summary, "enabled": p.name in on,
+                 "default": p.default, "requires": list(p.requires), "capabilities": list(p.capabilities),
+                 "hooks": sorted(h for h, fns in self._hooks.items() if any(o == p.name for o, _ in fns)),
+                 "commands": [c.name for c in self._commands.values() if c.plugin == p.name],
+                 "extra_tools": self.extra_tools.get(p.name, [])}
+                for p in self.available]

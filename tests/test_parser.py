@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from marglot.render import BibResolver, RefResolver, Renderer, to_html
-from marglot.structure import Block, Heading, WorktreeProvider, walk_language
+from marglot.ext.figures import registry_of
+from marglot.ext.latex.render import BibResolver, RefResolver, Renderer, to_html
+from marglot.ext.latex.structure import Block, Heading, WorktreeProvider, walk_language
 
 PAPERS = ["example"]
 
@@ -29,7 +30,7 @@ def our_paragraphs(paper, lang: str) -> list[tuple[str, str]]:
         if isinstance(item, Block) and not item.unmarked:
             out.append((item.id, item.sha))
         elif isinstance(item, Heading) and item.block_id:
-            from marglot.texutil import fingerprint
+            from marglot.ext.latex.texutil import fingerprint
 
             out.append((item.block_id, fingerprint(item.raw)))
     return out
@@ -99,6 +100,23 @@ def test_one_sided_ids_match_sync_check(built, pid):
         assert rows[pid_]["sync"]["state"] == "en-only"
 
 
+def test_demo_is_fully_aligned_after_sync(demo_cfg, tmp_path):
+    """同步过的稿件（固定的虚构稿件，不受用户稿件状态影响）：中英编号完全对齐、同步检查零告警、零未识别宏。"""
+    from marglot.document import PaperState
+
+    paper = demo_cfg.paper("demo")
+    result = PaperState(paper, demo_cfg.repo, tmp_path / "state").get()
+    stats = result.stats
+    assert stats["zh_blocks"] == 7 and stats["sync_check"]["ok"] and not stats["sync_check"]["warnings"]
+    assert all(r["sync"]["state"] == "aligned" for r in result.doc["rows"] if r["type"] == "block")
+    assert {r["kind"] for r in result.doc["rows"] if r["type"] == "block"} >= {"title", "abstract", "table", "para"}
+    assert stats["zh_only"] == [] and stats["en_only"] == []
+    assert stats["aligned"] == stats["zh_blocks"] == stats["en_blocks"]
+    for lang in ("zh", "en"):
+        assert stats["render"][lang]["unknown_macros"] == 0, stats["render"][lang]["unknown_macro_names"]
+        assert stats["render"][lang]["table_fallbacks"] == 0
+
+
 @pytest.mark.parametrize("pid", PAPERS)
 def test_headings_align_by_following_block(built, pid):
     """标题按其后第一个编号块对齐（中英标签名可以不同）；目录有编号。"""
@@ -116,7 +134,7 @@ def test_figures_and_tables_render(built, pid):
     assert figures and tables
     for row in figures:
         for media in row["media"]:
-            path = state.figures.preview(media["id"])
+            path = registry_of(state).preview(media["id"])
             assert path is not None and path.is_file(), media
     html = "".join((r.get("zh") or {}).get("html", "") for r in tables)
     assert "<table" in html and "rule-top" in html
@@ -183,7 +201,7 @@ def test_unparseable_table_falls_back_to_source():
 
 def test_table_split_across_blocks_uses_env_context():
     """表题、表体、表注分属三块，靠跨块环境栈渲染。"""
-    from marglot.structure import EnvEntry
+    from marglot.ext.latex.structure import EnvEntry
 
     caption = render(r"\caption{Split}\label{tab:s}\begin{tabular}{lc}", env=[EnvEntry("table", r"\begin{table}[!t]")])
     assert "Split" in caption and "cont-bottom" in caption
@@ -195,7 +213,7 @@ def test_table_split_across_blocks_uses_env_context():
 
 
 def test_list_items_continue_numbering_across_blocks():
-    from marglot.structure import EnvEntry
+    from marglot.ext.latex.structure import EnvEntry
 
     html = render(r"\item Third item.", env=[EnvEntry("enumerate", r"\begin{enumerate}", items=2, parts=2)])
     assert 'start="3"' in html and "Third item." in html

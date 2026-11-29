@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from marglot.exporting import export
+from marglot.ext.export_md.exporting import export
 from marglot.store import Store, StoreError
 
 

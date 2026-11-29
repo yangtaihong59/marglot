@@ -1,5 +1,16 @@
 # 更新记录
 
+## 2026-11-29（插件化与文档站）
+
+- **万物皆插件**：核心只管论文与文档注册、段落模型与中英对齐、批注存储协议、HTTP 与事件总线、插件加载；访问控制、SQLite 批注库、LaTeX 解析与渲染、KaTeX、图片、浮动体、中英同步、对比、构建、页数、导出、证据、提交事件，以及目录、批注侧栏、阅读进度、离线草稿、手机底栏、快捷键说明、同步徽标、改动对比界面，共 24 个内置插件，实现在 `marglot/ext/<插件>/`，唯一的名单是 `marglot/builtin.py`。核心不按名字认插件，`tests/test_boundaries.py` 检查依赖边界。
+- **文档流水线钩子**：`doc.source` → `doc.assets` → `doc.render` → `doc.sync` → `doc.base` → 组装 → `doc.rows` → `doc.finish`，另有 `doc.signature`、`doc.rebuilt`、`doc.status`、`doc.compile`、`document.payload`、`round.sync_tag`、`store.open`、`http.guard`；`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
+- **前端插件**：`Marglot.plugin()` 注册，界面插进 `<template data-slot>` 插槽（`para-head`、`pbar`、`settings-section`、`settings-head`、`settings-view`、`drawer` 等）。
+- **外部命令边界**：插件不直接用 `subprocess`，一律经 `ctx.run_tool` 按声明的白名单执行，参数列表、不经 shell、必须给超时。
+- **第三方插件**：经 entry points 组 `marglot.plugins` 分发，只在 `[plugins] enable` 里点名才加载；示例见 `examples/marglot-hello/`，作者指南见 `PLUGINS.md`。
+- **公开版默认集合**：默认关闭 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`。需要编译按钮、中英同步徽标、证据核实或提交事件时，在 `config.toml` 的 `[plugins] enable` 里点名。
+- 中英同步脚本随包分发，从 `scripts/zh_en_sync.py` 移到 `marglot/ext/zh_en_sync/zh_en_sync.py`。
+- **文档站**：VitePress 文档站 <https://yangtaihong59.github.io/marglot/>（源码在 `docs/`，`pnpm docs:build` 构建，GitHub Actions 部署到 Pages）。
+
 ## 2026-11-29
 
 - 更名为 Marglot（原 paper-review），中文名“朱批”。命令改为 `python -m marglot`，旧命令 `python -m paper_review` 打印提示后转发；环境变量前缀改为 `MARGLOT_`（旧前缀 `PAPER_REVIEW_` 仍接受）。批注库、轮次快照、`paper-review.toml` 等已有数据保持原名，无需迁移。
