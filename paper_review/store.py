@@ -1,6 +1,8 @@
 """批注库：<论文>/paper-session/review/annotations.sqlite（目录被 */paper-session/ 忽略，不入库）。
 
 表：annotations（批注与统筹回复）、reads（逐段已读标记，记下当时的段落指纹）、rounds（批注轮次与提交时间）。
+批注与已读都带 doc 维度（论文下的哪个 LaTeX 文档：main 正文、supp 补充材料、cover letter……）；
+轮次按论文计：一轮提交覆盖全部文档的批注。旧库（无 doc 列）打开时先备份，再把旧行归到 main。
 已提交轮次的批注在网页端只读；统筹用命令行 reply 写回状态与回复。
 """
 
@@ -26,11 +28,14 @@ MAX_QUOTE = 5000
 # 幂等：客户端请求 ID 唯一；兜底：同段同引文同内容在窗口内重复提交视为网络重发。
 DEDUPE_WINDOW_SECONDS = 60
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,80}")
+DOC_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+DEFAULT_DOC = "main"
 
 ANNOTATIONS_TABLE = """
 CREATE TABLE IF NOT EXISTS annotations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     paper TEXT NOT NULL,
+    doc TEXT NOT NULL DEFAULT 'main',
     para_id TEXT NOT NULL,
     lang TEXT NOT NULL DEFAULT 'auto' CHECK (lang IN ('zh', 'en', 'both', 'auto')),
     category TEXT NOT NULL DEFAULT '其他' CHECK (category IN ('措辞', '内容', '数字', '图表', '引用', '删改', '其他')),
@@ -51,23 +56,27 @@ CREATE TABLE IF NOT EXISTS annotations (
     para_ids TEXT
 );
 """
-COLUMNS = ("id, paper, para_id, lang, category, quote, text, status, reply, round, created_at, updated_at, author, "
+COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, status, reply, round, created_at, updated_at, author, "
            "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids")
 
-SCHEMA = ANNOTATIONS_TABLE + """
-CREATE INDEX IF NOT EXISTS annotations_para ON annotations (paper, para_id);
-CREATE UNIQUE INDEX IF NOT EXISTS annotations_client_request
-    ON annotations (paper, client_request_id) WHERE client_request_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS annotations_parent ON annotations (paper, parent_id);
-CREATE INDEX IF NOT EXISTS annotations_round ON annotations (paper, round, status);
+READS_TABLE = """
 CREATE TABLE IF NOT EXISTS reads (
     paper TEXT NOT NULL,
+    doc TEXT NOT NULL DEFAULT 'main',
     para_id TEXT NOT NULL,
     zh_sha TEXT,
     en_sha TEXT,
     read_at TEXT NOT NULL,
-    PRIMARY KEY (paper, para_id)
+    PRIMARY KEY (paper, doc, para_id)
 );
+"""
+
+SCHEMA = ANNOTATIONS_TABLE + READS_TABLE + """
+CREATE INDEX IF NOT EXISTS annotations_para ON annotations (paper, doc, para_id);
+CREATE UNIQUE INDEX IF NOT EXISTS annotations_client_request
+    ON annotations (paper, client_request_id) WHERE client_request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS annotations_parent ON annotations (paper, parent_id);
+CREATE INDEX IF NOT EXISTS annotations_round ON annotations (paper, round, status);
 CREATE TABLE IF NOT EXISTS rounds (
     paper TEXT NOT NULL,
     round INTEGER NOT NULL,
@@ -76,6 +85,7 @@ CREATE TABLE IF NOT EXISTS rounds (
     commit_sha TEXT,
     sync_tag TEXT,
     note TEXT,
+    snapshot_sha TEXT,
     PRIMARY KEY (paper, round)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -116,7 +126,8 @@ class Store:
         with self.connect() as conn:
             self._migrate(conn)
             conn.executescript(SCHEMA)
-            conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', 'paper_review.annotations.v1')")
+            conn.execute("INSERT INTO meta (key, value) VALUES ('schema', 'paper_review.annotations.v2') "
+                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value")
 
     @contextmanager
     def connect(self):
@@ -141,17 +152,30 @@ class Store:
                 raise
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
-        """旧库先备份再迁移：缺列、lang 约束不含 auto 或 status 约束不含 closed 的，在一个事务内重建表（数据原样保留，新列为空）。"""
-        def table_sql() -> str | None:
-            row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'annotations'").fetchone()
+        """旧库先备份再迁移：缺列（含 doc）、lang 约束不含 auto 或 status 约束不含 closed 的，在一个事务内重建表
+        （数据原样保留，新列为空；doc 记为 main）；reads 缺 doc 列的同样重建，主键改为 (paper, doc, para_id)。"""
+        def table_sql(name: str) -> str | None:
+            row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
             return row[0] if row else None
 
-        def outdated() -> bool:
-            sql = table_sql()
+        def annotations_outdated() -> bool:
+            sql = table_sql("annotations")
             if not sql:
                 return False
             return "'auto'" not in sql or "'closed'" not in sql or any(
-                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids"))
+                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids", "doc TEXT"))
+
+        def reads_outdated() -> bool:
+            sql = table_sql("reads")
+            return bool(sql) and "doc TEXT" not in sql
+
+        def outdated() -> bool:
+            return annotations_outdated() or reads_outdated()
+
+        # rounds 补 snapshot_sha 列（提交时稿件内容的快照提交）：只加列、不重建，旧轮次留空。
+        rounds_sql = table_sql("rounds")
+        if rounds_sql and "snapshot_sha" not in {r[1] for r in conn.execute("PRAGMA table_info(rounds)")}:
+            conn.execute("ALTER TABLE rounds ADD COLUMN snapshot_sha TEXT")
 
         if not outdated():
             return
@@ -164,13 +188,19 @@ class Store:
             dest.close()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if outdated():  # 其他进程可能已经迁移过
+            if annotations_outdated():  # 其他进程可能已经迁移过
                 old_cols = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
                 common = ", ".join(c for c in COLUMNS.split(", ") if c in old_cols)
                 conn.execute("ALTER TABLE annotations RENAME TO annotations_old")
                 conn.execute(ANNOTATIONS_TABLE)
                 conn.execute(f"INSERT INTO annotations ({common}) SELECT {common} FROM annotations_old")
                 conn.execute("DROP TABLE annotations_old")
+            if reads_outdated():
+                conn.execute("ALTER TABLE reads RENAME TO reads_old")
+                conn.execute(READS_TABLE)
+                conn.execute("INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at) "
+                             "SELECT paper, 'main', para_id, zh_sha, en_sha, read_at FROM reads_old")
+                conn.execute("DROP TABLE reads_old")
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -205,7 +235,10 @@ class Store:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def submit_round(self, commit: str | None = None, sync_tag: str | None = None, note: str | None = None) -> dict:
+    def submit_round(self, commit: str | None = None, sync_tag: str | None = None, note: str | None = None,
+                     snapshot: str | None = None) -> dict:
+        """提交当前轮。commit 是提交时的 HEAD；snapshot 是提交时稿件目录（含未提交改动）的快照提交，
+        “上一轮对比”以它为基准（见 document.default_base）。"""
         with self.transaction() as conn:
             current = self._current_round(conn)
             count = conn.execute(
@@ -214,8 +247,9 @@ class Store:
             if count == 0:
                 raise StoreError(f"第 {current['round']} 轮还没有批注，无需提交", 409)
             conn.execute(
-                "UPDATE rounds SET submitted_at = ?, commit_sha = ?, sync_tag = ?, note = ? WHERE paper = ? AND round = ?",
-                (now(), commit, sync_tag, note, self.paper, current["round"]),
+                "UPDATE rounds SET submitted_at = ?, commit_sha = ?, sync_tag = ?, note = ?, snapshot_sha = ? "
+                "WHERE paper = ? AND round = ?",
+                (now(), commit, sync_tag, note, snapshot, self.paper, current["round"]),
             )
             submitted = dict(
                 conn.execute("SELECT * FROM rounds WHERE paper = ? AND round = ?", (self.paper, current["round"])).fetchone()
@@ -248,7 +282,11 @@ class Store:
     @staticmethod
     def _validate(fields: dict, partial: bool = False) -> dict:
         clean = {}
-        if "para_id" in fields or not partial:
+        if "doc" in fields or not partial:
+            doc = str(fields.get("doc") or DEFAULT_DOC).strip()
+            if not DOC_RE.fullmatch(doc):
+                raise StoreError("doc 不合法（字母、数字、_ 与 -，不超过 40 字符）")
+            clean["doc"] = doc
             pid = str(fields.get("para_id") or "").strip()
             if not pid or len(pid) > 200:
                 raise StoreError("para_id 不能为空，且不超过 200 字符")
@@ -320,9 +358,9 @@ class Store:
             quote = clean.get("quote")
             now_dt = datetime.now(timezone.utc)
             for row in conn.execute(
-                "SELECT * FROM annotations WHERE paper = ? AND round = ? AND para_id = ? AND text = ? "
+                "SELECT * FROM annotations WHERE paper = ? AND doc = ? AND round = ? AND para_id = ? AND text = ? "
                 "AND COALESCE(quote, '') = ? ORDER BY id DESC",
-                (self.paper, current["round"], clean["para_id"], clean["text"], quote or ""),
+                (self.paper, clean["doc"], current["round"], clean["para_id"], clean["text"], quote or ""),
             ).fetchall():
                 try:
                     age = (now_dt - datetime.fromisoformat(row["created_at"])).total_seconds()
@@ -332,11 +370,11 @@ class Store:
                     return note_from_row(row), False
             stamp = now()
             cur = conn.execute(
-                """INSERT INTO annotations (paper, para_id, lang, category, quote, text, status, round, created_at,
+                """INSERT INTO annotations (paper, doc, para_id, lang, category, quote, text, status, round, created_at,
                                             updated_at, author, zh_sha, en_sha, client_request_id, parent_id,
                                             tags, para_ids)
-                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (self.paper, clean["para_id"], clean["lang"], clean["category"], quote, clean["text"],
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (self.paper, clean["doc"], clean["para_id"], clean["lang"], clean["category"], quote, clean["text"],
                  current["round"], stamp, stamp, str(fields.get("author") or "user")[:40], clean.get("zh_sha"),
                  clean.get("en_sha"), rid, fields.get("parent_id"), clean.get("tags"), clean.get("para_ids")),
             )
@@ -358,7 +396,7 @@ class Store:
         """疑似重复（只读）：同一轮、同段、同引文、同内容的批注，按 id 升序成组，只返回多于一条的组。"""
         groups: dict[tuple, list[dict]] = {}
         for note in self.list():
-            key = (note["round"], note["para_id"], note.get("quote") or "", note["text"], note.get("parent_id"))
+            key = (note["round"], note["doc"], note["para_id"], note.get("quote") or "", note["text"], note.get("parent_id"))
             groups.setdefault(key, []).append(note)
         return [g for g in groups.values() if len(g) > 1]
 
@@ -382,9 +420,13 @@ class Store:
         with self.connect() as conn:
             return self._get(conn, annotation_id)
 
-    def list(self, round: int | None = None, status: str | None = None, para_id: str | None = None) -> list[dict]:
+    def list(self, round: int | None = None, status: str | None = None, para_id: str | None = None,
+             doc: str | None = None) -> list[dict]:
         sql = "SELECT * FROM annotations WHERE paper = ?"
         args: list = [self.paper]
+        if doc:
+            sql += " AND doc = ?"
+            args.append(doc)
         if round is not None:
             sql += " AND round = ?"
             args.append(round)
@@ -454,7 +496,7 @@ class Store:
             raise StoreError("追问内容不能为空")
         with self.connect() as conn:
             root = self._root(conn, self._get(conn, annotation_id))
-        note, created = self.create_idempotent(para_id=root["para_id"], text=text, parent_id=root["id"],
+        note, created = self.create_idempotent(doc=root["doc"], para_id=root["para_id"], text=text, parent_id=root["id"],
                                                client_request_id=client_request_id, zh_sha=root.get("zh_sha"),
                                                en_sha=root.get("en_sha"))
         if created:
@@ -502,23 +544,38 @@ class Store:
         return results
 
     # -- 已读 ----------------------------------------------------------------
-    def reads(self) -> dict[str, dict]:
+    def reads(self, doc: str = DEFAULT_DOC) -> dict[str, dict]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM reads WHERE paper = ?", (self.paper,)).fetchall()
+            rows = conn.execute("SELECT * FROM reads WHERE paper = ? AND doc = ?", (self.paper, doc)).fetchall()
             return {row["para_id"]: {"zh_sha": row["zh_sha"], "en_sha": row["en_sha"], "read_at": row["read_at"]}
                     for row in rows}
 
-    def set_read(self, para_id: str, read: bool, zh_sha: str | None = None, en_sha: str | None = None) -> None:
+    def set_read(self, para_id: str, read: bool, zh_sha: str | None = None, en_sha: str | None = None,
+                 doc: str = DEFAULT_DOC) -> None:
         para_id = str(para_id).strip()
         if not para_id or len(para_id) > 200:
             raise StoreError("para_id 不合法")
+        if not DOC_RE.fullmatch(doc or ""):
+            raise StoreError("doc 不合法")
         with self.transaction() as conn:
             if read:
                 conn.execute(
-                    "INSERT INTO reads (paper, para_id, zh_sha, en_sha, read_at) VALUES (?, ?, ?, ?, ?) "
-                    "ON CONFLICT (paper, para_id) DO UPDATE SET zh_sha = excluded.zh_sha, en_sha = excluded.en_sha, "
-                    "read_at = excluded.read_at",
-                    (self.paper, para_id, (zh_sha or None), (en_sha or None), now()),
+                    "INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (paper, doc, para_id) DO UPDATE SET zh_sha = excluded.zh_sha, "
+                    "en_sha = excluded.en_sha, read_at = excluded.read_at",
+                    (self.paper, doc, para_id, (zh_sha or None), (en_sha or None), now()),
                 )
             else:
-                conn.execute("DELETE FROM reads WHERE paper = ? AND para_id = ?", (self.paper, para_id))
+                conn.execute("DELETE FROM reads WHERE paper = ? AND doc = ? AND para_id = ?", (self.paper, doc, para_id))
+
+    # -- 按文档统计 ------------------------------------------------------------
+    def doc_counts(self) -> dict[str, dict]:
+        """每个文档的批注数：总数、本轮（当前未提交轮）条数、待处理（open）条数。"""
+        with self.transaction() as conn:
+            current = self._current_round(conn)["round"]
+            rows = conn.execute(
+                "SELECT doc, COUNT(*) AS total, SUM(round = ?) AS current, SUM(status = 'open') AS open, "
+                "SUM(status = 'open' AND round != ?) AS pending FROM annotations WHERE paper = ? GROUP BY doc",
+                (current, current, self.paper)).fetchall()
+            return {row["doc"]: {"total": row["total"], "current": row["current"] or 0, "open": row["open"] or 0,
+                                 "pending": row["pending"] or 0} for row in rows}

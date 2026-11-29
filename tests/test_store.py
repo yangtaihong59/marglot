@@ -169,3 +169,22 @@ def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
     text = open(info["markdown"], encoding="utf-8").read()
     assert "## res-01" in text and "> beats" in text
     assert cli.main(["reply", "--config", str(cfg_path), "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "open"]) == 2
+
+
+def test_rounds_gain_snapshot_column_and_keep_old_rows(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "annotations.sqlite"
+    Store(path, "demo-paper")
+    with sqlite3.connect(path) as conn:  # 模拟旧库：rounds 没有 snapshot_sha
+        conn.execute("ALTER TABLE rounds RENAME TO r_old")
+        conn.execute("CREATE TABLE rounds (paper TEXT NOT NULL, round INTEGER NOT NULL, started_at TEXT NOT NULL, "
+                     "submitted_at TEXT, commit_sha TEXT, sync_tag TEXT, note TEXT, PRIMARY KEY (paper, round))")
+        conn.execute("INSERT INTO rounds VALUES ('demo-paper', 1, 't0', 't1', 'abc', 'zh-en-sync/1', NULL)")
+        conn.execute("DROP TABLE r_old")
+    store = Store(path, "demo-paper")
+    old = store.rounds()[0]
+    assert old["commit_sha"] == "abc" and old["snapshot_sha"] is None
+    store.create(para_id="res-01", lang="zh", category="措辞", text="x")
+    submitted = store.submit_round(commit="def", sync_tag="zh-en-sync/1", snapshot="5" * 40)
+    assert submitted["round"] == 2 and submitted["snapshot_sha"] == "5" * 40

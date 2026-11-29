@@ -1,11 +1,15 @@
-"""命令行：serve / export / reply / rebuild / list。
+"""命令行：serve / export / reply / rebuild / dedupe / init-docs / list。
 
 用法（在 tools/paper-review/ 下，或用 ./review 包装脚本在任意目录）：
   python -m paper_review serve   --paper my-paper --port 8790
   python -m paper_review export  --paper my-paper [--round N|latest|current|all] [--status open|...|all]
   python -m paper_review reply   --paper my-paper --id 3 --status addressed --reply "已改"
   python -m paper_review reply   --paper my-paper --batch replies.json
-  python -m paper_review rebuild --paper my-paper [--base zh-en-sync/6] [--supp]
+  python -m paper_review rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
+  python -m paper_review rebuild --all-papers                     # 全部论文的全部文档
+  python -m paper_review init-docs --paper my-paper [--write] # 生成 paper-review.toml（文档清单）
+  python -m paper_review list                                      # 论文与各自的文档
+  python -m paper_review evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
 """
 
 from __future__ import annotations
@@ -19,11 +23,14 @@ import urllib.request
 from pathlib import Path
 
 from . import config as configmod
+from . import evidence_cli
 from .store import Store, StoreError
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", type=Path, default=None, help="配置文件（默认 tools/paper-review/config.toml）")
+    parser.add_argument("--repo", type=Path, default=None,
+                        help="稿件仓库根目录（默认取 config.toml 的 repo）")
     parser.add_argument("--state-dir", type=Path, default=None,
                         help="批注库与缓存的根目录（默认各论文的 paper-session/review/；测试与演示用）")
 
@@ -35,7 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="启动本机审阅服务（只监听 127.0.0.1）")
     add_common(serve)
-    serve.add_argument("--paper", required=True, help="默认打开的论文（编号、目录名或路径，须在白名单内）")
+    serve.add_argument("--paper", default=None,
+                       help="默认打开的论文（编号、目录名或路径）；不给时取第一篇。其他论文在页面上切换")
     serve.add_argument("--port", type=int, default=None, help="端口（默认 config.toml 的 server.port）")
     serve.add_argument("--host", default=None, help="监听地址，只能是 127.0.0.1 / localhost / ::1")
     serve.add_argument("--next-free", action="store_true", help="端口被占用时依次尝试后续端口")
@@ -43,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     export = sub.add_parser("export", help="导出批注：JSON + 按段落分组的 Markdown 摘要")
     add_common(export)
     export.add_argument("--paper", required=True)
+    export.add_argument("--doc", default="all", help="只导出某个文档（main/supp/…），默认全部文档")
     export.add_argument("--round", default="latest", help="轮次：整数、latest（默认，最近提交的一轮）、current、all")
     export.add_argument("--status", default="all", help="open / addressed / declined / all（默认）")
     export.add_argument("--out", type=Path, default=None, help="输出目录（默认 <state>/exports/）")
@@ -60,9 +69,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     rebuild = sub.add_parser("rebuild", help="重新解析与渲染（稿件修改后），打印统计并通知运行中的服务")
     add_common(rebuild)
-    rebuild.add_argument("--paper", required=True)
+    rebuild.add_argument("--paper", default=None)
+    rebuild.add_argument("--doc", default=None, help="文档 id（默认 main）")
+    rebuild.add_argument("--all", action="store_true", help="重建这篇论文的全部文档")
+    rebuild.add_argument("--all-papers", action="store_true", help="重建全部论文的全部文档")
+    rebuild.add_argument("--compile", action="store_true", help="先按 paper-review.toml 的 build 命令编译")
     rebuild.add_argument("--base", default=None, help="对比基准 ref（默认：本稿上一个同步 tag）")
-    rebuild.add_argument("--supp", action="store_true", help="包含补充材料")
+    rebuild.add_argument("--supp", action="store_true", help="正文后接补充材料一起解析（旧用法；也可用 --doc supp）")
     rebuild.add_argument("--json", action="store_true", help="以 JSON 输出统计")
     rebuild.add_argument("--no-previews", action="store_true", help="不预先生成缺失的图片预览")
 
@@ -73,7 +86,17 @@ def build_parser() -> argparse.ArgumentParser:
     dedupe.add_argument("--apply", action="store_true", help="合并：每组保留最小编号，其余删除（先备份）")
     dedupe.add_argument("--yes", action="store_true", help="确认执行 --apply")
 
-    listing = sub.add_parser("list", help="列出白名单中的论文")
+    init = sub.add_parser("init-docs", help="把当前（自动猜测的）文档清单写成 <论文>/paper-review.toml")
+    add_common(init)
+    init.add_argument("--paper", required=True)
+    init.add_argument("--write", action="store_true", help="写入文件（默认只打印）")
+    init.add_argument("--force", action="store_true", help="已有 paper-review.toml 时覆盖")
+
+    evidence_cli.add_parser(sub, add_common)
+    serve.add_argument("--evidence-repo", type=Path, default=None,
+                       help="证据库所在的 papers checkout（默认同 --repo；预览时可指向工作树）")
+
+    listing = sub.add_parser("list", help="列出论文与各自的文档")
     add_common(listing)
     return parser
 
@@ -81,12 +104,26 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        cfg = configmod.load(args.config)
+        cfg = configmod.load(args.config, args.repo)
         if args.command == "list":
             for paper in cfg.papers:
-                print(f"{paper.id}\t{paper.name}\t{paper.manuscript}")
+                docs, info = paper.docs()
+                print(f"{paper.id}\t{paper.name}\t{paper.source}\t"
+                      f"{'声明' if info['declared'] else '自动猜测'}：" + "，".join(
+                          f"{d.id}({'/'.join(d.langs())})" for d in docs))
+                for error in info["errors"]:
+                    print(f"  警告：{error}")
             return 0
-        paper = cfg.paper(args.paper)
+        if args.command == "rebuild" and args.all_papers:
+            return rebuild_all(cfg, args)
+        if args.command in ("serve",) and not args.paper:
+            if not cfg.papers:
+                raise KeyError("没有可用的论文")
+            paper = cfg.papers[0]
+        elif not args.paper:
+            raise KeyError("需要 --paper")
+        else:
+            paper = cfg.paper(args.paper)
         if args.command == "serve":
             return serve(cfg, paper, args)
         if args.command == "export":
@@ -97,7 +134,11 @@ def main(argv: list[str] | None = None) -> int:
             return rebuild(cfg, paper, args)
         if args.command == "dedupe":
             return dedupe(paper, args)
-    except (KeyError, ValueError, StoreError, FileNotFoundError) as exc:
+        if args.command == "init-docs":
+            return init_docs(paper, args)
+        if args.command == "evidence":
+            return evidence_cli.run(cfg, paper, args)
+    except (KeyError, ValueError, StoreError, FileNotFoundError, OSError) as exc:
         message = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
         print(f"错误：{message}", file=sys.stderr)
         return 2
@@ -137,7 +178,7 @@ def serve(cfg, paper, args) -> int:
         else:
             print("错误：找不到空闲端口", file=sys.stderr)
             return 2
-    app = create_app(cfg, paper.id, args.state_dir)
+    app = create_app(cfg, paper.id, args.state_dir, args.evidence_repo.resolve() if args.evidence_repo else None)
     server_files = [p.state_dir(args.state_dir) / "server.json" for p in cfg.papers]
     for path in server_files:
         write_server_file(path, host, port)
@@ -157,10 +198,11 @@ def serve(cfg, paper, args) -> int:
     return 0
 
 
-def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp: bool = False):
+def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp: bool = False,
+              doc: str | None = None):
     from .document import PaperState
 
-    state = PaperState(paper, cfg.repo, paper.state_dir(state_dir))
+    state = PaperState(paper, cfg.repo, paper.state_dir(state_dir), paper.doc(doc).id)
     return state, state.get(base_ref=base, include_supp=supp)
 
 
@@ -168,15 +210,24 @@ def export(cfg, paper, args) -> int:
     from .exporting import export as do_export
     from .exporting import write_export
 
+    from .exporting import resolve_round
+
     store = open_store(paper, args.state_dir)
-    doc = None
+    doc_filter = None if args.doc in (None, "", "all") else paper.doc(args.doc).id
+    known = paper.docs()[0]
+    names = {d.id: d.name for d in known}
+    rendered: dict = {d.id: None for d in known}
+    status = None if args.status in (None, "", "all") else args.status
+    wanted = {n["doc"] for n in store.list(round=resolve_round(store, args.round), status=status, doc=doc_filter)}
     if not args.no_locations:
-        try:
-            _, built = build_doc(cfg, paper, args.state_dir)
-            doc = built.doc
-        except Exception as exc:  # noqa: BLE001 - 稿件渲染失败不影响导出批注本身
-            print(f"警告：稿件渲染失败，导出不含段落位置：{exc}", file=sys.stderr)
-    payload, md = do_export(store, doc, args.round, args.status)
+        for did in [d for d in rendered if d in wanted]:
+            try:
+                _, built = build_doc(cfg, paper, args.state_dir, doc=did)
+                rendered[did] = built.doc
+            except Exception as exc:  # noqa: BLE001 - 稿件渲染失败不影响导出批注本身
+                print(f"警告：{did} 渲染失败，导出不含该文档的段落位置：{exc}", file=sys.stderr)
+    payload, md = do_export(store, rendered.get("main"), args.round, args.status, docs=rendered,
+                            doc_filter=doc_filter, doc_names=names)
     out_dir = args.out or paper.state_dir(args.state_dir) / "exports"
     json_path, md_path = write_export(payload, md, out_dir)
     if args.print_format == "md":
@@ -235,27 +286,66 @@ def dedupe(paper, args) -> int:
 
 
 def rebuild(cfg, paper, args) -> int:
+    if args.all:
+        targets = [d.id for d in paper.docs()[0]]
+    else:
+        targets = [paper.doc(args.doc).id]
+    code = 0
+    for did in targets:
+        code = max(code, rebuild_one(cfg, paper, did, args))
+    return code
+
+
+def rebuild_all(cfg, args) -> int:
+    code = 0
+    for paper in cfg.papers:
+        for doc in paper.docs()[0]:
+            code = max(code, rebuild_one(cfg, paper, doc.id, args))
+    return code
+
+
+def rebuild_one(cfg, paper, did: str, args) -> int:
+    from . import builds
     from .server import summary
 
-    state, built = build_doc(cfg, paper, args.state_dir, args.base, args.supp)
+    state_dir = paper.state_dir(args.state_dir)
+    compiled = None
+    if args.compile:
+        compiled = builds.compile_doc(paper, paper.doc(did), state_dir)
+        if compiled.get("skipped"):
+            print(f"{paper.name}/{did}：未编译（{compiled['reason']}）", file=sys.stderr)
+        elif not compiled["ok"]:
+            for lang, info in compiled["langs"].items():
+                if not info["ok"]:
+                    print(f"{paper.name}/{did} [{lang}] 编译失败（退出码 {info['exit']}），日志 {info['log']}",
+                          file=sys.stderr)
+    supp = bool(args.supp) and did == "main"
+    try:
+        state, built = build_doc(cfg, paper, args.state_dir, args.base, supp, did)
+    except Exception as exc:  # noqa: BLE001
+        print(f"错误：{paper.name}/{did} 解析失败：{type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
     previews = []
     if not args.no_previews:
         for fid in list(state.figures.items):
             path = state.figures.preview(fid)
             previews.append({"id": fid, "file": str(state.figures.items[fid].source), "preview": str(path) if path else None})
-    state_dir = paper.state_dir(args.state_dir)
     cache = state_dir / "cache"
     cache.mkdir(parents=True, exist_ok=True)
-    (cache / "document.json").write_text(json.dumps(built.doc, ensure_ascii=False), encoding="utf-8")
+    suffix = "" if did == "main" else f"-{did}"
+    (cache / f"document{suffix}.json").write_text(json.dumps(built.doc, ensure_ascii=False), encoding="utf-8")
     stats = built.stats
-    (cache / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    notified = notify_server(state_dir, paper.id, args.base, args.supp)
+    (cache / f"stats{suffix}.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2, default=str),
+                                               encoding="utf-8")
+    notified = notify_server(state_dir, paper.id, args.base, supp, did)
     if args.json:
-        print(json.dumps({"summary": summary(stats), "stats": stats, "previews": previews, "notified": notified,
+        print(json.dumps({"paper": paper.id, "doc": did, "summary": summary(stats), "stats": stats,
+                          "previews": previews, "notified": notified, "compile": compiled,
                           "base": built.doc["header"]["base"]}, ensure_ascii=False, indent=2, default=str))
         return 0
     base = built.doc["header"]["base"]
-    print(f"{paper.name}：中文 {stats['zh_blocks']} 段，英文 {stats['en_blocks']} 段，对齐 {stats['aligned']}，"
+    label = paper.name if did == "main" else f"{paper.name}/{did}"
+    print(f"{label}：中文 {stats['zh_blocks']} 段，英文 {stats['en_blocks']} 段，对齐 {stats['aligned']}，"
           f"仅中文 {len(stats['zh_only'])}，仅英文 {len(stats['en_only'])}")
     for lang in ("zh", "en"):
         r = stats["render"][lang]
@@ -265,15 +355,37 @@ def rebuild(cfg, paper, args) -> int:
     print(f"  对比基准 {base['ref']}（{base['short']}）：本轮修改 {stats['changed']} 处，删除 {stats['deleted']} 段"
           + (f"；{base['note']}" if base.get("note") else ""))
     sync = stats["sync_check"]
-    print(f"  同步检查：{'可用' if sync['ok'] else '不可用'}，退出码 {sync['exit']}，告警 {dict(sync['warnings'])}")
+    if sync.get("error") == "本文档未参与同步检查":
+        print("  同步检查：本文档未参与")
+    else:
+        print(f"  同步检查：{'可用' if sync['ok'] else '不可用'}，退出码 {sync['exit']}，告警 {dict(sync['warnings'])}")
     if previews:
         missing = [p for p in previews if not p["preview"]]
         print(f"  图片预览 {len(previews) - len(missing)}/{len(previews)}")
-    print(f"  快照：{cache / 'document.json'}；" + ("已通知运行中的服务" if notified else "未发现运行中的服务"))
+    if compiled and not compiled.get("skipped"):
+        print(f"  编译：{'成功' if compiled['ok'] else '失败'}，{compiled['seconds']} s")
+    print(f"  快照：{cache / f'document{suffix}.json'}；" + ("已通知运行中的服务" if notified else "未发现运行中的服务"))
     return 0
 
 
-def notify_server(state_dir: Path, pid: str, base: str | None, supp: bool) -> bool:
+def init_docs(paper, args) -> int:
+    from .config import DECLARATION, declaration_toml
+
+    text = declaration_toml(paper)
+    target = paper.dir / DECLARATION
+    if not args.write:
+        print(text)
+        print(f"# 写入：python -m paper_review init-docs --paper {paper.name} --write", file=sys.stderr)
+        return 0
+    if target.exists() and not args.force:
+        print(f"错误：{target} 已存在（加 --force 覆盖）", file=sys.stderr)
+        return 2
+    target.write_text(text, encoding="utf-8")
+    print(f"已写入 {target}")
+    return 0
+
+
+def notify_server(state_dir: Path, pid: str, base: str | None, supp: bool, doc: str | None = None) -> bool:
     path = state_dir / "server.json"
     try:
         info = json.loads(path.read_text(encoding="utf-8"))
@@ -286,6 +398,8 @@ def notify_server(state_dir: Path, pid: str, base: str | None, supp: bool) -> bo
         query.append("base=" + urllib.request.quote(base, safe=""))
     if supp:
         query.append("supp=1")
+    if doc and doc != "main":
+        query.append("doc=" + urllib.request.quote(doc, safe=""))
     url = f"http://{host}:{info.get('port')}/api/papers/{pid}/rebuild" + ("?" + "&".join(query) if query else "")
     request = urllib.request.Request(url, method="POST", data=b"{}",
                                      headers={"X-Paper-Review": "1", "Content-Type": "application/json"})

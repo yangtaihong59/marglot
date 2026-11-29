@@ -15,16 +15,16 @@ from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import diff as diffmod
-from . import gitinfo, syncstate
+from . import floats, gitinfo, syncstate
 from .auxdata import AuxData, parse_aux, parse_bbl, parse_bib_titles
-from .config import PaperConfig
+from .config import DocConfig, PaperConfig
 from .figures import FigureRegistry
 from .macros import Macro, katex_macros, parse_definitions
 from .render import BibResolver, BlockRender, Node, RefResolver, Renderer, has_visible_content, to_html, visible_text
-from .structure import Block, FileProvider, GitProvider, Heading, LangWalk, WorktreeProvider, preamble_sources, walk_language
+from .structure import Block, FileProvider, GitProvider, Heading, LangWalk, WorktreeProvider, preamble_sources, walk_language  # noqa: E501
 from .texutil import TexError, fingerprint, match_brace, uncomment
 
 LANGS = ("zh", "en")
@@ -61,9 +61,15 @@ def parse_tddefs(text: str) -> dict[tuple[str, str], str]:
     return rows
 
 
-def lang_env(provider: FileProvider, lang: str, include_supp: bool) -> LangEnv:
-    walk = walk_language(provider, lang, include_supplement=include_supp)
-    sources = preamble_sources(provider, lang, walk.preamble)
+def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConfig | None = None) -> LangEnv:
+    if doc is None:
+        walk = walk_language(provider, lang, include_supplement=include_supp)
+        lang_root = None
+    else:
+        lang_root = doc.lang_root(lang)
+        walk = walk_language(provider, lang, include_supplement=include_supp, main=PurePosixPath(doc.main(lang)).name,
+                             lang_root=lang_root, stem_ids=doc.id != "main")
+    sources = preamble_sources(provider, lang, walk.preamble, lang_root=lang_root)
     macros: dict[str, Macro] = {}
     tables: dict[tuple[str, str], str] = {}
     graphicspath: list[str] = []
@@ -114,8 +120,17 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool) -> LangEnv:
     return LangEnv(lang, walk, macros, tables, graphicspath, doc_class, cite_style, names, externals)
 
 
-def load_aux(manuscript: Path, lang: str, build_dir: str, stem: str, externals: list[tuple[str, str]]) -> tuple[AuxData, dict]:
-    base = manuscript / "zh" if lang == "zh" else manuscript
+def empty_env(lang: str) -> LangEnv:
+    """文档没有这种语言时的空环境（渲染结果为空，页面按单侧显示）。"""
+    return LangEnv(lang, LangWalk(lang, [], [], "", []), {}, {}, [], "article", "ieee",
+                   {"figure": "图", "table": "表"} if lang == "zh" else {"figure": "Figure", "table": "Table"}, [])
+
+
+def load_aux(manuscript: Path, lang: str, build_dir: str, stem: str, externals: list[tuple[str, str]],
+             base: Path | None = None) -> tuple[AuxData, dict]:
+    """读取 <base>/<build_dir>/<stem>.aux 与 .bbl；base 默认中文 <稿件>/zh、英文 <稿件>。xr 外部文档限定在稿件内。"""
+    if base is None:
+        base = manuscript / "zh" if lang == "zh" else manuscript
     aux_path = base / build_dir / f"{stem}.aux"
     aux = parse_aux(aux_path)
     for prefix, target in externals:
@@ -270,6 +285,7 @@ class Built:
     signature: str
     built_at: float
     stats: dict
+    files: dict = field(default_factory=dict)  # 语言 → 本次解析读到的源文件（判断 PDF 是否过期）
 
 
 def manuscript_prefix(paper: PaperConfig, repo: Path) -> str:
@@ -279,8 +295,10 @@ def manuscript_prefix(paper: PaperConfig, repo: Path) -> str:
 def default_base(paper: PaperConfig, repo: Path, state_dir: Path | None = None) -> tuple[str, str | None, str]:
     """默认对比基准（“本轮修改”相对谁）。
 
-    1. config.toml 中该论文的 default_base：last-round 取最近已提交轮次的同步 tag，
-       tag 不存在时用该轮 commit_sha；其他值作为显式 ref；
+    1. config.toml 中该论文的 default_base：last-round 取最近已提交轮次提交时的稿件——依次用该轮的
+       snapshot_sha（提交时工作区快照）、commit_sha（提交时 HEAD）、同步 tag；其他值作为显式 ref。
+       同步 tag 放最后：它只在中英同步时更新，可能停在好几轮之前（连续多轮都记着
+       同一个旧 tag），用它做基准会把多轮的改动都标成“本轮修改”；
     2. 否则取本稿 SYNC.md/SYNC.json 记录、且本地存在的同步 tag 中的倒数第二个，即“本轮修订前”：
        一轮修订以同步 tag 收尾，审阅时要看的是相对上一次同步的改动；
     3. 只有一个同步 tag 时用它，一个都没有时用 HEAD。
@@ -294,8 +312,10 @@ def default_base(paper: PaperConfig, repo: Path, state_dir: Path | None = None) 
         else:
             try:
                 with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                    cols = {r[1] for r in conn.execute("PRAGMA table_info(rounds)")}
+                    snap = "snapshot_sha" if "snapshot_sha" in cols else "NULL"
                     row = conn.execute(
-                        "SELECT round, sync_tag, commit_sha FROM rounds "
+                        f"SELECT round, sync_tag, commit_sha, {snap} FROM rounds "
                         "WHERE paper = ? AND submitted_at IS NOT NULL AND submitted_at != '' "
                         "ORDER BY round DESC LIMIT 1", (paper.name,)
                     ).fetchone()
@@ -303,15 +323,19 @@ def default_base(paper: PaperConfig, repo: Path, state_dir: Path | None = None) 
             except sqlite3.Error as exc:
                 note = f"last-round：读取批注库失败（{exc}）；退回自动规则；"
         if row is not None:
-            number, tag, sha = row
-            commit = gitinfo.resolve(repo, f"refs/tags/{tag}") if tag else None
+            number, tag, sha, snap_sha = row
+            commit = gitinfo.resolve(repo, snap_sha) if snap_sha else None
             if commit:
-                return tag, commit, ""
+                return snap_sha, commit, ""
+            # 旧轮次没有快照：提交时的 HEAD 最接近当时页面上的稿件（未提交的改动除外）。
             commit = gitinfo.resolve(repo, sha) if sha else None
-            reason = f"第 {number} 轮同步 tag {tag or '未记录'} 在本地不可用"
             if commit:
-                return sha, commit, f"{reason}，改用该轮 commit_sha"
-            note = f"last-round：{reason}，commit_sha {sha or '未记录'} 也不可用；退回自动规则；"
+                return sha, commit, ""
+            commit = gitinfo.resolve(repo, f"refs/tags/{tag}") if tag else None
+            reason = f"第 {number} 轮的快照与 commit_sha {sha or '未记录'} 在本地不可用"
+            if commit:
+                return tag, commit, f"{reason}，改用该轮同步 tag {tag}（可能早于该轮提交）"
+            note = f"last-round：{reason}，同步 tag {tag or '未记录'} 也不可用；退回自动规则；"
     elif paper.default_base:
         commit = gitinfo.resolve(repo, paper.default_base)
         if commit:
@@ -333,29 +357,53 @@ def default_base(paper: PaperConfig, repo: Path, state_dir: Path | None = None) 
     return "HEAD", gitinfo.resolve(repo, "HEAD"), note
 
 
+NO_SYNC = {"ok": False, "result": None, "error": "本文档未参与同步检查", "exit": None, "disabled": True}
+
+
 def build(paper: PaperConfig, repo: Path, figures: FigureRegistry, base_ref: str | None = None,
-          include_supp: bool = False, state_dir: Path | None = None) -> Built:
+          include_supp: bool = False, state_dir: Path | None = None, doc: DocConfig | None = None) -> Built:
     started = time.time()
-    provider = WorktreeProvider(paper.manuscript)
-    envs = {lang: lang_env(provider, lang, include_supp) for lang in LANGS}
+    doc = doc or paper.doc()
+    root = doc.root
+    include_supp = include_supp and doc.id == "main"  # 旧用法：正文后接补充材料
+    provider = WorktreeProvider(root)
+    envs = {lang: lang_env(provider, lang, include_supp, doc) if doc.main(lang) else empty_env(lang) for lang in LANGS}
     figures.graphicspaths = {lang: envs[lang].graphicspath for lang in LANGS}
-    bib_titles = parse_bib_titles(sorted(paper.manuscript.glob("*.bib")) + sorted(paper.dir.glob("manuscript/*.bib")))
+    figures.bases = {lang: doc.lang_dir(lang) for lang in LANGS}
+    bib_files = sorted(root.glob("*.bib")) + sorted(paper.dir.glob("manuscript/*.bib"))
+    for lang in doc.langs():
+        if doc.lang_dir(lang) != root:
+            bib_files += sorted(doc.lang_dir(lang).glob("*.bib"))
+    bib_titles = parse_bib_titles(bib_files)
     rendered: dict[str, Rendered] = {}
     aux_info = {}
-    for lang in LANGS:
-        aux, bbl = load_aux(paper.manuscript, lang, paper.build_dir, "main", envs[lang].externals)
-        supp = None
-        if include_supp:
-            supp = load_aux(paper.manuscript, lang, paper.build_dir, "supplementary", [])
+
+    def doc_aux(lang: str, env: LangEnv) -> tuple[AuxData, dict]:
+        aux, bbl = load_aux(root, lang, doc.build_dir, doc.stem(lang), env.externals, doc.lang_dir(lang))
+        if doc.kind == "supplement":
             # 补充材料引用正文标签（M- 前缀）时，正文 aux 以 xr 方式并入。
-            parse_aux((paper.manuscript / ("zh" if lang == "zh" else "") / paper.build_dir / "main.aux"), supp[0],
-                      prefix="M-")
+            parse_aux(doc.lang_dir(lang) / doc.build_dir / "main.aux", aux, prefix="M-")
+        return aux, bbl
+
+    def supp_aux(lang: str) -> tuple[AuxData, dict]:
+        """旧用法（正文后接补充材料）中补充材料部分的 aux；当前稿与对比基准必须用同一套，否则补充材料
+        各段在基准中按正文编号渲染、在当前稿按补充材料编号渲染，被误判为“本轮修改”。"""
+        supp = load_aux(root, lang, doc.build_dir, "supplementary", [], doc.lang_dir(lang))
+        parse_aux(doc.lang_dir(lang) / doc.build_dir / "main.aux", supp[0], prefix="M-")
+        return supp
+
+    for lang in LANGS:
+        if not doc.main(lang):
+            aux, bbl = AuxData(), {}
+        else:
+            aux, bbl = doc_aux(lang, envs[lang])
+        supp = supp_aux(lang) if include_supp and doc.main(lang) else None
         rendered[lang] = render_language(envs[lang], aux, bbl, bib_titles, figures, supp)
         aux_info[lang] = {"path": aux.paths[0] if aux.paths else None, "mtime": aux.mtime,
                           "labels": len(aux.labels), "cites": len(aux.cites)}
 
-    # 同步状态。
-    check = syncstate.run_check(paper.sync_tool, paper.manuscript)
+    # 同步状态（只对声明参与同步检查的中英文档）。
+    check = syncstate.run_check(paper.sync_tool, root) if doc.sync else dict(NO_SYNC)
     per_id, global_sync = syncstate.states(check)
 
     # 对比基准。
@@ -370,29 +418,31 @@ def build(paper: PaperConfig, repo: Path, figures: FigureRegistry, base_ref: str
     base_error = ""
     if base_commit:
         try:
-            gp = GitProvider(repo, base_commit, manuscript_prefix(paper, repo))
-            for lang in LANGS:
+            gp = GitProvider(repo, base_commit, root.relative_to(repo).as_posix())
+            for lang in doc.langs():
                 try:
-                    benv = lang_env(gp, lang, include_supp)
+                    benv = lang_env(gp, lang, include_supp, doc)
                 except FileNotFoundError:
                     continue
-                aux, bbl = load_aux(paper.manuscript, lang, paper.build_dir, "main", benv.externals)
-                base_rendered[lang] = render_language(benv, aux, bbl, bib_titles, None, None)
+                aux, bbl = doc_aux(lang, benv)
+                bsupp = supp_aux(lang) if include_supp else None
+                base_rendered[lang] = render_language(benv, aux, bbl, bib_titles, None, bsupp)
         except Exception as exc:  # noqa: BLE001 - 基准不可用时页面仍可阅读
             base_error = f"读取基准 {base_name} 失败：{exc}"
 
-    doc = assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, check)
-    doc["header"]["base"] = {
+    doc_payload = assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, check, doc)
+    doc_payload["header"]["base"] = {
         "ref": base_name,
         "commit": base_commit,
         "short": (base_commit or "")[:7],
         "note": base_note or base_error,
         "requested": base_ref,
     }
-    doc["header"]["build"]["aux"] = aux_info
-    doc["header"]["build"]["seconds"] = round(time.time() - started, 2)
-    doc["options"] = {"supp": include_supp}
-    return Built(doc, "", started, doc["stats"])
+    doc_payload["header"]["build"]["aux"] = aux_info
+    doc_payload["header"]["build"]["seconds"] = round(time.time() - started, 2)
+    doc_payload["options"] = {"supp": include_supp}
+    files = {lang: [str(root / rel) for rel in envs[lang].walk.files] for lang in doc.langs()}
+    return Built(doc_payload, "", started, doc_payload["stats"], files)
 
 
 def block_payload(entry: dict, lang: str) -> dict:
@@ -407,7 +457,8 @@ def block_payload(entry: dict, lang: str) -> dict:
     }
 
 
-def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, check) -> dict:
+def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, check, doc: DocConfig | None = None) -> dict:
+    doc = doc or paper.doc()
     entries = {lang: rendered[lang].items for lang in LANGS}
     keys = {lang: item_keys(entries[lang]) for lang in LANGS}
     by_key = {lang: dict(zip(keys[lang], entries[lang])) for lang in LANGS}
@@ -435,11 +486,15 @@ def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, ch
         first = zh or en
         if first["type"] == "heading":
             row = heading_row(key, zh, en, base_by_key, has_base, per_id)
+            if len(doc.langs()) < 2 and "sync" in row:
+                row["sync"] = {"state": "monolingual", "warnings": []}
             if row["level"] in ("part", "section", "subsection", "subsubsection"):
                 section_index = len(rows)
             rows.append(row)
             continue
         row = block_row(key, zh, en, base_by_key, has_base, per_id)
+        if len(doc.langs()) < 2:
+            row["sync"] = {"state": "monolingual", "warnings": []}
         row["section"] = section_index
         rows.append(row)
 
@@ -477,6 +532,20 @@ def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, ch
                     section_index = index
                 elif row["type"] == "block":
                     row["section"] = section_index
+
+    # 图表浮动体移到段落逻辑位置（LaTeX/PDF 不变）。
+    float_warnings: list[dict] = []
+    if getattr(paper, "floats", "logical") == "logical":
+        def item_of(row: dict, lang: str):
+            entry = by_key[lang].get(row["key"])
+            return entry["item"] if entry else None
+
+        master = "zh" if "zh" in doc.langs() else doc.langs()[0]
+        rows, float_warnings = floats.relocate(rows, item_of, master, getattr(paper, "float_prefix_rule", True))
+        floats.recompute_sections(rows)
+    else:
+        for index, row in enumerate(rows):
+            row["source_order"] = index
 
     # 统计。
     ids = {lang: [e["item"].id for e in entries[lang] if e["type"] == "block" and not e["item"].unmarked]
@@ -522,6 +591,8 @@ def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, ch
         "tables": sum(1 for r in block_rows if r["kind"] == "table"),
         "changed": sum(1 for r in rows if r.get("changed") and any(r["changed"].values())),
         "deleted": sum(1 for r in rows if r.get("deleted")),
+        "floats_relocated": [{"id": r.get("id"), **r["relocated"]} for r in rows if r.get("relocated")],
+        "float_warnings": float_warnings,
         "render": renderer_stats,
         "walk_warnings": {lang: envs[lang].walk.warnings[:50] for lang in LANGS},
         "sync_check": {
@@ -539,7 +610,7 @@ def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, ch
         katex[lang]["\\todo"] = "\\htmlClass{todo}{\\text{TODO }#1}"
         for name in ("revadd", "revdel", "revdelblk"):
             katex[lang]["\\" + name] = f"\\htmlClass{{{name}}}{{#1}}"
-    header = header_info(paper, repo, rendered, check)
+    header = header_info(paper, repo, rendered, check, doc)
     toc = [
         {"index": i, "key": r["key"], "level": r["level"], "starred": r.get("starred", False),
          "number": (r["zh"] or r["en"] or {}).get("number", ""),
@@ -552,7 +623,8 @@ def assemble(paper, repo, envs, rendered, base_rendered, per_id, global_sync, ch
         if rendered[lang].supp_renderer:
             bib[lang + "-supp"] = rendered[lang].supp_renderer.bib.table()
     return {
-        "paper": {"id": paper.id, "dir": paper.name},
+        "paper": {"id": paper.id, "dir": paper.name, "name": paper.display_name},
+        "document": {**doc.as_dict(paper.dir), "monolingual": doc.langs()[0] if len(doc.langs()) == 1 else None},
         "header": header,
         "rows": rows,
         "toc": toc,
@@ -593,9 +665,12 @@ def heading_as_block(entry: dict) -> dict:
 
 
 def changed_state(key: str, entry: dict | None, lang: str, base_by_key: dict, has_base: bool) -> str | None:
-    if not has_base or entry is None:
+    if not has_base:
         return None
     base = base_by_key.get(lang, {}).get(key)
+    if entry is None:
+        # 只在一种语言里删掉的段（另一种语言还在，行仍存在）：标为该语言“本轮删除”。
+        return "deleted" if base is not None else None
     if base is None:
         return "added"
     return None if diffmod.keys(base["tokens"]) == diffmod.keys(entry["tokens"]) else "modified"
@@ -686,9 +761,12 @@ def block_row(key, zh, en, base_by_key, has_base, per_id) -> dict:
     row["diff"] = {}
     for lang, entry in (("zh", zh), ("en", en)):
         state = row["changed"][lang]
+        base = base_by_key.get(lang, {}).get(key)
+        if state == "deleted" and base is not None:
+            row["diff"][lang] = diffmod.whole(base["tokens"], "deleted")
+            continue
         if not state or entry is None:
             continue
-        base = base_by_key.get(lang, {}).get(key)
         if state == "added" or base is None:
             row["diff"][lang] = diffmod.whole(entry["tokens"], "added")
         else:
@@ -697,9 +775,10 @@ def block_row(key, zh, en, base_by_key, has_base, per_id) -> dict:
     return row
 
 
-def header_info(paper: PaperConfig, repo: Path, rendered: dict, check: dict) -> dict:
+def header_info(paper: PaperConfig, repo: Path, rendered: dict, check: dict, doc: DocConfig | None = None) -> dict:
+    doc = doc or paper.doc()
     sync_state = {}
-    state_path = paper.manuscript / "SYNC.json"
+    state_path = doc.root / "SYNC.json"
     if state_path.is_file():
         try:
             data = json.loads(state_path.read_text(encoding="utf-8"))
@@ -709,16 +788,16 @@ def header_info(paper: PaperConfig, repo: Path, rendered: dict, check: dict) -> 
     tag = sync_state.get("tag")
     if tag:
         sync_state["exists"] = bool(gitinfo.resolve(repo, tag))
-    prefix = manuscript_prefix(paper, repo)
+    prefix = doc.root.relative_to(repo).as_posix()
     pdfs = {}
     for lang in LANGS:
-        pdf = (paper.manuscript / ("zh" if lang == "zh" else "") / paper.build_dir / "main.pdf")
-        pdfs[lang] = pdf.stat().st_mtime if pdf.is_file() else None
+        pdf = doc.pdf(lang)
+        pdfs[lang] = pdf.stat().st_mtime if pdf and pdf.is_file() else None
     result = check.get("result") or {}
     return {
         "title": {lang: rendered[lang].title for lang in LANGS},
         "commit": gitinfo.head(repo),
-        "dirty": gitinfo.dirty(repo, prefix),
+        "dirty": gitinfo.dirty(repo, prefix, doc.lang_root("zh") or "zh"),
         "sync": {**sync_state, "check_ok": check.get("ok"), "check_exit": check.get("exit"),
                  "check_error": check.get("error"), "warnings": len(result.get("warnings", []))},
         "build": {"rendered_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "pdf": pdfs},
@@ -731,15 +810,25 @@ def header_info(paper: PaperConfig, repo: Path, rendered: dict, check: dict) -> 
 
 
 def signature(paper: PaperConfig, repo: Path, figures: FigureRegistry, extra: str,
-              state_dir: Path | None = None) -> str:
+              state_dir: Path | None = None, doc: DocConfig | None = None) -> str:
     """稿件文件 stat、Git HEAD 与默认审阅基准的变化指纹。"""
     parts = [extra, gitinfo.git(repo, "rev-parse", "HEAD", check=False)]
     if paper.default_base == "last-round":
         # 提交批注后，即使稿件与 HEAD 未变，也要更新默认基准及页面版本。
         parts.append(repr(default_base(paper, repo, state_dir)))
-    root = paper.manuscript
+    if doc is None:
+        try:
+            doc = paper.doc()
+        except KeyError:  # 稿件尚无可识别的主文件：只看稿件目录
+            doc = DocConfig("main", "正文", "manuscript", paper.manuscript, build_dir=paper.build_dir)
+    root = doc.root
     dirs = [root, root / "sections", root / "supp", root / "shared", root / "shared" / "tables", root / "zh",
-            root / "zh" / "sections", root / "zh" / "supp", root / paper.build_dir, root / "zh" / paper.build_dir]
+            root / "zh" / "sections", root / "zh" / "supp", root / doc.build_dir, root / "zh" / doc.build_dir]
+    for lang in doc.langs():
+        base = doc.lang_dir(lang)
+        dirs += [base, base / "sections", base / "supp", base / doc.build_dir]
+    dirs = list(dict.fromkeys(dirs))
+    parts.append(repr(doc.as_dict()))
     for directory in dirs:
         try:
             with os.scandir(directory) as it:
@@ -761,30 +850,60 @@ def signature(paper: PaperConfig, repo: Path, figures: FigureRegistry, extra: st
 
 
 class PaperState:
-    """一篇论文的渲染缓存（按 基准提交 × 是否含补充材料 分别缓存）。"""
+    """一篇论文中一个文档的渲染缓存（按 基准提交 × 是否含补充材料 分别缓存）。
 
-    def __init__(self, paper: PaperConfig, repo: Path, state_dir: Path):
+    文档配置每次取用时重新读取（paper-review.toml 改动无需重启）；最近一次解析的时间与结果记在 last。
+    """
+
+    def __init__(self, paper: PaperConfig, repo: Path, state_dir: Path, doc_id: str | None = None):
         self.paper = paper
         self.repo = repo
         self.state_dir = state_dir
-        self.figures = FigureRegistry(paper.id, paper.dir, paper.manuscript, state_dir, {})
+        if doc_id is None:
+            try:
+                doc_id = paper.doc().id
+            except KeyError:
+                doc_id = "main"
+        self.doc_id = doc_id
+        self.figures = FigureRegistry(paper.id, paper.dir, paper.manuscript, state_dir, {}, doc_id=self.doc_id)
         self.cache: dict[tuple, Built] = {}
         self.lock = threading.Lock()
+        self.last: dict = {}
+
+    @property
+    def doc(self) -> DocConfig:
+        return self.paper.doc(self.doc_id)
+
+    def _doc_or_none(self) -> DocConfig | None:
+        try:
+            return self.doc
+        except KeyError:
+            return None
 
     def get(self, base_ref: str | None = None, include_supp: bool = False, force: bool = False) -> Built:
         with self.lock:
+            doc = self._doc_or_none()
             commit = gitinfo.resolve(self.repo, base_ref) if base_ref else None
             key = (commit or base_ref or "", include_supp)
-            sig = signature(self.paper, self.repo, self.figures, f"{key}", self.state_dir)
+            sig = signature(self.paper, self.repo, self.figures, f"{key}", self.state_dir, doc)
             cached = self.cache.get(key)
             if cached is not None and cached.signature == sig and not force:
                 return cached
-            built = build(self.paper, self.repo, self.figures, base_ref, include_supp, self.state_dir)
-            built.signature = signature(self.paper, self.repo, self.figures, f"{key}", self.state_dir)
+            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            try:
+                if doc is None and self.doc_id != "main":
+                    doc = self.doc  # 文档已从清单中移除：抛 KeyError
+                built = build(self.paper, self.repo, self.figures, base_ref, include_supp, self.state_dir, doc=doc)
+            except Exception as exc:
+                self.last = {"parsed_at": stamp, "ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
+                raise
+            built.signature = signature(self.paper, self.repo, self.figures, f"{key}", self.state_dir, doc)
             self.cache[key] = built
+            self.last = {"parsed_at": stamp, "ok": True, "error": "",
+                         "seconds": built.doc.get("header", {}).get("build", {}).get("seconds"), "files": built.files}
             return built
 
     def current_signature(self, base_ref: str | None = None, include_supp: bool = False) -> str:
         commit = gitinfo.resolve(self.repo, base_ref) if base_ref else None
         key = (commit or base_ref or "", include_supp)
-        return signature(self.paper, self.repo, self.figures, f"{key}", self.state_dir)
+        return signature(self.paper, self.repo, self.figures, f"{key}", self.state_dir, self._doc_or_none())

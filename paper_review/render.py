@@ -1233,10 +1233,20 @@ class Parser:
                 self.r.unresolved_cites[key] += 1
             infos.append((key, info))
 
+        # 同一 \cite{a,b,c} 的全部键（按编号排序），压缩成 [17–19] 后悬停仍能看到整组。
+        group_keys = sorted(
+            dict.fromkeys(k for k, _ in infos),
+            key=lambda k: (int(bib.info(k).number) if (bib.info(k).number or "").isdigit() else 10**9, k),
+        )
+        group_attr = ",".join(group_keys) if len(group_keys) > 1 else None
+
         def num_node(key: str, info: BibInfo) -> Node:
             if info.number is None:
                 return Node("span", {"class": "cite unresolved", "data-cite": key, "title": f"未解析的引文 {key}"}, ["?"])
-            return Node("span", {"class": "cite", "data-cite": key}, [info.number])
+            attrs = {"class": "cite", "data-cite": key}
+            if group_attr:
+                attrs["data-cites"] = group_attr
+            return Node("span", attrs, [info.number])
 
         if name in ("citeauthor", "Citeauthor"):
             return [", ".join(info.short or key for key, info in infos)]

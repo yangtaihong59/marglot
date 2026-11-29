@@ -2,65 +2,116 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff">
+<meta name="format-detection" content="telephone=no">
 <title>论文审阅</title>
 <link rel="stylesheet" href="static/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/evidence.css">
 <script defer src="static/vendor/katex/katex.min.js"></script>
+<script defer src="static/readscope.js"></script>
+<script defer src="static/evidence.js"></script>
 <script defer src="static/app.js"></script>
 </head>
 <body class="view-dual">
 <header id="top">
   <div class="bar" id="bar">
-    <button id="short-name" class="brand" type="button" title="回到开头"></button>
+    <div class="bar-id">
+      <span class="picker" id="work-picker">
+        <button id="short-name" class="brand" type="button" title="回到开头"></button>
+        <select id="work-select" class="bar-select picker-native" aria-label="切换工作（论文）" title="切换工作（论文）"></select>
+        <svg class="chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="crumb" id="doc-crumb" aria-hidden="true" hidden>/</span>
+      <span class="picker" id="doc-picker" hidden>
+        <span id="doc-name" class="picker-label"></span>
+        <select id="doc-select" class="bar-select picker-native" aria-label="文档" title="切换文档" hidden></select>
+        <svg class="chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+    </div>
     <span id="filter-chips" class="chips" aria-label="当前筛选"></span>
     <span class="spacer"></span>
-    <span id="pages-chip" class="pages-chip" hidden></span>
-    <button id="draft-chip" class="nv-chip draft-chip" type="button" hidden></button>
-    <button id="nv-chip" class="nv-chip" type="button" hidden aria-label="批注总览与筛选"></button>
-    <span class="progress" id="progress" title="已读段落 / 全部段落"><span class="progress-line"><span id="progress-fill"></span></span><span id="progress-text">–</span></span>
+    <div class="bar-status" id="bar-status">
+      <span id="pages-chip" class="pages-chip bar-chip" hidden></span>
+      <button id="draft-chip" class="nv-chip draft-chip bar-chip" type="button" hidden></button>
+      <span class="unread-jump pending-jump" id="pending-group" role="group" aria-label="待处理批注" hidden><span class="jump-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span><button id="nv-chip" class="nv-chip" type="button" hidden aria-label="批注总览与筛选"></button><button id="pending-prev" class="ib" type="button" title="上一条待处理批注（k）" aria-label="上一条待处理批注（k）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="pending-next" class="ib" type="button" title="下一条待处理批注（j）" aria-label="下一条待处理批注（j）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+    </div>
+    <span class="slot" data-slot="unread-group" hidden></span>
+    <span class="unread-jump" id="unread-group" role="group" aria-label="阅读进度与未读跳转">
+      <span class="progress" id="progress" title="已读段落 / 全部段落"><svg class="ring" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle class="ring-track" cx="10" cy="10" r="7.5"/><circle class="ring-fill" id="progress-ring" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100"/></svg><span class="progress-line"><span id="progress-fill"></span></span><span id="progress-text">–</span></span><button id="unread-prev" class="ib" type="button" title="上一段未读（p）" aria-label="上一段未读（p）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="unread-next" class="ib" type="button" title="下一段未读（u）" aria-label="下一段未读（u）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+    <span class="slot" data-slot="view-toggle" hidden></span>
     <div class="seg" id="view-toggle" role="group" aria-label="视图：中 / 双 / 英"><button type="button" data-view="zh">中</button><button type="button" data-view="dual">双</button><button type="button" data-view="en">英</button></div>
-    <button id="rail-toggle" class="ib" type="button" aria-pressed="false" title="批注侧栏（s）" aria-label="批注侧栏（s）"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12.5 4v12M5 7.5h5M5 10h5M5 12.5h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+    <button id="rail-toggle" class="ib" type="button" aria-pressed="false" title="批注侧栏（s）" aria-label="批注侧栏（s）"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12.25 3.75v12.5" stroke="currentColor" stroke-width="1.5"/><path d="M14 7h1.5M14 9.5h1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
     <button id="submit-round" class="primary" type="button" disabled>提交批注 (0)</button>
-    <button id="settings-btn" class="ib labelled" type="button" aria-expanded="false" aria-controls="settings-panel" title="设置（b）"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm7.2 4.6-1.7-.3c-.1.5-.3 1-.6 1.4l1 1.4-1.5 1.5-1.4-1c-.4.3-.9.5-1.4.6l-.3 1.7H8.7l-.3-1.7c-.5-.1-1-.3-1.4-.6l-1.4 1-1.5-1.5 1-1.4c-.3-.4-.5-.9-.6-1.4l-1.7-.3V8.8l1.7-.3c.1-.5.3-1 .6-1.4l-1-1.4 1.5-1.5 1.4 1c.4-.3.9-.5 1.4-.6l.3-1.7h2.1l.3 1.7c.5.1 1 .3 1.4.6l1.4-1 1.5 1.5-1 1.4c.3.4.5.9.6 1.4l1.7.3v2.4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span>设置</span></button>
+    <span class="slot" data-slot="settings-btn" hidden></span>
+    <button id="settings-btn" class="ib" type="button" aria-expanded="false" aria-controls="settings-panel" title="设置（b）" aria-label="设置（b）"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8.6 2.75h2.8l.45 2.05 1.5.87 2-.64 1.4 2.42-1.55 1.42v1.74l1.55 1.42-1.4 2.42-2-.64-1.5.87-.45 2.05H8.6l-.45-2.05-1.5-.87-2 .64-1.4-2.42 1.55-1.42V9.29L3.25 7.87l1.4-2.42 2 .64 1.5-.87.45-2.05Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
   </div>
   <div id="banner" hidden></div>
 </header>
-  <div id="settings-panel" class="settings" role="dialog" aria-label="设置" hidden>
-  <div class="set-head"><strong>设置</strong><button id="settings-close" class="ib" type="button" aria-label="关闭设置"><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+<nav id="dock" aria-label="工具栏"></nav>
+<div id="pbar" role="toolbar" aria-label="段落操作" hidden>
+  <button id="pbar-note" type="button"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M4 4.5h12a1.25 1.25 0 0 1 1.25 1.25v7.5A1.25 1.25 0 0 1 16 14.5H9.5L6 17.25V14.5H4a1.25 1.25 0 0 1-1.25-1.25v-7.5A1.25 1.25 0 0 1 4 4.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 7.25v4.5M7.75 9.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>批注</span></button>
+  <button id="pbar-read" type="button"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.75 10.25l2.25 2.25 4.25-4.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pbar-label">已读</span></button>
+  <button id="pbar-diff" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M7 3.75v5.5M4.25 6.5h5.5M4.25 14.5h5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12.5 4.5 16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>对比</span></button>
+  <button id="pbar-peek" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M3.5 5.25h7M7 3.5v1.75M9 5.25c-.5 3.25-2.5 5.75-5.25 7M5.5 8.25c1 1.75 2.5 3 4.25 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m10.5 16.5 3-7.25 3 7.25M11.5 14.25h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pbar-label">英文</span></button>
+</div>
+<div id="settings-panel" class="settings sheet" role="dialog" aria-label="设置" hidden>
+  <div class="set-head sheet-grab"><strong>设置</strong><button id="open-keys" class="link" type="button" title="快捷键（?）">快捷键</button><button id="settings-close" class="ib" type="button" aria-label="关闭设置" data-sheet-close><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
   <section data-section="view"><h4>视图</h4>
-    <div class="set-row"><span class="set-label">语言</span><div class="seg" id="view-toggle-2" role="group" aria-label="语言视图"><button type="button" data-view="zh">中文</button><button type="button" data-view="dual">双栏</button><button type="button" data-view="en">英文</button></div></div>
-    <div class="set-row"><span class="set-label">版心</span><div class="seg" id="width-toggle" role="group" aria-label="版心宽度"><button type="button" data-width="s">窄</button><button type="button" data-width="m">标准</button><button type="button" data-width="l">宽</button></div></div>
-    <div class="set-row"><span class="set-label">字号</span><div class="seg" id="size-toggle" role="group" aria-label="字号"><button type="button" data-size="s">小</button><button type="button" data-size="m">中</button><button type="button" data-size="l">大</button></div></div>
-    <div class="set-row"><span class="set-label">字体</span><div class="seg" id="font-toggle" role="group" aria-label="字体"><button type="button" data-font="serif">衬线</button><button type="button" data-font="sans">无衬线</button></div></div>
-    <div class="set-row"><span class="set-label">主题</span><div class="seg" id="theme-toggle" role="group" aria-label="主题"><button type="button" data-theme="auto">自动</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div>
-    <div class="set-row"><span class="set-label">目录</span><div class="seg" id="toc-seg" role="group" aria-label="目录"><button type="button" data-toc="show">显示</button><button type="button" data-toc="hide">收起</button></div><label class="check"><input type="checkbox" id="s-legend"> 图例</label></div>
-    <div class="set-row checks"><label class="check"><input type="checkbox" id="s-ids" checked> 段落编号</label><label class="check"><input type="checkbox" id="s-synced"> “已同步”标记</label></div>
+    <div class="group">
+      <div class="set-row"><span class="set-label">语言</span><div class="seg" id="view-toggle-2" role="group" aria-label="语言视图"><button type="button" data-view="zh">中文</button><button type="button" data-view="dual">双栏</button><button type="button" data-view="en">英文</button></div></div>
+      <div class="set-row"><span class="set-label">字号</span><div class="seg" id="size-toggle" role="group" aria-label="字号"><button type="button" data-size="s">小</button><button type="button" data-size="m">中</button><button type="button" data-size="l">大</button></div></div>
+      <div class="set-row desk-only"><span class="set-label">版心</span><div class="seg" id="width-toggle" role="group" aria-label="版心宽度"><button type="button" data-width="s">窄</button><button type="button" data-width="m">标准</button><button type="button" data-width="l">宽</button></div></div>
+      <div class="set-row"><span class="set-label">字体</span><div class="seg" id="font-toggle" role="group" aria-label="字体"><button type="button" data-font="serif">衬线</button><button type="button" data-font="sans">无衬线</button></div></div>
+      <div class="set-row"><span class="set-label">图表位置</span><div class="seg" id="floats-toggle" role="group" aria-label="图表位置"><button type="button" data-floats="logical" title="图表放在首次引用它的段落之后（或稿件声明的锚点），不跟随 PDF 版面">段落逻辑</button><button type="button" data-floats="source" title="按 LaTeX 源码中的位置">LaTeX 源码</button></div></div>
+      <div class="set-row"><span class="set-label">主题</span><div class="seg" id="theme-toggle" role="group" aria-label="主题"><button type="button" data-theme="auto">自动</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div>
+      <div class="set-row desk-only"><span class="set-label">目录</span><div class="seg" id="toc-seg" role="group" aria-label="目录"><button type="button" data-toc="show">显示</button><button type="button" data-toc="hide">收起</button></div></div>
+    </div>
+    <div class="group">
+      <label class="check set-row"><span>段落编号</span><input type="checkbox" id="s-ids" checked></label>
+      <label class="check set-row"><span>“已同步”标记</span><input type="checkbox" id="s-synced"></label>
+      <label class="check set-row"><span>突出未读段</span><input type="checkbox" id="s-hlunread" checked></label>
+      <label class="check set-row"><span>标已读后跳到下一段未读</span><input type="checkbox" id="s-autonext"></label>
+      <label class="check set-row"><span>滚动时自动隐藏工具栏</span><input type="checkbox" class="opt-autohide" id="s-autohide"></label>
+      <label class="check set-row touch-only"><span>左右滑动切换中 / 双 / 英</span><input type="checkbox" id="s-swipe" checked></label>
+      <label class="check set-row desk-only"><span>目录图例</span><input type="checkbox" id="s-legend"></label>
+    </div>
+    <div class="set-row act-row"><span class="set-label">跳转</span><div class="btn-row" id="act-group" role="group" aria-label="快捷操作"><button type="button" class="btn" id="act-bar" title="隐藏 / 显示顶栏（h）">顶栏</button><button type="button" class="btn" id="act-unread-prev" title="上一段未读（p）">未读 ↑</button><button type="button" class="btn" id="act-unread-next" title="下一段未读（u）">未读 ↓</button><button type="button" class="btn" id="act-pend-prev" title="上一条待处理批注（k）">批注 ↑</button><button type="button" class="btn" id="act-pend-next" title="下一条待处理批注（j）">批注 ↓</button><button type="button" class="btn touch-only" id="act-ev-prev" title="上一条待作者确认的证据（E）">证据 ↑</button><button type="button" class="btn touch-only" id="act-ev-next" title="下一条待作者确认的证据（e）">证据 ↓</button></div></div>
   </section>
   <section data-section="notes"><h4>批注</h4>
-    <div class="set-row"><span class="set-label">位置</span><div class="seg" id="notes-layout" role="group" aria-label="批注位置"><button type="button" data-layout="below">段下</button><button type="button" data-layout="side">侧栏</button></div></div>
-    <div class="set-row"><span class="set-label">显示</span><div class="seg" id="notes-fold" role="group" aria-label="批注显示"><button type="button" data-fold="open">展开</button><button type="button" data-fold="fold">收起</button></div></div>
-    <div class="set-row"><span class="set-label">轮次</span><select id="nv-round" aria-label="批注轮次"></select></div>
-    <div class="set-row"><span class="set-label">状态</span><select id="nv-status" aria-label="批注状态"><option value="">全部</option><option value="open">待处理</option><option value="addressed">已处理</option><option value="declined">不采纳</option><option value="closed">已接受</option></select><button id="nv-reset" class="link" type="button">恢复默认</button></div>
-    <div class="muted small">默认只显示“本轮 + 待处理”；其余历史批注在段落旁折叠为“历史批注 n”，点正文里的高亮会临时显示它。</div>
-    <div class="set-row checks"><label class="check"><input type="checkbox" class="opt-autohide" id="s-autohide"> 滚动时自动隐藏顶栏</label></div>
+    <div class="group">
+      <div class="set-row desk-only"><span class="set-label">位置</span><div class="seg" id="notes-layout" role="group" aria-label="批注位置"><button type="button" data-layout="below">段下</button><button type="button" data-layout="side">侧栏</button></div></div>
+      <div class="set-row"><span class="set-label">显示</span><div class="seg" id="notes-fold" role="group" aria-label="批注显示"><button type="button" data-fold="open">展开</button><button type="button" data-fold="fold">收起</button></div></div>
+      <div class="set-row"><span class="set-label">轮次</span><select id="nv-round" aria-label="批注轮次"></select></div>
+      <div class="set-row"><span class="set-label">状态</span><select id="nv-status" aria-label="批注状态"><option value="">全部</option><option value="open">待处理</option><option value="addressed">已处理</option><option value="declined">不采纳</option><option value="closed">已接受</option></select></div>
+    </div>
+    <p class="set-note">默认只显示“本轮 + 待处理”；其余历史批注在段落旁折叠为“历史批注 n”，点正文里的高亮会临时显示它。<button id="nv-reset" class="link" type="button">恢复默认</button></p>
   </section>
   <section data-section="filters"><h4>对比与筛选</h4>
-    <div class="set-row"><span class="set-label">对比基准</span><select id="base-select" aria-label="对比基准"></select></div>
-    <div class="set-row checks">
-      <label class="check"><input type="checkbox" id="f-changed"> 只看本轮改过的段落</label>
-      <select id="f-changed-side" aria-label="哪一侧有改动"><option value="">中英任一侧</option><option value="zh">仅中文改动</option><option value="en">仅英文改动</option></select>
-      <label class="check"><input type="checkbox" id="f-notes"> 有批注</label>
-      <label class="check"><input type="checkbox" id="f-unread"> 未读</label>
+    <div class="group">
+      <div class="set-row"><span class="set-label">对比基准</span><select id="base-select" aria-label="对比基准"></select></div>
+      <label class="check set-row"><span>改动段落显示对比</span><input type="checkbox" id="f-diff"></label>
     </div>
-    <div class="set-row"><span class="set-label">状态</span><select id="f-status" aria-label="状态"><option value="">全部</option><option value="open">待处理</option><option value="addressed">已处理</option><option value="declined">不采纳</option><option value="closed">已接受</option></select></div>
-    <div class="set-row checks"><label class="check"><input type="checkbox" id="f-diff"> 改动段落显示对比</label><span id="filter-count" class="muted"></span><button id="f-clear" class="link" type="button">清除筛选</button></div>
+    <div class="group">
+      <label class="check set-row"><span>只看本轮改过的段落</span><input type="checkbox" id="f-changed"></label>
+      <div class="set-row sub"><span class="set-label">改动在</span><select id="f-changed-side" aria-label="哪一侧有改动"><option value="">中英任一侧</option><option value="zh">仅中文改动</option><option value="en">仅英文改动</option></select></div>
+      <label class="check set-row"><span>有批注</span><input type="checkbox" id="f-notes"></label>
+      <label class="check set-row"><span>未读</span><input type="checkbox" id="f-unread"></label>
+      <div class="set-row"><span class="set-label">证据</span><select id="f-evidence" aria-label="证据核实状态"></select></div>
+      <div class="set-row"><span class="set-label">批注状态</span><select id="f-status" aria-label="状态"><option value="">全部</option><option value="open">待处理</option><option value="addressed">已处理</option><option value="declined">不采纳</option><option value="closed">已接受</option></select></div>
+    </div>
+    <div class="set-foot"><span id="filter-count" class="muted"></span><button id="ev-overview-btn" class="link" type="button">证据总览</button><button id="f-clear" class="link" type="button">清除筛选</button></div>
   </section>
   <section data-section="info"><h4>信息</h4>
-    <div class="set-row"><span class="set-label">论文</span><select id="paper-select" aria-label="论文"></select></div>
+    <div class="group">
+      <div class="set-row"><span class="set-label">论文</span><select id="paper-select" aria-label="论文"></select></div>
+    </div>
+    <div class="set-sub">文档与构建</div>
+    <div id="docs-panel" class="docs-panel"></div>
     <div class="meta" id="meta-info"></div>
-    <div class="set-row"><button id="rebuild" class="link" type="button" title="稿件或构建更新后重新解析">重新解析稿件</button></div>
+    <div class="set-foot"><button id="rebuild" class="link" type="button" title="稿件或构建更新后重新解析">重新解析稿件</button></div>
   </section>
   <section data-section="keys"><h4>快捷键</h4>
     <dl class="keys">
@@ -70,35 +121,49 @@
       <dt><kbd>n</kbd></dt><dd>收起 / 展开全部批注</dd>
       <dt><kbd>s</kbd></dt><dd>批注：段下 ↔ 侧栏</dd>
       <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>跳到下一条 / 上一条待处理批注</dd>
+      <dt><kbd>e</kbd> / <kbd>E</kbd></dt><dd>跳到下一条 / 上一条待作者确认或有分歧的证据，并打开证据抽屉</dd>
+      <dt><kbd>u</kbd> / <kbd>p</kbd></dt><dd>跳到下一段 / 上一段未读（跳过当前视图下读不到的缺失段，到头循环）</dd>
       <dt><kbd>?</kbd></dt><dd>显示快捷键</dd>
       <dt><kbd>Esc</kbd></dt><dd>关闭设置或批注编辑框</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>保存批注</dd>
     </dl>
-    <div class="muted small">自动隐藏开启时，向下滚动顶栏收起，向上滚动或鼠标移到页面顶端时出现。以上设置保存在本浏览器。</div>
+    <p class="set-note">自动隐藏开启时，向下滚动顶栏收起，向上滚动或鼠标移到页面顶端时出现。以上设置保存在本浏览器。</p>
   </section>
 </div>
 <div id="sheet-scrim" hidden></div>
-<button id="toc-handle" class="side-handle" type="button" aria-label="展开目录（t）" title="展开目录（t）">目录 ›</button>
+<button id="bar-handle" class="side-handle bar-handle" type="button" aria-label="显示顶栏（h）" title="显示顶栏（h）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="handle-text">顶栏</span></button>
+<span class="slot" data-slot="toc-handle" hidden></span>
+<button id="toc-handle" class="side-handle" type="button" aria-label="目录（t）" title="目录（t）"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5.5h9M7 10h9M7 14.5h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="4" cy="5.5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="14.5" r="1" fill="currentColor"/></svg><span class="handle-text">目录</span></button>
 <div id="layout">
-  <nav id="toc" aria-label="目录"></nav>
+  <nav id="toc" class="sheet" aria-label="目录"></nav>
   <div id="toc-scrim" hidden></div>
   <main id="doc"><div class="loading">正在解析稿件…</div></main>
 </div>
 <div id="tooltip" role="tooltip" hidden></div>
-<button id="sel-note" class="btn primary small" type="button" hidden>+ 批注</button>
+<button id="sel-note" class="btn primary small" type="button" hidden>＋ 批注</button>
 <div id="toast" role="status" hidden></div>
-<dialog id="submit-dialog">
+<dialog id="submit-dialog" class="sheet">
   <form method="dialog" id="submit-form">
-    <h3 id="submit-title">提交本轮批注</h3>
+    <div class="dlg-grab sheet-grab" aria-hidden="true"></div>
+    <h3 id="submit-title" tabindex="-1">提交本轮批注</h3>
     <p id="submit-desc" class="muted"></p>
     <div id="submit-list" class="submit-list" tabindex="0" aria-label="本轮批注"></div>
     <label class="block-label">给统筹的说明（可选）
       <textarea id="submit-note" rows="3" placeholder="例如：先处理数字类批注；图 3 的意见优先"></textarea>
     </label>
     <div class="dialog-actions">
-      <button value="cancel" class="btn ghost" type="submit">取消</button>
+      <button value="cancel" class="btn ghost" type="submit" data-sheet-close>取消</button>
       <button value="ok" class="btn primary" type="submit" id="submit-confirm">提交</button>
     </div>
+  </form>
+</dialog>
+<dialog id="toml-dialog">
+  <form method="dialog">
+    <h3>文档清单 <code id="toml-path"></code></h3>
+    <p class="muted small">把下面的内容保存为论文目录下的 paper-review.toml，或在 tools/paper-review 下运行：<br><code id="toml-cmd"></code><br>
+    网页不写稿件目录；保存后刷新页面即生效，无需重启服务。id 是批注库的文档维度，定下后不要改。</p>
+    <textarea id="toml-text" rows="18" readonly spellcheck="false"></textarea>
+    <div class="dialog-actions"><button value="cancel" class="btn primary" type="submit">关闭</button></div>
   </form>
 </dialog>
 </body>

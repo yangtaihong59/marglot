@@ -31,17 +31,20 @@ class FigureRef:
 
 class FigureRegistry:
     def __init__(self, paper_id: str, paper_dir: Path, manuscript: Path, cache_dir: Path,
-                 graphicspaths: dict[str, list[str]]):
+                 graphicspaths: dict[str, list[str]], doc_id: str | None = None):
         self.paper_id = paper_id
         self.paper_dir = paper_dir.resolve()
         self.manuscript = manuscript.resolve()
         self.cache_dir = cache_dir
         self.graphicspaths = graphicspaths
+        self.doc_id = doc_id
+        # 各语言主文件所在目录（\graphicspath 相对它解析）；未设置时为 <稿件>/zh 与 <稿件>。
+        self.bases: dict[str, Path] = {}
         self.items: dict[str, FigureRef] = {}
         self.lock = threading.Lock()
 
     def register(self, lang: str, name: str) -> FigureRef | None:
-        base = self.manuscript / "zh" if lang == "zh" else self.manuscript
+        base = self.bases.get(lang) or (self.manuscript / "zh" if lang == "zh" else self.manuscript)
         dirs = [*self.graphicspaths.get(lang, []), ""]
         for directory in dirs:
             for ext in EXTENSIONS:
@@ -59,7 +62,8 @@ class FigureRegistry:
             version = int(path.stat().st_mtime)
         except OSError:
             version = 0
-        ref = FigureRef(fid, name, path, f"api/papers/{self.paper_id}/figures/{fid}.png?v={version}")
+        doc_q = f"&doc={self.doc_id}" if self.doc_id and self.doc_id != "main" else ""
+        ref = FigureRef(fid, name, path, f"api/papers/{self.paper_id}/figures/{fid}.png?v={version}{doc_q}")
         self.items[fid] = ref
         return ref
 

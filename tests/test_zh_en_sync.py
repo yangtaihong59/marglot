@@ -410,7 +410,7 @@ class SyncFixture(unittest.TestCase):
         self.assertIn("desc.", self.run_git("show", "zh-en-sync/1:paper/lang-en.tex"))
 
     def test_page_limit_from_manuscript_config(self):
-        # 缺省 18 页（T-RO）；sync-config.json 的 max_pages 改为本稿上限。
+        # 缺省 18 页；sync-config.json 的 max_pages 改为本稿上限。
         self.write("build/main.pdf", pdf(13))
         self.assertNotIn("page_limit", {w["code"] for w in sync.report(self.root, None, "zh/build/main.pdf", "build/main.pdf")["warnings"]})
         self.write("sync-config.json", json.dumps({"max_pages": 12}))

@@ -472,7 +472,7 @@ def read_state(root: Path) -> dict:
 
 
 def max_pages(root: Path) -> int:
-    """稿件页数上限：读 <root>/sync-config.json 的 max_pages，缺省 18（T-RO 首投）。"""
+    """稿件页数上限：读 <root>/sync-config.json 的 max_pages，缺省 18。"""
     path = root / CONFIG_NAME
     if not path.is_file():
         return DEFAULT_MAX_PAGES

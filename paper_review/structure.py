@@ -198,8 +198,9 @@ class LangWalk:
 
 
 class Walker:
-    def __init__(self, provider: FileProvider, lang: str, lang_root: str, part: str = "main"):
+    def __init__(self, provider: FileProvider, lang: str, lang_root: str, part: str = "main", stem_ids: bool = False):
         self.provider = provider
+        self.stem_ids = stem_ids  # 无编号文字用“文件名:序号”作编号（补充材料、信件等，不随行号漂移）
         self.lang = lang
         self.lang_root = lang_root.strip("/")
         self.part = part
@@ -368,7 +369,7 @@ class Walker:
                     count = self.pseudo_counter.get(owner, 1) + 1
                     self.pseudo_counter[owner] = count
                     pid = f"~{owner}~{count}"
-                elif self.part == "supp":
+                elif self.part == "supp" or self.stem_ids:
                     stem = PurePosixPath(file).stem
                     count = self.pseudo_counter.get(stem, 0) + 1
                     self.pseudo_counter[stem] = count
@@ -565,10 +566,13 @@ def brace_depths(text: str) -> list[int]:
 
 
 def walk_language(
-    provider: FileProvider, lang: str, include_supplement: bool = False, main: str = "main.tex"
+    provider: FileProvider, lang: str, include_supplement: bool = False, main: str = "main.tex",
+    lang_root: str | None = None, stem_ids: bool = False,
 ) -> LangWalk:
-    lang_root = "zh" if lang == "zh" else ""
-    walker = Walker(provider, lang, lang_root)
+    """遍历一种语言的稿件。lang_root 为该语言主文件所在目录（默认中文 zh/、英文稿件根）；main 相对 lang_root。"""
+    if lang_root is None:
+        lang_root = "zh" if lang == "zh" else ""
+    walker = Walker(provider, lang, lang_root, stem_ids=stem_ids)
     result = walker.walk(main)
     if include_supplement:
         supp = walker.resolve("supplementary.tex")
@@ -586,9 +590,10 @@ def walk_language(
     return result
 
 
-def preamble_sources(provider: FileProvider, lang: str, preamble: str, depth: int = 0) -> list[tuple[str, str]]:
+def preamble_sources(provider: FileProvider, lang: str, preamble: str, depth: int = 0,
+                     lang_root: str | None = None) -> list[tuple[str, str]]:
     """导言区及其 \\input 的文件（宏、语言词、共享表体），返回 [(相对路径, 文本)]。"""
-    walker = Walker(provider, lang, "zh" if lang == "zh" else "")
+    walker = Walker(provider, lang, ("zh" if lang == "zh" else "") if lang_root is None else lang_root)
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
 

@@ -46,3 +46,31 @@ def page_summary(manuscript: Path, build_dir: str, limit: int, previous: dict | 
                 if a is not None and b is not None:
                     summary["delta"][f"{lang}.{part}"] = a - b
     return summary
+
+
+def doc_pages(doc) -> dict:
+    """某个文档的当前页数：{"zh": {"main": n, "supp": n}, "en": {...}}。正文（id=main）另带补充材料页数。"""
+    result = {}
+    for lang in ("zh", "en"):
+        pdf = doc.pdf(lang)
+        supp = None
+        if doc.id == "main" and pdf is not None:
+            supp = pdf_pages(pdf.parent / "supplementary.pdf")
+        result[lang] = {"main": pdf_pages(pdf) if pdf else None, "supp": supp}
+    return result
+
+
+def doc_page_summary(doc, previous: dict | None) -> dict:
+    now = doc_pages(doc)
+    limit = doc.page_limit
+    lang = "en" if doc.main("en") else "zh"
+    count = now[lang]["main"]
+    summary = {"current": now, "limit": limit, "previous": previous, "lang": lang,
+               "margin": (limit - count) if (limit is not None and count is not None) else None, "delta": {}}
+    if previous:
+        for lg in ("zh", "en"):
+            for part in ("main", "supp"):
+                a, b = now[lg][part], (previous.get(lg) or {}).get(part)
+                if a is not None and b is not None:
+                    summary["delta"][f"{lg}.{part}"] = a - b
+    return summary

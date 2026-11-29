@@ -11,7 +11,7 @@ from paper_review.auxdata import CiteInfo, BibEntry, LabelInfo, parse_aux, parse
 from paper_review.render import BibResolver, RefResolver, Renderer, to_html
 
 XREF = re.compile(r'<a class="xref[^"]*" href="#L-(zh|en)-([^"]+)" title="[^"]*">([^<]*)</a>')
-CITE_RANGE = re.compile(r'\[<span class="cite" data-cite="([^"]+)">(\d+)</span>–<span class="cite" data-cite="([^"]+)">(\d+)</span>\]')
+CITE_RANGE = re.compile(r'\[<span class="cite" data-cite="([^"]+)"(?: data-cites="[^"]*")?>(\d+)</span>–<span class="cite" data-cite="([^"]+)"(?: data-cites="[^"]*")?>(\d+)</span>\]')
 
 
 def aux_for(paper, lang):
@@ -35,6 +35,10 @@ def test_cite_styles_and_unresolved():
     assert "–" in natbib and natbib.count("[") >= 2 and "Auth4" in natbib
     ieee = to_html(make("ieee", cites=cites).render_block(r"\cite{a,b,c,e}", []).nodes)
     assert "]–[" in ieee and "], [" in ieee
+    # 压缩后的组仍保留完整键列表（按编号排序），两端与中间都能查到。
+    assert 'data-cites="a,b,c,e"' in natbib
+    assert 'data-cites="a,b,c,e"' in ieee
+    assert "data-cites" not in to_html(make("natbib", cites=cites).render_block(r"\citep{a}", []).nodes)
     r = make("natbib", cites=cites)
     missing = to_html(r.render_block(r"\citep{zzz}", []).nodes)
     assert "unresolved" in missing and r.unresolved_cites["zzz"] == 1

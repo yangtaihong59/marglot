@@ -1,6 +1,6 @@
 # Paper Review：双语论文修改与审阅
 
-一个面向 LaTeX 稿件的本地工具：以中文为主稿，用稳定段落编号同步英文，并在网页中逐段对照、批注和回复。页面仅监听回环地址，数学公式使用随仓库提供的 KaTeX，无需前端构建或 CDN。
+一个面向 LaTeX 稿件的本地工具：以中文为主稿，用稳定段落编号同步英文，并在网页中逐段对照、批注和回复。一个服务可同时管理多篇论文，每篇论文下可有多个 LaTeX 文档（正文、补充材料、cover letter、审稿回复等）。页面仅监听回环地址，数学公式使用随仓库提供的 KaTeX，无需前端构建或 CDN。桌面、手机和 8–11 英寸平板各有专门的版式。
 
 ## 快速开始
 
@@ -20,6 +20,12 @@ python -m paper_review serve --paper example
 ssh -N -L 8790:127.0.0.1:8790 <服务器别名>
 ```
 
+如果通过私网反向代理（例如 `tailscale serve`）访问，服务默认拒绝非回环的 `Host`。可用环境变量放行指定主机名（不含端口，逗号分隔），其他主机名仍按 DNS 重绑定防护拒绝：
+
+```bash
+PAPER_REVIEW_ALLOWED_HOSTS="myhost,myhost.example.ts.net" python -m paper_review serve --paper example
+```
+
 ## 接入自己的稿件
 
 复制 `config.toml` 为不提交的 `config.local.toml`，设置 `repo` 为论文 Git 仓库目录（相对于配置文件或绝对路径），每篇论文在白名单中添加 `[[papers]]`：
@@ -31,13 +37,14 @@ host = "127.0.0.1"
 port = 8790
 [[papers]]
 id = "my-paper"
+name = "MyPaper"            # 可选：页面左上角显示的简称
 dir = "my-paper"
 manuscript = "manuscript-ieee"
 title = "我的论文"
 # default_base = "last-round"
 ```
 
-`dir` 相对 `repo`，`manuscript` 相对论文目录；工具拒绝越过这些目录的路径。运行时在子命令之后添加 `--config config.local.toml`，例如：
+`dir` 相对 `repo`，`manuscript` 相对论文目录；工具拒绝越过这些目录的路径。除显式登记外，`repo` 根目录下含 `paper-review.toml` 或 `manuscript*/main.tex` 的目录会被自动发现（`discover = false` 关闭），增删论文后刷新页面即可。运行时在子命令之后添加 `--config config.local.toml`，例如：
 
 ```bash
 python -m paper_review serve --config config.local.toml --paper my-paper
@@ -45,6 +52,33 @@ python -m paper_review rebuild --config config.local.toml --paper my-paper
 ```
 
 默认同步工具是本仓库的 `scripts/zh_en_sync.py`；若配置 `[defaults] sync_tool` 或论文条目的 `sync_tool`，路径相对 `repo`（也可为绝对路径）。每篇稿件需要英文 `main.tex`、中文 `zh/main.tex`，及两边 `\input` 引用的内容；对应段落分别标 `%%¶ intro-01` 和 `%%¶ intro-01 zh=<中文指纹>`。两边用相同编号，编号不重用。工具可读取 `shared/`、`glossary.tsv`、各语言的 `.aux` / `.bbl` 与图片。它是面向此约定的 LaTeX 渲染器，不保证支持全部宏；未知宏会显示出来供检查。
+
+### 多个文档
+
+每篇论文的文档清单取自 `<论文>/paper-review.toml`（`python -m paper_review init-docs --paper my-paper [--write]` 可生成）：
+
+```toml
+[[docs]]
+id = "main"                 # 批注库的文档维度，定下后不要改
+name = "正文"
+kind = "manuscript"         # manuscript / supplement / cover-letter / response / attachment / other
+root = "manuscript-ieee"    # 相对论文目录
+zh = "zh/main.tex"          # 主文件，相对 root；zh / en 可只有一侧
+en = "main.tex"
+build_dir = "build"         # .aux/.bbl/.pdf 位于 <主文件所在目录>/<build_dir>/
+build = { zh = "latexmk main.tex", en = "latexmk main.tex" }   # 可选；参数列表执行，不经 shell
+sync = true                 # 参与 zh_en_sync 同步检查
+page_limit = 12
+
+[[docs]]
+id = "response"
+name = "审稿回复"
+kind = "response"
+root = "letters"
+en = "response.tex"
+```
+
+没有声明文件时按常见文件名猜测（`main.tex`、`supplementary.tex`，以及文件名含 cover / response / rebuttal / letter / appendix 的 `.tex`）。只有一种语言的文档固定为单语视图。批注、已读和对比基准按文档分开；批注轮次按论文计，一次提交覆盖全部文档。声明了 `build` 时，可在“设置 → 信息 → 文档与构建”中“编译并解析”，命令以参数列表在主文件所在目录运行，日志写在 `paper-session/review/builds/`。
 
 ## 修改流程
 
@@ -55,26 +89,65 @@ python -m paper_review rebuild --config config.local.toml --paper my-paper
 5. 在网页选择段落、添加批注并提交一轮；用命令行 `export` 导出，处理后用 `reply` 写回，再用 `rebuild` 刷新。随仓库附有供 AI 使用的 `.agents/skills/paper-zh-en-sync/SKILL.md`。
 
 ```bash
-python -m paper_review export --config config.local.toml --paper my-paper --round latest
+python -m paper_review export --config config.local.toml --paper my-paper --round latest [--doc main]
 python -m paper_review reply --config config.local.toml --paper my-paper --id 1 --status addressed --reply '已修改'
-python -m paper_review rebuild --config config.local.toml --paper my-paper
+python -m paper_review rebuild --config config.local.toml --paper my-paper [--doc supp | --all] [--compile]
+python -m paper_review rebuild --config config.local.toml --all-papers
 ```
 
-同步基准默认取已有同步点或 HEAD，也可配置 `default_base = "last-round"` 使用最近提交批注轮次的同步点；`page_limit` 设置英文正文页数上限（默认 12）。
+对比基准默认取已有同步点或 HEAD。配置 `default_base = "last-round"` 时，基准是**最近一轮提交批注时页面上的稿件**：依次取该轮记录的工作区快照、提交时的 HEAD、同步 tag；“和上一轮对比”因此只标出这一轮之后的改动。`page_limit` 设置英文正文页数上限（默认 12）。
 
 ## 页面功能
 
-- **对照与对比**：中英逐段并排，相对对比基准标出“本轮修改”（中文逐字、英文逐词）；已读进度、论文切换、主题与版心设置。可在设置里只看中文、英文或任一侧本轮改过的段落。
-- **单侧段落折叠**：双栏视图中连续只有一种语言的段落合并成折叠条，标出同步状态与检查告警。
-- **批注与轮次**：选中文字批注，自动带引文；可跨段批注、加分类标签（措辞、逻辑、数据核对、删减、引用）。批注栏默认只显示“本轮 + 待处理”，可按轮次与状态筛选，历史批注折叠；点“提交批注”先看提交页（按段落分组），确认后锁定本轮。
-- **接受 / 再改**：统筹回复后可“接受”或“再改”（追问挂在原批注下形成对话串）；已提交批注可展开该段提交时与现在的行内差异。
-- **提交事件与页数**：提交时在 `<论文>/paper-session/review/events/` 写事件文件，供外部脚本守望；顶栏显示英文正文页数/上限（需要 `pdfinfo`，取自构建产物 PDF）。
-- **离线草稿与幂等**：网络失败时批注暂存在浏览器 localStorage，恢复后自动补发；后端用 `client_request_id` 对重复请求去重，命令行 `dedupe` 可列出并合并历史重复。
-- **快捷键**：`h` 顶栏、`b` 设置、`t` 目录、`n` 批注、`s` 批注位置、`j` / `k` 下一条 / 上一条待处理批注、`?` 帮助。
+- **对照与对比**：中英逐段并排，相对对比基准标出“本轮修改”（中文逐字、英文逐词），只在一种语言里删掉的段也标“本轮删除”；可在设置里只看中文、英文或本轮改过的段落。目录只用当前视图的语言。
+- **论文与文档切换**：左上角“论文 ▾ / 文档 ▾”就是切换器，下拉列表里带各文档的本轮与待处理批注数。
+- **图表的逻辑位置**：图表按段落逻辑排版，不跟随为 PDF 版面而放的源码位置（LaTeX 与 PDF 不受影响）。优先级：中文编号行 `%%¶ fig-03 after=meth-15` 显式锚点；段号前缀错位的浮动体移到第一个同前缀且引用它的段落之后；先于首次 `\ref` 出现的浮动体移到该段之后。被移动的图表注明 PDF 中的原位置；设置里可切回“LaTeX 源码”，`config.toml` 中 `floats = "source"` 关闭此功能。
+- **阅读进度**：逐段标已读（段落改动后回到未读），顶栏圆环显示进度，可跳到上一段 / 下一段未读，缺失的段不计入进度；可选“标已读后跳到下一段未读”与“突出未读段”。
+- **引用悬停**：`\cite` 编号取自各语言 `.aux`，悬停显示 `.bbl` 中的条目；压缩后的引用组（如 [17–19]）悬停列出组内全部文献。
+- **批注与轮次**：选中文字批注，自动带引文；可跨段批注、加分类标签。批注栏默认只显示“本轮 + 待处理”，可按轮次与状态筛选，历史批注折叠；点“提交批注”先看提交页（按文档、段落分组），确认后锁定本轮。
+- **接受 / 再改**：处理方回复后可“接受”或“再改”（追问挂在原批注下形成对话串）；已提交批注可展开该段提交时与现在的行内差异。
+- **提交事件与页数**：提交时在 `<论文>/paper-session/review/events/` 写事件文件，供外部脚本守望；顶栏显示英文正文页数/上限（需要 `pdfinfo`）。
+- **离线草稿与幂等**：网络失败时批注暂存在浏览器 localStorage，恢复后自动补发；后端用 `client_request_id` 去重，命令行 `dedupe` 可合并历史重复。
+- **手机与平板**：手机（≤ 900 px）为单栏正文 + 底部工具栏，轻点段落浮出操作条（批注、已读、对比、看另一语言），批注、目录、设置、提交都是可下滑关闭的底部抽屉，左右滑动切换中 / 双 / 英，避开刘海与手势条。8–11 英寸触屏平板竖屏单栏、横屏常驻目录。
+- **快捷键与按钮**：`h` 顶栏、`b` 设置、`t` 目录、`n` 批注、`s` 批注位置、`j` / `k` 下一条 / 上一条待处理批注、`e` / `E` 下一条 / 上一条待确认证据、`?` 帮助；快捷键功能在目录与顶栏都有对应的可见按钮。
+
+界面设计约定（tokens、版式、组件规则）见 `static/DESIGN.md`。
+
+## 证据与双重核实（可选）
+
+用来核实稿件中的实质性内容：对某篇文献的描述、正文里的数字、图表。每条“主张”挂在某段的一句话（或一个引用）上，附结构化证据，再经过两道核实：AI 签名（可多次、多模型交叉）与作者在网页上确认。不使用时没有任何影响。
+
+- **存储**：`<论文>/evidence/claims/c0001.json`（一条主张一个文件，schema `paper_review.claim.v1`：类型、锚点段落与原句、引用键、证据项：原文摘录与翻译、原图、数据来源、图表数据）与只追加的 `<论文>/evidence/attestations.jsonl`（AI 签名、机械检查、作者确认）。这两者建议随稿件进 Git 以便审查；原图、截图、候选与本地 PDF 放 `<论文>/paper-session/evidence/`（不入库）。
+- **哈希与失效**（`hash_v = 2`）：每条核实记录带被核实内容的 SHA-256（类型、复述、中文引文、引用键、全部证据项；不含备注、段落编号和英文引文）。主张或证据一改，旧签名和作者确认全部失效；英文引文变化只作提示（“英文引文已变 / 英文未同步”），不让签名失效。“签名”是带内容哈希的核实记录，不是密码学签名，防篡改靠 Git 历史。
+- **状态**：作者存疑 > 未核实 / 已失效 > 有分歧（各模型结论不全是 support）> 已核实（AI 全为 support 且作者确认）> 待作者确认。
+- **页面**：主张所在句加点线下划线和小徽标；点开是证据抽屉（桌面右侧、手机底部），作者可“确认 / 有问题 / 撤销”。顶栏胶囊打开证据总览（按节或按状态分组、按状态筛选，点行跳到该句）。网页对稿件目录只读，唯一例外是作者确认追加到 `attestations.jsonl`。
+
+命令行（`./review` 为仓库根目录的包装脚本，等同 `python -m paper_review`）：
+
+```bash
+./review evidence para    --paper my-paper --para intro-02 [--lang zh]    # 段落的网页文字：锚点原句照它写
+./review evidence add     --paper my-paper --file claim.json --by <写入者>
+./review evidence import  --paper my-paper --file claims.jsonl            # 先全部校验再写
+./review evidence extract --paper my-paper [--doc main] --per-cite        # 每个 \cite 生成一条可 import 的主张骨架
+./review evidence sources --paper my-paper [--pdf-search DIR …] [--write] # 按引用键从 .bib 补全文献信息与本地 PDF
+./review evidence list    --paper my-paper [--status awaiting-author] [--json]
+./review evidence list    --paper my-paper --blind --unsigned-by <模型> --json   # 独立交叉核验：隐藏他人结论
+./review evidence sign    --paper my-paper --claim c0001 --hash <当前哈希> --model <模型> --verdict support --reason "…"
+./review evidence sign    --paper my-paper --batch signs.json              # 整批校验，任一条哈希过期则整批拒绝
+./review evidence check   --paper my-paper [--write]                       # 摘录逐字对 PDF、图片 sha、引文在段中
+./review evidence crop    --paper my-paper --pdf <论文内 PDF> --page 3 --bbox x,y,w,h --out img/c0001-1.png
+./review evidence refnote --paper my-paper --key <bib键> --op show|init|start|append|done [--file part.md] --by <写入者>
+```
+
+**交叉核验**：用 `list --blind --unsigned-by <模型>` 取得不含其他结论的主张，交给任意模型独立判断，再用 `sign --batch` 以该模型名写回；同一主张多个模型的签名并列显示，结论不一致即为“有分歧”。工具本身不调用任何模型。
+
+**共享文献笔记**（`paper-session/evidence/refnotes/<bib 键>.md`，不入库）：多人或多个代理分批核实时，同一篇文献只读一次。笔记记录文献信息、关键页的原文摘录与翻译，`start` / `done` 标记在读与读完（文件锁防止互相覆盖）。笔记是工作材料，不是证据：写进主张的摘录仍须逐字来自 PDF，由 `check` 核对。
+
+可选约定：`extract` 会把 `\devnum{}` 数字匹配到稿件目录的 `numbers_ledger.md`，把图表关联到 `materials/figure-scripts/` 里的脚本；`sources` 会读取 `materials/references/manifest.json`（引用键 → 本地 PDF）。没有这些文件时相应部分为空。
 
 ## 数据与安全
 
-批注、已读状态、缓存和导出保存在 `<论文>/paper-session/review/`；请将 `paper-session/` 加入自己论文仓库的 `.gitignore`。网页只读取稿件，批注操作写入该目录。服务仅接受回环监听和回环 Host，写请求需要专用请求头；它不是面向公网的多用户服务。远程使用 SSH 转发，不要直接暴露到公网。
+批注、已读状态、缓存、导出与编译日志保存在 `<论文>/paper-session/review/`；请将 `paper-session/` 加入自己论文仓库的 `.gitignore`。网页只读取稿件；写入只发生在该目录，以及作者确认证据时追加的 `<论文>/evidence/attestations.jsonl`。声明了 `build` 并点“编译并解析”（或 `rebuild --compile`）时会运行声明的编译命令，请只对自己信任的稿件仓库启用。提交一轮时会在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存当时的工作区快照（不碰 `.git/index`，不随普通 push 推送）。服务仅接受回环监听和回环 Host（及 `PAPER_REVIEW_ALLOWED_HOSTS` 显式放行的主机名），写请求需要专用请求头；它不是面向公网的多用户服务，不要直接暴露到公网。
 
 ## 测试
 
@@ -84,4 +157,4 @@ playwright install chromium   # 浏览器端测试需要；缺少时这些测试
 python -m pytest
 ```
 
-测试在临时目录里生成虚构稿件仓库（含同步标签、单侧段落、插图、表格与 PDF），使用临时状态目录，不写真实论文。浏览器端测试还需要 `pdfinfo`（页数）与 `node`（KaTeX 检查）。KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。
+测试在临时目录里生成虚构稿件仓库（含同步标签、单侧段落、插图、表格、参考文献与 PDF）和虚构的多论文、多文档仓库，使用临时状态目录，不写真实论文。浏览器端测试覆盖桌面、手机与平板版式，还需要 `pdfinfo`（页数）与 `node`（KaTeX 检查）。KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。

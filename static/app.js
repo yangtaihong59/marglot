@@ -13,23 +13,37 @@
     'en-only': ['中文缺失', 'bad', '仅英文：中文稿没有这个编号'],
     'en-drift': ['英文单边改动', 'warn', '中文未变而英文变了（需回写中文或登记仅英文润色）'],
     unmarked: ['未编号', 'plain', '没有 %%¶ 编号行的文字'],
-    monolingual: ['单语', 'plain', '补充材料只有一种语言'],
+    monolingual: ['单语', 'plain', '本文档只有一种语言'],
   };
   const LEVEL = { part: 0, section: 1, subsection: 2, subsubsection: 3 };
 
   const S = {
-    papers: [], pid: null, doc: null, base: null, supp: false,
-    notes: [], notesBy: new Map(), rounds: [], reads: {}, notesStamp: '',
-    view: 'dual', filters: { changed: false, changedSide: '', notes: false, unread: false, status: '', diff: false },
+    papers: [], pid: null, doc: null, base: null, supp: false, docId: 'main', docs: [], docsInfo: null, docCounts: {},
+    allNotes: [], notes: [], notesBy: new Map(), rounds: [], reads: {}, notesStamp: '',
+    view: 'dual', filters: { changed: false, changedSide: '', notes: false, unread: false, status: '', diff: false, evidence: '' },
     rowEls: [], scopes: [], selection: null, observer: null, refOptions: [], loading: false,
   };
 
   // 界面状态（每个浏览器各自记住，见 prefs）。默认只露出一行极简顶栏，其余都在“设置”里。
   const UI = {
     autohide: true, barHidden: false, toc: false, notes: false, legend: true, width: 'm',
-    sideSingle: true, sideDual: false, away: false, settings: false,
+    sideSingle: true, sideDual: false, away: false, settings: false, autoNext: false, swipe: true, floats: 'logical',
   };
-  const isMobile = () => window.matchMedia('(max-width: 900px)').matches;
+  // 触屏界面（底部工具栏、段落操作条、底部抽屉）：手机与窄窗（≤ 900 px），以及平板。
+  // 平板 = 触屏 + 视口宽 600–1500 px + 屏幕两边都 ≥ 600 px（不看视口高度：键盘弹出会压矮视口）。与 app.css 的媒体查询一致。
+  const TABLET_Q = '(hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px)';
+  const TOUCH_Q = `(max-width: 900px), ${TABLET_Q}`;
+  // 平板横屏（≥ 1000 px）：单语视图目录常驻左侧，双栏视图中英并排。
+  const WIDE_Q = `${TABLET_Q} and (orientation: landscape) and (min-width: 1000px)`;
+  const isMobile = () => window.matchMedia(TOUCH_Q).matches;
+  const isTablet = () => window.matchMedia(TABLET_Q).matches;
+  const isTabletWide = () => window.matchMedia(WIDE_Q).matches;
+  const canHover = () => !window.matchMedia('(hover: none)').matches;
+  // 没有记过视图时：桌面默认双栏；手机默认中文单语（双栏在手机上是中英上下堆叠，篇幅翻倍），段内可“对照”英文。
+  const defaultView = () => (isMobile() ? 'zh' : 'dual');
+  // 程序触发的滚动（跳到未读、跳到批注、目录跳转）期间不自动收起工具栏，否则刚点的按钮会滑走。
+  let quietUntil = 0;
+  const quietScroll = (ms = 700) => { quietUntil = Date.now() + ms; };
 
   const prefs = {
     get(key, fallback) {
@@ -109,10 +123,11 @@
   // ---------------------------------------------------------------- 偏好
   function applyPrefs() {
     loadNv();
-    S.view = prefs.get('view', 'dual');
+    S.view = prefs.get('view', defaultView());
     setView(S.view, false);
     setTheme(prefs.get('theme', 'auto'), false);
     setFont(prefs.get('font', 'serif'), false);
+    setFloats(prefs.get('floats', 'logical'), false);
     setSize(prefs.get('size', 'm'), false);
     setWidth(prefs.get('width', 'm'), false);
     $('#s-ids').checked = prefs.get('ids', true);
@@ -126,6 +141,12 @@
     UI.legend = prefs.get('legendShown', true) !== false;
     UI.sideSingle = prefs.get('notesSideSingle', true) !== false;
     UI.sideDual = prefs.get('notesSideDual', false) === true;
+    UI.autoNext = prefs.get('autoNextUnread', false) === true;
+    $('#s-autonext').checked = UI.autoNext;
+    UI.hlUnread = prefs.get('hlUnread', true) !== false;
+    $('#s-hlunread').checked = UI.hlUnread;
+    UI.swipe = prefs.get('swipe', true) !== false;
+    $('#s-swipe').checked = UI.swipe;
     calibrateMeasure();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { calibrateMeasure(); applyLayout(); });
     applyUi();
@@ -135,18 +156,70 @@
     $$(`button[data-${attr}]`).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === value)));
   }
   function setView(view, save = true) {
-    S.view = ['dual', 'zh', 'en'].includes(view) ? view : 'dual';
+    const next = ['dual', 'zh', 'en'].includes(view) ? view : 'dual';
+    // 切换语言时保持阅读位置：记下视口顶部那一段，换完版式后把它放回原处。
+    const anchor = S.doc && S.rowEls && S.rowEls.length && next !== S.view ? topVisibleRow() : null;
+    const anchorEl = anchor && document.getElementById(anchor.id);
+    const oldHeight = anchorEl ? anchorEl.getBoundingClientRect().height : 0;
+    S.view = next;
     document.body.classList.remove('view-dual', 'view-zh', 'view-en');
     document.body.classList.add('view-' + S.view);
     pressed('view', S.view);
     if (save) { prefs.set('view', S.view); if (S.doc) renderToc(); }
-    if (document.getElementById('notes-layout')) applyLayout();
+    if (S.doc) { S.jumpIndex = null; updateProgress(); renderTocCounts(); selectPara(null); }
+    if (document.getElementById('notes-layout')) { syncTocPin(); applyLayout(); }
+    if (anchorEl && anchorEl.offsetParent !== null) {
+      const ratio = oldHeight ? anchorEl.getBoundingClientRect().height / oldHeight : 1;
+      quietScroll();
+      scrollToRow(anchor.id, anchor.offset < 0 ? anchor.offset * ratio : anchor.offset);
+    }
   }
   function setTheme(theme, save = true) {
     if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', theme);
     pressed('theme', theme);
     if (save) prefs.set('theme', theme);
+    syncThemeColor();
+  }
+  // iOS Safari 用 theme-color 给状态栏和地址栏着色：跟随当前实际主题。
+  function syncThemeColor() {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) return;
+    const set = document.documentElement.getAttribute('data-theme');
+    const dark = set ? set === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    meta.setAttribute('content', dark ? '#1c1c1e' : '#ffffff');
+  }
+  // 图表位置：logical 按段落逻辑（服务端已排好），source 按 LaTeX 源码顺序（行带 source_order）。
+  function setFloats(mode, save = true) {
+    UI.floats = mode === 'source' ? 'source' : 'logical';
+    pressed('floats', UI.floats);
+    if (!save) return;
+    prefs.set('floats', UI.floats);
+    if (S.doc) {
+      const anchor = topVisibleRow();
+      orderRows(S.doc);
+      renderDoc();
+      renderToc();
+      applyFilters();
+      updateProgress();
+      if (anchor) scrollToRow(anchor.id, anchor.offset);
+    }
+  }
+  function orderRows(doc) {
+    if (!doc._logical) doc._logical = doc.rows.slice();
+    const logical = doc._logical;
+    const rows = UI.floats === 'source' && logical.some((r) => r.relocated)
+      ? logical.slice().sort((a, b) => (a.source_order ?? 0) - (b.source_order ?? 0)) : logical.slice();
+    const oldIndex = new Map(doc.rows.map((r, i) => [r, i]));
+    const newIndex = new Map(rows.map((r, i) => [r, i]));
+    (doc.toc || []).forEach((t) => { const r = doc.rows[t.index]; if (r && newIndex.has(r)) t.index = newIndex.get(r); });
+    let section = -1;
+    rows.forEach((r, i) => {
+      if (r.type === 'heading' && ['part', 'section', 'subsection', 'subsubsection'].includes(r.level)) section = i;
+      else if (r.type === 'block') r.section = section;
+    });
+    doc.rows = rows;
+    return oldIndex;
   }
   function setFont(font, save = true) {
     document.body.classList.toggle('font-sans', font === 'sans');
@@ -181,6 +254,7 @@
     body.classList.toggle('autohide', UI.autohide);
     body.classList.toggle('bar-hidden', UI.barHidden);
     body.classList.toggle('toc-collapsed', UI.toc);
+    body.classList.toggle('hl-unread', UI.hlUnread !== false);
     body.classList.toggle('notes-collapsed', UI.notes);
     body.classList.toggle('legend-hidden', !UI.legend);
     pressed('toc', UI.toc ? 'hide' : 'show');
@@ -188,13 +262,28 @@
     $$('.opt-autohide').forEach((box) => { box.checked = UI.autohide; });
     $('#s-legend').checked = UI.legend;
     if (!UI.autohide) setAway(false);
+    syncTocPin();
     syncHeaderHeight();
     applyLayout();
+  }
+  // 平板横屏、单语视图：目录常驻左侧（可收起，沿用桌面的“目录收起”偏好）；双栏或竖屏时目录是底部抽屉。
+  function syncTocPin() {
+    const pin = isTabletWide() && S.view !== 'dual' && !UI.toc;
+    const body = document.body;
+    if (pin && body.classList.contains('toc-open')) { body.classList.remove('toc-open'); syncSheetState(); }
+    body.classList.toggle('toc-pinned', pin);
+    const handle = document.getElementById('toc-handle');
+    if (handle) {
+      const label = isTabletWide() && S.view !== 'dual' ? (pin ? '收起目录（t）' : '展开目录（t）') : '目录（t）';
+      handle.title = label;
+      handle.setAttribute('aria-label', label);
+      handle.setAttribute('aria-expanded', String(pin));
+    }
   }
 
   // 英文版心按实际字体校准：每行约 95 个字符（中文为每行 44 个汉字，按 em 计即可）；“版心”设置按比例缩放。
   const MEASURE_SAMPLE = 'Ground truth in simulation plays the role of privileged information for the policy. ';
-  const WIDTH_SCALE = { s: 0.86, m: 1, l: 1.18 };
+  const WIDTH_SCALE = { s: 0.76, m: 1, l: 1.18 };  // 窄档英文约 72 字符
   function calibrateMeasure() {
     const probe = document.createElement('span');
     probe.className = 'cell en';
@@ -203,7 +292,9 @@
     document.body.appendChild(probe);
     const avg = probe.getBoundingClientRect().width / probe.textContent.length;
     probe.remove();
-    if (avg > 2) document.body.style.setProperty('--measure-en', `${Math.round(avg * 95 * WIDTH_SCALE[UI.width || 'm'])}px`);
+    // 平板一行约 72 字符（手持阅读距离近、版心窄）；“版心”设置在平板上不出现，不缩放。
+    const chars = isTablet() ? 72 : 95 * WIDTH_SCALE[UI.width || 'm'];
+    if (avg > 2) document.body.style.setProperty('--measure-en', `${Math.round(avg * chars)}px`);
   }
 
   // 批注位置：单语视图默认放在右侧栏，双栏视图可选；窗口不够三栏舒适宽度时退回段下，手机上总在段下。
@@ -259,13 +350,28 @@
   }
 
   function toggleToc() {
+    if (isTabletWide() && S.view !== 'dual') { setUi('toc', !UI.toc, 'tocCollapsed'); return; }
     if (isMobile()) {
-      document.body.classList.toggle('toc-open');
-      closeSettings();
+      setTocSheet(!document.body.classList.contains('toc-open'));
       return;
     }
     setUi('toc', !UI.toc, 'tocCollapsed');
   }
+  // 手机：目录是底部抽屉。打开时把当前节滚到抽屉中部。
+  function setTocSheet(open) {
+    const body = document.body;
+    if (open) { closeSettings(); selectPara(null); }
+    body.classList.toggle('toc-open', open);
+    syncSheetState();
+    if (open) {
+      const active = $('#toc a.active');
+      const toc = $('#toc');
+      toc.style.transform = '';
+      if (active) toc.scrollTop = Math.max(0, active.offsetTop - toc.clientHeight / 2 + active.offsetHeight / 2);
+    }
+  }
+  const syncSheetState = () => document.body.classList.toggle('sheet-open',
+    isMobile() && (UI.settings || document.body.classList.contains('toc-open')));
 
   function toggleNotes() {
     $$('.row.notes-open').forEach((el) => el.classList.remove('notes-open'));
@@ -275,11 +381,14 @@
 
   function openSettings(section) {
     const panel = $('#settings-panel');
+    if (isMobile()) { document.body.classList.remove('toc-open'); selectPara(null); }
+    panel.style.transform = '';
     panel.hidden = false;
     UI.settings = true;
     $('#settings-btn').setAttribute('aria-expanded', 'true');
     $('#sheet-scrim').hidden = !isMobile();
-    setAway(false);
+    syncSheetState();
+    if (!isMobile()) setAway(false);
     if (section) {
       const el = panel.querySelector(`[data-section="${section}"]`);
       if (el) panel.scrollTop = Math.max(0, el.offsetTop - 44);
@@ -291,6 +400,7 @@
     UI.settings = false;
     $('#settings-btn').setAttribute('aria-expanded', 'false');
     $('#sheet-scrim').hidden = true;
+    syncSheetState();
   }
   function toggleSettings(section) { if (UI.settings) closeSettings(); else openSettings(section); }
 
@@ -314,9 +424,14 @@
     lastScrollY = y;
     if (!UI.autohide) return;
     if (y < 60) { setAway(false); return; }
+    // 读到页尾时把工具栏放回来（Safari 的做法）。
+    if (y + window.innerHeight >= document.documentElement.scrollHeight - 24) { setAway(false); return; }
+    if (Date.now() < quietUntil) return;
     const top = $('#top');
     const active = document.activeElement;
-    const busy = UI.settings || top.matches(':hover')
+    // 触屏上 :hover 会“粘”在最后点过的元素上，只在有悬停能力的设备上把“指针停在顶栏”当作忙。
+    const hovering = window.matchMedia('(hover: hover)').matches && top.matches(':hover');
+    const busy = UI.settings || hovering || document.body.classList.contains('p-active')
       || (active && top.contains(active) && /^(SELECT|INPUT|TEXTAREA)$/.test(active.tagName));
     if (dy > 4 && !busy) setAway(true);
     else if (dy < -4) setAway(false);
@@ -327,11 +442,13 @@
     const t = ev.target;
     if (t instanceof Element && (t.isContentEditable || t.closest('input, textarea, select'))) return;
     if (document.querySelector('dialog[open], .zoom')) return;
-    if (ev.key === 'Escape') { closeSettings(); return; }
+    if (ev.key === 'Escape') { closeSettings(); setTocSheet(false); selectPara(null); return; }
     const actions = {
       h: toggleBar, b: () => toggleSettings(), ',': () => toggleSettings(), t: toggleToc, n: toggleNotes,
       s: toggleNotesLayout, '?': () => openSettings('keys'),
       j: () => jumpPending(1), k: () => jumpPending(-1),
+      u: () => jumpUnread(1), p: () => jumpUnread(-1),
+      e: () => EV && EV.jump(1), E: () => EV && EV.jump(-1),
     };
     const action = actions[ev.key];
     if (!action) return;
@@ -339,23 +456,49 @@
     action();
   }
 
+  // 证据与双重核实（static/evidence.js）。
+  const EV = window.PREvidence ? window.PREvidence({
+    api, esc, findQuote, toast, S,
+    reload: async () => { await EV.load(S.pid, S.docId); renderDoc(); applyFilters(); },
+    scrollToPara: (pid) => { const el = S.rowEls && S.rowEls.find((x) => x.dataset.pid === pid); if (el) el.scrollIntoView({ block: 'center' }); },
+  }) : null;
+
   // ---------------------------------------------------------------- 载入
   async function init() {
     applyPrefs();
     bindChrome();
+    bindMobile();
+    placeChrome();
+    syncThemeColor();
     new ResizeObserver(syncHeaderHeight).observe($('#top'));
     try {
       const info = await api('papers');
       S.papers = info.papers;
       const params = new URLSearchParams(location.search);
       const wanted = params.get('paper');
-      S.pid = wanted && S.papers.some((p) => p.id === wanted) ? wanted : info.default;
+      const match = wanted && S.papers.find((p) => p.id === wanted || p.dir === wanted);
+      S.pid = match ? match.id : info.default;
+      if (wanted && !match) toast(`没有找到论文 ${wanted}，已打开 ${S.pid}`, true);
       S.base = params.get('base') || null;
       S.supp = params.get('supp') === '1';
-      const sel = $('#paper-select');
-      sel.innerHTML = S.papers.map((p) => `<option value="${esc(p.id)}">${esc(p.dir)}</option>`).join('');
-      sel.value = S.pid;
-      sel.hidden = S.papers.length < 2;
+      for (const sel of [$('#paper-select'), $('#work-select')]) {
+        sel.innerHTML = S.papers.map((p) => `<option value="${esc(p.id)}" title="${esc(p.dir)}">${esc(paperName(p))}</option>`).join('');
+        sel.value = S.pid;
+      }
+      // 论文名本身就是工作切换器：多于一篇时，名字后出现箭头，点击打开叠在上面的下拉框。
+      const multi = S.papers.length > 1;
+      $('#work-picker').classList.toggle('multi', multi);
+      $('#short-name').tabIndex = multi ? -1 : 0;
+      const cur = S.papers.find((p) => p.id === S.pid);
+      if (cur) $('#short-name').textContent = paperName(cur);
+      await loadDocs();
+      const wantedDoc = params.get('doc');
+      S.docId = wantedDoc && S.docs.some((d) => d.id === wantedDoc) ? wantedDoc
+        : (S.docs.some((d) => d.id === 'main') ? 'main' : (S.docs[0] || { id: 'main' }).id);
+      if (wantedDoc && wantedDoc !== S.docId) toast(`没有找到文档 ${wantedDoc}，已打开 ${S.docId}`, true);
+      if (S.docId !== 'main') S.supp = false;
+      fillDocSelect();
+      updateUrl();
       await loadDoc();
     } catch (err) {
       showDocError(err);
@@ -367,6 +510,7 @@
     const q = new URLSearchParams();
     if (S.base) q.set('base', S.base);
     if (S.supp) q.set('supp', '1');
+    if (S.docId && S.docId !== 'main') q.set('doc', S.docId);
     for (const [k, v] of Object.entries(extra)) q.set(k, v);
     return q.toString();
   }
@@ -374,6 +518,7 @@
   function updateUrl() {
     const q = new URLSearchParams();
     q.set('paper', S.pid);
+    if (S.docId && S.docId !== 'main') q.set('doc', S.docId);
     if (S.base) q.set('base', S.base);
     if (S.supp) q.set('supp', '1');
     history.replaceState(null, '', '?' + q.toString() + location.hash);
@@ -391,11 +536,13 @@
     try {
       const doc = await api(`papers/${S.pid}/document?${query(refresh ? { refresh: '1' } : {})}`);
       S.doc = doc;
+      orderRows(doc);
+      applyDocMode();
       renderHeader();
       updateDraftChip();
       flushDrafts();
       loadRefs();
-      await Promise.all([loadNotes(), loadReads()]);
+      await Promise.all([loadNotes(), loadReads(), EV ? EV.load(S.pid, S.docId) : null]);
       renderDoc();
       renderToc();
       applyFilters();
@@ -414,6 +561,10 @@
 
   function pagesLine() {
     const pg = S.doc.pages;
+    if (pg && S.docId !== 'main') {
+      const n = pg.current[pg.lang || 'en'].main;
+      return n == null ? '页数 –' : `页数 ${n}` + (pg.limit ? `/${pg.limit}` : '');
+    }
     if (!pg || pg.current.en.main == null) return '页数 –';
     const d = pg.delta && pg.delta['en.main'];
     return `页数 正文 ${pg.current.en.main}/${pg.limit}（余量 ${pg.margin}）` + (d === undefined ? '' : ` · 较上轮 ${d > 0 ? '+' : ''}${d}`) +
@@ -426,6 +577,20 @@
     if (!chip || !pg) return;
     const en = pg.current.en;
     const zh = pg.current.zh;
+    if (S.docId !== 'main') {
+      const lang = pg.lang || 'en';
+      const n = pg.current[lang].main;
+      if (n == null) { chip.hidden = true; return; }
+      chip.hidden = false;
+      const d = pg.delta && pg.delta[lang + '.main'];
+      chip.textContent = pg.limit ? `${n}/${pg.limit} 页` : `${n} 页`;
+      chip.classList.toggle('over', pg.margin != null && pg.margin < 0);
+      chip.classList.toggle('tight', pg.margin != null && pg.margin >= 0 && pg.margin <= 0.5);
+      chip.title = `${LANG_NAME[lang] || lang}稿 ${n} 页` + (pg.limit ? `，上限 ${pg.limit} 页` : '') +
+        (d === undefined ? '' : `（较上轮 ${d > 0 ? '+' : ''}${d}）`) +
+        (lang === 'en' && zh.main != null ? `\n中文稿 ${zh.main} 页` : '');
+      return;
+    }
     if (en.main == null) { chip.hidden = true; return; }
     const fmt = (n) => (n == null ? '–' : n);
     const delta = (key) => {
@@ -434,7 +599,7 @@
     };
     const margin = pg.margin;
     chip.hidden = false;
-    chip.textContent = `正文 ${en.main}/${pg.limit} 页` + (en.supp != null ? ` · 补充 ${en.supp}` : '');
+    chip.textContent = `${en.main}/${pg.limit} 页`;  // 补充材料与中文稿页数在悬停说明里
     chip.classList.toggle('over', margin < 0);
     chip.classList.toggle('tight', margin >= 0 && margin <= 0.5);
     chip.title = `英文稿正文 ${en.main} 页，上限 ${pg.limit} 页，` + (margin >= 0 ? `余量 ${margin} 页` : `超出 ${-margin} 页`) + `${delta('en.main')}
@@ -447,7 +612,8 @@
 
   function renderHeader() {
     const h = S.doc.header;
-    document.title = `${h.title.zh || S.doc.paper.dir} · 审阅`;
+    const dname = (S.doc.document && S.doc.document.id !== 'main') ? `${S.doc.document.name} · ` : '';
+    document.title = `${dname}${S.doc.paper.name || h.title.zh || h.title.en || S.doc.paper.dir} · 审阅`;
     const name = $('#short-name');
     name.textContent = shortName(S.doc);
     name.title = [h.title.zh, h.title.en].filter(Boolean).join('\n') + '\n（点击回到开头）';
@@ -466,17 +632,182 @@
       `渲染 ${fmtTime(h.build.rendered_at)}，耗时 ${h.build.seconds}s`,
       `PDF 中 ${fmtTime(h.build.pdf.zh)} · 英 ${fmtTime(h.build.pdf.en)}（编号取自 .aux）`,
     ];
+    renderDocsPanel();
     renderPages();
     $('#meta-info').innerHTML = lines.map((line) => `<div>${line}</div>`).join('');
   }
 
+  function paperName(p) {
+    if (p.name) return p.name;
+    return p.dir;
+  }
   function shortName(doc) {
+    if (doc.paper.name) return doc.paper.name;
     const title = doc.header.title || {};
     const en = (title.en || '').split(':')[0].trim();
     if (en && en.length <= 20) return en;
     const zh = (title.zh || '').split('：')[0].trim();
     if (zh && zh.length <= 14) return zh;
-    return doc.paper.id.toUpperCase();
+    return doc.paper.dir || doc.paper.id;
+  }
+
+  // ---------------------------------------------------------------- 工作与文档
+  const docQuery = () => (S.docId && S.docId !== 'main' ? 'doc=' + encodeURIComponent(S.docId) : '');
+
+  async function loadDocs() {
+    try {
+      S.docsInfo = await api(`papers/${S.pid}/docs`);
+      S.docs = S.docsInfo.docs;
+      for (const d of S.docs) if (d.counts && !S.docCounts[d.id]) S.docCounts[d.id] = d.counts;
+    } catch (err) {
+      S.docsInfo = null;
+      S.docs = [];
+      toast('读取文档清单失败：' + err.message, true);
+    }
+  }
+
+  // 本轮条数与已提交待处理条数（切换器上显示）。
+  function docCountText(id) {
+    const c = S.docCounts[id] || {};
+    const parts = [];
+    if (c.current) parts.push(`本轮 ${c.current}`);
+    if (c.pending) parts.push(`待处理 ${c.pending}`);
+    return parts.join(' · ');
+  }
+
+  // 文档切换器：顶栏只显示文档名（“正文”），下拉列表里才带上语言与本轮/待处理条数。
+  function fillDocSelect() {
+    const sel = $('#doc-select');
+    if (!sel) return;
+    const picker = $('#doc-picker');
+    const show = (on) => { sel.hidden = !on; picker.hidden = !on; $('#doc-crumb').hidden = !on; };
+    if (!S.docs.length) { show(false); return; }
+    show(true);
+    sel.innerHTML = S.docs.map((d) => {
+      const langs = d.langs.length === 2 ? '' : `（仅${LANG_NAME[d.langs[0]] || d.langs[0]}）`;
+      const counts = docCountText(d.id);
+      return `<option value="${esc(d.id)}">${esc(d.name)}${langs}${counts ? ' · ' + esc(counts) : ''}</option>`;
+    }).join('');
+    sel.value = S.docId;
+    const guessed = !!(S.docsInfo && !S.docsInfo.declared);
+    sel.title = guessed ? '切换文档（清单为自动识别，没有 paper-review.toml）' : '切换文档（清单取自 paper-review.toml）';
+    sel.classList.toggle('guessed', guessed);
+    const cur = S.docs.find((d) => d.id === S.docId);
+    $('#doc-name').textContent = cur ? cur.name : S.docId;
+    picker.title = sel.title;
+  }
+
+  function switchTo(pid, docId) {
+    const q = new URLSearchParams();
+    q.set('paper', pid);
+    if (docId && docId !== 'main') q.set('doc', docId);
+    location.search = q.toString();
+  }
+
+  // 只有一种语言的文档：视图固定为该语言（缺失一侧整体折叠），另一侧按钮禁用。
+  function applyDocMode() {
+    const mono = S.doc.document && S.doc.document.monolingual;
+    document.body.classList.toggle('doc-mono', !!mono);
+    $$('button[data-view]').forEach((b) => { b.disabled = !!mono && b.dataset.view !== mono; });
+    if (mono && S.view !== mono) setView(mono, false);
+    else if (!mono && S.view !== prefs.get('view', defaultView())) setView(prefs.get('view', defaultView()), false);
+  }
+
+  const BUILD_STATE = { ok: ['已构建', 'ok'], stale: ['PDF 比源文件旧', 'warn'], missing: ['无 PDF', 'warn'],
+    failed: ['编译失败', 'bad'], building: ['编译中', 'warn'], 'parse-error': ['解析失败', 'bad'] };
+
+  function renderDocsPanel() {
+    const box = $('#docs-panel');
+    if (!box || !S.docsInfo) return;
+    const info = S.docsInfo;
+    const rows = info.docs.map((d) => {
+      const st = d.status || {};
+      const [label, cls] = BUILD_STATE[st.state] || [st.state || '–', ''];
+      const langs = d.langs.map((l) => LANG_NAME[l] || l).join(' / ');
+      const parsed = st.parsed && st.parsed.parsed_at ? `解析 ${fmtTime(st.parsed.parsed_at)}` : '';
+      const compiled = st.compile && st.compile.finished_at ? `编译 ${fmtTime(st.compile.finished_at)}${st.compile.ok ? '' : '（失败）'}` : '';
+      const err = st.parsed && st.parsed.ok === false ? `<div class="warn small">${esc(st.parsed.error)}</div>` : '';
+      const counts = docCountText(d.id);
+      return `<div class="doc-item${d.id === S.docId ? ' current' : ''}" data-doc="${esc(d.id)}">` +
+        `<div class="doc-line"><a class="doc-open" href="?${esc(new URLSearchParams(d.id === 'main' ? { paper: S.pid } : { paper: S.pid, doc: d.id }).toString())}">${esc(d.name)}</a>` +
+        `<span class="muted small">${esc(d.kind_name)} · ${esc(langs)}${d.sync ? ' · 同步检查' : ''}</span>` +
+        `<span class="bstate ${cls}" title="${esc(Object.entries(st.pdf || {}).map(([l, p]) => `${l}: ${p.pdf || ''}`).join('\n'))}">${esc(label)}</span></div>` +
+        `<div class="doc-line muted small">PDF ${esc(fmtTime(st.last_built) || '–')}${parsed ? ' · ' + esc(parsed) : ''}${compiled ? ' · ' + esc(compiled) : ''}${counts ? ' · ' + esc(counts) : ''}</div>` + err +
+        `<div class="doc-line"><button class="link" type="button" data-act="rebuild">重新解析</button>` +
+        (st.can_compile ? `<button class="link" type="button" data-act="compile">编译并解析</button>` : '') + '</div></div>';
+    }).join('');
+    const orphans = Object.entries(info.orphans || {});
+    box.innerHTML = rows +
+      (orphans.length ? `<div class="warn small">批注库中还有不在清单里的文档：${orphans.map(([k, v]) => `${esc(k)}（${v.total} 条）`).join('、')}</div>` : '') +
+      (info.errors || []).map((e) => `<div class="warn small">${esc(e)}</div>`).join('') +
+      (info.declared ? `<div class="muted small">清单取自 <code>${esc(info.declaration)}</code></div>`
+        : `<div class="muted small">没有 <code>${esc(info.declaration)}</code>，以上文档为自动识别。</div>`) +
+      `<div class="doc-line"><button class="link" type="button" data-act="rebuild-all">重新解析全部文档</button>` +
+      `<button class="link" type="button" data-act="declaration">${info.declared ? '查看' : '生成'} paper-review.toml</button></div>`;
+  }
+
+  async function onDocsPanelClick(ev) {
+    const b = ev.target instanceof Element ? ev.target.closest('button[data-act]') : null;
+    if (!b) return;
+    const act = b.dataset.act;
+    const item = b.closest('.doc-item');
+    const did = item && item.dataset.doc;
+    if (act === 'declaration') { showDeclaration(); return; }
+    b.disabled = true;
+    try {
+      if (act === 'rebuild-all') {
+        const res = await api(`papers/${S.pid}/rebuild?doc=all`, { method: 'POST' });
+        const bad = res.results.filter((r) => !r.ok);
+        toast(bad.length ? `有 ${bad.length} 个文档解析失败：${bad.map((r) => r.doc).join('、')}` : `已重新解析全部 ${res.results.length} 个文档`, bad.length > 0);
+      } else {
+        const q = new URLSearchParams();
+        if (did !== 'main') q.set('doc', did);
+        if (act === 'compile') q.set('compile', '1');
+        toast(act === 'compile' ? '正在编译，完成后自动刷新…' : '正在重新解析…');
+        const res = await api(`papers/${S.pid}/rebuild?${q.toString()}`, { method: 'POST' });
+        if (res.compile && !res.compile.skipped && !res.compile.ok) toast('编译失败，日志见 paper-session/review/builds/', true);
+        else toast(act === 'compile' ? '已编译并重新解析' : '已重新解析');
+      }
+      if (act === 'rebuild-all' || did === S.docId) await loadDoc({ keep: true });
+    } catch (err) { toast(err.message, true); } finally {
+      b.disabled = false;
+      await loadDocs();
+      fillDocSelect();
+      renderDocsPanel();
+    }
+  }
+
+  async function showDeclaration() {
+    try {
+      const d = await api(`papers/${S.pid}/docs/declaration`);
+      $('#toml-path').textContent = d.path;
+      $('#toml-text').value = d.toml;
+      $('#toml-cmd').textContent = d.command;
+      $('#toml-dialog').showModal();
+    } catch (err) { toast(err.message, true); }
+  }
+
+  // 提交页：当前文档按段落分组，其他文档各列一组（点编号跳到该文档）。
+  function submitListHtml(all, here) {
+    const names = new Map(S.docs.map((d) => [d.id, d.name]));
+    const docsWith = [...new Set(all.map((n) => n.doc || 'main'))];
+    if (docsWith.length === 1 && docsWith[0] === S.docId) return roundNotesHtml(here);
+    const order = [S.docId, ...S.docs.map((d) => d.id).filter((id) => id !== S.docId), ...docsWith];
+    let html = '';
+    for (const did of [...new Set(order)]) {
+      const notes = all.filter((n) => (n.doc || 'main') === did);
+      if (!notes.length) continue;
+      html += `<div class="sl-doc"><h4>${esc(names.get(did) || did)}（${notes.length} 条）</h4>`;
+      if (did === S.docId) html += roundNotesHtml(here);
+      else {
+        const href = (p) => '?' + new URLSearchParams(did === 'main' ? { paper: S.pid } : { paper: S.pid, doc: did }).toString() + '#p-' + p;
+        html += notes.map((n) => `<div class="sl-group"><div class="sl-head"><a class="sl-jump" data-doc="${esc(did)}" href="${esc(href(n.para_id))}">${esc(n.para_id)}</a></div>` +
+          `<div class="sl-note">${n.quote ? `<div class="sl-quote">“${esc(n.quote.length > 90 ? n.quote.slice(0, 90) + '…' : n.quote)}”</div>` : ''}` +
+          `<div class="sl-text">${esc(n.text)}</div><span class="sl-status st-${esc(n.status)}">#${n.id} · ${esc(STATUS_NAME[n.status] || n.status)}</span></div></div>`).join('');
+      }
+      html += '</div>';
+    }
+    return html;
   }
 
   async function loadRefs() {
@@ -508,9 +839,12 @@
 
   async function loadNotes() {
     const data = await api(`papers/${S.pid}/annotations`);
-    S.notes = data.annotations;
+    S.allNotes = data.annotations;
+    S.notes = S.allNotes.filter((n) => (n.doc || 'main') === S.docId);
     S.rounds = data.rounds;
-    S.notesStamp = notesStamp(S.notes, S.rounds);
+    S.docCounts = data.doc_counts || {};
+    S.notesStamp = notesStamp(S.allNotes, S.rounds);
+    fillDocSelect();
     S.notesBy = new Map();
     S.childrenOf = new Map();  // 追问（子回复）挂在根批注卡片里，不单独成卡
     for (const n of S.notes) {
@@ -529,7 +863,7 @@
     rounds.map((r) => r.round + ':' + (r.submitted_at || '')).join(',');
 
   async function loadReads() {
-    S.reads = (await api(`papers/${S.pid}/reads`)).reads;
+    S.reads = (await api(`papers/${S.pid}/reads?${docQuery()}`)).reads;
   }
 
   // ---------------------------------------------------------------- 渲染
@@ -544,17 +878,19 @@
       const langs = ['zh', 'en'].filter((l) => ch[l]);
       if (langs.length) {
         const added = langs.every((l) => ch[l] === 'added');
+        const removed = langs.every((l) => ch[l] === 'deleted');
         const which = langs.length === 2 ? '中英' : (langs[0] === 'zh' ? '中' : '英');
-        out.push(`<span class="badge chg" title="相对对比基准 ${esc(S.doc.header.base.ref)}">${added ? '本轮新增' : '本轮修改'} · ${which}</span>`);
+        const label = added ? '本轮新增' : (removed ? '本轮删除' : '本轮修改');
+        out.push(`<span class="badge chg" title="相对对比基准 ${esc(S.doc.header.base.ref)}">${label} · ${which}</span>`);
       }
     }
     if (row.sync && row.sync.state !== 'deleted') {
       const [label, cls, tip] = SYNC_BADGE[row.sync.state] || [row.sync.state, 'plain', ''];
-      out.push(`<span class="badge ${cls}" title="${esc(tip)}">${label}</span>`);
+      out.push(`<span class="badge sync ${cls}" title="${esc(tip)}">${label}</span>`);
       const warnings = row.sync.warnings || [];
       if (warnings.length) {
         const text = warnings.map((w) => JSON.stringify(w)).join('\n');
-        out.push(`<span class="badge warn" title="${esc(text)}">检查 ${warnings.length}</span>`);
+        out.push(`<span class="badge chk warn" title="${esc(text)}">检查 ${warnings.length}</span>`);
       }
     }
     out.push('<span class="badge read read-mark" hidden>已读</span>');
@@ -569,6 +905,9 @@
 
   const noteCountHtml = () => '<button class="badge note-count" type="button" hidden></button><button class="badge hist-count" type="button" hidden></button>';
 
+  // 节号：单独的罗马/阿拉伯数字（I、II、3）后面加句点，否则无衬线体的“I”看起来像一条竖线；III-A 这类保持原样。
+  const fmtNum = (n) => (/^([IVXLC]+|\d+)$/.test(String(n)) ? `${n}.` : String(n));
+
   function headingHtml(row, i) {
     const tag = { part: 'h2', section: 'h2', subsection: 'h3', subsubsection: 'h4' }[row.level] || 'h4';
     const cell = (lang) => {
@@ -576,7 +915,7 @@
       const L = lang === 'zh' ? 'zh-CN' : 'en';
       if (!c) return `<${tag} class="${lang} missing" data-lang="${lang}">（${lang === 'zh' ? '中文' : '英文'}稿无此标题）</${tag}>`;
       const id = c.anchor ? ` id="${esc(anchorId(lang, c.anchor))}"` : '';
-      const num = c.number ? `<span class="hnum">${esc(c.number)}</span>` : '';
+      const num = c.number ? `<span class="hnum">${esc(fmtNum(c.number))}</span>` : '';
       return `<${tag} class="${lang}" lang="${L}" data-lang="${lang}"${id}>${num}${c.html}</${tag}>`;
     };
     const pid = pidOf(row);
@@ -596,6 +935,11 @@
       return `<div class="cell ${lang}" data-lang="${lang}" lang="${L}">` +
         (d ? `<div class="diff"><div class="diff-legend">已删除（基准 ${esc(S.doc.header.base.ref)} 中的原文）</div>${d}</div>` : `<div class="cell missing">（${LANG_NAME[lang]}基准中也没有）</div>`) + '</div>';
     }
+    if (!c && row.changed && row.changed[lang] === 'deleted' && row.diff && row.diff[lang]) {
+      // 只在这一种语言里删掉的段：显示基准中的原文。
+      return `<div class="cell ${lang} cut" data-lang="${lang}" lang="${L}"><div class="diff">` +
+        `<div class="diff-legend">${LANG_NAME[lang]}本轮已删除（基准 ${esc(S.doc.header.base.ref)} 中的原文）</div>${row.diff[lang]}</div></div>`;
+    }
     if (!c) return `<div class="cell ${lang} missing" data-lang="${lang}">${lang === 'zh' ? '中文稿中没有这个编号' : '英文稿中没有这个编号'}</div>`;
     return `<div class="cell ${lang}" data-lang="${lang}" lang="${L}"><div class="content">${c.html}</div></div>`;
   }
@@ -610,10 +954,13 @@
     const label = row.unmarked ? '未编号' : pidOf(row);
     const head = `<div class="row-head"><a class="pid" href="#${esc(rowDomId(row, i))}" title="${esc(where)}">${esc(label)}</a>` +
       `<span class="badges">${badgeHtml(row)}${noteCountHtml()}</span>${row.deleted ? '' : actionsHtml(row)}</div>`;
+    const moved = row.relocated && UI.floats !== 'source'
+      ? `<div class="relocated-note" title="前端按段落逻辑位置显示图表；LaTeX 与 PDF 不变。可在 设置 → 视图 → 图表位置 切回源码顺序">` +
+        `PDF 中位于 ${esc(row.relocated.source_after || '开头')} 之后 · ${esc(row.relocated.rule_name)}</div>` : '';
     const media = row.media_shared && row.media && row.media.length
       ? `<div class="media">${row.media.map((m) => `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy" data-zoom="1">`).join('')}</div>` : '';
     return `<section class="${cls.join(' ')}" data-index="${i}" data-pid="${esc(pidOf(row))}" id="${esc(rowDomId(row, i))}">` +
-      `${head}${media}<div class="cells">${cellHtml(row, 'zh')}${cellHtml(row, 'en')}</div><div class="notes"></div></section>`;
+      `${head}${moved}${media}<div class="cells">${cellHtml(row, 'zh')}${cellHtml(row, 'en')}</div><div class="notes"></div></section>`;
   }
 
   function foldBarHtml(rows, info) {
@@ -629,14 +976,18 @@
       const [label, cls, tip] = SYNC_BADGE[st] || [st, 'plain', ''];
       return `<span class="badge ${cls}" title="${esc(tip)}">${label}${c > 1 ? ' ×' + c : ''}</span>`;
     }).join('') + (warns ? `<span class="badge warn" title="同步检查告警">检查 ${warns}</span>` : '');
-    return `<div class="fold-bar" data-run="${info.run}"><button type="button" class="fold-toggle" aria-expanded="false">` +
+    return `<div class="fold-bar" data-run="${info.run}" data-miss="${info.side}"><button type="button" class="fold-toggle" aria-expanded="false">` +
       `<span class="fold-caret">▸</span><span class="fold-label">${missing}缺 ${n} 段${esc(range)}，点击展开</span></button><span class="fold-marks">${marks}</span></div>`;
   }
 
   function renderDoc() {
+    selectPara(null);
     const rows = S.doc.rows;
     // 单侧段落：连续只有中文或只有英文的段落合并成一个折叠条，缺失一侧默认不留空白占位。
-    const sideOf = (row) => (row.deleted || row.part === 'supp' ? null : (!row.zh && row.en ? 'zh' : (row.zh && !row.en ? 'en' : null)));
+    // 缺失一侧是本轮删掉的（基准中有）不折叠，否则“本轮删除”会藏在折叠条里。
+    const cutSide = (row, l) => !!(row.changed && row.changed[l] === 'deleted');
+    const sideOf = (row) => (row.deleted || row.part === 'supp' ? null
+      : (!row.zh && row.en && !cutSide(row, 'zh') ? 'zh' : (row.zh && !row.en && !cutSide(row, 'en') ? 'en' : null)));
     const runs = new Map();  // 行下标 -> { run, start, side, first, last }
     let runNo = 0;
     for (let i = 0; i < rows.length;) {
@@ -667,7 +1018,7 @@
     RAIL.scroll = null;
     RAIL.cards = [];
     computeScopes();
-    for (const el of S.rowEls) { renderNotes(el); updateReadState(el); }
+    for (const el of S.rowEls) { renderNotes(el); updateReadState(el); if (EV) EV.decorate(el, rows[+el.dataset.index]); }
     setupObserver();
     if (S.railObserver) S.railObserver.disconnect();
     S.railObserver = new ResizeObserver(scheduleRail);
@@ -842,17 +1193,26 @@
     // 先标长引文、后标短引文：重叠时短的在内层，悬停时取最内层（最短）的那条。
     const ordered = notes.filter((n) => n.quote).sort((a, b) => b.quote.length - a.quote.length || a.id - b.id);
     for (const note of ordered) {
-      let found = false;
+      let found = null;
       for (const root of quoteRoots(rowEl, note.lang)) {
         const hit = findQuote(root, note.quote);
         if (hit) {
           const ms = wrapFound(hit, 'qmark', String(note.id));
           if (!noteVisible(note)) ms.forEach((m) => m.classList.add('dim'));
-          found = true; break;
+          found = root.closest('[data-lang]').dataset.lang; break;
         }
       }
       const art = rowEl.querySelector(`.note[data-id="${note.id}"]`);
-      if (art) art.classList.toggle('no-quote-match', !found);
+      if (art) {
+        art.classList.toggle('no-quote-match', !found);
+        // 双栏时卡片落在引文所在的那一栏下（英文引文在右栏）。
+        art.classList.toggle('q-en', found === 'en' || (!found && note.lang === 'en'));
+      }
+    }
+    for (const note of notes) {
+      if (note.quote) continue;
+      const art = rowEl.querySelector(`.note[data-id="${note.id}"]`);
+      if (art) art.classList.toggle('q-en', note.lang === 'en');
     }
   }
 
@@ -1134,6 +1494,7 @@
     if (el && el.hidden) { toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
     revealNote(n.id, false);
     toast(`待处理 ${k + 1}/${list.length}：#${n.id}`);
+    quietScroll(900);
     focusNote(n.id);
   }
 
@@ -1146,36 +1507,74 @@
     return okZh && okEn ? 'read' : 'stale';
   }
   const isRead = (row) => readState(row) === 'read';
-  const countable = (row) => row.type === 'block' && !row.deleted;
+  // 计入进度/未读的段：当前视图下可阅读的正文段（判定见 readscope.js）。
+  const countable = (row) => ReadScope.readable(row, S.view);
 
   function updateReadState(el) {
     const row = S.doc.rows[+el.dataset.index];
     if (row.type !== 'block' || row.deleted) return;
     const state = readState(row);
     el.classList.toggle('is-read', state === 'read');
+    el.classList.toggle('is-unread', state !== 'read' && countable(row));
+    // 已读不再单独挂徽标（没有未读蓝点就是读过了）；只有“读后有改动”值得提示。
     const badge = el.querySelector('.read-mark');
     if (badge) {
-      badge.hidden = state === 'unread';
+      badge.hidden = state !== 'stale';
       badge.textContent = state === 'stale' ? '读后有改动' : '已读';
       badge.title = state === 'stale' ? '标记已读之后此段已修改，按未读计' : '';
     }
     const btn = el.querySelector('.act-read');
     if (btn) btn.textContent = state === 'read' ? '取消已读' : '标为已读';
+    if (el === S.selRow) syncPbar();
   }
 
   function updateProgress() {
-    const rows = S.doc.rows.filter(countable);
-    const read = rows.filter(isRead).length;
-    $('#progress-text').textContent = `${read}/${rows.length}`;
-    $('#progress').title = `已读 ${read} 段，共 ${rows.length} 段`;
-    $('#progress-fill').style.width = rows.length ? `${(100 * read / rows.length).toFixed(1)}%` : '0';
+    if (S.rowEls) S.rowEls.forEach((el) => { if (el.classList.contains('block')) updateReadState(el); });
+    const { read, total } = ReadScope.progress(S.doc.rows, S.view, isRead);
+    const pct = total ? (100 * read / total) : 0;
+    $('#progress-text').textContent = `${read}/${total}`;
+    $('#progress').title = `已读 ${read} 段，共 ${total} 段（不含当前视图下读不到的缺失段）`;
+    $('#progress-fill').style.width = `${pct.toFixed(1)}%`;
+    $('#progress-ring').setAttribute('stroke-dasharray', `${pct.toFixed(1)} 100`);
+    $('#progress-ring').style.opacity = read ? '' : '0';  // 0% 时圆头线帽会画出一个点
+    $('#unread-group').title = `未读 ${total - read} 段 · 已读 ${read}/${total}`;
   }
+
+  // 跳到下一/上一段未读：从当前位置（上次跳到的段还在视口顶部附近则以它为准，否则以视口顶部第一段为准）出发，
+  // 跳过缺失/不可读和被筛选隐藏的段，到头后循环；全部读完时提示。
+  function currentRowIndex(dir) {
+    const limit = headerOffset();
+    if (S.jumpIndex != null) {
+      const el = S.rowEls[S.jumpIndex];
+      if (el) { const r = el.getBoundingClientRect(); if (r.top < window.innerHeight && r.bottom > limit) return S.jumpIndex; }
+    }
+    const i = S.rowEls.findIndex((el) => !el.hidden && el.getBoundingClientRect().bottom > limit + 4);
+    if (i < 0) return -1;
+    return dir > 0 ? i - 1 : i;  // 视口顶部的段本身：向后找时算在内，向前找时不算
+  }
+  function jumpUnread(dir, fromIndex) {
+    if (!S.doc) return;
+    const rows = S.doc.rows;
+    const from = fromIndex != null ? fromIndex : currentRowIndex(dir);
+    const hiddenRow = (row, i) => S.rowEls[i] && S.rowEls[i].hidden;
+    const i = ReadScope.nextUnread(rows, S.view, isRead, from, dir, hiddenRow);
+    if (i < 0) { toast(progressDone() ? '本视图下的段落已全部读完' : '没有可跳转的未读段落（可能被筛选隐藏）'); return; }
+    const el = S.rowEls[i];
+    S.jumpIndex = i;
+    quietScroll();
+    window.scrollTo({ top: window.scrollY + el.getBoundingClientRect().top - headerOffset() - 12 });
+    pulse(el, 'flash');
+    const { read, total } = ReadScope.progress(rows, S.view, isRead);
+    toast(`未读 ${total - read} 段 · 已读 ${read}/${total}`);
+    return el;
+  }
+  const progressDone = () => { const p = ReadScope.progress(S.doc.rows, S.view, isRead); return p.read >= p.total; };
 
   async function toggleRead(el) {
     const row = S.doc.rows[+el.dataset.index];
     const read = !isRead(row);
     try {
-      const data = await api(`papers/${S.pid}/reads`, {
+      const data = await api(`papers/${S.pid}/reads?${docQuery()}`, {
         method: 'PUT',
         body: { para_id: pidOf(row), read, zh_sha: row.zh && row.zh.sha, en_sha: row.en && row.en.sha },
       });
@@ -1184,6 +1583,11 @@
       updateProgress();
       renderTocCounts();
       if (S.filters.unread) applyFilters();
+      if (read && UI.autoNext) {
+        const next = jumpUnread(1, +el.dataset.index);
+        // 手机：选中跟着跳到下一段，操作条留在拇指下，“读完一段点一下已读”可以连续进行。
+        if (S.selRow === el) selectPara(next || null);
+      }
     } catch (err) { toast(err.message, true); }
   }
 
@@ -1231,10 +1635,12 @@
     if (!chip) return;
     const open = S.notes.filter((n) => n.status === 'open' && !editable(n)).length;
     const shown = S.notes.filter(noteVisible).length;
+    // 顶栏只说“还有几条等统筹处理”，并且只在有的时候出现；显示了多少条等细节放在悬停说明里。
     chip.hidden = S.notes.length === 0;
-    chip.textContent = `待处理 ${open} · 批注 ${shown}/${S.notes.length}`;
+    chip.textContent = `待处理 ${open}`;
     chip.title = `已提交且待统筹处理 ${open} 条；当前显示 ${shown}/${S.notes.length} 条（${NV_ROUNDS[NV.round] || '第 ' + NV.round + ' 轮'}${NV.status ? '，' + STATUS_NAME[NV.status] : ''}）。点击调整筛选`;
-    chip.classList.toggle('filtered', shown < S.notes.length);
+    chip.classList.toggle('filtered', NV.round !== 'focus' || !!NV.status);
+    $('#pending-group').hidden = open === 0;
   }
   function setNv(round, status) {
     NV.round = round; NV.status = status;
@@ -1278,33 +1684,35 @@
       (editable(k) ? '<button class="link danger act-del-child" type="button">删除</button>' : '') + '</div>' +
       `<div class="note-text">${esc(k.text)}</div>${replyHtml(k)}</div>`).join('');
   }
-  function threadActionsHtml(note) {
+  // 卡片底行：左边是标签与提示（段落已改、引文未在段中、跨段），右边是接受 / 再改与“改前 / 改后”。
+  function threadActionsHtml(note, extras = '') {
     const kids = S.childrenOf.get(note.id) || [];
     const last = kids.length ? kids[kids.length - 1] : note;
     const judge = note.status !== 'closed' && last.reply && ['addressed', 'declined'].includes(last.status)
       ? '<button class="btn small act-accept" type="button" title="接受统筹的处理，这条批注标为已接受">接受</button>' +
         '<button class="btn small act-redo" type="button" title="追问或要求再改：作为这条批注的子回复，状态回到待处理">再改</button>' : '';
     const r = roundOf(note.round);
-    const base = r && r.submitted_at ? (r.commit_sha || r.sync_tag) : '';
+    const base = r && r.submitted_at ? (r.snapshot_sha || r.commit_sha || r.sync_tag) : '';
     const diff = `<button class="link act-ndiff" type="button"${base ? '' : ' disabled'} title="${base ? `该段在第 ${note.round} 轮提交时（${esc(String(base).slice(0, 8))}）与现在的差异` : '本轮尚未提交，没有可对比的快照'}">改前 / 改后</button>`;
-    return `<div class="note-actions">${judge}<span class="grow"></span>${diff}</div>`;
+    return `<div class="note-actions">${extras}<span class="grow"></span>${judge}${diff}</div>`;
   }
 
+  const LOCK_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7V5.3a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
   function noteHtml(note, row) {
-    const actions = editable(note)
-      ? '<button class="link act-edit" type="button">编辑</button><button class="link danger act-delete" type="button">删除</button>'
-      : '<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">已提交</span>';
+    const tools = editable(note)
+      ? '<span class="note-tools"><button class="link act-edit" type="button">编辑</button><button class="link danger act-delete" type="button">删除</button></span>'
+      : `<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">${LOCK_SVG}已提交</span>`;
     const multi = (note.para_ids || []).length > 1
       ? `<span class="chip span" title="${esc(note.para_ids.join('、'))}">跨 ${note.para_ids.length} 段</span>` : '';
     const stale = (noteStale(note, row) ? '<span class="chip stale" title="批注之后这一段已经修改">段落已改</span>' : '') +
       (note.quote ? '<span class="chip stale quote-missing" title="引文在当前段落中找不到（段落可能已改）">引文未在段中</span>' : '');
     const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
+    const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
     return `<article class="note st-${note.status}" data-id="${note.id}">` +
       `<div class="note-meta"><span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span>` +
-      `<span>#${note.id} · 第 ${note.round} 轮 · ${fmtTime(note.created_at)}</span>${multi}${stale}<span class="grow"></span>${actions}</div>` +
-      (tags ? `<div class="note-tags">${tags}</div>` : '') +
+      `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id} · 第 ${note.round} 轮 · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
       (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
-      `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note)}</article>`;
+      `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note, extras)}</article>`;
   }
 
   function renderNotes(el) {
@@ -1363,6 +1771,7 @@
       rowEl.classList.remove('has-editor');
       markLive(rowEl, null, '');
     }
+    document.body.classList.toggle('editor-open', !!$('.note-editor'));
     scheduleRail();
   }
 
@@ -1382,16 +1791,28 @@
     const spanHint = !note && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
     const tagRow = '<div class="ed-tags" role="group" aria-label="分类标签（可多选）">' + TAGS.map((t) =>
       `<button type="button" class="tag-pick" data-tag="${esc(t)}" aria-pressed="${note && (note.tags || []).includes(t) ? 'true' : 'false'}">${esc(t)}</button>`).join('') + '</div>';
-    form.innerHTML = spanHint +
+    // 手机上编辑框是底部抽屉：抽屉头放“取消 / 标题 / 保存”（iOS 撰写页的写法），键盘弹出时也够得着。
+    const where = el.dataset.pid && !String(el.dataset.pid).startsWith('h:') ? el.dataset.pid : '';
+    const head = `<div class="ed-head sheet-grab"><button type="button" class="btn ed-cancel" data-sheet-close>取消</button>` +
+      `<div class="ed-title">${note ? `编辑批注 #${note.id}` : '新批注'}${where ? `<span class="ed-sub">${esc(where)}</span>` : ''}</div>` +
+      '<button type="submit" class="btn ed-save">保存</button></div>';
+    form.innerHTML = head + spanHint +
       (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '') +
       `<textarea name="text" rows="3" placeholder="写批注…" aria-label="批注内容" required>${esc(note ? note.text : '')}</textarea>` + tagRow +
       '<div class="ed-actions"><span class="hint">Enter 保存 · Shift+Enter 换行 · Esc 取消</span>' +
       '<button type="button" class="btn ghost cancel">取消</button><button type="submit" class="btn primary">保存</button></div>';
     if (note) { const art = box.querySelector(`.note[data-id="${note.id}"]`); if (art) art.hidden = true; }
+    form.classList.toggle('q-en', (note ? note.lang : lang) === 'en');
     box.appendChild(form);
     if (S.railObserver) S.railObserver.observe(form);
     el.classList.add('has-editor');
-    form.querySelector('.cancel').addEventListener('click', () => closeEditor(form));
+    selectPara(null);
+    document.body.classList.add('editor-open');
+    if (isMobile()) attachSheetDrag(form, '.ed-head');
+    form.querySelectorAll('.cancel, .ed-cancel').forEach((b) => b.addEventListener('click', () => closeEditor(form)));
+    const syncSave = () => { form.querySelector('.ed-save').disabled = !form.querySelector('textarea[name="text"]').value.trim(); };
+    form.querySelector('textarea[name="text"]').addEventListener('input', syncSave);
+    syncSave();
     form.querySelectorAll('.tag-pick').forEach((b) => b.addEventListener('click', () => {
       const on = b.getAttribute('aria-pressed') !== 'true';
       b.setAttribute('aria-pressed', String(on));
@@ -1411,9 +1832,18 @@
     form.dataset.paraId = el.dataset.pid;
     scheduleRail();
     const text = form.querySelector('textarea[name="text"]');
-    text.focus();
+    if (isMobile()) {
+      // 抽屉盖住下半屏：把引文（没有引文就是段首）挪到顶栏下方，写批注时还能看到原文。
+      const live = el.querySelector('mark.qmark.live') || el;
+      setAway(false);
+      quietScroll(900);
+      window.scrollTo({ top: Math.max(0, window.scrollY + live.getBoundingClientRect().top - headerOffset() - 16) });
+      text.focus({ preventScroll: true });
+    } else {
+      text.focus();
+      form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
     text.setSelectionRange(text.value.length, text.value.length);
-    form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   function newRequestId() {
@@ -1435,7 +1865,7 @@
       } else {
         // 同一内容的重试沿用同一个请求 ID；内容改了才换新 ID。
         if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
-        const body = { text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
+        const body = { doc: S.docId, text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
                        en_sha: row.en && row.en.sha, client_request_id: form.dataset.rid,
                        tags: JSON.parse(form.dataset.tags || '[]') };
         const paras = JSON.parse(form.dataset.paras || '[]');
@@ -1571,9 +2001,9 @@
     noteEl.appendChild(box);
     scheduleRail();
     const r = roundOf(note.round);
-    const base = r && (r.commit_sha || r.sync_tag);
+    const base = r && (r.snapshot_sha || r.commit_sha || r.sync_tag);
     try {
-      const d = await api(`papers/${S.pid}/para-diff?para=${encodeURIComponent(note.para_id)}&base=${encodeURIComponent(base)}`);
+      const d = await api(`papers/${S.pid}/para-diff?para=${encodeURIComponent(note.para_id)}&base=${encodeURIComponent(base)}&${docQuery()}`);
       const parts = ['zh', 'en'].filter((l) => d.diff && d.diff[l]).map((l) =>
         `<div class="nd-lang">${LANG_NAME[l]}</div><div class="diff">${d.diff[l]}</div>`);
       box.innerHTML = `<div class="nd-head">第 ${note.round} 轮提交时（${esc(String(base).slice(0, 8))}）→ 现在：<del class="d">删去</del> <ins class="d">新增</ins></div>` +
@@ -1588,8 +2018,9 @@
     const btn = $('#submit-round');
     const cur = currentRound();
     if (!cur) { btn.disabled = true; return; }
-    const count = S.notes.filter((n) => n.round === cur.round).length;
-    btn.textContent = `提交批注 (${count})`;
+    const count = S.allNotes.filter((n) => n.round === cur.round).length;
+    // 手机上只显示“提交 (n)”（.lbl-long 隐藏）；桌面完整文字仍是“提交批注 (n)”。
+    btn.innerHTML = `提交<span class="lbl-long">批注</span> (${count})`;
     btn.disabled = count === 0;
     const last = [...S.rounds].reverse().find((r) => r.submitted_at);
     btn.title = `提交第 ${cur.round} 轮批注（${count} 条）` + (last ? `；第 ${last.round} 轮已于 ${fmtTime(last.submitted_at)} 提交` : '；提交后本轮锁定，交给统筹批量处理');
@@ -1630,19 +2061,21 @@
     const btn = $('#submit-round');
     if (btn.disabled) return;
     const cur = currentRound();
-    const notes = S.notes.filter((n) => n.round === cur.round);
-    const count = notes.length;
+    const all = S.allNotes.filter((n) => n.round === cur.round);
+    const notes = all.filter((n) => (n.doc || 'main') === S.docId);
+    const count = all.length;
     if (!count) return;
     const dialog = $('#submit-dialog');
     $('#submit-title').textContent = `提交第 ${cur.round} 轮批注（${count} 条）`;
     const open = notes.filter((n) => n.status === 'open').length;
     $('#submit-desc').textContent = `提交后本轮批注锁定（不再能编辑或删除），统筹据此批量修改；其中待处理 ${open} 条。之后新加的批注进入第 ${cur.round + 1} 轮。`;
     const list = $('#submit-list');
-    list.innerHTML = roundNotesHtml(notes);
+    list.innerHTML = submitListHtml(all, notes);
     list.scrollTop = 0;
     list.onclick = (ev) => {
       const a = ev.target.closest('.sl-jump');
       if (!a) return;
+      if (a.dataset.doc) return;  // 其他文档的链接：正常跳转（换文档）
       ev.preventDefault();
       dialog.returnValue = 'cancel';
       dialog.close();
@@ -1650,7 +2083,10 @@
     };
     $('#submit-note').value = '';
     dialog.returnValue = '';
+    dialog.style.transform = '';
     dialog.showModal();
+    $('#submit-title').focus();  // 不让引文列表抢到焦点（否则一打开就是一圈蓝色焦点框；手机上也不会弹键盘）
+    if (isMobile()) attachSheetDrag(dialog, '.sheet-grab');
     dialog.addEventListener('close', async () => {
       if (dialog.returnValue !== 'ok') return;
       btn.disabled = true;  // 提交中禁用，防止重复点击
@@ -1691,25 +2127,60 @@
   }
 
   // ---------------------------------------------------------------- 目录与筛选
+  // 目录只用当前视图的语言：中文视图与双栏用中文标题（缺中文时才用英文），英文视图用英文标题。
   function tocTitle(entry) {
     if (S.view === 'en') return entry.en || entry.zh;
     return entry.zh || entry.en;
   }
+  // 目录条目对应的标题行：中英标题错位（两侧各成一行）合并后，各视图跳到自己语言的那一行。
+  const entryIndex = (e) => (e.index < 0 ? -1 : S.view === 'en' ? e.enIndex : S.view === 'zh' ? e.zhIndex : Math.min(e.zhIndex, e.enIndex));
+  // 目录节号：节“I.”，小节只显示字母“A.”（缩进已经表明从属关系）。
+  function tocNum(e) {
+    const n = String(e.number || '');
+    if (!n) return '';
+    const tail = e.level === 'subsection' || e.level === 'subsubsection' ? n.split('-').pop() : n;
+    return /^[A-Z]$/.test(tail) ? `${tail}.` : fmtNum(tail);
+  }
+
+  // 中文稿重组后常见：同一节在中英两侧的首段编号不同，解析出两条相邻、同级、同节号、一条只有中文一条只有英文的标题。
+  // 目录里把它们并成一条（例如“相关工作 / Related Work”），不再中英各占一行。
+  function tocEntries() {
+    const rows = S.doc.rows;
+    const raw = [];
+    const firstHeading = rows.findIndex((r) => r.type === 'heading');
+    if (firstHeading !== 0 && rows.length) raw.push({ index: -1, level: 'front', number: '', zh: '标题与摘要', en: 'Front matter' });
+    raw.push(...S.doc.toc);
+    const out = [];
+    for (const e of raw) {
+      const prev = out[out.length - 1];
+      const pair = prev && !prev.merged && prev.index >= 0 && e.index >= 0 && prev.level === e.level &&
+        (prev.number || '') === (e.number || '') &&
+        ((prev.zh && !prev.en && e.en && !e.zh) || (prev.en && !prev.zh && e.zh && !e.en));
+      if (pair) {
+        if (e.zh) { prev.zh = e.zh; prev.zhIndex = e.index; } else { prev.en = e.en; prev.enIndex = e.index; }
+        prev.merged = true;
+        continue;
+      }
+      out.push({ ...e, zhIndex: e.index, enIndex: e.index });
+    }
+    return out;
+  }
+
+  const SIDEBAR_SVG = '<svg class="ico-side" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.75 3.75v12.5" stroke="currentColor" stroke-width="1.5"/></svg>' +
+    '<svg class="ico-close" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
 
   function renderToc() {
     const rows = S.doc.rows;
-    const entries = [];
-    const firstHeading = rows.findIndex((r) => r.type === 'heading');
-    if (firstHeading !== 0 && rows.length) entries.push({ index: -1, level: 'section', number: '', zh: '标题与摘要', en: 'Front matter' });
-    entries.push(...S.doc.toc);
+    const entries = tocEntries();
     S.tocEntries = entries;
-    const items = entries.map((e) => {
-      const target = e.index < 0 ? rowDomId(rows[0], 0) : rowDomId(rows[e.index], e.index);
-      return `<a href="#${esc(target)}" class="lvl-${e.level}" data-index="${e.index}"><span class="tnum">${esc(e.number || '')}</span>` +
-        `<span class="ttl">${esc(tocTitle(e))}</span><span class="cnts"></span><span class="tread"><span></span></span></a>`;
+    const items = entries.map((e, k) => {
+      const idx = entryIndex(e);
+      const target = idx < 0 ? rowDomId(rows[0], 0) : rowDomId(rows[idx], idx);
+      return `<a href="#${esc(target)}" class="lvl-${e.level}" data-index="${idx}" data-k="${k}"><span class="tnum">${esc(tocNum(e))}</span>` +
+        `<span class="ttl">${esc(tocTitle(e))}</span><span class="tun"></span><span class="cnts"></span></a>`;
     }).join('');
-    $('#toc').innerHTML = `<div class="toc-head">目录</div><div class="toc">${items}</div>` +
-      '<div class="toc-legend"><span class="cnt cnt-chg">改</span> 本轮修改段数　<span class="cnt cnt-note">注</span> 批注数<br>下方细线：本节已读进度' +
+    $('#toc').innerHTML = `<div class="toc-head sheet-grab"><span>目录</span><button id="toc-collapse" class="ib" type="button" title="收起目录（t）" aria-label="收起目录（t）" data-sheet-close>${SIDEBAR_SVG}</button></div><div class="toc">${items}</div>` +
+      '<div class="toc-legend">右侧<span class="cnt cnt-unread">蓝色数字</span>是本节未读段数；“改 n”“注 n”是本轮修改的段数和批注条数。' +
       '<button class="link legend-toggle" type="button" title="收起这段说明">收起</button></div>' +
       '<button class="link legend-show" type="button">显示说明</button>';
     renderTocCounts();
@@ -1721,28 +2192,37 @@
       const end = S.doc.rows.findIndex((r) => r.type === 'heading');
       return [0, end < 0 ? S.doc.rows.length : end];
     }
-    return S.scopes[entry.index] || [entry.index + 1, entry.index + 1];
+    const first = Math.min(entry.zhIndex, entry.enIndex);
+    const last = Math.max(entry.zhIndex, entry.enIndex);
+    const scope = S.scopes[last] || [last + 1, last + 1];
+    return [first + 1, scope[1]];
   }
 
   function renderTocCounts() {
     if (!S.tocEntries) return;
-    const links = $$('#toc a[data-index]');
-    links.forEach((a, k) => {
-      const entry = S.tocEntries[k];
+    $$('#toc a[data-k]').forEach((a) => {
+      const entry = S.tocEntries[+a.dataset.k];
+      if (!entry) return;
       const [start, end] = tocScope(entry);
       let changed = 0; let notes = 0; let read = 0; let total = 0;
-      const own = entry.index >= 0 ? [entry.index] : [];
-      for (const i of [...own, ...range(start, end)]) {
+      const own = entry.index >= 0 ? [entry.zhIndex, entry.enIndex] : [];
+      for (const i of new Set([...own, ...range(start, end)])) {
         const row = S.doc.rows[i];
         if (!row) continue;
         if (isChanged(row) && row.type === 'block') changed += 1;
         notes += (S.notesBy.get(pidOf(row)) || []).filter(noteVisible).length;
         if (countable(row)) { total += 1; if (isRead(row)) read += 1; }
       }
+      // 右侧只放“本节未读”一个数字（蓝色）；改动与批注数在标题下一行，用次要色，不再三色并列。
+      const left = total - read;
+      const un = a.querySelector('.tun');
+      un.className = 'tun' + (left > 0 ? ' cnt cnt-unread' : '');
+      un.textContent = left > 0 ? String(left) : '';
+      un.title = left > 0 ? `本节还有 ${left} 段未读` : '';
       a.querySelector('.cnts').innerHTML = (changed ? `<span class="cnt cnt-chg" title="本轮修改 ${changed} 段">改 ${changed}</span>` : '') +
         (notes ? `<span class="cnt cnt-note" title="批注 ${notes} 条">注 ${notes}</span>` : '');
-      a.querySelector('.tread span').style.width = total ? `${(100 * read / total).toFixed(0)}%` : '0';
-      a.title = `${tocTitle(entry)}：${total} 段，已读 ${read}`;
+      const other = S.view === 'en' ? entry.zh : entry.en;
+      a.title = `${tocTitle(entry)}${other && other !== tocTitle(entry) ? ` / ${other}` : ''}：${total} 段，已读 ${read}，未读 ${left}`;
     });
   }
   const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, k) => a + k);
@@ -1756,13 +2236,14 @@
       else if (!isChanged(row)) return false;
     }
     if ((f.notes || f.status) && notes.length === 0) return false;
-    if (f.unread && (row.type !== 'block' || row.deleted || isRead(row))) return false;
+    if (f.unread && (!countable(row) || isRead(row))) return false;
+    if (f.evidence && !(EV && EV.rowHas(row, f.evidence))) return false;
     return true;
   }
 
   function applyFilters() {
     const f = S.filters;
-    const active = f.changed || f.notes || f.unread || !!f.status;
+    const active = f.changed || f.notes || f.unread || !!f.status || !!f.evidence;
     const rows = S.doc.rows;
     const visible = rows.map((row) => row.type === 'block' && (!active || rowMatches(row)));
     rows.forEach((row, i) => {
@@ -1779,12 +2260,14 @@
     $('#filter-count').textContent = active ? `显示 ${shown}/${blocks.length} 段` : '';
     renderFilterChips(active ? `显示 ${shown}/${blocks.length} 段` : '');
     scheduleRail();
-    $$('#toc a[data-index]').forEach((a, k) => {
-      const entry = S.tocEntries[k];
+    $$('#toc a[data-k]').forEach((a) => {
+      const entry = S.tocEntries[+a.dataset.k];
+      if (!entry) return;
       const [start, end] = tocScope(entry);
       let any = false;
       for (let j = start; j < end && !any; j += 1) if (visible[j]) any = true;
-      a.classList.toggle('filtered-out', active && !any && !(entry.index >= 0 && visible[entry.index]));
+      const heads = entry.index >= 0 ? [entry.zhIndex, entry.enIndex] : [];
+      a.classList.toggle('filtered-out', active && !any && !heads.some((h) => visible[h]));
     });
     S.rowEls.forEach((el) => {
       const row = S.doc.rows[+el.dataset.index];
@@ -1802,14 +2285,15 @@
     const chips = [];
     for (const key of ['changed', 'notes', 'unread']) if (f[key]) chips.push([key, FILTER_LABEL[key] + (key === 'changed' && f.changedSide ? `（仅${f.changedSide === 'zh' ? '中文' : '英文'}）` : '')]);
     if (f.status) chips.push(['status', `状态 ${STATUS_NAME[f.status] || f.status}`]);
+    if (f.evidence && EV) chips.push(['evidence', `证据 ${(EV.FILTERS.find(([v]) => v === f.evidence) || [0, f.evidence])[1]}`]);
     const box = $('#filter-chips');
     box.innerHTML = chips.map(([key, label]) => `<span class="chip-f" data-filter="${key}" title="${esc(summary)}">${esc(label)}` +
       `<button type="button" aria-label="取消筛选：${esc(label)}">×</button></span>`).join('');
   }
   function clearFilter(key) {
-    if (key === 'status') {
-      S.filters.status = '';
-      $('#f-status').value = '';
+    if (key === 'status' || key === 'evidence') {
+      S.filters[key] = '';
+      $('#f-' + key).value = '';
     } else {
       S.filters[key] = false;
       $('#f-' + key).checked = false;
@@ -1828,10 +2312,12 @@
       const limit = headerOffset() + 40;
       let current = 0;
       S.tocEntries.forEach((e, k) => {
-        const el = e.index < 0 ? S.rowEls[0] : S.rowEls[e.index];
-        if (el && !el.hidden && el.getBoundingClientRect().top <= limit) current = k;
+        const i = entryIndex(e);
+        const el = i < 0 ? S.rowEls[0] : S.rowEls[i];
+        // 当前视图下收起不显示的行（offsetParent 为空）不参与判断。
+        if (el && !el.hidden && el.offsetParent !== null && el.getBoundingClientRect().top <= limit) current = k;
       });
-      $$('#toc a[data-index]').forEach((a, k) => a.classList.toggle('active', k === current));
+      $$('#toc a[data-k]').forEach((a) => a.classList.toggle('active', +a.dataset.k === current));
     });
   }
 
@@ -1842,6 +2328,43 @@
       if (r.bottom > limit + 4) return { id: el.id, offset: r.top - limit };
     }
     return null;
+  }
+  // 阅读位置（触屏）：滚动停下后记下视口顶部那一段及读到它的几分之几；转屏或窗口变宽 / 变窄后，
+  // 版式重排、段落高度改变，按同一比例把这一段放回顶栏下方。程序放回期间不再记录，免得记成中间状态。
+  const READ = { anchor: null, width: 0, timer: null, until: 0 };
+  function saveAnchor() {
+    if (Date.now() < READ.until || !S.rowEls || !S.rowEls.length) return;
+    const limit = headerOffset();
+    for (const el of S.rowEls) {
+      const r = el.getBoundingClientRect();
+      if (!r.height || r.bottom <= limit + 4) continue;
+      READ.anchor = { id: el.id, frac: r.top < limit ? (limit - r.top) / r.height : 0, gap: Math.max(0, r.top - limit) };
+      READ.width = window.innerWidth;
+      return;
+    }
+  }
+  function scheduleAnchor() {
+    if (!isMobile()) return;
+    clearTimeout(READ.timer);
+    READ.timer = setTimeout(saveAnchor, 120);
+  }
+  function restoreAnchor() {
+    const a = READ.anchor;
+    if (!a || !isMobile() || !READ.width || window.innerWidth === READ.width) return;
+    clearTimeout(READ.timer);
+    READ.until = Date.now() + 700;
+    quietScroll(700);
+    const put = () => {
+      const el = document.getElementById(a.id);
+      if (!el || !el.getClientRects().length) return;
+      const r = el.getBoundingClientRect();
+      const y = window.scrollY + r.top - headerOffset() + (a.frac ? a.frac * r.height : -a.gap);
+      window.scrollTo({ top: Math.max(0, y), behavior: 'instant' });
+    };
+    put();
+    requestAnimationFrame(put);
+    // Android 转屏时视口分几步变化，等版式稳定后再放一次，之后以新宽度为准
+    setTimeout(() => { put(); READ.width = window.innerWidth; }, 320);
   }
   function scrollToRow(id, offset = 0) {
     const el = document.getElementById(id);
@@ -1919,13 +2442,16 @@
     const lang = holder ? holder.dataset.lang : 'en';
     const rowEl = el.closest('.row');
     const row = rowEl ? S.doc.rows[+rowEl.dataset.index] : null;
-    const key = el.dataset.cite;
+    const keys = el.dataset.cites ? el.dataset.cites.split(',') : [el.dataset.cite];
     const table = (row && row.part === 'supp' && S.doc.bib[lang + '-supp']) || S.doc.bib[lang] || {};
-    const info = table[key];
     const t = tip();
-    t.innerHTML = `<div class="tt-key">[${esc(info && info.n ? info.n : '?')}] ${esc(key)}</div>` +
-      (info && info.title ? `<div class="tt-title">${esc(info.title)}</div>` : '') +
-      `<div class="tt-text">${esc(info && info.text ? info.text : '（.bbl 中没有这条文献）')}</div>`;
+    t.innerHTML = keys.map((key) => {
+      const info = table[key];
+      return '<div class="tt-item">' +
+        `<div class="tt-key">[${esc(info && info.n ? info.n : '?')}] ${esc(key)}</div>` +
+        (info && info.title ? `<div class="tt-title">${esc(info.title)}</div>` : '') +
+        `<div class="tt-text">${esc(info && info.text ? info.text : '（.bbl 中没有这条文献）')}</div></div>`;
+    }).join('');
     t.hidden = false;
     const r = el.getBoundingClientRect();
     const w = t.offsetWidth;
@@ -1935,13 +2461,98 @@
   }
   function hideTip() { tip().hidden = true; }
 
-  function zoom(src) {
+  // 全屏查看图或表。桌面：点任意处关闭。触屏：双指缩放、单指拖动、双击放大 / 复原；点空白处或右上角关闭。
+  function zoom(src, node) {
     const overlay = document.createElement('div');
     overlay.className = 'zoom';
-    overlay.innerHTML = `<img src="${esc(src)}" alt="">`;
-    overlay.addEventListener('click', () => overlay.remove());
-    document.addEventListener('keydown', function esc2(ev) { if (ev.key === 'Escape') { overlay.remove(); document.removeEventListener('keydown', esc2); } });
+    const stage = document.createElement('div');
+    stage.className = 'zoom-stage';
+    if (node) { stage.classList.add('zoom-table'); stage.appendChild(node); } else stage.innerHTML = `<img src="${esc(src)}" alt="">`;
+    overlay.appendChild(stage);
+    const touch = isMobile();
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    if (!touch) {
+      overlay.addEventListener('click', close);
+      document.body.appendChild(overlay);
+      return;
+    }
+    overlay.classList.add('touch');
+    overlay.insertAdjacentHTML('beforeend', '<button type="button" class="zoom-close" aria-label="关闭"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>' +
+      '<div class="zoom-hint">双指缩放 · 双击放大</div>');
+    let k = 1; let tx = 0; let ty = 0; let kMin = 1;
+    const apply = () => { stage.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`; overlay.classList.toggle('zoomed', k > kMin * 1.01); };
+    const clamp = () => { k = Math.min(6, Math.max(kMin, k)); if (k <= kMin * 1.01) { k = kMin; tx = 0; ty = 0; } };
+    let g = null;  // 手势起点
+    const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const mid = (a, b) => [(a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2];
+    let moved = false;
+    overlay.addEventListener('touchstart', (ev) => {
+      const t = ev.touches;
+      if (t.length === 2) g = { d: dist(t[0], t[1]), m: mid(t[0], t[1]), k, tx, ty };
+      else if (t.length === 1) g = { x: t[0].clientX, y: t[0].clientY, tx, ty };
+      moved = false;
+    }, { passive: true });
+    overlay.addEventListener('touchmove', (ev) => {
+      if (!g) return;
+      const t = ev.touches;
+      ev.preventDefault();
+      if (t.length === 2 && g.d) {
+        // 以两指中点为不动点缩放（stage 以中心为变换原点）
+        const r = overlay.getBoundingClientRect();
+        const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
+        const [mx, my] = mid(t[0], t[1]);
+        const nk = Math.min(6, Math.max(kMin * 0.85, g.k * dist(t[0], t[1]) / g.d));
+        tx = mx - cx - (g.m[0] - cx - g.tx) * nk / g.k;
+        ty = my - cy - (g.m[1] - cy - g.ty) * nk / g.k;
+        k = nk;
+        moved = true;
+      } else if (t.length === 1 && g.x != null && k > kMin * 1.01) {
+        tx = g.tx + t[0].clientX - g.x;
+        ty = g.ty + t[0].clientY - g.y;
+        moved = true;
+      }
+      apply();
+    }, { passive: false });
+    overlay.addEventListener('touchend', (ev) => { if (!ev.touches.length) { g = null; clamp(); apply(); } });
+    let lastTap = 0;
+    overlay.addEventListener('click', (ev) => {
+      const t = ev.target instanceof Element ? ev.target : null;
+      if (moved) { moved = false; return; }
+      if (t && t.closest('.zoom-close')) { close(); return; }
+      if (t && stage.contains(t)) {
+        const now = Date.now();
+        if (now - lastTap < 320) {
+          if (k > kMin * 1.01) { k = kMin; tx = 0; ty = 0; } else {
+            const r = overlay.getBoundingClientRect();
+            k = kMin * 2.5; tx = -(ev.clientX - r.left - r.width / 2) * 1.5; ty = -(ev.clientY - r.top - r.height / 2) * 1.5;
+          }
+          apply();
+          lastTap = 0;
+        } else lastTap = now;
+        return;
+      }
+      close();
+    });
     document.body.appendChild(overlay);
+    // 比屏幕宽的表格先整体缩到放得下（最小缩放即此值），再按需放大
+    if (node) {
+      const w = Math.max(stage.offsetWidth, node.scrollWidth + 2); const h = Math.max(stage.offsetHeight, node.scrollHeight);
+      const fit = Math.min(1, (overlay.clientWidth - 32) / w, (overlay.clientHeight - 104) / h);
+      if (fit > 0 && fit < 1) { kMin = fit; k = fit; apply(); }
+    }
+  }
+  // 表格全屏：复制表格（含已渲染的公式）放进全屏层，按阅读字号放大，可双指缩放。
+  function zoomTable(wrap) {
+    const fig = wrap.closest('figure.float');
+    const box = document.createElement('div');
+    box.className = 'zoom-doc ' + ((wrap.closest('.cell') && wrap.closest('.cell').classList.contains('zh')) ? 'cell zh' : 'cell en');
+    const cap = fig && fig.querySelector('.caption');
+    if (cap) box.appendChild(cap.cloneNode(true));
+    box.appendChild(wrap.cloneNode(true));
+    box.querySelectorAll('mark.qmark').forEach((m) => m.replaceWith(...m.childNodes));
+    zoom(null, box);
   }
 
   // ---------------------------------------------------------------- 轮询
@@ -1960,6 +2571,194 @@
     } catch { /* 同上 */ }
   }
 
+  // ---------------------------------------------------------------- 手机：底部工具栏、段落操作条、底部抽屉、键盘、手势
+  // 同一个控件在桌面放在顶栏，在手机放进底部工具栏（拇指够得着）。元素本身不复制，按断点搬家，
+  // 原位置用 <span class="slot" data-slot="id"> 占位，回到桌面时按原顺序放回。
+  const DOCK = ['toc-handle', 'view-toggle', 'unread-group', 'settings-btn'];
+  function placeChrome() {
+    const dock = $('#dock');
+    const mobile = isMobile();
+    for (const id of DOCK) {
+      const el = document.getElementById(id);
+      const slot = document.querySelector(`.slot[data-slot="${id}"]`);
+      if (!el || !slot) continue;
+      if (mobile && el.parentElement !== dock) dock.appendChild(el);
+      else if (!mobile && el.parentElement === dock) slot.after(el);
+    }
+  }
+
+  // 段落选中（手机）：轻点段落后浮出操作条，按钮作用于选中的这一段。
+  function selectPara(el) {
+    const prev = S.selRow;
+    if (prev && prev !== el) prev.classList.remove('p-selected');
+    S.selRow = el && isMobile() ? el : null;
+    const bar = $('#pbar');
+    if (!S.selRow) {
+      document.body.classList.remove('p-active');
+      if (bar) bar.hidden = true;
+      return;
+    }
+    S.selRow.classList.add('p-selected');
+    document.body.classList.add('p-active');
+    bar.hidden = false;
+    setAway(false);
+    syncPbar();
+  }
+  function syncPbar() {
+    const el = S.selRow;
+    if (!el || !S.doc) return;
+    const row = S.doc.rows[+el.dataset.index];
+    const block = row && row.type === 'block' && !row.deleted;
+    const readBtn = $('#pbar-read');
+    readBtn.hidden = !block || !countable(row);
+    const done = block && isRead(row);
+    readBtn.classList.toggle('on', !!done);
+    readBtn.querySelector('.pbar-label').textContent = done ? '取消已读' : '已读';
+    readBtn.setAttribute('aria-label', done ? '取消已读' : '标为已读');
+    const diff = $('#pbar-diff');
+    diff.hidden = !block || !isChanged(row);
+    diff.setAttribute('aria-pressed', String(el.classList.contains('view-diff')));
+    const peek = $('#pbar-peek');
+    const other = S.view === 'zh' ? 'en' : S.view === 'en' ? 'zh' : null;
+    peek.hidden = !other || !row || !row[other] || row.type !== 'block';
+    if (other) peek.querySelector('.pbar-label').textContent = other === 'en' ? '看英文' : '看中文';
+    peek.setAttribute('aria-pressed', String(el.classList.contains('peek')));
+    $('#pbar-note').hidden = !!(row && row.deleted);
+  }
+  // 选中的段落滚出视口时自动取消选中（操作条不再对应屏幕上的内容）。
+  function keepSelection() {
+    const el = S.selRow;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.bottom < headerOffset() + 8 || r.top > window.innerHeight - 40) selectPara(null);
+  }
+
+  // 底部抽屉：按住拖动条（或抽屉内容已滚到顶时）往下拖，超过 1/4 或快速下滑即关闭；否则弹回。
+  // 关闭时点抽屉里带 data-sheet-close 的按钮，各抽屉沿用自己的关闭逻辑。
+  // grab：拖动条所在的元素或选择器（抽屉内容会重绘时用选择器）。
+  function attachSheetDrag(sheet, grab) {
+    if (!sheet || sheet.dataset.drag) return;
+    sheet.dataset.drag = '1';
+    let y0 = null; let t0 = 0; let dy = 0; let dragging = false;
+    // 触点到抽屉之间有任何已向下滚动的容器（例如提交页的批注列表）时，手势交给滚动。
+    const scrolled = (t) => { for (let e = t; e && e !== sheet.parentElement; e = e.parentElement) if (e.scrollTop > 0) return true; return false; };
+    sheet.addEventListener('touchstart', (ev) => {
+      if (!isMobile() || ev.touches.length !== 1) return;
+      const t = ev.target instanceof Element ? ev.target : null;
+      if (!t) return;
+      const grabEl = typeof grab === 'string' ? t.closest(grab) : (grab && grab.contains(t) ? grab : null);
+      const onGrab = grabEl && sheet.contains(grabEl) && !t.closest('button, select, input, textarea');
+      const atTop = !scrolled(t) && !t.closest('textarea, input, select, .seg, .btn-row, .ed-tags');
+      if (!onGrab && !atTop) return;
+      y0 = ev.touches[0].clientY; t0 = Date.now(); dy = 0; dragging = false;
+    }, { passive: true });
+    sheet.addEventListener('touchmove', (ev) => {
+      if (y0 == null) return;
+      dy = ev.touches[0].clientY - y0;
+      if (!dragging && dy > 8) dragging = true;
+      if (!dragging) { if (dy < -4) y0 = null; return; }
+      ev.preventDefault();
+      sheet.style.transition = 'none';
+      sheet.style.transform = `translateY(${Math.max(0, dy)}px)`;
+    }, { passive: false });
+    const end = () => {
+      if (y0 == null) return;
+      const fast = dy > 30 && dy / Math.max(1, Date.now() - t0) > 0.6;
+      const close = dragging && (dy > sheet.offsetHeight * 0.25 || fast);
+      y0 = null;
+      sheet.style.transition = '';
+      if (!dragging) return;
+      dragging = false;
+      const draft = sheet.matches('.note-editor') && sheet.querySelector('textarea').value.trim();
+      if (close && draft && !window.confirm('放弃这条未保存的批注？')) { sheet.style.transform = ''; return; }
+      if (close) {
+        sheet.style.transform = 'translateY(100%)';
+        setTimeout(() => {
+          const btn = sheet.querySelector('[data-sheet-close]');
+          if (btn) btn.click();
+          sheet.style.transform = '';
+        }, 160);
+      } else {
+        sheet.style.transform = '';
+      }
+    };
+    sheet.addEventListener('touchend', end);
+    sheet.addEventListener('touchcancel', end);
+  }
+
+  // 键盘：iOS 弹出键盘时布局视口不变、可视视口变矮。按可视视口算出被键盘挡住的高度，
+  // 写进 --kb，编辑抽屉贴在键盘上沿；--vvh 限制抽屉最大高度。
+  function trackKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`);
+      document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      document.body.classList.toggle('kb-open', kb > 80);
+    };
+    vv.addEventListener('resize', sync);
+    vv.addEventListener('scroll', sync);
+    sync();
+  }
+
+  // 手势（可在设置里关闭）：在正文上左右滑动切换 中 / 双 / 英（顺序同分段控件）。
+  // 屏幕两侧 24 px 内起手的滑动留给系统的返回 / 前进手势；横向可滚动的表格、公式里不触发。
+  function bindSwipe() {
+    const VIEWS = ['zh', 'dual', 'en'];
+    let s = null;
+    const doc = $('#doc');
+    doc.addEventListener('touchstart', (ev) => {
+      s = null;
+      if (!UI.swipe || !isMobile() || ev.touches.length !== 1) return;
+      const t = ev.touches[0];
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
+      if (target && target.closest('.table-wrap, .math, .math-wrap, pre, .note-editor, textarea, .media img, .katex-display')) return;
+      if (document.body.classList.contains('doc-mono')) return;
+      s = { x: t.clientX, y: t.clientY, t: Date.now() };
+    }, { passive: true });
+    doc.addEventListener('touchend', (ev) => {
+      if (!s) return;
+      const t = ev.changedTouches[0];
+      const dx = t.clientX - s.x;
+      const dy = t.clientY - s.y;
+      const quick = Date.now() - s.t < 600;
+      s = null;
+      const sel = window.getSelection();
+      if (!quick || Math.abs(dx) < 70 || Math.abs(dx) < 2.2 * Math.abs(dy) || (sel && !sel.isCollapsed)) return;
+      const k = VIEWS.indexOf(S.view) + (dx < 0 ? 1 : -1);
+      if (k < 0 || k >= VIEWS.length) return;
+      setView(VIEWS[k]);
+      toast({ zh: '中文', dual: '双栏', en: '英文' }[VIEWS[k]]);
+    }, { passive: true });
+  }
+
+  function bindMobile() {
+    const act = (fn) => () => { const el = S.selRow; if (el) fn(el); };
+    $('#pbar-note').addEventListener('click', act((el) => {
+      const sel = S.selection && S.selection.index === +el.dataset.index ? S.selection : null;
+      openEditor(el, sel ? { lang: sel.lang, quote: sel.quote, paras: sel.paras || [] } : {});
+    }));
+    $('#pbar-read').addEventListener('click', act((el) => toggleRead(el)));
+    $('#pbar-diff').addEventListener('click', act((el) => {
+      const on = !el.classList.contains('view-diff');
+      el.dataset.manualDiff = on ? '1' : '';
+      setDiff(el, on);
+      syncPbar();
+    }));
+    $('#pbar-peek').addEventListener('click', act((el) => {
+      el.classList.toggle('peek');
+      if (el.classList.contains('peek')) renderMath(el);
+      syncPbar();
+    }));
+    attachSheetDrag($('#settings-panel'), '.set-head');
+    attachSheetDrag($('#toc'), '.toc-head');
+    trackKeyboard();
+    bindSwipe();
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor);
+  }
+
   // ---------------------------------------------------------------- 事件
   function bindChrome() {
     // 同一设置的按钮组可能在顶栏和设置面板各有一组：按 data-属性统一分派。
@@ -1970,13 +2769,16 @@
       if (d.view) setView(d.view);
       else if (d.theme) setTheme(d.theme);
       else if (d.font) setFont(d.font);
+      else if (d.floats) setFloats(d.floats);
       else if (d.size) setSize(d.size);
       else if (d.width) setWidth(d.width);
       else if (d.layout) { if ((d.layout === 'side') !== sidePref()) toggleNotesLayout(); }
       else if (d.fold) { if ((d.fold === 'fold') !== UI.notes) toggleNotes(); }
       else if (d.toc) {
         const hide = d.toc === 'hide';
-        if (isMobile()) {
+        if (isTabletWide() && S.view !== 'dual') {
+          if (hide !== UI.toc) toggleToc();
+        } else if (isMobile()) {
           document.body.classList.toggle('toc-open', !hide);
           if (!hide) closeSettings();
         } else if (hide !== UI.toc) {
@@ -1986,6 +2788,9 @@
     });
     $('#s-ids').addEventListener('change', (ev) => { document.body.classList.toggle('hide-ids', !ev.target.checked); prefs.set('ids', ev.target.checked); });
     $('#s-synced').addEventListener('change', (ev) => { document.body.classList.toggle('show-synced', ev.target.checked); prefs.set('synced', ev.target.checked); });
+    $('#s-autonext').addEventListener('change', (ev) => setUi('autoNext', ev.target.checked, 'autoNextUnread'));
+    $('#unread-prev').addEventListener('click', () => jumpUnread(-1));
+    $('#unread-next').addEventListener('click', () => jumpUnread(1));
     $('#s-legend').addEventListener('change', (ev) => setUi('legend', ev.target.checked, 'legendShown'));
     $$('.opt-autohide').forEach((box) => box.addEventListener('change', () => setUi('autohide', box.checked, 'autohide')));
     const filterInputs = { 'f-changed': 'changed', 'f-notes': 'notes', 'f-unread': 'unread', 'f-diff': 'diff' };
@@ -2001,8 +2806,14 @@
     $('#nv-chip').addEventListener('click', (ev) => { ev.stopPropagation(); openSettings('notes'); });
     $('#f-changed-side').addEventListener('change', (ev) => { S.filters.changedSide = ev.target.value; if (S.doc) applyFilters(); });
     $('#f-status').addEventListener('change', (ev) => { S.filters.status = ev.target.value; if (S.doc) applyFilters(); });
+    if ($('#f-evidence') && EV) {
+      $('#f-evidence').innerHTML = EV.FILTERS.map(([v, name]) => `<option value="${v}">${name}</option>`).join('');
+      $('#f-evidence').addEventListener('change', (ev) => { S.filters.evidence = ev.target.value; if (S.doc) applyFilters(); });
+      $('#ev-overview-btn').addEventListener('click', () => { closeSettings(); EV.overview(); });
+    }
     $('#f-clear').addEventListener('click', () => {
-      S.filters = { changed: false, changedSide: '', notes: false, unread: false, status: '', diff: S.filters.diff };
+      S.filters = { changed: false, changedSide: '', notes: false, unread: false, status: '', diff: S.filters.diff, evidence: '' };
+      if ($('#f-evidence')) $('#f-evidence').value = '';
       $('#f-changed-side').value = '';
       ['f-changed', 'f-notes', 'f-unread'].forEach((id) => { $('#' + id).checked = false; });
       $('#f-status').value = '';
@@ -2012,11 +2823,11 @@
       const chip = ev.target instanceof Element ? ev.target.closest('.chip-f') : null;
       if (chip && ev.target.closest('button')) clearFilter(chip.dataset.filter);
     });
-    $('#paper-select').addEventListener('change', (ev) => {
-      const q = new URLSearchParams();
-      q.set('paper', ev.target.value);
-      location.search = q.toString();
-    });
+    for (const id of ['#paper-select', '#work-select']) {
+      $(id).addEventListener('change', (ev) => switchTo(ev.target.value, null));
+    }
+    $('#doc-select').addEventListener('change', (ev) => switchTo(S.pid, ev.target.value));
+    $('#docs-panel').addEventListener('click', onDocsPanelClick);
     $('#base-select').addEventListener('change', (ev) => {
       let value = ev.target.value;
       if (value === '__custom') {
@@ -2032,6 +2843,7 @@
         $('#rebuild').disabled = true;
         await api(`papers/${S.pid}/rebuild?${query()}`, { method: 'POST' });
         await loadDoc({ keep: true });
+        loadDocs().then(fillDocSelect);
         toast('已重新解析稿件');
       } catch (err) { toast(err.message, true); } finally { $('#rebuild').disabled = false; }
     });
@@ -2043,11 +2855,31 @@
       if (UI.settings && ev.target instanceof Element && !ev.target.closest('#settings-panel, #settings-btn')) closeSettings();
     });
     $('#rail-toggle').addEventListener('click', toggleNotesLayout);
-    $('#short-name').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    $('#short-name').addEventListener('click', () => { if (!$('#work-picker').classList.contains('multi')) window.scrollTo({ top: 0, behavior: 'smooth' }); });
     $('#toc-handle').addEventListener('click', toggleToc);
-    $('#toc-scrim').addEventListener('click', () => document.body.classList.remove('toc-open'));
+    $('#toc').addEventListener('click', (ev) => {
+      if (!(ev.target instanceof Element) || !ev.target.closest('#toc-collapse')) return;
+      if (isMobile() && !document.body.classList.contains('toc-pinned')) setTocSheet(false); else toggleToc();
+    });
+    $('#bar-handle').addEventListener('click', toggleBar);
+    $('#act-bar').addEventListener('click', toggleBar);
+    $('#pending-prev').addEventListener('click', () => jumpPending(-1));
+    $('#pending-next').addEventListener('click', () => jumpPending(1));
+    $('#act-unread-prev').addEventListener('click', () => jumpUnread(-1));
+    $('#act-unread-next').addEventListener('click', () => jumpUnread(1));
+    $('#act-pend-prev').addEventListener('click', () => jumpPending(-1));
+    $('#act-pend-next').addEventListener('click', () => jumpPending(1));
+    // 证据跳转（快捷键 e / E）：触屏上没有键盘，放在设置的“跳转”行里
+    if (EV) {
+      $('#act-ev-prev').addEventListener('click', () => { closeSettings(); EV.jump(-1); });
+      $('#act-ev-next').addEventListener('click', () => { closeSettings(); EV.jump(1); });
+    } else { $('#act-ev-prev').hidden = true; $('#act-ev-next').hidden = true; }
+    $('#open-keys').addEventListener('click', () => openSettings('keys'));
+    $('#s-hlunread').addEventListener('change', (ev) => setUi('hlUnread', ev.target.checked, 'hlUnread'));
+    $('#toc-scrim').addEventListener('click', () => setTocSheet(false));
+    $('#s-swipe').addEventListener('change', (ev) => { UI.swipe = ev.target.checked; prefs.set('swipe', UI.swipe); });
     let resizeTimer = null;
-    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(applyLayout, 120); });
+    window.addEventListener('resize', () => { restoreAnchor(); clearTimeout(resizeTimer); resizeTimer = setTimeout(applyLayout, 120); });
     document.addEventListener('keydown', onShortcut);
     document.addEventListener('mousemove', (ev) => {
       if (ev.clientY > 6) return;
@@ -2061,8 +2893,9 @@
       const a = ev.target.closest('a[href^="#"]');
       if (!a) return;
       ev.preventDefault();
-      document.body.classList.remove('toc-open');
+      if (isMobile()) setTocSheet(false);
       history.replaceState(null, '', a.getAttribute('href'));
+      quietScroll();
       scrollToHash(a.getAttribute('href'));
     });
 
@@ -2134,6 +2967,9 @@
       if (S.stickyNote != null) setActive(null, { force: true });
       const img = target.closest('img[data-zoom], img.fig-img');
       if (img) { zoom(img.getAttribute('src')); return; }
+      // 平板：轻点表格全屏查看（手机上表格本身可横向滑动，轻点仍是选中段落）
+      const tw = isTablet() && target.closest('.table-wrap');
+      if (tw && !tw.closest('.zoom') && (!window.getSelection() || window.getSelection().isCollapsed)) { zoomTable(tw); return; }
       const xref = target.closest('a.xref[href^="#"], a.pid[href^="#"]');
       if (xref) {
         ev.preventDefault();
@@ -2145,12 +2981,20 @@
       const cite = target.closest('.cite[data-cite]');
       if (cite && window.matchMedia('(hover: none)').matches) { showCite(cite); return; }
       hideTip();
+      // 手机：轻点段落正文选中这一段，底部浮出段落操作条（批注 / 已读 / 对比 / 对照）；再点一次取消。
+      if (isMobile() && rowEl && !target.closest('a, button, [role="button"], input, textarea, select, .notes, .fold-bar, mark.qmark, .ev-mark, .ev-badge')) {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed) return;
+        if (target.closest('.cells, .heading-cells, .row-head, .media')) { selectPara(S.selRow === rowEl ? null : rowEl); return; }
+      }
+      if (isMobile() && !target.closest('.row')) selectPara(null);
     });
     doc.addEventListener('mouseover', (ev) => {
       const t = elOf(ev.target);
       if (!t) return;
       const c = t.closest('.cite[data-cite]');
-      if (c) showCite(c);
+      // 触屏上引用只认轻点（click 里处理）：轻点产生的模拟 mouseover / mouseout 会让刚弹出的文献框立刻消失
+      if (c && canHover()) showCite(c);
       const art = t.closest('.note[data-id]');
       const quoteIds = art ? [] : notesAt(t);
       const id = art ? +art.dataset.id : quoteIds.length ? +quoteIds[0] : null;
@@ -2164,7 +3008,7 @@
       const t = elOf(ev.target);
       if (t && t.closest('#doc > .row > .notes > .note-editor')) setRailSticky('editor');
     });
-    doc.addEventListener('mouseout', (ev) => { const t = elOf(ev.target); if (t && t.closest('.cite[data-cite]')) hideTip(); });
+    doc.addEventListener('mouseout', (ev) => { const t = elOf(ev.target); if (t && canHover() && t.closest('.cite[data-cite]')) hideTip(); });
     document.addEventListener('mouseup', (ev) => {
       const t = elOf(ev.target);
       if (!t || !t.closest('#sel-note, .note-editor')) setTimeout(checkSelection, 0);
@@ -2183,10 +3027,16 @@
       selBtn.hidden = true;
       S.selection = null;
     });
-    window.addEventListener('scroll', () => { spy(); hideTip(); autohideOnScroll(); scheduleRail(); }, { passive: true });
-    window.matchMedia('(max-width: 900px)').addEventListener('change', () => { closeSettings(); applyUi(); });
+    window.addEventListener('scroll', () => { spy(); hideTip(); autohideOnScroll(); scheduleRail(); keepSelection(); scheduleAnchor(); }, { passive: true });
+    window.matchMedia(TOUCH_Q).addEventListener('change', () => { closeSettings(); setTocSheet(false); selectPara(null); placeChrome(); applyUi(); });
+    // 平板转屏：横 / 竖版式切换（目录常驻或抽屉、双栏并排或堆叠），英文版心重新校准；阅读位置由 restoreAnchor 放回。
+    window.matchMedia(WIDE_Q).addEventListener('change', () => { setTocSheet(false); calibrateMeasure(); applyUi(); restoreAnchor(); });
+    window.matchMedia(TABLET_Q).addEventListener('change', () => { calibrateMeasure(); applyLayout(); });
     window.addEventListener('hashchange', () => scrollToHash(location.hash));
   }
+
+  // 给后合入的组件（如证据抽屉）用的界面工具：手机底部抽屉的下滑关闭。
+  window.PRUI = Object.freeze({ attachSheetDrag, isMobile });
 
   document.addEventListener('DOMContentLoaded', init);
 })();

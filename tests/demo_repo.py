@@ -52,8 +52,8 @@ SECTIONS = {
          "The experiments show that the demo method beats the baseline. The second sentence gives a fictional number 12.5 for illustration."),
         ("res-02", "第二个结果段落说明误差随噪声增大而增大。第二句补充说明这是合成数据的结论。",
          "The second results paragraph says the error grows with noise. The second sentence adds that this holds for synthetic data."),
-        ("res-03", "第三个结果段落总结全文。第二句再次强调所有结论只适用于示例。",
-         "The third results paragraph summarizes the paper. The second sentence stresses that all conclusions apply to the demo only."),
+        ("res-03", "第三个结果段落总结全文，并与已有工作对照 \\cite{demo-a,demo-b,demo-c}。第二句再次强调所有结论只适用于示例。",
+         "The third results paragraph summarizes the paper and compares it with prior work \\cite{demo-a,demo-b,demo-c}. The second sentence stresses that all conclusions apply to the demo only."),
     ]),
 }
 # 版本 2 的改动：{编号: (新中文, 新英文或 None 表示英文不动)}
@@ -70,6 +70,14 @@ TABLE = ("tab-01",
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
     "0000000d49444154789c63f8ffff3f0005fe02fea7d6a5390000000049454e44ae426082")
+
+
+# 虚构的三条参考文献：.aux 给编号，.bbl 给标题，用于连续引用压缩与悬停提示。
+DEMO_AUX = "\\relax\n\\bibcite{demo-a}{1}\n\\bibcite{demo-b}{2}\n\\bibcite{demo-c}{3}\n"
+DEMO_BBL = "\\begin{thebibliography}{1}\n" + "".join(
+    f"\\bibitem{{demo-{k}}}\nA.~Author, ``{t},'' \\emph{{Demo Journal}}, 2020.\n\n"
+    for k, t in (("a", "A fictional first reference"), ("b", "A fictional second reference"),
+                 ("c", "A fictional third reference"))) + "\\end{thebibliography}\n"
 
 
 def minimal_pdf(pages: int) -> bytes:
@@ -168,6 +176,9 @@ def build_demo(tmp: Path) -> Path:
         (root / "build").mkdir(parents=True, exist_ok=True)
     (manuscript / "build" / "main.pdf").write_bytes(minimal_pdf(5))
     (manuscript / "zh" / "build" / "main.pdf").write_bytes(minimal_pdf(4))
+    for root in (manuscript, manuscript / "zh"):
+        (root / "build" / "main.aux").write_text(DEMO_AUX, encoding="utf-8")
+        (root / "build" / "main.bbl").write_text(DEMO_BBL, encoding="utf-8")
     (repo / ".gitignore").write_text("build/\n")
     (manuscript / "SYNC.json").write_text('{"schema": "paper.zh_en_sync.v1", "tag": "zh-en-sync/3", "utc": "2026-11-01T00:00:00Z", "paragraphs": {}, "retired_ids": []}\n')
     (manuscript / "SYNC.md").write_text("## zh-en-sync/1\n\n## zh-en-sync/2\n\n## zh-en-sync/3\n")
@@ -183,6 +194,6 @@ def build_demo(tmp: Path) -> Path:
     write_manuscript(manuscript, 2)  # 工作区中的当前稿：相对 zh-en-sync/2 有修改
     cfg = tmp / "config.toml"
     cfg.write_text(f'repo = "{repo}"\n[server]\nhost = "127.0.0.1"\nport = 8790\n'
-                   '[[papers]]\nid = "example"\ndir = "demo-paper"\nmanuscript = "manuscript"\ntitle = "示例论文"\npage_limit = 12\ndefault_base = "last-round"\n',
+                   '[[papers]]\nid = "example"\nname = "DEMO"\ndir = "demo-paper"\nmanuscript = "manuscript"\ntitle = "示例论文"\npage_limit = 12\ndefault_base = "last-round"\n',
                    encoding="utf-8")
     return cfg

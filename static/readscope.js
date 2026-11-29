@@ -1,0 +1,45 @@
+/* 已读进度与“跳到未读”的纯函数（无 DOM 依赖，可在 node 中单测；浏览器中挂在 window.ReadScope）。 */
+(function (root) {
+  'use strict';
+
+  // 当前语言视图下，这一段能不能被读到。判定与 app.js 的渲染一致：
+  //  - 只有标题以外的正文段（type === 'block'）才计入；标题、已删除段（对比基准里的旧文）不计。
+  //  - 中文视图：row.zh 存在；英文视图：row.en 存在（缺失侧渲染为“稿中没有这个编号”占位，且被 CSS 隐藏）；
+  //  - 双栏视图：中英至少一侧存在（只有一侧的段落折叠成“某语言缺 N 段”条，仍可展开阅读存在的那一侧）。
+  function readable(row, view) {
+    if (!row || row.type !== 'block' || row.deleted) return false;
+    if (view === 'zh') return !!row.zh;
+    if (view === 'en') return !!row.en;
+    return !!(row.zh || row.en);
+  }
+
+  // 进度：分母 = 当前视图下可阅读的段；分子 = 其中 isRead 为真的段。
+  function progress(rows, view, isRead) {
+    let read = 0;
+    let total = 0;
+    for (const row of rows) {
+      if (!readable(row, view)) continue;
+      total += 1;
+      if (isRead(row)) read += 1;
+    }
+    return { read, total };
+  }
+
+  // 从下标 from 出发（不含 from 本身）沿 dir（+1/-1）找下一个“可阅读且未读”的段，到头后循环；
+  // skip(row, i) 为真的段（例如被筛选隐藏）也跳过。from 为 -1 且 dir>0 时从头开始。找不到返回 -1。
+  function nextUnread(rows, view, isRead, from, dir, skip) {
+    const n = rows.length;
+    for (let step = 1; step <= n; step += 1) {
+      const i = (((from + dir * step) % n) + n) % n;
+      const row = rows[i];
+      if (!readable(row, view) || isRead(row)) continue;
+      if (skip && skip(row, i)) continue;
+      return i;
+    }
+    return -1;
+  }
+
+  const api = { readable, progress, nextUnread };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.ReadScope = api;
+}(typeof window !== 'undefined' ? window : globalThis));

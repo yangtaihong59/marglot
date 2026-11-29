@@ -7,6 +7,7 @@ port = 8790
 
 [[papers]]
 id = "example"
+name = "Demo"
 dir = "examples/demo-paper"
 manuscript = "manuscript"
 title = "示例论文"

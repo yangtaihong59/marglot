@@ -73,35 +73,49 @@ def row_context(doc: dict | None) -> tuple[dict, list[str]]:
     return context, order
 
 
-def export(store: Store, doc: dict | None, round_selector=None, status: str | None = None) -> tuple[dict, str]:
+def export(store: Store, doc: dict | None, round_selector=None, status: str | None = None,
+           docs: dict[str, dict | None] | None = None, doc_filter: str | None = None,
+           doc_names: dict[str, str] | None = None) -> tuple[dict, str]:
+    """导出批注。docs 为 {文档 id: 渲染结果}（顺序即文档顺序）；只给 doc 时视为正文 main。doc_filter 只导出一个文档。"""
     if status in (None, "", "all"):
         status = None
     elif status not in STATUSES:
         raise StoreError(f"--status 必须是 {'/'.join(STATUSES)} 或 all")
+    if docs is None:
+        docs = {"main": doc}
+    doc_names = doc_names or {}
+    doc_rank = {d: i for i, d in enumerate(docs)}
     number = resolve_round(store, round_selector)
-    notes = store.list(round=number, status=status)
-    context, order = row_context(doc)
-    rank = {pid: i for i, pid in enumerate(order)}
-    notes.sort(key=lambda n: (rank.get(n["para_id"], len(rank)), n["id"]))
+    notes = store.list(round=number, status=status, doc=doc_filter or None)
+    contexts = {d: row_context(rendered) for d, rendered in docs.items()}
+    context = {(d, pid): info for d, (ctx, _) in contexts.items() for pid, info in ctx.items()}
+    rank = {(d, pid): i for d, (_, order) in contexts.items() for i, pid in enumerate(order)}
+
+    def sort_key(n: dict) -> tuple:
+        return (doc_rank.get(n["doc"], len(doc_rank)), rank.get((n["doc"], n["para_id"]), len(rank)), n["id"])
+
+    notes.sort(key=sort_key)
     everything = {n["id"]: n for n in store.list()}
-    header = (doc or {}).get("header", {})
+    header = (docs.get("main") or doc or next((d for d in docs.values() if d), None) or {}).get("header", {})
     records = []
     for note in notes:
-        info = context.get(note["para_id"], {})
+        info = context.get((note["doc"], note["para_id"]), {})
         changed = {}
         for lang in ("zh", "en"):
             then = note.get(f"{lang}_sha")
             current = info.get("sha", {}).get(lang)
             if then and current:
                 changed[lang] = then != current
-        records.append({**note, "section": info.get("section", ""), "location": info.get("location", {}),
+        records.append({**note, "doc_name": doc_names.get(note["doc"], note["doc"]),
+                        "section": info.get("section", ""), "location": info.get("location", {}),
                         "excerpt": info.get("excerpt", {}), "changed_since_note": changed,
-                        "paras": [{"id": p, "section": context.get(p, {}).get("section", ""),
-                                   "location": context.get(p, {}).get("location", {})} for p in note["para_ids"]]})
+                        "paras": [{"id": p, "section": context.get((note["doc"], p), {}).get("section", ""),
+                                   "location": context.get((note["doc"], p), {}).get("location", {})}
+                                  for p in note["para_ids"]]})
     # 对话串：选中的批注所属根批注与其全部追问（跨轮次），按根批注的文档顺序排列。
     selected = {r["id"] for r in records}
     root_ids = sorted({(n.get("parent_id") or n["id"]) for n in records if n["id"] in selected},
-                      key=lambda rid: (rank.get(everything[rid]["para_id"], len(rank)), rid))
+                      key=lambda rid: sort_key(everything[rid]))
     threads = []
     for rid in root_ids:
         entries = [everything[rid]] + sorted((n for n in everything.values() if n.get("parent_id") == rid),
@@ -112,8 +126,8 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
         for entry in thread["entries"]:
             if not entry["selected"]:
                 n = everything[entry["id"]]
-                info = context.get(n["para_id"], {})
-                context_notes[entry["id"]] = {**n, "section": info.get("section", ""), "location": info.get("location", {}),
+                info = context.get((n["doc"], n["para_id"]), {})
+                context_notes[entry["id"]] = {**n, "doc_name": doc_names.get(n["doc"], n["doc"]), "section": info.get("section", ""), "location": info.get("location", {}),
                                               "changed_since_note": {}}
     tag_summary: dict[str, list[int]] = {}
     for r in records:
@@ -121,8 +135,12 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
             tag_summary.setdefault(tag, []).append(r["id"])
     rounds = {r["round"]: r for r in store.rounds()}
     payload = {
-        "schema": "paper_review.export.v1",
+        "schema": "paper_review.export.v2",
         "paper": store.paper,
+        "doc": doc_filter or "all",
+        "docs": {d: doc_names.get(d, d) for d in docs},
+        "doc_summary": {d: sum(1 for r in records if r["doc"] == d) for d in
+                        dict.fromkeys([*docs, *(r["doc"] for r in records)])},
         "round": number if number is not None else "all",
         "round_info": rounds.get(number) if number is not None else None,
         "status": status or "all",
@@ -143,6 +161,9 @@ def markdown(payload: dict) -> str:
     status_text = STATUS_NAME.get(payload["status"], "全部状态")
     lines = [
         f"# 批注汇总：{payload['paper']}，{round_text}，{status_text}（{payload['count']} 条）",
+        *(["文档：" + "；".join(f"{payload['docs'].get(d, d)} {n} 条" for d, n in payload["doc_summary"].items() if n)]
+          if len([n for n in payload.get("doc_summary", {}).values() if n]) > 1 or
+          any(d != "main" and n for d, n in payload.get("doc_summary", {}).items()) else []),
         "",
         f"导出时间 {local_time(payload['exported_at'])}（UTC+8）；稿件提交 `{payload.get('commit') or '?'}`；"
         f"同步点 `{payload.get('sync_tag') or '无'}`。",
@@ -163,10 +184,11 @@ def markdown(payload: dict) -> str:
         root = by_id.get(thread["root"]) or extra.get(thread["root"])
         if root is None:
             continue
-        if root["para_id"] != current:
-            current = root["para_id"]
+        if (root["doc"], root["para_id"]) != current:
+            current = (root["doc"], root["para_id"])
             section = f" · {root['section']}" if root.get("section") else ""
-            lines += ["", f"## {current}{section}", ""]
+            label = "" if root["doc"] == "main" else f"[{root.get('doc_name') or root['doc']}] "
+            lines += ["", f"## {label}{root['para_id']}{section}", ""]
             loc = root.get("location") or {}
             parts = []
             for lang in ("zh", "en"):
@@ -197,7 +219,7 @@ def note_lines(note: dict, followup: bool = False, context: bool = False) -> lis
     status = STATUS_NAME.get(note["status"], note["status"])
     head = f"**#{note['id']}** {status} · 第 {note['round']} 轮 · {local_time(note['created_at'])}"
     if followup:
-        head = f"↳ 追问 " + head
+        head = "↳ 追问 " + head
     if context:
         head += " · （此前往复，供上下文）"
     # 语言与类别只有旧批注里真正选过时才写出（新批注记为 auto / 其他）。
@@ -225,7 +247,8 @@ def write_export(payload: dict, md: str, out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC8).strftime("%Y%m%d-%H%M%S")
     round_part = f"r{payload['round']}" if payload["round"] != "all" else "all"
-    base = out_dir / f"annotations-{round_part}-{payload['status']}-{stamp}"
+    doc_part = f"-{payload['doc']}" if payload.get("doc") not in (None, "all") else ""
+    base = out_dir / f"annotations-{round_part}{doc_part}-{payload['status']}-{stamp}"
     json_path = base.with_suffix(".json")
     md_path = base.with_suffix(".md")
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

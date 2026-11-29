@@ -84,7 +84,7 @@ def tokens(nodes: list, lang: str) -> list[Token]:
                     continue
                 keep = tag in KEEP_TAGS or bool(classes & KEEP_CLASSES)
                 if keep:
-                    attrs = {k: v for k, v in node.attrs.items() if k in ("class", "data-cite", "title", "href", "style")}
+                    attrs = {k: v for k, v in node.attrs.items() if k in ("class", "data-cite", "data-cites", "title", "href", "style")}
                     attr_text = "".join(f' {k}="{html.escape(str(v), quote=True)}"' for k, v in attrs.items())
                     walk(node.children, opens + [f"<{tag}{attr_text}>"], closes + [f"</{tag}>"],
                          style + f"<{tag}.{'.'.join(sorted(classes))}>")

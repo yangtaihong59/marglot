@@ -274,6 +274,46 @@ def parse_bbl(path: Path) -> dict[str, BibEntry]:
     return entries
 
 
+BIB_FIELDS = ("title", "author", "year", "doi", "eprint", "journal", "booktitle", "note", "url", "publisher")
+
+
+def parse_bib_entries(paths: list[Path]) -> dict[str, dict[str, str]]:
+    """从 .bib 读取常用字段（转成纯文字；键名小写）。只用于证据库的来源元数据，不参与渲染。"""
+    out: dict[str, dict[str, str]] = {}
+    for path in paths:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        text = re.sub(r"(?m)^\s*%.*$", "", text)
+        for match in re.finditer(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", text):
+            if match[1].lower() in ("comment", "string", "preamble"):
+                continue
+            key = match[2]
+            start = match.end()
+            nxt = re.search(r"\n\s*@\w+\s*\{", text[start:])
+            chunk = text[start : start + nxt.start()] if nxt else text[start:]
+            fields: dict[str, str] = {"type": match[1].lower()}
+            for fm in re.finditer(r"(?<![\w-])(\w+)\s*=\s*", chunk):
+                name = fm[1].lower()
+                if name not in BIB_FIELDS or name in fields:
+                    continue
+                j = fm.end()
+                try:
+                    if j < len(chunk) and chunk[j] == "{":
+                        end = match_brace(chunk, j)
+                        value = chunk[j + 1 : end - 1]
+                    elif j < len(chunk) and chunk[j] == '"':
+                        end = chunk.index('"', j + 1)
+                        value = chunk[j + 1 : end]
+                    else:
+                        value = re.match(r"[^,}\s]+", chunk[j:])[0]
+                except (TexError, ValueError, TypeError):
+                    continue
+                fields[name] = value if name in ("doi", "url", "eprint") else tex_to_plain(value)
+            out.setdefault(key, fields)
+    return out
+
+
 def parse_bib_titles(paths: list[Path]) -> dict[str, str]:
     """后备：从 .bib 读取 title 字段（.bbl 缺失时用于提示框）。"""
     titles: dict[str, str] = {}

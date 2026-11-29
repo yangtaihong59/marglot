@@ -86,7 +86,7 @@ def test_minimal_bar_settings_filters_and_shortcuts(live_url, browser):
         assert page.is_visible(selector), selector
     for selector in ("#settings-panel", "#base-select", "#paper-select", "#meta-info", "#f-changed"):
         assert not page.is_visible(selector), selector
-    assert page.inner_text("#short-name") == "EXAMPLE"
+    assert page.inner_text("#short-name") == "DEMO"
     assert re.fullmatch(r"提交批注 \(\d+\)", page.inner_text("#submit-round"))
     assert "autohide" in classes(page), "自动隐藏默认开启"
 
@@ -159,6 +159,7 @@ def test_phone_bar_and_settings_sheet(live_url, browser):
     widths = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
     assert widths[0] <= widths[1], widths
     page.click("#settings-btn")
+    page.wait_for_timeout(300)  # 底部抽屉有 200 ms 的滑入动画
     sheet = page.evaluate("(() => { const r = document.querySelector('#settings-panel').getBoundingClientRect();"
                           " return [r.left, r.right, r.bottom, innerWidth, innerHeight]; })()")
     assert sheet[0] <= 1 and sheet[1] >= sheet[3] - 1 and abs(sheet[2] - sheet[4]) <= 1, sheet  # 底部抽屉
@@ -176,7 +177,7 @@ def test_note_form_is_just_a_text_box(live_url, browser):
     ctx, page, errors = open_page(browser, live_url, viewport={"width": 1400, "height": 900})
     row = '[data-pid="front-02"]'
     page.evaluate(f"document.querySelector('{row}').scrollIntoView({{block: 'center'}})")
-    page.hover(f"{row} .cells")
+    page.hover(f"{row} .cell.zh")  # 双栏段下批注时两栏各自浮动，.cells 本身没有高度
     page.click(f"{row} .act-note")
     form = f"{row} .note-editor"
     assert page.locator(f"{form} input, {form} select").count() == 0
@@ -447,4 +448,22 @@ def test_rail_cards_align_with_their_own_quotes(live_url, browser):
     duration = page.evaluate(f"getComputedStyle(document.querySelector('.note[data-id=\"{ids[0]}\"]')).transitionDuration")
     assert duration == "0.18s", duration
     assert errors == []
+    ctx.close()
+
+
+def test_compressed_cite_group_tooltip_lists_all(live_url, browser):
+    """悬停压缩后的引用组（如 [17–19]）显示组内全部文献，不只是被悬停的那一个。"""
+    ctx, page, errors = open_page(browser, live_url, viewport={"width": 1600, "height": 1000})
+    info = page.evaluate("""() => {
+      for (const c of document.querySelectorAll('.cite[data-cites]')) {
+        const keys = c.dataset.cites.split(',');
+        if (keys.length >= 3) return {keys: keys.length, idx: [...document.querySelectorAll('.cite[data-cites]')].indexOf(c)};
+      }
+      return null; }""")
+    assert info, "正文应至少有一个含 3 个以上文献的引用组"
+    page.evaluate("([i]) => document.querySelectorAll('.cite[data-cites]')[i].scrollIntoView({block: 'center'})", [info["idx"]])
+    page.locator(".cite[data-cites]").nth(info["idx"]).hover()
+    page.wait_for_selector("#tooltip:not([hidden])")
+    assert page.locator("#tooltip .tt-item").count() == info["keys"]
+    assert not errors
     ctx.close()
