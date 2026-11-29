@@ -1,80 +1,350 @@
-/* Marglot 配色：纸面灰白、墨色正文、蓝色作链接与强调；朱砂色只留给批注与印章。
-   暗色跟随 VitePress 的 .dark 类。 */
+/* Marglot 配色：品牌色是一种沉稳的蓝，用在链接、按钮与图标上；
+   朱砂色只留给印章、首页名字里的“朱批”和批注相关的元素。暗色跟随 VitePress 的 .dark 类。 */
 :root {
-  --mg-paper: #f5f6f8;
-  --mg-sheet: #ffffff;
-  --mg-ink: #1a2130;
-  --mg-muted: #5d6677;
-  --mg-rule: #d9dee6;
-  --mg-wash: #eef1f5;
   --mg-zhu: #c2321c;
-  --mg-zhu-wash: #fbeae6;
-  --mg-blue: #2a4f86;
-  --mg-add: #e5f2e7;
-  --mg-add-ink: #1f6b35;
-  --mg-del: #f7e3e3;
-  --mg-del-ink: #9b2a2a;
+  --mg-zhu-soft: rgba(194, 50, 28, 0.1);
   --mg-f-display: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
-  --mg-f-body: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --mg-f-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
-  --vp-font-family-base: var(--mg-f-body);
-  --vp-font-family-mono: var(--mg-f-mono);
+  --vp-font-family-base: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --vp-font-family-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
   --vp-c-brand-1: #2a4f86;
   --vp-c-brand-2: #3a63a0;
   --vp-c-brand-3: #2a4f86;
-  --vp-c-brand-soft: rgba(42, 79, 134, 0.12);
-  --vp-c-bg: var(--mg-sheet);
-  --vp-c-bg-alt: var(--mg-paper);
-  --vp-c-text-1: var(--mg-ink);
-  --vp-c-text-2: var(--mg-muted);
-  --vp-c-divider: var(--mg-rule);
-  --vp-button-brand-bg: var(--mg-ink);
-  --vp-button-brand-border: var(--mg-ink);
-  --vp-button-brand-text: var(--mg-paper);
-  --vp-button-brand-hover-bg: #2c3547;
-  --vp-button-brand-hover-border: #2c3547;
-  --vp-button-brand-hover-text: var(--mg-paper);
+  --vp-c-brand-soft: rgba(42, 79, 134, 0.1);
+
+  --vp-home-hero-name-color: var(--vp-c-text-1);
 }
 
 .dark {
-  --mg-paper: #11151c;
-  --mg-sheet: #181e27;
-  --mg-ink: #e5e8ee;
-  --mg-muted: #9aa3b3;
-  --mg-rule: #2b333f;
-  --mg-wash: #1f2630;
-  --mg-zhu: #f0664c;
-  --mg-zhu-wash: #3a1f1b;
-  --mg-blue: #8fb2e8;
-  --mg-add: #173323;
-  --mg-add-ink: #8ad3a0;
-  --mg-del: #3a1e22;
-  --mg-del-ink: #f09a9a;
+  --mg-zhu: #ef6a50;
+  --mg-zhu-soft: rgba(239, 106, 80, 0.14);
 
   --vp-c-brand-1: #8fb2e8;
-  --vp-c-brand-2: #a9c4ee;
-  --vp-c-brand-3: #6f97d6;
-  --vp-c-brand-soft: rgba(143, 178, 232, 0.16);
-  --vp-c-bg: #11151c;
-  --vp-c-bg-alt: #0d1117;
-  --vp-c-bg-soft: #181e27;
-  --vp-button-brand-hover-bg: #c9ced8;
-  --vp-button-brand-hover-border: #c9ced8;
+  --vp-c-brand-2: #6f97d6;
+  --vp-c-brand-3: #3d68a8;
+  --vp-c-brand-soft: rgba(143, 178, 232, 0.14);
 }
 
-/* 文档页：标题用衬线，批注提示块用朱砂色 */
-.vp-doc h1,
-.vp-doc h2 {
+/* 文档页：只有页面大标题用衬线，其余小标题用正文无衬线 */
+.vp-doc h1 {
   font-family: var(--mg-f-display);
   font-weight: 900;
-}
-.vp-doc .custom-block.tip {
-  border-left: 3px solid var(--mg-blue);
 }
 .vp-doc .mg-off {
   color: var(--vp-c-text-2);
   font-weight: 600;
   font-size: 0.85em;
   white-space: nowrap;
+}
+
+/* ---------- 首页（frontmatter pageClass: mg-home） ---------- */
+
+/* Hero：居中，名字用衬线，名字里的“朱批”用朱砂色 */
+.mg-home .VPHero .container {
+  text-align: center;
+}
+.mg-home .VPHero .main {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+.mg-home .VPHero .heading {
+  align-items: center;
+}
+.mg-home .VPHero .name,
+.mg-home .VPHero .text {
+  max-width: none;
+  margin: 0 auto;
+  letter-spacing: 0;
+}
+.mg-home .VPHero .name {
+  font-family: var(--mg-f-display);
+  font-weight: 900;
+}
+.mg-home .VPHero .name .mg-zhu {
+  color: var(--mg-zhu);
+  -webkit-text-fill-color: var(--mg-zhu);
+}
+.mg-home .VPHero .text {
+  margin-top: 8px;
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 600;
+}
+.mg-home .VPHero .mg-nb {
+  display: inline-block;
+  white-space: nowrap;
+}
+.mg-home .VPHero .tagline {
+  max-width: 30em;
+  margin: 16px auto 0;
+  padding-top: 0;
+  font-size: 15px;
+  line-height: 26px;
+  font-weight: 400;
+}
+.mg-home .VPHero .actions {
+  justify-content: center;
+}
+@media (min-width: 640px) {
+  .mg-home .VPHero .text {
+    font-size: 30px;
+    line-height: 42px;
+  }
+  .mg-home .VPHero .mg-nb {
+  display: inline-block;
+  white-space: nowrap;
+}
+.mg-home .VPHero .tagline {
+    font-size: 18px;
+    line-height: 30px;
+  }
+}
+@media (min-width: 960px) {
+  .mg-home .VPHero {
+    padding-top: calc(var(--vp-nav-height) + 48px);
+    padding-bottom: 40px;
+  }
+  .mg-home .VPHero .name {
+    font-size: 64px;
+    line-height: 76px;
+  }
+  .mg-home .VPHero .text {
+    font-size: 34px;
+    line-height: 48px;
+  }
+}
+
+/* 功能卡：图标用品牌色，批注那张用朱砂色 */
+.mg-home .VPHomeFeatures {
+  margin-top: 72px;
+}
+.mg-home .VPFeature .icon {
+  color: var(--vp-c-brand-1);
+  background-color: var(--vp-c-brand-soft);
+}
+.mg-home .VPFeature .icon:has(.mg-ic-zhu) {
+  color: var(--mg-zhu);
+  background-color: var(--mg-zhu-soft);
+}
+.mg-home .VPFeature .icon svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mg-home .VPFeature .title {
+  font-size: 17px;
+}
+.mg-home .VPFeature .details {
+  font-weight: 400;
+  line-height: 1.7;
+}
+@media (max-width: 639px) {
+  .mg-home .VPHomeFeatures {
+    margin-top: 40px;
+  }
+  /* 手机：图标与标题并排，卡片更紧凑 */
+  .mg-home .VPFeature .box {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    column-gap: 14px;
+    padding: 16px 18px;
+  }
+  .mg-home .VPFeature .icon {
+    grid-row: span 3;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+  }
+  .mg-home .VPFeature .icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  .mg-home .VPFeature .details {
+    padding-top: 4px;
+    font-size: 13.5px;
+    line-height: 1.65;
+  }
+  /* 整张卡片可点，手机上省掉“链接文字”一行，改在标题后加箭头 */
+  .mg-home .VPFeature .link-text {
+    display: none;
+  }
+  .mg-home .VPFeature.link .title::after {
+    content: ' →';
+    color: var(--vp-c-brand-1);
+  }
+}
+
+/* 首页正文（Markdown 部分）：一轮审阅、上手 */
+.mg-home .VPHome > .vp-doc.container {
+  margin-top: 80px;
+}
+.mg-home .vp-doc h2 {
+  margin: 0 0 6px;
+  padding-top: 0;
+  border-top: 0;
+  font-size: 24px;
+  letter-spacing: 0;
+}
+.mg-home .vp-doc .mg-lede {
+  margin: 0;
+  color: var(--vp-c-text-2);
+}
+.mg-home .vp-doc code {
+  font-size: 0.86em;
+}
+
+/* 一轮审阅：五步横排，上方两段角色线 */
+.mg-home .mg-flow {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  column-gap: 16px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.mg-home .mg-flow li {
+  margin: 0;
+}
+.mg-home .mg-flow .role {
+  grid-row: 1;
+  padding: 0 0 8px;
+  border-bottom: 2px solid var(--vp-c-divider);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+}
+.mg-home .mg-flow .r1 { grid-column: 1 / 4; }
+.mg-home .mg-flow .r2 { grid-column: 4 / 6; }
+.mg-home .mg-flow .step {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+}
+.mg-home .mg-flow .step .n {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+.mg-home .mg-flow .step.zhu .n {
+  background: var(--mg-zhu-soft);
+  color: var(--mg-zhu);
+}
+.mg-home .mg-flow .step b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+.mg-home .mg-flow .step > span:last-child {
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+}
+
+/* 上手：左说明、右代码 */
+.mg-home .mg-start {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 40px;
+  align-items: center;
+  margin-top: 72px;
+}
+.mg-home .mg-start-text p:last-child {
+  margin: 14px 0 0;
+  font-weight: 500;
+}
+.mg-home .mg-start-text a {
+  text-decoration: none;
+}
+.mg-home .mg-start-code div[class*='language-'] {
+  margin: 0;
+}
+
+@media (max-width: 959px) {
+  .mg-home .mg-start {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+@media (min-width: 640px) and (max-width: 959px) {
+  /* 平板：作者、处理方两列，各自竖排 */
+  .mg-home .mg-flow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
+    column-gap: 24px;
+  }
+  .mg-home .mg-flow .r1 { grid-column: 1; grid-row: 1; }
+  .mg-home .mg-flow .r2 { grid-column: 2; grid-row: 1; }
+  .mg-home .mg-flow li:nth-child(2) { grid-column: 1; grid-row: 2; }
+  .mg-home .mg-flow li:nth-child(3) { grid-column: 1; grid-row: 3; }
+  .mg-home .mg-flow li:nth-child(4) { grid-column: 1; grid-row: 4; }
+  .mg-home .mg-flow li:nth-child(6) { grid-column: 2; grid-row: 2; }
+  .mg-home .mg-flow li:nth-child(7) { grid-column: 2; grid-row: 3; }
+}
+@media (max-width: 959px) {
+  /* 平板与手机：每步一行，编号、名称、说明横排 */
+  .mg-home .mg-flow {
+    margin-top: 20px;
+  }
+  .mg-home .mg-flow .step {
+    display: grid;
+    grid-template-columns: 26px auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    margin-top: 8px;
+    padding: 10px 14px;
+  }
+  .mg-home .mg-flow .step .n {
+    margin: 0;
+  }
+  .mg-home .mg-flow .step b {
+    font-size: 15px;
+  }
+  .mg-home .mg-flow .step > span:last-child {
+    font-size: 13px;
+  }
+}
+@media (max-width: 639px) {
+  .mg-home .VPHome > .vp-doc.container {
+    margin-top: 48px;
+  }
+  .mg-home .mg-flow {
+    display: block;
+  }
+  .mg-home .mg-flow .r2 {
+    margin-top: 16px;
+  }
+  .mg-home .mg-start {
+    margin-top: 48px;
+  }
+  /* 代码块在手机上通栏，并在空格处折行，不横向截断 */
+  .mg-home .mg-start-code {
+    margin: 0 -24px;
+  }
+  .mg-home .mg-start-code div[class*='language-'] {
+    border-radius: 0;
+  }
+  .mg-home .mg-start-code pre,
+  .mg-home .mg-start-code code {
+    white-space: pre-wrap;
+  }
+  .mg-home .mg-start-code code {
+    font-size: 13px;
+  }
 }
