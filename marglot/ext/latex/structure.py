@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 
 from ... import tools
 from ...providers import FileProvider, GitProvider, WorktreeProvider
+from .macros import parse_tabular_envs
 from .texutil import (
     INPUT,
     LIST_ENVS,
@@ -130,6 +131,7 @@ class Walker:
         self.visited: list[str] = []
         self.warnings: list[dict] = []
         self.preamble_parts: list[str] = []
+        self.env_aliases: dict[str, str] = {}
         self.pseudo_counter: dict[str, int] = {}
 
     # 路径解析：语言根（zh/）优先，其次稿件根（manuscript-ieee/），与 zh/latexmkrc 的 TEXINPUTS 一致。
@@ -160,9 +162,11 @@ class Walker:
         if local.startswith("shared/"):
             return False
         try:
-            return "%%¶" in self.provider.read(rel)
+            text = self.provider.read(rel)
         except (OSError, FileNotFoundError, tools.CalledProcessError):
             return False
+        # 带编号行的文件，或没有编号行但含章节命令的章节文件（如只有英文的附件，按未编号段落显示）
+        return "%%¶" in text or re.search(r"^[^%\n]*\\(?:sub){0,2}section\*?\s*[\[{]", text, re.M) is not None
 
     def expand_shared_inputs(self, text: str, depth: int = 0) -> str:
         """块内的 \\input{shared/...} 就地展开（与 zh_en_sync.expand_shared 一致，只限 shared/）。"""
@@ -205,7 +209,10 @@ class Walker:
             for idx, line in enumerate(lines):
                 if "\\begin{document}" in uncomment(line):
                     begin = idx + 1
-                    self.preamble_parts.append("".join(lines[:idx]))
+                    preamble = "".join(lines[:idx])
+                    self.preamble_parts.append(preamble)
+                    for _, src in preamble_sources(self.provider, self.lang, preamble, lang_root=self.lang_root):
+                        self.env_aliases.update(parse_tabular_envs(src))
                     break
             else:
                 self.preamble_parts.append(text)
@@ -350,7 +357,7 @@ class Walker:
                     i = found[1] if found else n
                     continue
                 try:
-                    _, end = read_env_args(content, match.end(), name)
+                    _, end = read_env_args(content, match.end(), self.env_aliases.get(name, name))
                 except TexError:
                     end = match.end()
                 self.stack.append(EnvEntry(name, content[match.start() : end]))

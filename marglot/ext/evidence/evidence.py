@@ -4,8 +4,12 @@
 - ``claims/<id>.json``：一条主张一个文件（schema ``paper_review.claim.v1``），含锚点（段落、中英引文、引用键）
   与证据项（原文摘录与翻译、原图、数据来源、图表数据）；
 - ``attestations.jsonl``：只追加的核实记录：AI 签名（kind=ai）、机械检查（kind=tool）、作者确认（kind=author）。
-  每条记录带被核实内容的哈希（hash_v=2：不含英文引文）；主张或证据一变，哈希不同，旧记录自动失效。
-  英文引文变化只作提示（记录里另存 en_hash），不让签名失效。
+  每条记录带被核实内容的哈希与算法版本 hash_v（v3：引文去掉引用编号与交叉引用编号后再计；v2：原样引文，
+  历史记录仍按 v2 校验）；主张或证据一变，哈希不同，旧记录自动失效。英文引文变化只作提示（记录里另存 en_hash）。
+  另有 kind=migration 记录（evidence migrate 写入）：把某条主张的 v2 哈希登记为等同于 v3 哈希，此后单纯改引文里的编号
+  不再让这些旧签名失效。
+- 锚点：引文与段落文字比对前都去掉引用编号（[n]、[n–m]、作者年份式等）、把交叉引用编号（表 VII、图 4、第 V-B 节）
+  换成占位符——编号属于版面，不属于主张内容。
 
 原图与截图放 ``<论文>/paper-session/evidence/``（不入库），主张里记 sha256 与裁剪方法，可重新生成。
 网页只允许写 ``attestations.jsonl`` 的作者确认，这是“稿件只读”约定的唯一例外。
@@ -59,7 +63,77 @@ def now() -> str:
 # ---------------------------------------------------------------------------
 
 
-HASH_VERSION = 2  # v2：英文引文移出哈希（v1 含中英引文）。记录里的 hash_v 标明按哪一版计算。
+HASH_VERSION = 3  # v3：引文先去掉版面编号；v2：英文引文移出哈希（v1 含中英引文）。记录里的 hash_v 标明按哪一版计算。
+HASH_VERSIONS = (2, 3)  # 能校验的版本；没有 hash_v 的 v1 记录一律失效
+
+
+# ---------------------------------------------------------------------------
+# 版面编号：引用编号与交叉引用编号随文献表、图表、章节的增删整体漂移，不属于主张内容。
+# 锚点匹配与 v3 哈希都先经 layout_free；前端经接口拿到同一份规则（layout_rules），在页面上标出引文。
+# ---------------------------------------------------------------------------
+
+# 交叉引用的编号：罗马数字、阿拉伯数字（可带一个小写字母）、附录字母（可带数字，如 S3、A1），可带“-B”“.2”下级编号与
+# “(a)”分图；“??”是未解析的标签。后面不能紧跟字母数字（Table In… 不算）。
+# 两端写法一致：只用 [0-9] 与 (?<![A-Za-z])，不用随实现变化的 \d、\b（Python 的 \b 把汉字当词字符，JS 不当）。
+_NUM = r"(?:[IVXLCDM]+|[0-9]+[a-z]?|[A-Z][0-9]*|\?\?|#)(?:[-–.][A-Z0-9]+)*(?:\s?\([a-z]\))?(?![A-Za-z0-9])"
+_NUMS = _NUM + r"(?:\s*(?:[–—‒,，、-]|and|or|to|与|和|及|或|至|到)\s*" + _NUM + r")*"
+_PAREN = r"\([0-9]+[a-z]?\)"
+_PARENS = _PAREN + r"(?:\s*(?:[–—‒,，、-]|and|to|与|和|至|到)\s*" + _PAREN + r")*"
+_CITE_ONE = (r"\[\s*(?:[1-9][0-9]*|\?)(?:\s*[–—‒,，;；-]\s*(?:[1-9][0-9]*|\?))*"
+             r"(?:\s*,\s*(?:Sec|Ch|Chap|App|Th|Thm|Lem|Eq|Fig|Tab|Prop|Def|Cor|Alg|p|pp|Section|Chapter|Appendix|Theorem"
+             r"|Lemma|Table|Figure|Proposition|Definition|Corollary|Algorithm|第)[^\[\]]{0,30})?\s*\]")
+_YEAR = r"(?:19|20)[0-9]{2}[a-z]?"
+_AUTHOR_YEAR = (r"[(（](?:e\.g\.,?\s*|see\s+|cf\.\s*)?[A-Z][^()（）\[\]]{0,80}?[,，]?\s?" + _YEAR
+                + r"(?:\s*[;；]\s*[A-Z][^()（）\[\];；]{0,80}?[,，]?\s?" + _YEAR + r")*[)）]")
+_EN_LABEL = (r"(?<![A-Za-z])(?:Tables?|Tab\.|Figs?\.|Figures?|Sections?|Secs?\.|Appendix|Appendices|App\.|Algorithms?|Alg\.|"
+             r"Theorems?|Thm\.|Lemmas?|Propositions?|Prop\.|Corollary|Corollaries|Definitions?|Def\.|Assumptions?|"
+             r"Remarks?|Chapters?|Ch\.|Supplementary\s+(?:Table|Figure|Fig\.|Section)s?|§)")
+_ZH_LABEL = r"(?:(?<![代列发外地意试企构蓝视草])[表图]|定理|引理|命题|推论|定义|假设|算法|附录|附表|附图)"
+
+# (名字, 模式, 是否保留第 1 组, 替换文字)。前端由接口拿到同一份规则（layout_rules），不另写一套。
+LAYOUT_RULES: list[tuple[str, re.Pattern, bool, str]] = [
+    # LaTeX 残留：未展开的 \cite{…} 去掉，\ref{…} 当作编号
+    ("tex-cite", re.compile(r"\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{[^}]*\}"), False, ""),
+    ("tex-ref", re.compile(r"\\(?:eq|auto|c|C|page|name|v|sub)?ref\*?\{[^}]*\}"), False, "#"),
+    ("tilde", re.compile(r"~"), False, " "),
+    # 数字引用：[3]、[1–3]、[1, 2]、IEEE 的 [1]–[3], [5]、带页节附注的 [5, Sec. 3]、未解析的 [?]
+    ("cite", re.compile(_CITE_ONE + r"(?:\s*[–—‒,，-]\s*" + _CITE_ONE + r")*"), False, ""),
+    # 作者年份：(Smith et al., 2020; Doe 2019)、Smith et al. (2020)
+    ("author-year", re.compile(_AUTHOR_YEAR), False, ""),
+    ("al-year", re.compile(r"((?<![A-Za-z])al\.)\s*[(（]" + _YEAR + r"[)）]"), True, ""),
+    # 交叉引用：标签保留，编号换成 #
+    ("eq-ref", re.compile(r"((?<![A-Za-z])(?:Eqs?\.|Equations?)|式)\s*" + _PARENS), True, "#"),
+    ("section-zh", re.compile(r"第\s*" + _NUMS + r"\s*(?=节|章|部分|小节)"), False, "第#"),
+    ("label-en", re.compile("(" + _EN_LABEL + r")[\s\u00a0]*" + _NUMS), True, "#"),
+    ("label-zh", re.compile("(" + _ZH_LABEL + r")\s*" + _NUMS), True, "#"),
+    ("paren-num", re.compile(r"(?<![A-Za-z0-9_])\([0-9]{1,3}[a-z]?\)"), False, "(#)"),  # \eqref 渲染成的 (3)
+]
+# 数学式（段落文字里记为 $tex$）原样保留：$[1,5]$、$x(3)$ 是内容，不是编号。
+LAYOUT_PROTECT = re.compile(r"\$[^$]*\$")
+
+
+def layout_free(text: str) -> str:
+    """去掉引用编号、把交叉引用编号换成 #（不动空白，不动数学式）。"""
+    out, last = [], 0
+    for m in [*LAYOUT_PROTECT.finditer(text), None]:
+        part = text[last:m.start() if m else len(text)]
+        for _, pattern, keep, literal in LAYOUT_RULES:
+            part = pattern.sub(lambda g, keep=keep, literal=literal: (g.group(1) if keep else "") + literal, part)
+        out.append(part + (m.group(0) if m else ""))
+        last = m.end() if m else last
+    return "".join(out)
+
+
+def layout_rules_json() -> dict:
+    """给前端的同一份规则（JS 正则与这里的写法兼容：没有 \\d、\\b 之类两边语义不同的写法）。"""
+    return {"protect": LAYOUT_PROTECT.pattern,
+            "rules": [{"name": name, "re": pattern.pattern, "keep": keep, "text": literal}
+                      for name, pattern, keep, literal in LAYOUT_RULES]}
+
+
+def quote_key(text: str) -> str:
+    """引文的比较键：去版面编号后删去全部空白（中文排版里的空白也属于版面）。v3 哈希与锚点比对都用它。"""
+    return re.sub(r"\s+", "", layout_free(text or ""))
 
 
 def primary_quote(claim: dict) -> dict:
@@ -70,26 +144,67 @@ def primary_quote(claim: dict) -> dict:
     return {"en": quote["en"]} if quote.get("en") else {}
 
 
-def hash_payload(claim: dict) -> dict:
+def hash_payload(claim: dict, version: int = HASH_VERSION) -> dict:
     """进哈希的内容：哈希版本、类型、复述、中文引文与引用键、全部证据项（去掉备注；图片以 sha256 计）。
 
     英文引文与段落编号不进哈希：主张核实的是“被引文献说了什么”，以中文锚点和证据为准；英文段落变化只作提示
-    （见 en_hash 与 summarize 的 en_hint），不让签名失效。
+    （见 en_hash 与 summarize 的 en_hint），不让签名失效。v3 的引文先经 quote_key：引用编号、交叉引用编号与空白
+    不计，参考文献或图表增删引起的编号漂移不让签名失效。v2 引文原样计入（只用于校验历史记录）。
     """
+    if version not in HASH_VERSIONS:
+        raise EvidenceError(f"不支持的哈希版本：{version}")
     anchor = claim.get("anchor") or {}
+    quote = primary_quote(claim)
+    if version >= 3:
+        quote = {lang: quote_key(text) for lang, text in quote.items()}
     return {
-        "hash_v": HASH_VERSION,
+        "hash_v": version,
         "type": claim.get("type"),
         "statement": claim.get("statement") or "",
-        "quote": primary_quote(claim),
+        "quote": quote,
         "cite": sorted(anchor.get("cite") or []),
         "evidence": [{k: v for k, v in item.items() if k not in ITEM_EXCLUDE} for item in claim.get("evidence") or []],
     }
 
 
-def content_hash(claim: dict) -> str:
-    text = json.dumps(hash_payload(claim), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def content_hash(claim: dict, version: int = HASH_VERSION) -> str:
+    text = json.dumps(hash_payload(claim, version), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def accepted_hashes(claim: dict, records: list[dict]) -> dict[int, set[str]]:
+    """各哈希版本下算作“当前内容”的哈希：v3 是当前哈希；v2 是按 v2 算的当前哈希，加上迁移记录登记为等同于当前
+    v3 哈希的旧 v2 哈希（迁移时引文与现在只差版面编号）。"""
+    current = content_hash(claim, 3)
+    v2 = {content_hash(claim, 2)}
+    for rec in records:
+        if (rec.get("kind") == "migration" and rec.get("claim") == claim.get("id") and rec.get("hash_v") == 3
+                and rec.get("from_v") == 2 and rec.get("hash") == current and rec.get("from_hash")):
+            v2.add(rec["from_hash"])
+    return {3: {current}, 2: v2}
+
+
+def record_current(rec: dict, accepted: dict[int, set[str]]) -> bool:
+    """核实记录是否对应当前内容：按记录自己的 hash_v 比对（没有 hash_v 的 v1 记录一律不算）。"""
+    return rec.get("hash") in accepted.get(rec.get("hash_v"), ())
+
+
+def migration_plan(claims: list[dict], records: list[dict], at: str | None = None) -> list[dict]:
+    """v2 → v3 迁移记录：主张的当前 v2 哈希下有核实记录、且还没有登记过时，追加一条 kind=migration 把它登记为
+    等同于当前 v3 哈希。只依据当前主张文件计算（迁移那一刻 v2 签名必须仍然有效），不改动任何已有记录。"""
+    at = at or now()
+    out = []
+    for claim in claims:
+        v2, v3 = content_hash(claim, 2), content_hash(claim, 3)
+        mine = [r for r in records if r.get("claim") == claim["id"]]
+        if not any(r.get("hash_v") == 2 and r.get("hash") == v2 for r in mine):
+            continue
+        if any(r.get("kind") == "migration" and r.get("from_hash") == v2 and r.get("hash") == v3 for r in mine):
+            continue
+        out.append({"claim": claim["id"], "kind": "migration", "tool": "marglot.evidence.migrate", "from_v": 2,
+                    "from_hash": v2, "hash_v": 3, "hash": v3, "at": at,
+                    "reason": "哈希算法 v2→v3（引文去掉引用与交叉引用编号）：此刻 v2 哈希下的核实记录对应 v3 的这一内容"})
+    return out
 
 
 def en_hash(claim: dict) -> str:
@@ -217,14 +332,10 @@ def cite_commands(fragment: str) -> tuple[str, list[tuple[int, int, list[str]]],
     return parser.text, [(s, e, k) for s, e, k, _, _ in out], parser.cells
 
 
-def _norm(text: str, drop: bool) -> str:
-    return re.sub(r"\s+", "" if drop else " ", text).strip()
-
-
 def find_quote(text: str, quote: str) -> bool:
-    if not quote or not quote.strip():
-        return False
-    return any(_norm(quote, drop) in _norm(text, drop) for drop in (False, True))
+    """引文是否在段落文字中：两边都去掉版面编号与空白后比对（引文与段落只差引用编号、表号图号节号时仍算锚定）。"""
+    needle = quote_key(quote or "")
+    return bool(needle) and needle in quote_key(text)
 
 
 def para_texts(rows: list[dict]) -> dict[str, dict[str, str]]:
@@ -345,7 +456,7 @@ class EvidenceStore:
                     raise EvidenceError(f"kind 只能是 ai / tool / author：{kind}")
                 if rec.get("verdict") not in VERDICTS[kind]:
                     raise EvidenceError(f"{kind} 的结论只能是 {' / '.join(VERDICTS[kind])}：{rec.get('verdict')}")
-                if rec.get("hash") != current[cid]:
+                if rec.get("hash") != current[cid]:  # 新记录一律按当前版本（v3）
                     raise EvidenceError(f"{cid} 的哈希不是当前内容（当前 {current[cid][:12]}，记录 "
                                         f"{str(rec.get('hash'))[:12]}）：请先重新读取主张")
                 if kind == "ai" and not rec.get("model"):
@@ -364,6 +475,18 @@ class EvidenceStore:
                 fh.flush()
                 os.fsync(fh.fileno())
             return ready
+
+    def migrate(self, write: bool = False) -> list[dict]:
+        """v2 → v3 哈希迁移：算出应追加的 migration 记录；write=True 时在锁内重算并只追加这些记录。"""
+        with self.locked() if write else contextlib.nullcontext():
+            plan = migration_plan(self.claims()[0], self.attestations())
+            if write and plan:
+                with open(self.log, "a", encoding="utf-8") as fh:
+                    for rec in plan:
+                        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            return plan
 
     # -- 文件 ----------------------------------------------------------------
     def media_path(self, rel: str) -> Path:
@@ -435,8 +558,9 @@ def summarize(claim: dict, records: list[dict], texts: dict[str, dict[str, str]]
     """主张的当前哈希、各类有效记录与状态。texts（段落 → 语言 → 文字）给出时检查引文是否仍在段中。"""
     current = content_hash(claim)
     mine = [r for r in records if r.get("claim") == claim["id"]]
-    valid = [r for r in mine if r.get("hash") == current]
-    stale = [r for r in mine if r.get("hash") != current and r.get("kind") == "ai"]
+    accepted = accepted_hashes(claim, mine)
+    valid = [r for r in mine if record_current(r, accepted) and r.get("kind") != "migration"]
+    stale = [r for r in mine if not record_current(r, accepted) and r.get("kind") == "ai"]
     ai = [r for r in valid if r.get("kind") == "ai"]
     tool = [r for r in valid if r.get("kind") == "tool"]
     latest_by_model: dict[str, dict] = {}
@@ -471,6 +595,7 @@ def summarize(claim: dict, records: list[dict], texts: dict[str, dict[str, str]]
     return {
         "hash": current,
         "hash_v": HASH_VERSION,
+        "accepted": sorted(accepted[2] | accepted[3]),  # 历史记录按这些哈希仍算当前内容（v2 与迁移登记的旧哈希）
         "status": status,
         "status_name": STATUS_NAMES[status],
         "unanchored": anchors.get(primary) is False,
@@ -506,7 +631,8 @@ def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = Non
         if info["unanchored"]:
             counts["unanchored"] = counts.get("unanchored", 0) + 1
         out.append({**claim, "doc": claim.get("doc", "main"), "type_name": TYPE_NAMES[claim["type"]], "check": info})
-    return {"claims": out, "counts": counts, "errors": errors, "statuses": STATUS_NAMES}
+    return {"claims": out, "counts": counts, "errors": errors, "statuses": STATUS_NAMES,
+            "layout_rules": layout_rules_json()}
 
 
 # ---------------------------------------------------------------------------

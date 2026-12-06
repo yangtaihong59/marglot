@@ -239,7 +239,8 @@ def note_lines(note: dict, followup: bool = False, context: bool = False) -> lis
     for text_line in note["text"].splitlines():
         lines.append(f"{indent}{text_line}" if text_line.strip() else "")
     if note.get("reply"):
-        lines.append(f"{indent}- 回复（{status}，{local_time(note.get('replied_at'))}）：{note['reply']}")
+        who = f"{note['reply_by']} 回复" if note.get("reply_by") else "回复"
+        lines.append(f"{indent}- {who}（{status}，{local_time(note.get('replied_at'))}）：{note['reply']}")
     return lines
 
 

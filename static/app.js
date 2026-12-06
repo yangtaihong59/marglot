@@ -162,13 +162,11 @@
     if (save) prefs.set('theme', theme);
     syncThemeColor();
   }
-  // iOS Safari 用 theme-color 给状态栏和地址栏着色：跟随当前实际主题。
+  // iOS Safari 用 theme-color 给状态栏和地址栏着色：取当前主题的桌面底色（顶栏画在桌面上）。
   function syncThemeColor() {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (!meta) return;
-    const set = document.documentElement.getAttribute('data-theme');
-    const dark = set ? set === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-    meta.setAttribute('content', dark ? '#1c1c1e' : '#ffffff');
+    meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--desk').trim());
   }
   // 行顺序：服务端给的是逻辑顺序；插件可以给出另一种（钩子 rowOrder，如按 LaTeX 源码顺序），并经
   // rowsReordered 更新自己记的行下标。
@@ -211,6 +209,121 @@
     if (UI.width !== 'm') document.body.classList.add('width-' + UI.width);
     pressed('width', UI.width);
     if (save) { prefs.set('width', UI.width); calibrateMeasure(); applyLayout(); }
+  }
+
+  // ---------------------------------------------------------------- 卡片：可拖动的缝、停靠面板、卡片关闭按钮
+  // 桌面上卡片之间的缝是分隔条（index.html 里的 .splitter）：拖动或方向键调宽度，双击恢复默认，宽度记在本浏览器。
+  //   data-var      调的是 body 上的哪个 CSS 变量；不写时调当前停靠在右侧的面板（插件经 mountDrawer 挂载的抽屉）
+  //   data-dir      1：卡片在缝的左侧（向右拖变宽）；-1：卡片在缝的右侧
+  //   data-squeeze  卡片变宽会挤占正文卡片：正文卡片不窄于 --doc-min
+  //   data-needs    拖动后 body 必须仍有这个类（例如侧栏放不下会退回段下），否则退回上一个宽度
+  // 手机与平板（触屏界面）不显示分隔条，面板仍是底部抽屉。
+  const docMin = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--doc-min')) || 560;
+  const PANELS = [];
+  let panelOpen = null;  // 最近打开、仍开着的停靠面板
+  const panelKey = (el) => 'panelW:' + el.id;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function dockPanel(el) {
+    if (!el.id || PANELS.includes(el)) return;
+    PANELS.push(el);
+    el.classList.add('card-panel');
+    new MutationObserver(() => syncPanels(el)).observe(el, { attributes: true, attributeFilter: ['hidden'] });
+    new ResizeObserver(() => syncPanels()).observe(el);
+    syncPanels(el);
+  }
+  // 停靠面板开着时（桌面），正文卡片让出右侧：body.panel-open 与 --panel-w（开着的面板里最宽的那个）。
+  function syncPanels(changed) {
+    const open = PANELS.filter((el) => !el.hidden);
+    if (changed && !changed.hidden) panelOpen = changed;
+    if (!open.includes(panelOpen)) panelOpen = open[open.length - 1] || null;
+    const docked = !isMobile() && open.length > 0;
+    for (const el of PANELS) {
+      const w = prefs.get(panelKey(el), null);
+      const want = docked && !el.hidden && w ? `${w}px` : '';
+      if (el.style.width !== want) el.style.width = want;
+    }
+    const width = docked ? Math.max(...open.map((el) => el.getBoundingClientRect().width)) : 0;
+    const body = document.body;
+    const before = body.style.getPropertyValue('--panel-w');
+    body.classList.toggle('panel-open', docked);
+    if (docked) body.style.setProperty('--panel-w', `${Math.round(width)}px`);
+    else body.style.removeProperty('--panel-w');
+    if (body.style.getPropertyValue('--panel-w') !== before) scheduleCardLayout();
+  }
+  let cardLayoutQueued = false;
+  function scheduleCardLayout() {
+    if (cardLayoutQueued) return;
+    cardLayoutQueued = true;
+    requestAnimationFrame(() => { cardLayoutQueued = false; applyLayout(); });
+  }
+  function splitWidth(sp) {
+    if (!sp.dataset.var) return panelOpen ? panelOpen.getBoundingClientRect().width : 0;
+    return parseFloat(getComputedStyle(document.body).getPropertyValue(sp.dataset.var)) || 0;
+  }
+  function setSplitWidth(sp, w) {
+    const value = w == null ? null : Math.round(w);
+    if (sp.dataset.var) {
+      if (value == null) document.body.style.removeProperty(sp.dataset.var);
+      else document.body.style.setProperty(sp.dataset.var, `${value}px`);
+      prefs.set('cardW:' + sp.id, value);
+      applyLayout();
+    } else if (panelOpen) {
+      prefs.set(panelKey(panelOpen), value);
+      syncPanels();
+    }
+  }
+  // 一次调整：限制在最小 / 最大值与正文最小宽度之内；破坏 data-needs 时退回。
+  function resizeSplit(sp, w, start) {
+    const lo = +sp.dataset.min || 200;
+    let hi = +sp.dataset.max || 1200;
+    if (sp.hasAttribute('data-squeeze')) hi = Math.min(hi, start.w + start.doc - docMin());
+    const prev = splitWidth(sp);
+    setSplitWidth(sp, clamp(w, lo, Math.max(lo, hi)));
+    const need = sp.dataset.needs;
+    if (need && !document.body.classList.contains(need)) setSplitWidth(sp, prev);
+  }
+  function initSplitters() {
+    for (const sp of $$('.splitter')) {
+      if (sp.dataset.var) {
+        const w = prefs.get('cardW:' + sp.id, null);
+        if (w) document.body.style.setProperty(sp.dataset.var, `${w}px`);
+      }
+      const dir = +sp.dataset.dir || 1;
+      const begin = () => ({ w: splitWidth(sp), doc: $('#doc').getBoundingClientRect().width });
+      sp.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        sp.setPointerCapture(ev.pointerId);
+        sp.classList.add('dragging');
+        document.body.classList.add('splitting');
+        const start = { ...begin(), x: ev.clientX };
+        let raf = 0;
+        let lastX = ev.clientX;
+        const step = () => { raf = 0; resizeSplit(sp, start.w + dir * (lastX - start.x), start); };
+        const move = (e) => { lastX = e.clientX; if (!raf) raf = requestAnimationFrame(step); };
+        const end = () => {
+          sp.removeEventListener('pointermove', move);
+          sp.classList.remove('dragging');
+          document.body.classList.remove('splitting');
+          if (raf) { cancelAnimationFrame(raf); step(); }
+        };
+        sp.addEventListener('pointermove', move);
+        sp.addEventListener('pointerup', end, { once: true });
+        sp.addEventListener('pointercancel', end, { once: true });
+      });
+      sp.addEventListener('dblclick', () => setSplitWidth(sp, null));
+      sp.addEventListener('keydown', (ev) => {
+        const d = { ArrowLeft: -16, ArrowRight: 16 }[ev.key];
+        if (d) { ev.preventDefault(); const start = begin(); resizeSplit(sp, start.w + dir * d * (ev.shiftKey ? 4 : 1), start); }
+        else if (ev.key === 'Home') { ev.preventDefault(); setSplitWidth(sp, null); }
+      });
+    }
+    // 卡片关闭按钮：data-for 指向已有的开合按钮，点它等于点那个按钮（入口、快捷键、状态都不变）。
+    document.addEventListener('click', (ev) => {
+      const b = ev.target instanceof Element ? ev.target.closest('.card-close[data-for]') : null;
+      const target = b && document.getElementById(b.dataset.for);
+      if (target) target.click();
+    });
   }
 
   // 顶栏当前遮住的高度（自动隐藏或手动隐藏、滑出视野时为 0）。
@@ -378,16 +491,16 @@
     setFilter: (key, value) => { S.filters[key] = value; if (S.doc) applyFilters(); },
     pulse: (el, c) => pulse(el, c), quietScroll: (ms) => quietScroll(ms), selectPara: (el) => selectPara(el),
     syncPbar: () => syncPbar(), openSettings: (section) => openSettings(section), closeSettings: () => closeSettings(),
-    syncSheetState: () => syncSheetState(), applyUi: () => applyUi(), relayout: () => relayout(),
+    syncSheetState: () => syncSheetState(), applyUi: () => applyUi(), relayout: () => relayout(), zoom: (src, node) => zoom(src, node), revealRow: (el) => revealRow(el),
     setActive: (id, opts) => setActive(id, opts), marksFor: (id) => marksFor(id), pressed: (a, v) => pressed(a, v),
     renderMath: (el) => renderMath(el), reorderRows: () => reorderRows(), scrollToHash: (h) => scrollToHash(h),
     setBase: (ref) => { S.base = ref; updateUrl(); loadDoc({ keep: true }); },
     countsChanged: () => PLUG.each('countsChanged'), keyHelp: () => [...CORE_KEY_HELP, ...PLUG.fields('keyHelp').flat()],
     attachSheetDrag: (sheet, grab) => attachSheetDrag(sheet, grab),
     // 抽屉挂载点（插槽 drawer）：插件的抽屉与浮层放在这里，而不是随意 append 到 body 末尾。
-    mountDrawer: (el) => { const mark = document.querySelector('template[data-slot="drawer"]'); if (mark) mark.before(el); else document.body.appendChild(el); },
+    mountDrawer: (el) => { const mark = document.querySelector('template[data-slot="drawer"]'); if (mark) mark.before(el); else document.body.appendChild(el); dockPanel(el); },
     reload: async () => { await PLUG.eachAsync('load', { pid: S.pid, docId: S.docId }); renderDoc(); applyFilters(); },
-    scrollToPara: (pid) => { const el = S.rowEls && S.rowEls.find((x) => x.dataset.pid === pid); if (el) el.scrollIntoView({ block: 'center' }); },
+    scrollToPara: (pid) => { const el = S.rowEls && S.rowEls.find((x) => x.dataset.pid === pid); if (el) revealRow(el).scrollIntoView({ block: 'center' }); },
   }, CORE_KEYS);
   for (const pf of PLUG.filters) S.filters[pf.key] = '';
   const pluginFilter = (key) => PLUG.filters.find((pf) => pf.key === key);
@@ -771,7 +884,9 @@
       `<span class="badges">${badgeHtml(row)}${noteCountHtml()}</span>${row.deleted ? '' : actionsHtml(row)}</div>`;
     const moved = PLUG.collect('rowPrefix', row).join('');  // 段头之后的说明行（如图表在 PDF 中的位置）
     const media = row.media_shared && row.media && row.media.length
-      ? `<div class="media">${row.media.map((m) => `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy" data-zoom="1">`).join('')}</div>` : '';
+      ? `<div class="media">${row.media.map((m) => (m.pdf  // PDF 图：占位元素，由提供 PDF 渲染的插件按显示宽度画出来
+        ? `<span class="fig-img fig-pdf" data-src="${esc(m.url)}" role="img" aria-label="${esc(m.name)}"></span>`
+        : `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy" data-zoom="1">`)).join('')}</div>` : '';
     return `<section class="${cls.join(' ')}" data-index="${i}" data-pid="${esc(pidOf(row))}" id="${esc(rowDomId(row, i))}">` +
       `${head}${moved}${media}<div class="cells">${cellHtml(row, 'zh')}${cellHtml(row, 'en')}</div><div class="notes"></div></section>`;
   }
@@ -918,9 +1033,61 @@
     return { out, map };
   }
 
-  function findQuote(root, quote) {
+  // 按忽略规则改写文字，记下每个字符在原文中的起止。ignore = {rules: [{re, keep, text}], protect}：每条规则的命中处换成
+  // “第 1 组（keep 时）+ text”；protect 命中的片段（数学式）原样保留。证据插件用它忽略引用编号与交叉引用编号
+  // （规则由后端给出，与锚点判定同一份）。
+  function rewriteMap(text, ignore) {
+    const rewrite = (seg, base) => {
+      let cur = seg;
+      let starts = Array.from(cur, (_, i) => base + i);
+      let ends = starts.map((i) => i + 1);
+      for (const rule of ignore.rules) {
+        const re = new RegExp(rule.re, 'g');
+        let out = '';
+        const s2 = [];
+        const e2 = [];
+        let last = 0;
+        for (const m of cur.matchAll(re)) {
+          if (!m[0].length) continue;
+          const at = m.index;
+          const stop = at + m[0].length;
+          for (let i = last; i < at; i += 1) { out += cur[i]; s2.push(starts[i]); e2.push(ends[i]); }
+          const kept = rule.keep ? m[1] || '' : '';
+          for (let i = 0; i < kept.length; i += 1) { out += kept[i]; s2.push(starts[at + i]); e2.push(ends[at + i]); }
+          for (const ch of rule.text) { out += ch; s2.push(starts[Math.min(at + kept.length, stop - 1)]); e2.push(ends[stop - 1]); }
+          last = stop;
+        }
+        for (let i = last; i < cur.length; i += 1) { out += cur[i]; s2.push(starts[i]); e2.push(ends[i]); }
+        cur = out; starts = s2; ends = e2;
+      }
+      return { out: cur, starts, ends };
+    };
+    const res = { out: '', starts: [], ends: [] };
+    const add = (part) => { res.out += part.out; res.starts.push(...part.starts); res.ends.push(...part.ends); };
+    let last = 0;
+    for (const m of ignore.protect ? text.matchAll(new RegExp(ignore.protect, 'g')) : []) {
+      add(rewrite(text.slice(last, m.index), last));
+      const keep = Array.from(m[0], (_, i) => m.index + i);
+      add({ out: m[0], starts: keep, ends: keep.map((i) => i + 1) });
+      last = m.index + m[0].length;
+    }
+    add(rewrite(text.slice(last), last));
+    return res;
+  }
+
+  // opts.ignore：忽略规则（见 rewriteMap）；给出时两边都按规则改写并删去空白后比对。
+  function findQuote(root, quote, opts = {}) {
     if (!root || !quote || !quote.trim()) return null;
     const flat = flatten(root);
+    if (opts.ignore && opts.ignore.rules && opts.ignore.rules.length) {
+      const hay0 = rewriteMap(flat.text, opts.ignore);
+      const hay = normalizeMap(hay0.out, true);
+      const needle = normalizeMap(rewriteMap(quote, opts.ignore).out, true).out;
+      if (!needle) return null;
+      const at = hay.out.indexOf(needle);
+      if (at < 0) return null;
+      return { flat, start: hay0.starts[hay.map[at]], end: hay0.ends[hay.map[at + needle.length - 1]] };
+    }
     for (const drop of [false, true]) {
       const hay = normalizeMap(flat.text, drop);
       const needle = normalizeMap(quote, drop).out;
@@ -1127,6 +1294,7 @@
     const n = list[k];
     const el = rowElOfNote(n);
     if (el && el.hidden) { toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
+    revealRow(el);
     revealNote(n.id, false);
     toast(`待处理 ${k + 1}/${list.length}：#${n.id}`);
     quietScroll(900);
@@ -1198,6 +1366,13 @@
       `<span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span> ` +
       `<span class="fold-meta">#${note.id} · 第 ${note.round} 轮</span> <span class="fold-text">${esc(firstLine(note.text))}</span></article>`;
   }
+  // 段落收在“某语言缺 N 段”折叠条里（不占位置）时先展开那一段，跳转、定位才能落到它上面。
+  function revealRow(el) {
+    if (!el || el.getClientRects().length || !el.dataset.run) return el;
+    const toggle = document.querySelector(`#doc > .fold-bar[data-run="${el.dataset.run}"] .fold-toggle[aria-expanded="false"]`);
+    if (toggle) toggle.click();
+    return el;
+  }
   function rowElOfNote(n) {
     return S.rowEls.find((el) => { const r = S.doc.rows[+el.dataset.index]; return r && pidOf(r) === n.para_id; });
   }
@@ -1214,9 +1389,11 @@
   }
 
   function replyHtml(note) {
-    if (note.reply) return `<div class="note-reply${note.reply.length > 140 ? ' clamp' : ''}"><span class="who">统筹回复</span>${esc(note.reply)}</div>` +
+    // 有回复署名（模型名）时显示“<reply_by> 回复”，旧回复留空时只显示“回复”。
+    const by = note.reply_by ? esc(note.reply_by) : '';
+    if (note.reply) return `<div class="note-reply${note.reply.length > 140 ? ' clamp' : ''}"><span class="who">${by ? `${by} 回复` : '回复'}</span>${esc(note.reply)}</div>` +
       (note.reply.length > 140 ? '<button class="link reply-more" type="button">展开回复</button>' : '');
-    if (note.status !== 'open') return `<div class="note-reply"><span class="who">统筹</span>标记为${STATUS_NAME[note.status]}</div>`;
+    if (note.status !== 'open') return `<div class="note-reply">${by ? `<span class="who">${by}</span>` : ''}标记为${STATUS_NAME[note.status]}</div>`;
     return '';
   }
   function threadHtml(note) {
@@ -2115,7 +2292,8 @@
     // 插件的跳转按钮（如未读、证据 ↑↓）由插件自己绑定。
     $('#s-swipe').addEventListener('change', (ev) => { UI.swipe = ev.target.checked; prefs.set('swipe', UI.swipe); });
     let resizeTimer = null;
-    window.addEventListener('resize', () => { restoreAnchor(); clearTimeout(resizeTimer); resizeTimer = setTimeout(applyLayout, 120); });
+    window.addEventListener('resize', () => { restoreAnchor(); clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { syncPanels(); applyLayout(); }, 120); });
+    initSplitters();
     document.addEventListener('keydown', onShortcut);
     document.addEventListener('mousemove', (ev) => {
       if (ev.clientY > 6) return;

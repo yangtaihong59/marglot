@@ -34,6 +34,6 @@ MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.internal" python -m marglot serve -
 
 ## 外部命令
 
-所有外部命令（git、pdfinfo、pdftoppm、pdftotext、latexmk、同步脚本）都只经一个入口执行：参数必须是列表、不经 shell、标准输入为空、必须给超时，可执行文件必须由调用它的插件事先声明。未声明的命令会被拒绝。`GET /api/plugins` 列出每个插件声明的命令和最近 30 次调用记录（包括被拒绝的）。
+所有外部命令（git、pdfinfo、pdftoppm、pdftotext、latexmk、同步脚本，以及 MCP 服务运行命令行命令的子进程）都只经一个入口执行：参数必须是列表、不经 shell、标准输入为空、必须给超时，可执行文件必须由调用它的插件事先声明。未声明的命令会被拒绝。`GET /api/plugins` 列出每个插件声明的命令和最近 30 次调用记录（包括被拒绝的）。
 
 插件作者需要遵守的约定见[插件作者指南](../plugins/authoring#run-tool)。

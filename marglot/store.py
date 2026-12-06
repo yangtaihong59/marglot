@@ -54,11 +54,12 @@ CREATE TABLE IF NOT EXISTS annotations (
     client_request_id TEXT,
     parent_id INTEGER,
     tags TEXT,
-    para_ids TEXT
+    para_ids TEXT,
+    reply_by TEXT
 );
 """
 COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, status, reply, round, created_at, updated_at, author, "
-           "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids")
+           "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids, reply_by")
 
 READS_TABLE = """
 CREATE TABLE IF NOT EXISTS reads (
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS reads (
     zh_sha TEXT,
     en_sha TEXT,
     read_at TEXT NOT NULL,
+    commit_sha TEXT,
     PRIMARY KEY (paper, doc, para_id)
 );
 """
@@ -173,6 +175,14 @@ class Store:
         def outdated() -> bool:
             return annotations_outdated() or reads_outdated()
 
+        # annotations 补 reply_by 列（回复署名，如模型名）：只加列、不重建，旧回复留空。
+        ann_sql = table_sql("annotations")
+        if ann_sql and not annotations_outdated() and "reply_by" not in {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}:
+            conn.execute("ALTER TABLE annotations ADD COLUMN reply_by TEXT")
+        # reads 补 commit_sha 列（标为已读时稿件所在的提交或工作区快照，“读后有改动”据此复原读时版本）：只加列，旧记录留空。
+        reads_sql = table_sql("reads")
+        if reads_sql and "doc TEXT" in reads_sql and "commit_sha" not in {r[1] for r in conn.execute("PRAGMA table_info(reads)")}:
+            conn.execute("ALTER TABLE reads ADD COLUMN commit_sha TEXT")
         # rounds 补 snapshot_sha 列（提交时稿件内容的快照提交）：只加列、不重建，旧轮次留空。
         rounds_sql = table_sql("rounds")
         if rounds_sql and "snapshot_sha" not in {r[1] for r in conn.execute("PRAGMA table_info(rounds)")}:
@@ -506,20 +516,23 @@ class Store:
                              (now(), self.paper, root["id"]))
         return note
 
-    def reply(self, annotation_id: int, status: str, reply: str | None) -> dict:
+    def reply(self, annotation_id: int, status: str, reply: str | None, reply_by: str | None = None) -> dict:
         if status not in STATUSES:
             raise StoreError(f"status 必须是 {'/'.join(STATUSES)}")
+        by = (str(reply_by).strip() if reply_by else None) or None
         with self.transaction() as conn:
             self._get(conn, annotation_id)
             stamp = now()
             conn.execute(
-                "UPDATE annotations SET status = ?, reply = ?, replied_at = ?, updated_at = ? WHERE paper = ? AND id = ?",
-                (status, (reply or "").strip() or None, stamp, stamp, self.paper, annotation_id),
+                "UPDATE annotations SET status = ?, reply = ?, reply_by = ?, replied_at = ?, updated_at = ? "
+                "WHERE paper = ? AND id = ?",
+                (status, (reply or "").strip() or None, by, stamp, stamp, self.paper, annotation_id),
             )
             return self._get(conn, annotation_id)
 
-    def reply_many(self, items: list[dict]) -> list[dict]:
-        """批量回复：先全部校验，再在一个事务内写入（全有或全无）。"""
+    def reply_many(self, items: list[dict], default_by: str | None = None) -> list[dict]:
+        """批量回复：先全部校验，再在一个事务内写入（全有或全无）。条目里的 by 优先于 default_by。"""
+        fallback = (str(default_by).strip() if default_by else None) or None
         parsed = []
         for index, item in enumerate(items):
             try:
@@ -529,17 +542,19 @@ class Store:
             status = item.get("status")
             if status not in STATUSES:
                 raise StoreError(f"第 {index + 1} 条（#{annotation_id}）的 status 必须是 {'/'.join(STATUSES)}")
-            parsed.append((annotation_id, status, item.get("reply")))
+            raw_by = item.get("by")
+            by = (str(raw_by).strip() if raw_by else None) or fallback
+            parsed.append((annotation_id, status, item.get("reply"), by))
         results = []
         with self.transaction() as conn:
-            for annotation_id, status, reply in parsed:
+            for annotation_id, _, _, _ in parsed:
                 self._get(conn, annotation_id)
             stamp = now()
-            for annotation_id, status, reply in parsed:
+            for annotation_id, status, reply, by in parsed:
                 conn.execute(
-                    "UPDATE annotations SET status = ?, reply = ?, replied_at = ?, updated_at = ? "
+                    "UPDATE annotations SET status = ?, reply = ?, reply_by = ?, replied_at = ?, updated_at = ? "
                     "WHERE paper = ? AND id = ?",
-                    (status, (str(reply).strip() if reply else None) or None, stamp, stamp, self.paper, annotation_id),
+                    (status, (str(reply).strip() if reply else None) or None, by, stamp, stamp, self.paper, annotation_id),
                 )
                 results.append(self._get(conn, annotation_id))
         return results
@@ -548,11 +563,11 @@ class Store:
     def reads(self, doc: str = DEFAULT_DOC) -> dict[str, dict]:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM reads WHERE paper = ? AND doc = ?", (self.paper, doc)).fetchall()
-            return {row["para_id"]: {"zh_sha": row["zh_sha"], "en_sha": row["en_sha"], "read_at": row["read_at"]}
-                    for row in rows}
+            return {row["para_id"]: {"zh_sha": row["zh_sha"], "en_sha": row["en_sha"], "read_at": row["read_at"],
+                                     "commit_sha": row["commit_sha"]} for row in rows}
 
     def set_read(self, para_id: str, read: bool, zh_sha: str | None = None, en_sha: str | None = None,
-                 doc: str = DEFAULT_DOC) -> None:
+                 doc: str = DEFAULT_DOC, commit_sha: str | None = None) -> None:
         para_id = str(para_id).strip()
         if not para_id or len(para_id) > 200:
             raise StoreError("para_id 不合法")
@@ -561,10 +576,10 @@ class Store:
         with self.transaction() as conn:
             if read:
                 conn.execute(
-                    "INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at) VALUES (?, ?, ?, ?, ?, ?) "
+                    "INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT (paper, doc, para_id) DO UPDATE SET zh_sha = excluded.zh_sha, "
-                    "en_sha = excluded.en_sha, read_at = excluded.read_at",
-                    (self.paper, doc, para_id, (zh_sha or None), (en_sha or None), now()),
+                    "en_sha = excluded.en_sha, read_at = excluded.read_at, commit_sha = excluded.commit_sha",
+                    (self.paper, doc, para_id, (zh_sha or None), (en_sha or None), now(), (commit_sha or None)),
                 )
             else:
                 conn.execute("DELETE FROM reads WHERE paper = ? AND doc = ? AND para_id = ?", (self.paper, doc, para_id))
@@ -616,10 +631,11 @@ class AnnotationStore(Protocol):
     def thread(self, annotation_id: int) -> list[dict]: ...
     def accept(self, annotation_id: int) -> list[dict]: ...
     def followup(self, annotation_id: int, text: str, client_request_id=None) -> dict: ...
-    def reply(self, annotation_id: int, status: str, reply) -> dict: ...
-    def reply_many(self, items: list[dict]) -> list[dict]: ...
+    def reply(self, annotation_id: int, status: str, reply, reply_by=None) -> dict: ...
+    def reply_many(self, items: list[dict], default_by=None) -> list[dict]: ...
     def reads(self, doc: str = DEFAULT_DOC) -> dict: ...
-    def set_read(self, para_id: str, read: bool, zh_sha=None, en_sha=None, doc: str = DEFAULT_DOC) -> None: ...
+    def set_read(self, para_id: str, read: bool, zh_sha=None, en_sha=None, doc: str = DEFAULT_DOC,
+                 commit_sha=None) -> None: ...
     def doc_counts(self) -> dict: ...
     def backup(self) -> Path: ...
     def duplicate_groups(self) -> list[list[dict]]: ...

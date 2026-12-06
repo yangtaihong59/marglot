@@ -348,3 +348,8 @@
     font-size: 13px;
   }
 }
+
+/* 特性卡片数不是 3 或 4 的倍数时，最后一行居中 */
+.mg-home .VPFeatures .items {
+  justify-content: center;
+}

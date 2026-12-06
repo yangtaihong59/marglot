@@ -74,7 +74,7 @@ def test_builtin_default_set_and_listing(cfg, tmp_path):
     client = TestClient(create_app(cfg, "example", tmp_path), base_url="http://127.0.0.1")
     data = client.get("/api/plugins").json()
     assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "figures", "floats", "zh-en-sync", "diff-rounds",
-                               "builds", "pages", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
+                               "builds", "pages", "pdf-view", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
                                "diff-view", "sync-badges", "reading-progress", "toc", "rail", "drafts", "mobile-dock",
                                "shortcuts-help"]
     html = client.get("/").text

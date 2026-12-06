@@ -134,8 +134,9 @@ def test_figures_and_tables_render(built, pid):
     assert figures and tables
     for row in figures:
         for media in row["media"]:
-            path = registry_of(state).preview(media["id"])
-            assert path is not None and path.is_file(), media
+            ext = media["url"].split("?")[0].rsplit(".", 1)[1]
+            path = registry_of(state).file(media["id"], ext)
+            assert path is not None and path.is_file() and media["pdf"] == (ext == "pdf"), media
     html = "".join((r.get("zh") or {}).get("html", "") for r in tables)
     assert "<table" in html and "rule-top" in html
 
@@ -150,9 +151,12 @@ class NoFigures:
         return None
 
 
-def renderer(lang: str = "en", tables=None, aux_labels=None, cites=None, style: str = "natbib") -> Renderer:
-    return Renderer(lang, {}, tables or {}, RefResolver(aux_labels or {}), BibResolver(cites or {}, {}, {}, style),
-                    NoFigures(), {"figure": "Fig.", "table": "TABLE"} if lang == "en" else {"figure": "图", "table": "表"})
+def renderer(lang: str = "en", tables=None, aux_labels=None, cites=None, style: str = "natbib",
+             macros=None, env_aliases=None) -> Renderer:
+    return Renderer(lang, macros or {}, tables or {}, RefResolver(aux_labels or {}),
+                    BibResolver(cites or {}, {}, {}, style), NoFigures(),
+                    {"figure": "Fig.", "table": "TABLE"} if lang == "en" else {"figure": "图", "table": "表"},
+                    env_aliases=env_aliases)
 
 
 def render(src: str, lang: str = "en", env=None, **kwargs) -> str:
@@ -225,3 +229,115 @@ def test_equation_tags_from_labels_and_order():
     html = to_html(nodes)
     assert r"\tag{1}" in html and r"\tag{2}" in html and r"\tag{3}" not in html
     assert r.source_labels["eq:a"] == ("1", "equation")
+
+
+def test_custom_tabular_env_alias():
+    """自定义环境开始代码含 TABULAR_ENVS 时按目标表格环境渲染；其余自定义环境仍为未知环境。"""
+    from marglot.ext.latex.macros import parse_tabular_envs
+
+    preamble = (
+        r"\newenvironment{boxtab}{\begin{lrbox}{\mybox}\begin{tabular}}%" "\n"
+        r"  {\end{tabular}\end{lrbox}\usebox{\mybox}\global\mywd=\wd\mybox\relax}" "\n"
+        r"\renewenvironment{widetab}{\begin{tabularx}}{\end{tabularx}}" "\n"
+        r"\newenvironment{plainwrap}{\begin{minipage}{\linewidth}}{\end{minipage}}" "\n"
+    )
+    aliases = parse_tabular_envs(preamble)
+    assert aliases == {"boxtab": "tabular", "widetab": "tabularx"}
+
+    # 带 @{} 与 p{0.2\linewidth}、>{\raggedright\arraybackslash}p{...} 列格式的自定义表格环境。
+    r = renderer(env_aliases=aliases)
+    src = (
+        r"\begin{table}[!t]\caption{Actions}\label{tab:act}"
+        r"\begin{boxtab}{@{}lc>{\raggedright\arraybackslash}p{0.2\linewidth}p{0.3\linewidth}@{}}"
+        r"\toprule Name & Dim & Range & Desc\\ \midrule"
+        r" $\alpha$ & 2 & $[1,10]$ & Prior weight\\ \bottomrule\end{boxtab}\end{table}"
+    )
+    html = to_html(r.render_block(src, []).nodes)
+    assert '<table class="tex-table" data-cols="4">' in html
+    assert "<th" in html and "Prior weight" in html
+    assert "unk-env" not in html and r"\linewidth" not in html and r"\begin{boxtab}" not in html
+    assert not r.unknown_envs
+
+    # tabularx 别名沿用 tabularx 的参数签名（宽度 + 列格式）。
+    r2 = renderer(env_aliases=aliases)
+    html2 = to_html(r2.render_block(r"\begin{widetab}{0.9\linewidth}{lX}\toprule A & B\\ \midrule 1 & 2\\ \bottomrule\end{widetab}", []).nodes)
+    assert '<table class="tex-table" data-cols="2">' in html2 and "0.9" not in html2 and not r2.unknown_envs
+
+    # 非表格自定义环境保持未知环境。
+    r3 = renderer(env_aliases=aliases)
+    html3 = to_html(r3.render_block(r"\begin{plainwrap}Inside\end{plainwrap}", []).nodes)
+    assert 'class="unk-env"' in html3 and r3.unknown_envs["plainwrap"] == 1
+
+
+def test_complex_macro_fallback():
+    """含 TeX 原语的复杂宏不展开，降级渲染最后一个必选参数；表格浮动体内表后加 .tab-note，其余为普通段。"""
+    from marglot.ext.latex.macros import parse_definitions, parse_tabular_envs
+
+    preamble = (
+        r"\newenvironment{boxtab}{\begin{lrbox}{\b}\begin{tabular}}{\end{tabular}\end{lrbox}\usebox{\b}}" "\n"
+        r"\newcommand{\notebox}[2][]{\par\if\relax\detokenize{#1}\relax\else\global\wdx=#1\relax\fi"
+        r"\ifdim\wdx=0pt \global\wdx=\linewidth\relax\fi\parbox{\wdx}{\footnotesize #2}}" "\n"
+        r"\newcommand{\savewrap}[2]{\savebox{\b}{#1}\usebox{\b}#2}" "\n"
+    )
+    macros = {m.name: m for m in parse_definitions(preamble, "preamble.tex")}
+    aliases = parse_tabular_envs(preamble)
+    assert not macros["notebox"].safe and not macros["savewrap"].safe
+
+    # 1) 表格浮动体内、表后：省略可选参数与带可选参数都应渲染为 .tab-note，不留源码。
+    r = renderer(macros=macros, env_aliases=aliases)
+    src = (
+        r"\begin{table}[!t]\caption{Demo}"
+        r"\begin{boxtab}{lc}\toprule A & B\\ \midrule 1 & 2\\ \bottomrule\end{boxtab}"
+        r"\notebox{First note with $x$.}"
+        r"\notebox[0.8\linewidth]{Second note with width.}"
+        r"\end{table}"
+    )
+    html = to_html(r.render_block(src, []).nodes)
+    assert html.count('class="tab-note"') == 2
+    assert "First note with" in html and "Second note with width." in html
+    assert r"\notebox" not in html and "0.8" not in html and not r.unknown
+
+    # 2) 表格浮动体内但在表前：不加 .tab-note，按普通段落渲染。
+    r_before = renderer(macros=macros, env_aliases=aliases)
+    html_before = to_html(r_before.render_block(
+        r"\begin{table}[!t]\notebox{Before table.}\begin{boxtab}{l}A\\ \end{boxtab}\end{table}", []
+    ).nodes)
+    assert "Before table." in html_before and 'class="tab-note"' not in html_before and not r_before.unknown
+
+    # 3) 表格浮动体之外 + 多必选参数：渲染最后一个必选参数为普通段落。
+    r_out = renderer(macros=macros, env_aliases=aliases)
+    html_out = to_html(r_out.render_block(
+        r"\notebox[0.5\linewidth]{Plain body note.}" "\n\n" r"\savewrap{ignored-first}{Kept last arg.}", []
+    ).nodes)
+    assert "<p>Plain body note.</p>" in html_out
+    assert "<p>Kept last arg.</p>" in html_out
+    assert "ignored-first" not in html_out and "0.5" not in html_out
+    assert 'class="tab-note"' not in html_out and r"\notebox" not in html_out and not r_out.unknown
+
+
+def test_safe_macro_still_expands():
+    """普通安全宏（含无参、必选参、可选参）仍按原逻辑展开（回归）。"""
+    from marglot.ext.latex.macros import parse_definitions
+
+    preamble = (
+        r"\newcommand{\proj}{DemoKF}" "\n"
+        r"\newcommand{\hi}[1]{\textbf{#1}}" "\n"
+        r"\newcommand{\tagged}[2][Info]{#1: \emph{#2}}" "\n"
+    )
+    macros = {m.name: m for m in parse_definitions(preamble, "preamble.tex")}
+    assert all(m.safe for m in macros.values())
+
+    r = renderer(macros=macros)
+    html = to_html(r.render_block(r"\proj{} uses \hi{fast} and \tagged{default} / \tagged[Warn]{custom}.", []).nodes)
+    assert "DemoKF uses <strong>fast</strong>" in html
+    assert "Info: <em>default</em>" in html
+    assert "Warn: <em>custom</em>" in html
+    assert not r.unknown
+
+
+def test_subequations_is_transparent():
+    r = renderer()
+    src = r"\begin{subequations}\begin{align}a&=b\label{eq:a}\\c&=d\end{align}\end{subequations}"
+    html = to_html(r.render_block(src, []).nodes)
+    assert "unk-env" not in html and r"\begin{subequations}" not in html
+    assert not r.unknown_envs

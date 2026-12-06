@@ -1,10 +1,12 @@
 // 内置插件 diff-view（前端，依赖后端插件 diff-rounds）：改动对比的界面。
 // 段头的“本轮新增 / 修改 / 删除”徽标与“对比”按钮（插槽 para-head）、手机段落操作条的“对比”（插槽 pbar）、
 // 设置里的对比基准下拉与“改动段落显示对比”“只看本轮改过的段落”（筛选 changed）、信息栏的对比基准一行、
+// 服务 paraDiff（段落下方显示“某版本 → 现在”的对比框，供“读后有改动”等使用）、
 // 批注卡片的“改前 / 改后”。行数据里的 changed / diff / deleted 由核心按 diff-rounds 给的基准算好。
 (function () {
   'use strict';
   const DIFF_BTN = '<button class="btn ghost act-diff" type="button" aria-pressed="false" title="显示相对对比基准的改动">对比</button>';
+  const READ_DIFF_BTN = '<button class="btn ghost act-diff" type="button" data-readdiff="1" aria-pressed="false" title="显示标为已读时 → 现在的改动">对比</button>';
   const PBAR_DIFF = '<button id="pbar-diff" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M7 3.75v5.5M4.25 6.5h5.5M4.25 14.5h5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12.5 4.5 16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>对比</span></button>';
 
   window.Marglot.plugin('diff-view', (ctx) => {
@@ -12,6 +14,20 @@
     let showDiff = false;  // “改动段落显示对比”（显示选项，不是筛选；清除筛选时保留）
     let refOptions = [];
     const baseRef = () => S.doc.header.base.ref;
+    const reading = () => ctx.service('reading');
+    const isStale = (row) => !!(reading() && reading().isStale(row));
+    const isParaDiffOpen = (el, key) => {
+      const box = el.querySelector(`:scope > .para-diff[data-key="${key}"]`);
+      return !!(box && !box.hidden);
+    };
+    // B 类段（仅相对读时有改动）的“对比”按钮与手机底栏按钮跟着读后差异框同步按下态。
+    function syncReadDiffBtn(el) {
+      const row = S.doc && S.doc.rows[+el.dataset.index];
+      if (!row || isChanged(row)) return;
+      const btn = el.querySelector('.act-diff');
+      if (btn) btn.setAttribute('aria-pressed', String(isParaDiffOpen(el, 'read')));
+      if (el === S.selRow) syncPbar();
+    }
 
     function badge(row) {
       if (row.deleted) return '<span class="badge del" title="对比基准中有、当前稿件已删除">本轮删除</span>';
@@ -49,6 +65,13 @@
       relayout();
     }
     function toggleRow(el) {
+      const row = S.doc.rows[+el.dataset.index];
+      // B 类段复用读后差异框，A 类段保持行内本轮对比。
+      if (!isChanged(row)) {
+        const r = reading();
+        if (r && r.isStale(row)) r.toggleReadDiff(el);
+        return;
+      }
       const on = !el.classList.contains('view-diff');
       el.dataset.manualDiff = on ? '1' : '';
       setDiff(el, on);
@@ -108,18 +131,71 @@
       relayout();
     }
 
+    // 服务 paraDiff：在段落正文下方开合一个对比框（与批注“改前 / 改后”同一组件）。
+    // load() 返回 { base, head }：base 为对比的版本，head 为框顶的说明（HTML）；抛错时框里显示错误。
+    async function setParaDiff(el, key, on, load) {
+      let box = el.querySelector(`:scope > .para-diff[data-key="${key}"]`);
+      if (box) {
+        if (box.hidden !== !on) {
+          box.hidden = !on;
+          if (key === 'read') syncReadDiffBtn(el);
+          relayout();
+        }
+        return !box.hidden;
+      }
+      if (!on) return false;
+      box = document.createElement('div');
+      box.className = 'note-diff para-diff';
+      box.dataset.key = key;
+      box.textContent = '载入中…（首次需要按当时的版本解析稿件，约数秒）';
+      const anchor = el.querySelector(':scope > .notes');
+      el.insertBefore(box, anchor);
+      if (key === 'read') syncReadDiffBtn(el);
+      relayout();
+      const pid = el.dataset.pid;
+      try {
+        const { base, head } = await load();
+        const d = await api(`papers/${S.pid}/para-diff?para=${encodeURIComponent(pid)}&base=${encodeURIComponent(base)}&${docQuery()}`);
+        const parts = ['zh', 'en'].filter((l) => d.diff && d.diff[l]).map((l) =>
+          `<div class="nd-lang">${LANG_NAME[l]}</div><div class="diff">${d.diff[l]}</div>`);
+        box.innerHTML = `<div class="nd-head">${head}：<del class="d">删去</del> <ins class="d">新增</ins></div>` +
+          (parts.join('') || '<div class="muted">该段与那一版相比没有改动。</div>');
+        renderMath(box);
+      } catch (err) {
+        box.innerHTML = `<span class="warn">${esc(err.message)}</span>`;
+      }
+      if (key === 'read') syncReadDiffBtn(el);
+      relayout();
+      return !box.hidden;
+    }
+    const toggleParaDiff = (el, key, load) => setParaDiff(el, key, !isParaDiffOpen(el, key), load);
+
     // 筛选“只看本轮改过的段落”：值为 'any'（中英任一侧）、'zh' 或 'en'；空为关闭。
     const changedValue = () => ($('#f-changed').checked ? ($('#f-changed-side').value || 'any') : '');
 
     return {
+      provides: { paraDiff: { toggle: toggleParaDiff, set: setParaDiff } },
       rowBadges: badge,
-      rowActions: (row) => (isChanged(row) && !row.deleted ? DIFF_BTN : ''),
+      rowActions: (row) => (row.deleted ? '' : (isChanged(row) ? DIFF_BTN : (isStale(row) ? READ_DIFF_BTN : ''))),
       rowClicks: { '.act-diff': (el) => toggleRow(el) },
       slots: { pbar: { html: PBAR_DIFF, order: 30 } },
       pbar(el, row) {
         const btn = $('#pbar-diff');
-        btn.hidden = !(row && row.type === 'block' && !row.deleted) || !isChanged(row);
-        btn.setAttribute('aria-pressed', String(el.classList.contains('view-diff')));
+        const block = row && row.type === 'block' && !row.deleted;
+        const changed = block && isChanged(row);
+        const staleOnly = block && !changed && isStale(row);
+        btn.hidden = !(changed || staleOnly);
+        btn.setAttribute('aria-pressed', String(changed ? el.classList.contains('view-diff') : (staleOnly && isParaDiffOpen(el, 'read'))));
+      },
+      // B 类段被重新标为已读后，隐藏只因“读后有改动”而显示的对比按钮。
+      countsChanged() {
+        const r = reading();
+        if (!r || !S.doc) return;
+        for (const btn of document.querySelectorAll('#doc .act-diff[data-readdiff]')) {
+          const el = btn.closest('.row');
+          const row = el && S.doc.rows[+el.dataset.index];
+          btn.hidden = !(row && r.isStale(row));
+        }
       },
       noteActions(note) {
         const base = noteBase(note);
@@ -139,13 +215,18 @@
           S.filters.changed = '';
         },
       }],
-      // 筛选之后：勾了“改动段落显示对比”的展开全部改动段的对比，否则收起（手动点开的除外）。
+      // 筛选之后：勾了“改动段落显示对比”的展开全部改动段（含仅相对读时有改动的 B 类段）的对比，否则收起（手动点开的除外）。
       filtered() {
+        const r = reading();
         S.rowEls.forEach((el) => {
           const row = S.doc.rows[+el.dataset.index];
-          if (row.type === 'block' && !row.deleted && isChanged(row)) {
+          if (row.type !== 'block' || row.deleted) return;
+          if (isChanged(row)) {
             if (showDiff) setDiff(el, true);
             else if (el.dataset.manualDiff !== '1') setDiff(el, false);
+          } else if (r && r.isStale(row)) {
+            if (showDiff) { if (!el.hidden) r.setReadDiff(el, true); }
+            else if (el.dataset.manualReadDiff !== '1') r.setReadDiff(el, false);
           }
         });
       },

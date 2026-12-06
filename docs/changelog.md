@@ -1,5 +1,15 @@
 # 更新日志
 
+## 2026-12-07
+
+- **命令行与 MCP 皆可**（新设计原则）：网页能做的事，命令行和 MCP 都能做。新增 `python -m marglot mcp`（stdio MCP 服务）：工具清单由命令行注册表自动生成，插件登记的命令自动同时是 MCP 工具，见[命令行与 MCP](./guide/mcp)。
+- 新增命令 `note list|show|add|edit|delete|accept|followup` 与 `round list|submit`，补齐网页上的批注与轮次操作；新增 `plugins`（同 `GET /api/plugins`）；`list` 加 `--json`。
+
+## 2026-12-02
+
+- **PDF 阅读器**（`pdf-view` 第 2 版）：逐页 PNG 换成本地打包的 pdf.js 阅读器，文字可选中、搜索、缩放、目录与链接，可看已登记的全部文档；SyncTeX 同步滚动与 ⌥/Alt + 单击按句互相定位。去掉 pdftoppm 逐页图与 `pdf-pages/` 缓存。
+- **PDF 抽屉**（内置插件 `pdf-view`，默认启用）：在页面里看当前文档中 / 英文的构建产物 PDF（正文与补充材料），显示页数与构建时间；逐页转 PNG 懒加载，桌面、手机与 iPad 上都能完整翻页，另可打开原 PDF。顶栏“PDF”、设置 → PDF 或 `f` 键打开，默认收起。
+
 ## 插件化（2026-11-29）
 
 Marglot 的功能改成了插件，核心只管注册、生命周期、事件与数据契约。分七步完成：

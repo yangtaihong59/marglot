@@ -100,9 +100,15 @@ python -m marglot rebuild --all-papers                # 全部论文
 ## 其他命令
 
 ```bash
-python -m marglot list                                  # 论文与各自的文档
+python -m marglot list [--json]                         # 论文与各自的文档
+python -m marglot note list --paper my-paper [--status open]          # 批注（JSON）
+python -m marglot note add  --paper my-paper --para intro-01 --text "…"  # 新建批注
+python -m marglot note followup --paper my-paper --id 3 --text "…"     # 追问；accept 接受处理
+python -m marglot round submit --paper my-paper [--note "…"]          # 提交一轮（与网页相同）
 python -m marglot dedupe --paper my-paper               # 只读：列出疑似重复的批注
 python -m marglot dedupe --paper my-paper --apply --yes # 确认后合并：每组保留最小编号，先备份
 ```
+
+网页上的批注与轮次操作都有对应命令（`note list|show|add|edit|delete|accept|followup`、`round list|submit`），同时也是 MCP 工具，见[命令行与 MCP](./mcp)。
 
 `dedupe` 默认只读，`--apply` 必须同时加 `--yes` 才会执行，执行前在批注库同目录留一份备份。

@@ -48,10 +48,10 @@ def test_hash_ignores_notes_and_para_but_not_evidence():
     assert ev.content_hash(b) == h
     b["evidence"][0]["translation"] = "改了翻译"
     assert ev.content_hash(b) != h
-    # hash_v=2：英文引文不进哈希；中文引文仍进。
+    # 英文引文不进哈希；中文引文仍进。
     c = json.loads(json.dumps(a))
     c["anchor"]["quote"]["en"] = "DemoKF sets the gain weights"
-    assert ev.content_hash(c) == h and ev.hash_payload(c)["hash_v"] == ev.HASH_VERSION == 2
+    assert ev.content_hash(c) == h and ev.hash_payload(c)["hash_v"] == ev.HASH_VERSION == 3
     c["anchor"]["quote"]["zh"] = "DemoKF 调节权重"
     assert ev.content_hash(c) != h
     # 没有中文时才以英文为锚点。
@@ -65,7 +65,7 @@ def test_english_change_is_hint_not_invalidation(store):
                                                         "en": "DemoKF [23] tunes the weights"}})])
     h = ev.content_hash(store.claim(cid))
     (rec,) = store.append([{"claim": cid, "kind": "ai", "model": "m", "verdict": "support", "reason": "r", "hash": h}])
-    assert rec["hash_v"] == 2 and rec["en_hash"] == ev.en_hash(store.claim(cid))
+    assert rec["hash_v"] == 3 and rec["en_hash"] == ev.en_hash(store.claim(cid))
     texts = {"rel-02": {"zh": "据称 DemoKF [23] 调节 增益权重。", "en": "DemoKF [23] tunes the weights."}}
     s = ev.summarize(store.claim(cid), store.attestations(), texts)
     assert s["status"] == "awaiting-author" and s["en_hint"] == "" and not s["unanchored"]
@@ -292,3 +292,175 @@ def test_refnotes_template_lock_and_append(tmp_path):
     assert notes.listing()[0]["excerpts"] == "1"
     with pytest.raises(ev.EvidenceError):
         notes.path("../x")
+
+
+# ---------------------------------------------------------------------------
+# 版面编号：引用编号与交叉引用编号漂移不让锚点与签名失效
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("DemoNet [24]：分层", "DemoNet ：分层"),
+    ("对应 [1, 2]。参数 [19–21]。", "对应 。参数 。"),
+    ("IEEE [1]–[3], [5] 与 [5, Sec. 3] 及 [?]", "IEEE  与  及 "),
+    ("见表 VII 与图 4(a)，如表 II–IV 所示", "见表# 与图#，如表# 所示"),
+    ("（第 V-B 节）、附录 A、图 S3", "（第#节）、附录#、图#"),
+    ("Table~\\ref{tab:x} and Fig. 4a, Section V-B, Eqs. (3)–(5)", "Table# and Fig.#, Section#, Eqs.#"),
+    ("式 (12) 与 (3)；按 (4) 更新", "式#；按 (#) 更新"),
+    ("(Smith et al., 2020; Doe 2019) and Smith et al. (2020)", " and Smith et al."),
+    ("\\citep{a,b} x", " x"),
+    # 不是编号：区间、正文数字、复合词里的“表/图”、普通括号里的数、紧跟字母的 I
+    ("区间 [0, 1] 内代表 3 种地图 2 与 (n=2000)，Table In", "区间 [0, 1] 内代表 3 种地图 2 与 (n=2000)，Table In"),
+    # 数学式原样保留
+    ("$\\alpha\\in[1,5]$ 与 $x(3)$ [7]", "$\\alpha\\in[1,5]$ 与 $x(3)$ "),
+])
+def test_layout_free(text, expected):
+    assert ev.layout_free(text) == expected
+
+
+def test_anchor_ignores_numbering_but_not_content():
+    text = "回路与 DemoKF 最接近的 DemoNet [22] 由示例网络读取输入（表 III，第 IV-A 节）。"
+    assert ev.find_quote(text, "最接近的 DemoNet [24] 由示例网络读取输入（表 V，第 II-C 节）")
+    assert ev.find_quote(text, "最接近的 DemoNet 由示例网络")  # 引文里没有编号也算
+    assert not ev.find_quote(text, "最接近的 DemoNet [24] 由分层示例网络读取")  # 文字真的变了
+
+
+def test_hash_v3_ignores_numbering_v2_does_not():
+    a = claim()
+    b = json.loads(json.dumps(a))
+    b["anchor"]["quote"]["zh"] = "DemoKF [31] 调节 增益权重"
+    assert ev.content_hash(a) == ev.content_hash(b) and ev.content_hash(a, 2) != ev.content_hash(b, 2)
+    b["anchor"]["quote"]["zh"] = "DemoKF [31] 调节 增益的权重"
+    assert ev.content_hash(a) != ev.content_hash(b)
+    b = json.loads(json.dumps(a))
+    b["anchor"]["cite"] = ["other"]  # 引用键仍进哈希
+    assert ev.content_hash(a) != ev.content_hash(b)
+
+
+def test_v2_records_stay_valid_and_migration_carries_them_over(store):
+    (cid,) = store.save_claims([claim()])
+    c = store.claim(cid)
+    h2 = ev.content_hash(c, 2)
+    # 改版前写下的记录（hash_v=2）与更早的无版本记录。
+    with open(store.log, "a", encoding="utf-8") as fh:
+        for rec in ({"claim": cid, "kind": "ai", "model": "m1", "verdict": "support", "reason": "r", "hash": h2,
+                     "hash_v": 2, "at": "2026-11-01T00:00:00+00:00"},
+                    {"claim": cid, "kind": "ai", "model": "m0", "verdict": "refute", "reason": "r", "hash": h2,
+                     "at": "2026-10-01T00:00:00+00:00"}):
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    s = ev.summarize(c, store.attestations())
+    assert s["status"] == "awaiting-author" and list(s["ai_latest"]) == ["m1"] and h2 in s["accepted"]
+    # 新签名按 v3；作者确认与 v2 签名并存。
+    store.append([{"claim": cid, "kind": "author", "verdict": "confirm", "hash": ev.content_hash(c)}])
+    assert ev.summarize(c, store.attestations())["status"] == "verified"
+    # 迁移：只列出不写；写入后只追加 migration 记录，再跑一次没有新记录。
+    before = store.log.read_text(encoding="utf-8")
+    plan = store.migrate()
+    assert [r["claim"] for r in plan] == [cid] and store.log.read_text(encoding="utf-8") == before
+    assert [r["claim"] for r in store.migrate(write=True)] == [cid]
+    after = store.log.read_text(encoding="utf-8")
+    assert after.startswith(before) and json.loads(after.splitlines()[-1])["kind"] == "migration"
+    assert store.migrate() == []
+    # 之后只改引文里的编号：v2 哈希变了，但迁移把旧 v2 签名接到 v3，状态不变。
+    changed = store.claim(cid)
+    changed["anchor"]["quote"]["zh"] = "DemoKF [31] 调节 增益权重"
+    store.save_claims([changed])
+    s = ev.summarize(store.claim(cid), store.attestations())
+    assert ev.content_hash(store.claim(cid), 2) != h2
+    assert s["status"] == "verified" and list(s["ai_latest"]) == ["m1"] and len(s["stale"]) == 1  # 无版本的 v1 仍失效
+    # 引文内容真的改了：全部失效。
+    changed["anchor"]["quote"]["zh"] = "DemoKF [31] 调节 增益的权重"
+    store.save_claims([changed])
+    assert ev.summarize(store.claim(cid), store.attestations())["status"] == "stale"
+
+
+def test_without_migration_v2_records_follow_v2_hash(store):
+    (cid,) = store.save_claims([claim()])
+    h2 = ev.content_hash(store.claim(cid), 2)
+    with open(store.log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"claim": cid, "kind": "ai", "model": "m1", "verdict": "support", "reason": "r",
+                             "hash": h2, "hash_v": 2}) + "\n")
+    changed = store.claim(cid)
+    changed["anchor"]["quote"]["zh"] = "DemoKF [31] 调节 增益权重"
+    store.save_claims([changed])
+    # 没登记迁移时，旧签名仍严格按 v2（原样引文）校验。
+    assert ev.summarize(store.claim(cid), store.attestations())["status"] == "stale"
+
+
+DEMO_CITE_ZH = """
+%%¶ intro-05
+如表~\\ref{tab:demo} 所示，甲方法 \\cite{alpha} 与乙方法 \\cite{beta,gamma} 都调节量测权重（第~\\ref{sec:demo}节）。
+"""
+DEMO_CITE_EN = """
+%%¶ intro-05
+As shown in Table~\\ref{tab:demo}, methods A \\cite{alpha} and B \\cite{beta,gamma} both tune the measurement weight (Section~\\ref{sec:demo}).
+"""
+DEMO_EARLIER_ZH = """
+%%¶ intro-00b
+\\section{背景}\\label{sec:bg}
+早先的工作 \\cite{zeta} 见表~\\ref{tab:first}。
+\\begin{table}[!t]\\caption{先出现的表}\\label{tab:first}\\begin{tabular}{c}x\\\\\\end{tabular}\\end{table}
+"""
+DEMO_EARLIER_EN = """
+%%¶ intro-00b
+\\section{Background}\\label{sec:bg}
+Earlier work \\cite{zeta} is listed in Table~\\ref{tab:first}.
+\\begin{table}[!t]\\caption{An earlier table}\\label{tab:first}\\begin{tabular}{c}x\\\\\\end{tabular}\\end{table}
+"""
+
+
+def _demo_rows(demo_cfg, state_dir, order):
+    """按 order 的顺序给引用编号（写一份只有 \\bibcite 的 .aux，代替真实编译）；表号、节号按源码顺序推算。"""
+    from marglot.document import PaperState
+
+    ms = demo_cfg.paper("demo").dir / "manuscript-ieee"
+    for d in (ms, ms / "zh"):
+        (d / "build").mkdir(exist_ok=True)
+        (d / "build" / "main.aux").write_text("".join(f"\\bibcite{{{k}}}{{{n}}}\n" for n, k in enumerate(order, 1)),
+                                              encoding="utf-8")
+
+    paper = demo_cfg.paper("demo")
+    return PaperState(paper, demo_cfg.repo, paper.state_dir(state_dir)).get().doc["rows"]
+
+
+def test_demo_renumbered_cites_and_tables_keep_anchor_and_signature(demo_cfg, tmp_path):
+    """demo 稿件：主张按渲染文字写引文并签名；之后在前面插入一条引用、一张表与一节，[n]、表号、节号全部后移。"""
+    ms = demo_cfg.paper("demo").dir / "manuscript-ieee"
+    bib = "\n".join(f"@article{{{k},title={{{k}}},author={{A}},year={{2020}},journal={{J}}}}"
+                    for k in ("zeta", "alpha", "beta", "gamma"))
+    for d in (ms, ms / "zh"):
+        (d / "refs.bib").write_text(bib, encoding="utf-8")
+    zh, en = ms / "zh" / "sections" / "intro.tex", ms / "sections" / "intro.tex"
+    table = ("\\begin{table}[!t]\\caption{%s}\\label{tab:demo}\\begin{tabular}{c}x\\\\\\end{tabular}\\end{table}\n")
+    zh.write_text(zh.read_text(encoding="utf-8").replace("\\section{引言}", "\\section{引言}\\label{sec:demo}")
+                  + DEMO_CITE_ZH + "%%¶ intro-06\n" + table % "演示表", encoding="utf-8")
+    en.write_text(en.read_text(encoding="utf-8").replace("\\section{Introduction}", "\\section{Introduction}\\label{sec:demo}")
+                  + DEMO_CITE_EN + "%%¶ intro-06\n" + table % "Demo table", encoding="utf-8")
+    texts = ev.para_texts(_demo_rows(demo_cfg, tmp_path / "s1", ["alpha", "beta", "gamma"]))
+    before = texts["intro-05"]["zh"]
+    assert "[1]" in before and "[2], [3]" in before and "表\u00a02" in before and "第\u00a01" in before, before
+
+    store = ev.EvidenceStore(tmp_path / "ev" / "2026-demo-paper")
+    quote = before.strip()  # 整句：含表号、[n] 与节号
+    (cid,) = store.save_claims([{"type": "literature", "doc": "main", "anchor": {
+        "para": "intro-05", "quote": {"zh": quote}, "cite": ["alpha"]}, "evidence": []}])
+    store.append([{"claim": cid, "kind": "ai", "model": "m1", "verdict": "support", "reason": "r",
+                   "hash": ev.content_hash(store.claim(cid))}])
+    assert not ev.summarize(store.claim(cid), store.attestations(), texts)["unanchored"]
+
+    # 在前面插入一节（带一条更早的引用和一张更早的表）：[n]、表号、节号全部漂移。
+    for path, extra in ((zh, DEMO_EARLIER_ZH), (en, DEMO_EARLIER_EN)):
+        body = path.read_text(encoding="utf-8")
+        cut = body.index("%%¶ intro-00")
+        path.write_text(body[:cut] + extra.lstrip("\n") + body[cut:], encoding="utf-8")
+    texts = ev.para_texts(_demo_rows(demo_cfg, tmp_path / "s2", ["zeta", "alpha", "beta", "gamma"]))
+    after = texts["intro-05"]["zh"]
+    assert "[2]" in after and "[3], [4]" in after and "表\u00a03" in after and "第\u00a02" in after, after
+    assert quote not in after  # 旧引文原样已经找不到
+    s = ev.summarize(store.claim(cid), store.attestations(), texts)
+    assert not s["unanchored"] and s["status"] == "awaiting-author"
+    # 主张文件里把引文改成新编号，签名也不失效（v3 哈希不含编号）。
+    changed = store.claim(cid)
+    changed["anchor"]["quote"]["zh"] = after.strip()
+    store.save_claims([changed])
+    assert ev.summarize(store.claim(cid), store.attestations(), texts)["status"] == "awaiting-author"

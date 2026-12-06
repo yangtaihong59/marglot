@@ -5,6 +5,11 @@
   /* 颜色：浅色 */
   --bg: #ffffff;
   --sidebar: #f6f6f8;
+  /* 卡片布局：底层“桌面”与卡片描边、阴影；--desk-muted 是桌面上（顶栏、工具栏）的次要文字，对比度不低于白底上的 --muted */
+  --desk: #f7f7f8;
+  --desk-muted: #636367;
+  --card-edge: rgb(0 0 0 / .045);
+  --card-shadow: 0 0 0 1px var(--card-edge);
   --chrome: rgb(255 255 255 / .82);
   --chrome-solid: #f9f9fb;
   --surface: #ffffff;
@@ -89,6 +94,10 @@
   --r-lg: 12px;
   --r-xl: 14px;
   --r-pill: 999px;
+  /* 卡片布局：卡片间距与圆角（平板、手机在各自断点里缩小） */
+  --card-gap: 4px;
+  --card-r: 6px;
+  --doc-min: 560px;      /* 拖动分隔条或停靠面板时正文卡片的最小宽度 */
 
   /* 动效 */
   --dur-1: 150ms;
@@ -130,6 +139,10 @@
   :root:not([data-theme="light"]) {
     --bg: #161618;
     --sidebar: #1c1c1e;
+    --desk: #131315;
+    --desk-muted: #98989d;
+    --card-edge: rgb(255 255 255 / .04);
+    --card-shadow: 0 0 0 1px var(--card-edge);
     --chrome: rgb(28 28 30 / .8);
     --chrome-solid: #1c1c1e;
     --surface: #232325;
@@ -181,6 +194,10 @@
 :root[data-theme="dark"] {
   --bg: #161618;
   --sidebar: #1c1c1e;
+  --desk: #131315;
+  --desk-muted: #98989d;
+  --card-edge: rgb(255 255 255 / .04);
+  --card-shadow: 0 0 0 1px var(--card-edge);
   --chrome: rgb(28 28 30 / .8);
   --chrome-solid: #1c1c1e;
   --surface: #232325;
@@ -765,6 +782,9 @@ label.check.set-row > span { flex: 1; min-width: 0; }
 .toc-head .ib { width: 26px; min-width: 26px; height: 26px; padding: 0; color: var(--faint); }
 .toc-head .ib:hover { color: var(--text); }
 .toc-head .ico-close { display: none; }
+/* 目录语言（中 / 英）：很小的分段控件，默认跟随视图 */
+.toc-head .toc-lang { margin-left: auto; margin-right: var(--s-1); padding: 1px; gap: 1px; }
+.toc-head .toc-lang button { min-height: 18px; padding: 0 6px; font: 500 var(--t-11)/1.2 var(--ui); }
 .toc a {
   display: grid;
   grid-template-columns: 2.1em minmax(0, 1fr) auto;
@@ -790,6 +810,10 @@ label.check.set-row > span { flex: 1; min-width: 0; }
 .toc .tun { grid-column: 3; grid-row: 1; justify-self: end; }
 .toc .cnts { grid-column: 2 / 4; display: flex; gap: var(--s-2); margin-top: 1px; }
 .toc .cnts:empty { display: none; }
+.toc .tsub { grid-column: 2 / 4; min-width: 0; overflow-wrap: anywhere; color: var(--muted); font-size: var(--t-11); line-height: 1.3; }
+.toc a.active .tsub { font-weight: 400; }
+.toc .tstruct { color: var(--faint); cursor: help; }
+.toc .tstruct::before { content: "≠"; margin-right: 1px; }
 .cnt {
   --badge-c: var(--gray);
   display: inline-flex;
@@ -869,6 +893,11 @@ body.hide-ids .pid { display: none; }
 .badge.ok, .badge.read { --badge-c: var(--green); --badge-dot: var(--dot-green); }
 .badge.warn { --badge-c: var(--orange); --badge-dot: var(--dot-orange); }
 .badge.plain { --badge-c: var(--faint); --badge-dot: var(--dot-gray); }
+/* 可点的徽标（如“读后有改动”→ 读时与现在的差异）：与段头“对比”按钮同样的悬停底色，文字带虚下划线提示可点 */
+button.badge { margin: -2px -6px; padding: 2px 6px; border-radius: var(--r-sm); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px;
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
+button.badge:hover, button.badge[aria-expanded="true"] { background: var(--fill-2); color: var(--text); }
+.row > .para-diff { clear: both; margin: var(--s-2) 0 0; max-height: 420px; }
 body:not(.show-synced) .badge.ok.synced { display: none; }
 .note-count, .hist-count { cursor: pointer; color: var(--muted); border-radius: var(--r-xs); }
 .note-count { display: none; --badge-c: var(--orange); --badge-dot: var(--dot-orange); }
@@ -928,6 +957,11 @@ ins.d { background: var(--ins-bg); color: var(--ins-fg); text-decoration: none; 
 del.d { background: var(--del-bg); color: var(--del-fg); text-decoration: line-through; text-decoration-thickness: 1px; border-radius: 3px; padding: 0 1px; }
 .dsep { display: block; height: .5em; }
 .dcell { color: var(--faint); }
+/* 表格的对比：仍按表格显示；整行、整格增删用底色，改动的格内是逐字/逐词的 ins/del */
+table.dtable tr.dr-add > *, table.dtable .dc-add { background: var(--ins-bg); }
+table.dtable tr.dr-del > *, table.dtable .dc-del { background: var(--del-bg); }
+table.dtable .dc-add ins.d, table.dtable .dc-del del.d { background: none; padding: 0; }
+table.dtable .dc-mod { box-shadow: inset 2px 0 0 var(--ins-fg); }
 .dimg { font: var(--t-12) var(--ui); color: var(--muted); }
 /* 单语视图里“对照”另一种语言（手机段落操作条） */
 .view-zh .row.peek .cell.en, .view-en .row.peek .cell.zh { display: block; margin-top: var(--s-3); padding-top: var(--s-3); box-shadow: inset 0 .5px 0 var(--sep-strong); color: var(--text-2); }
@@ -1011,6 +1045,8 @@ a.xref:hover { border-bottom-style: solid; }
 a.xref.from-source { border-bottom-style: dashed; color: var(--orange); }
 a.xref.stale { color: var(--orange); }
 .xref.unresolved, .cite.unresolved { color: var(--red); font-weight: 600; }
+/* xr 跨文档引用：登记过的文档是普通链接（整页跳过去）；未登记的外部文档只显示编号，悬停说明出处 */
+span.xref.external { cursor: help; border-bottom: 1px dotted var(--faint); }
 .cite { color: var(--link); cursor: help; }
 .citegroup { white-space: nowrap; }
 .fn { font-size: .84em; color: var(--muted); }
@@ -1071,6 +1107,17 @@ table.tex-table .cmid { border-top: 1px solid var(--sep-strong); }
 table.tex-table table.tex-table { font-size: 1em; margin: 0; }
 table.tex-table table.tex-table td { padding: 0; }
 table.tex-table .table-wrap { margin: 0; }
+/* 表注：自定义表注宏（.tab-note）与 threeparttable 的 tablenotes 统一为小号左对齐次要文字 */
+.tab-note, .list-tablenotes {
+  font-size: .82em;
+  line-height: 1.55;
+  color: var(--text-2);
+  text-align: left;
+  margin: .45em 0 .1em;
+}
+.tab-note p { margin: .2em 0; }
+.tab-note p:first-child { margin-top: 0; }
+.tab-note p:last-child { margin-bottom: 0; }
 
 /* ---- 单侧段落折叠条：双栏里连续只有一种语言的段落收成一行；单语视图里，读不到的那些段也收成一行 ---- */
 .fold-bar {
@@ -2032,12 +2079,214 @@ body.bar-hidden:not(.bar-peek) .bar-handle { display: inline-flex; }
   body.toc-pinned #toc-handle { color: var(--accent); }
 }
 
+/* ============================================================ 卡片布局（浮动面板）
+   底层是一层“桌面”（--desk），顶栏与手机工具栏直接画在桌面上；目录、正文、批注侧栏、PDF / 证据面板各是一张圆角卡片，
+   卡片之间露出 --card-gap 宽的桌面，不再用贯通的分隔线。页面仍是整窗滚动（锚点、跳转、阅读进度都按窗口滚动计算），
+   所以正文卡片的四边由一个固定的“取景框”（body::after：圆角洞 + 向外铺满的桌面色阴影）画出：正文在洞里滚动，
+   洞外是桌面。目录卡片与各面板叠在取景框之上。取景框的位置：
+     --frame-top    顶栏下沿（顶栏收起时为安全区 + 间距）；--header-h 由 app.js 按顶栏实际遮挡高度写入
+     --frame-left   目录常驻时为目录右侧，否则为一个间距
+     --frame-bottom 桌面为一个间距；手机与平板为底部工具栏上沿（工具栏收起时为安全区 + 间距） */
+body {
+  background: var(--desk);
+  --frame-top: max(var(--header-h), calc(var(--safe-top) + var(--card-gap)));
+  --frame-left: var(--card-gap);
+  --frame-right: var(--card-gap);
+  --frame-bottom: var(--card-gap);
+}
+#top { background: var(--desk); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; --muted: var(--desk-muted); }
+#doc {
+  min-height: calc(100vh - var(--bar-h) - var(--card-gap));
+  margin: 0 var(--card-gap) var(--card-gap);
+  border-radius: var(--card-r);
+  background: var(--bg);
+}
+body::after {
+  content: "";
+  position: fixed;
+  z-index: 19;
+  top: var(--frame-top);
+  left: var(--frame-left);
+  right: var(--frame-right);
+  bottom: var(--frame-bottom);
+  border-radius: var(--card-r);
+  box-shadow: var(--card-shadow), 0 0 0 100vmax var(--desk);
+  pointer-events: none;
+  transition: top var(--dur-2) var(--ease), bottom var(--dur-2) var(--ease);
+}
+
+/* 桌面：目录卡片常驻左侧；批注侧栏与正文之间也露出一道桌面，两张卡片各自圆角 */
+@media (min-width: 901px) and (hover: hover), (min-width: 901px) and (pointer: fine), (min-width: 901px) and (pointer: none), (min-width: 1501px), (min-width: 901px) and (max-device-width: 599.98px), (min-width: 901px) and (max-device-height: 599.98px) {
+  /* 卡片自带边距，正文两侧的内边距相应减小，1440 px 宽时版心与原先一样宽 */
+  :root { --gutter: calc(32px - 1.5 * var(--card-gap)); }
+  @media (max-width: 1100px) { :root { --gutter: calc(24px - 1.5 * var(--card-gap)); } }
+  /* 可调宽度：目录 --toc-w-user、批注侧栏 --rail-w（分隔条写在 body 的行内样式上，双击恢复为这里的默认值）；
+     右侧停靠面板（PDF、证据等插件的抽屉）开着时正文卡片让出 --panel-w。 */
+  body {
+    --toc-w-user: var(--toc-w);
+    --frame-left: calc(var(--toc-w-user) + 2 * var(--card-gap));
+    --rail-pad: 16px;
+    --rail-card: calc(var(--rail-w) + 2 * var(--rail-pad));
+    --rail-k: calc(var(--rail-card) + var(--card-gap) + var(--gutter));
+  }
+  body.toc-collapsed, body:has(#toc[hidden]) { --frame-left: var(--card-gap); }
+  body.panel-open { --frame-right: calc(var(--panel-w) + 2 * var(--card-gap)); }
+  #doc { margin-right: var(--frame-right); }
+  body .card-panel { box-shadow: var(--card-shadow); }
+  .card-panel { max-width: calc(100vw - var(--frame-left) - var(--doc-min) - 3 * var(--card-gap)); }
+  #toc {
+    width: var(--toc-w-user);
+    z-index: 21;
+    top: var(--frame-top);
+    height: calc(100vh - var(--frame-top) - var(--card-gap));
+    margin-left: var(--card-gap);
+    border-right: 0;
+    border-radius: var(--card-r);
+    box-shadow: var(--card-shadow);
+  }
+  /* 批注侧栏：正文卡片右侧是固定宽的侧栏卡片（--rail-card = 批注卡宽 + 两侧 --rail-pad），中间露一道桌面色竖条，
+     竖条上下两端各配一对内凹圆角。正文行铺满正文区，用左右内边距把版心放在正文卡片正中（两侧留白相等），
+     批注卡在侧栏卡片里居中；拖动分隔条改宽度时两边都保持居中。 */
+  body.notes-side { --row-max: var(--measure-zh); }
+  body.notes-side.view-en { --row-max: var(--measure-en); }
+  body.notes-side.view-dual { --row-max: var(--dual-max); }
+  body.notes-side #doc { padding-right: 0; }
+  body.notes-side .row, body.notes-side.view-zh .row, body.notes-side.view-en .row, body.notes-side.view-dual .row {
+    --text-pad: max(0px, (100% - var(--rail-k) - var(--row-max)) / 2);
+    max-width: none;
+    padding-left: var(--text-pad);
+    padding-right: calc(var(--rail-k) + var(--text-pad));
+  }
+  body.notes-side .row > .notes { right: var(--rail-pad); }
+  body.notes-side .fold-bar {
+    --fb-side: max(calc(-1 * var(--bleed)), calc((100% - var(--rail-k) - var(--row-max)) / 2 - var(--bleed)));
+    margin-right: calc(var(--rail-k) + var(--fb-side));
+    border-right: 0;
+  }
+  body.notes-side #layout::after {
+    content: "";
+    position: fixed;
+    z-index: 19;
+    top: var(--frame-top);
+    bottom: var(--frame-bottom);
+    right: calc(var(--frame-right) + var(--rail-card) - var(--card-r));
+    width: calc(var(--card-gap) + 2 * var(--card-r));
+    background:
+      linear-gradient(var(--desk), var(--desk)) center / var(--card-gap) 100% no-repeat,
+      radial-gradient(circle at 0 100%, transparent calc(var(--card-r) - .5px), var(--desk) var(--card-r)) left top / var(--card-r) var(--card-r) no-repeat,
+      radial-gradient(circle at 100% 100%, transparent calc(var(--card-r) - .5px), var(--desk) var(--card-r)) right top / var(--card-r) var(--card-r) no-repeat,
+      radial-gradient(circle at 0 0, transparent calc(var(--card-r) - .5px), var(--desk) var(--card-r)) left bottom / var(--card-r) var(--card-r) no-repeat,
+      radial-gradient(circle at 100% 0, transparent calc(var(--card-r) - .5px), var(--desk) var(--card-r)) right bottom / var(--card-r) var(--card-r) no-repeat;
+    pointer-events: none;
+    transition: top var(--dur-2) var(--ease);
+  }
+  /* 引文与侧栏卡片相连的竖线：在正文右缘外半个边距处 */
+  body.notes-side .row.linked::after { right: calc(var(--rail-k) + var(--text-pad) - var(--gutter) / 2); }
+  /* 引文到侧栏批注的连线跨过两张卡片之间的缝：画在取景框与竖条之上（仍在目录、顶栏与面板之下），平时淡、当前条实线 */
+  body.notes-side #connector { z-index: 20; }
+  /* 批注多时只画当前那一条（点选、悬停或跟随滚动的），其余卡片靠引文高亮与卡片位置对应，缝里不堆虚线 */
+  body.notes-side #connector path.faint { display: none; }
+
+  /* 批注侧栏卡片的标题条：吸在卡片顶端，右上角是关闭按钮（等于点顶栏的侧栏开关） */
+  body.notes-side #rail-head {
+    display: flex;
+    align-items: center;
+    position: fixed;
+    z-index: 21;
+    top: var(--frame-top);
+    right: var(--frame-right);
+    width: var(--rail-card);
+    height: 36px;
+    padding: 0 var(--s-2) 0 var(--s-4);
+    border-radius: var(--card-r) var(--card-r) 0 0;
+    background: var(--bg);
+    box-shadow: 0 .5px 0 var(--sep);
+    font: 600 var(--t-12)/1 var(--ui);
+    color: var(--muted);
+    letter-spacing: .02em;
+    transition: top var(--dur-2) var(--ease);
+  }
+  #rail-head .card-close { margin-left: auto; }
+  /* 目录卡片右上角：关闭（×），收起后左上角的“目录”把手重新打开 */
+  .toc-head .ico-side { display: none; }
+  .toc-head .ico-close { display: block; }
+  .toc-head .ib { color: var(--muted); }
+  .toc-head .ib:hover { color: var(--text); background: var(--fill-2); }
+
+  /* 分隔条：卡片之间的缝，左右各多 4 px 的拖动区；悬停、拖动、键盘聚焦时显示一道细蓝条 */
+  .splitter {
+    position: fixed;
+    z-index: 22;
+    top: var(--frame-top);
+    bottom: var(--frame-bottom);
+    width: calc(var(--card-gap) + 8px);
+    cursor: col-resize;
+    touch-action: none;
+    transition: top var(--dur-2) var(--ease);
+  }
+  .splitter::after {
+    content: "";
+    position: absolute;
+    top: var(--s-3);
+    bottom: var(--s-3);
+    left: 50%;
+    width: 3px;
+    margin-left: -1.5px;
+    border-radius: 2px;
+    background: transparent;
+    transition: background-color var(--dur-1) var(--ease);
+  }
+  .splitter:hover::after, .splitter.dragging::after, .splitter:focus-visible::after { background: color-mix(in srgb, var(--accent) 75%, transparent); }
+  .splitter:focus-visible { box-shadow: none; }
+  body:not(.toc-collapsed) #split-toc:not([hidden]) { display: block; left: calc(var(--card-gap) + var(--toc-w-user) - 4px); }
+  body.notes-side #split-rail:not([hidden]) { display: block; right: calc(var(--frame-right) + var(--rail-card) - 4px); }
+  body.panel-open #split-panel { display: block; right: calc(var(--panel-w) + var(--card-gap) - 4px); }
+  body.splitting { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+  body.splitting #toc, body.splitting .card-panel, body.splitting::after { transition: none; }
+}
+#rail-head, .splitter { display: none; }
+.card-close { width: 26px; min-width: 26px; height: 26px; padding: 0; border-radius: var(--r-sm); color: var(--muted); }
+.card-close:hover { color: var(--text); background: var(--fill-2); }
+
+/* 手机与平板：顶栏、底部工具栏都在桌面上，正文卡片夹在中间；间距与圆角缩小 */
+@media (max-width: 900px),
+       (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
+  :root { --card-gap: 3px; --card-r: 6px; --gutter: calc(20px - var(--card-gap)); }
+  body { --frame-bottom: calc(var(--dock-h) + var(--safe-bottom)); }
+  body.header-away, body.sheet-open, body.editor-open, body.ev-open, body:has(#dock[hidden]) { --frame-bottom: calc(var(--safe-bottom) + var(--card-gap)); }
+  body::before { background: var(--desk); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #dock { background: var(--desk); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; --muted: var(--desk-muted); }
+}
+/* 平板：间距稍大；正文两侧内边距扣掉卡片边距，版心不变 */
+@media (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
+  :root { --card-gap: 4px; --card-r: 6px; --gutter: calc(clamp(24px, 4vw, 48px) - var(--card-gap)); }
+}
+/* 平板横屏单语：常驻目录也是一张卡片，上下与正文卡片对齐 */
+@media (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) and (orientation: landscape) and (min-width: 1000px) {
+  body.toc-pinned { --frame-left: calc(var(--toc-w) + 2 * var(--card-gap)); }
+  body.toc-pinned #layout { padding-left: calc(var(--toc-w) + var(--card-gap)); }
+  body.toc-pinned #toc {
+    z-index: 21;
+    top: var(--frame-top);
+    bottom: var(--frame-bottom);
+    left: max(var(--card-gap), var(--safe-left));
+    padding-bottom: var(--s-4);
+    border-right: 0;
+    border-radius: var(--card-r);
+    box-shadow: var(--card-shadow);
+    overflow-y: auto;
+    transition: top var(--dur-2) var(--ease), bottom var(--dur-2) var(--ease);
+  }
+}
+
 /* ============================================================ 减少动态效果 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
 @media print {
-  #top, #toc, #dock, #pbar, .row-actions, .notes, .side-handle { display: none !important; }
+  #top, #toc, #dock, #pbar, .row-actions, .notes, .side-handle, .splitter, #rail-head { display: none !important; }
   body { background: #fff; }
+  body::after, #layout::after { content: none; }
+  #doc { margin: 0; border-radius: 0; }
 }

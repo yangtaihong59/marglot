@@ -7,6 +7,7 @@ const sidebar = [
       { text: '快速开始', link: '/guide/quick-start' },
       { text: '稿件组织', link: '/guide/manuscript' },
       { text: '一轮审阅', link: '/guide/workflow' },
+      { text: '命令行与 MCP', link: '/guide/mcp' },
       { text: '配置', link: '/guide/configuration' },
       { text: '安全与访问', link: '/guide/security' },
     ],

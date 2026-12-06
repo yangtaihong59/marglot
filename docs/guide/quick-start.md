@@ -5,7 +5,7 @@ Marglot 是一个本机运行的网页服务：读取 Git 仓库里的 LaTeX 稿
 ## 准备
 
 - Python **3.11** 或更高版本，以及 Git。
-- 可选：`pdftoppm` 与 `pdfinfo`（poppler-utils），用来生成 PDF 插图预览、显示页数。缺少时对应功能不可用，其余照常。
+- 可选：`pdfinfo`（poppler-utils），用来显示页数；证据核实另用 `pdftoppm`、`pdftotext`。PDF 插图与 PDF 阅读器由浏览器里的 pdf.js 渲染，不需要外部程序。
 
 ```bash
 git clone https://github.com/yangtaihong59/marglot.git

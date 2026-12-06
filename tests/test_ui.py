@@ -46,7 +46,7 @@ def test_minimal_bar_settings_filters_and_shortcuts(live_url, browser):
     page.keyboard.press("b")  # 设置面板分五组
     assert page.is_visible("#settings-panel")
     headings = page.eval_on_selector_all("#settings-panel h4", "els => els.map(e => e.textContent)")
-    assert headings == ["视图", "批注", "对比与筛选", "信息", "快捷键"]
+    assert headings == ["视图", "批注", "对比与筛选", "信息", "PDF", "快捷键"]
     assert page.is_visible("#base-select") and "同步点" in page.inner_text("#meta-info")
     page.keyboard.press("Escape")
     assert not page.is_visible("#settings-panel")

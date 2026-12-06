@@ -63,7 +63,8 @@ def test_allowlist_and_figures(client, cfg):
     assert doc["rows"] and doc["signature"]
     url = next(r["media"][0]["url"] for r in doc["rows"] if r.get("media"))
     image = client.get("/" + url)
-    assert image.status_code == 200 and image.headers["content-type"] == "image/png"
+    ext = url.split("?")[0].rsplit(".", 1)[1]
+    assert image.status_code == 200 and image.headers["content-type"] == {"pdf": "application/pdf", "png": "image/png"}.get(ext, "image/jpeg")
     assert client.get("/api/papers/example/figures/0123456789abcdef.png").status_code == 404
     assert client.get("/api/papers/example/figures/..%2F..%2Fmain.png").status_code == 404
     assert client.get("/static/../config.toml").status_code == 404

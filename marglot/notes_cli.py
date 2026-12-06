@@ -1,0 +1,127 @@
+"""核心命令 note 与 round：网页上对批注与轮次做的操作，在命令行（因而也在 MCP）里同样能做。
+
+  python -m marglot note list     --paper P [--doc main] [--round all|current|latest|N] [--status open] [--para ID]
+  python -m marglot note show     --paper P --id 3                 # 整个对话串（根批注与追问）
+  python -m marglot note add      --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--category 措辞]
+  python -m marglot note edit     --paper P --id 3 [--text "…"] [--quote "…"] [--category …] [--lang …] [--tag …]
+  python -m marglot note delete   --paper P --id 3
+  python -m marglot note accept   --paper P --id 3                 # 接受处理，整串标为 closed
+  python -m marglot note followup --paper P --id 3 --text "…"      # “再改”：追问，根批注回到 open
+  python -m marglot round list    --paper P
+  python -m marglot round submit  --paper P [--note "…"]           # 与网页“提交”相同：记快照、结束当前轮
+
+输出一律是 JSON。写回处理状态与回复用 ``reply`` 命令。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+from . import rounds as roundsmod
+from . import store as storemod
+from .store import CATEGORIES, LANGS, STATUSES, TAGS
+
+
+def _paper(p: argparse.ArgumentParser, add_common) -> argparse.ArgumentParser:
+    add_common(p)
+    p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
+    return p
+
+
+def _note_id(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--id", type=int, required=True, help="批注编号")
+
+
+def add_note(sub, add_common) -> None:
+    note = sub.add_parser("note", help="查看与编辑批注（列出、查看对话串、新建、修改、删除、接受、追问）",
+                          formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    actions = note.add_subparsers(dest="action", required=True)
+    p = _paper(actions.add_parser("list", help="列出批注（JSON），带轮次与各文档计数"), add_common)
+    p.add_argument("--doc", default=None, help="只列某个文档（默认全部）")
+    p.add_argument("--round", default="all", help="轮次：整数、current、latest（最近提交的一轮）、all（默认）")
+    p.add_argument("--status", default=None, choices=STATUSES)
+    p.add_argument("--para", default=None, help="只列某个段落编号")
+    _note_id(_paper(actions.add_parser("show", help="查看一条批注所在的对话串"), add_common))
+    p = _paper(actions.add_parser("add", help="新建批注（与网页上选中文字写批注相同，作者记为 user）"), add_common)
+    p.add_argument("--para", required=True, help="段落编号")
+    p.add_argument("--text", required=True, help="批注内容")
+    p.add_argument("--doc", default="main", help="文档 id（默认 main）")
+    p.add_argument("--lang", default=None, choices=LANGS)
+    p.add_argument("--category", default=None, choices=CATEGORIES)
+    p.add_argument("--quote", default=None, help="引文（选中的文字）")
+    p.add_argument("--tag", dest="tags", action="append", choices=TAGS, help="标签（可重复）")
+    p.add_argument("--also-para", dest="para_ids", action="append", help="跨段批注的其他段落编号（可重复）")
+    p = _paper(actions.add_parser("edit", help="修改本轮未提交的批注"), add_common)
+    _note_id(p)
+    p.add_argument("--text", default=None)
+    p.add_argument("--quote", default=None)
+    p.add_argument("--lang", default=None, choices=LANGS)
+    p.add_argument("--category", default=None, choices=CATEGORIES)
+    p.add_argument("--tag", dest="tags", action="append", choices=TAGS, help="标签（可重复；给出时整体替换）")
+    _note_id(_paper(actions.add_parser("delete", help="删除本轮未提交的批注"), add_common))
+    _note_id(_paper(actions.add_parser("accept", help="接受处理：整串批注标为 closed"), add_common))
+    p = _paper(actions.add_parser("followup", help="追问（“再改”）：挂在根批注下，根批注回到 open"), add_common)
+    _note_id(p)
+    p.add_argument("--text", required=True)
+
+
+def add_round(sub, add_common) -> None:
+    rnd = sub.add_parser("round", help="轮次：列出，或提交当前一轮（与网页“提交”相同）")
+    actions = rnd.add_subparsers(dest="action", required=True)
+    _paper(actions.add_parser("list", help="列出各轮（JSON）"), add_common)
+    p = _paper(actions.add_parser("submit", help="提交当前一轮：记 HEAD、同步点与稿件快照，开始新一轮"), add_common)
+    p.add_argument("--note", default=None, help="本轮备注")
+
+
+def _round_filter(store, value: str) -> int | None:
+    if value in ("", "all"):
+        return None
+    if value == "current":
+        return store.current_round()["round"]
+    if value == "latest":
+        latest = store.latest_submitted()
+        if latest is None:
+            raise ValueError("还没有提交过的轮次")
+        return latest
+    return int(value)
+
+
+def run_note(cfg, paper, args) -> int:
+    store = storemod.open_store(paper, args.state_dir)
+    if args.action == "list":
+        doc = paper.doc(args.doc).id if args.doc else None
+        out = {"annotations": store.list(round=_round_filter(store, args.round), status=args.status,
+                                         para_id=args.para, doc=doc),
+               "current": store.current_round(), "rounds": store.rounds(), "doc_counts": store.doc_counts()}
+    elif args.action == "show":
+        out = {"thread": store.thread(args.id)}
+    elif args.action == "add":
+        fields = {"doc": paper.doc(args.doc).id, "para_id": args.para, "text": args.text}
+        for key in ("lang", "category", "quote", "tags", "para_ids"):
+            if getattr(args, key) is not None:
+                fields[key] = getattr(args, key)
+        note, created = store.create_idempotent(**fields)
+        out = {**note, "deduplicated": not created}
+    elif args.action == "edit":
+        out = store.update(args.id, **{k: getattr(args, k) for k in ("text", "quote", "lang", "category", "tags")
+                                       if getattr(args, k) is not None})
+    elif args.action == "delete":
+        store.delete(args.id)
+        out = {"deleted": args.id}
+    elif args.action == "accept":
+        out = {"thread": store.accept(args.id)}
+    else:  # followup
+        out = {"followup": store.followup(args.id, args.text), "thread": store.thread(args.id)}
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def run_round(cfg, paper, args, host) -> int:
+    store = storemod.open_store(paper, args.state_dir)
+    if args.action == "list":
+        out = {"rounds": store.rounds(), "current": store.current_round()}
+    else:
+        out = roundsmod.submit(cfg, paper, store, host, args.note, paper.state_dir(args.state_dir))
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0

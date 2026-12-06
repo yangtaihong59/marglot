@@ -19,6 +19,9 @@ class LabelInfo:
     page: str = ""
     title: str = ""
     anchor: str = ""
+    external: str = ""        # 来自 xr 外部文档时为该文档的 aux 文件名（不含扩展名）
+    href: str | None = None   # 外部文档在本工具里登记过时，跳到该文档的地址前缀（?paper=…&doc=…#L-<语言>-）
+    key: str = ""             # 外部文档里的原标签名（去掉 \\externaldocument 前缀，跳转锚点用它）
 
     @property
     def kind(self) -> str:
@@ -148,8 +151,11 @@ def clean_number(text: str) -> str:
     return tex_to_plain(text)
 
 
-def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: int = 0) -> AuxData:
-    """读取 .aux（及其 \\@input 的子 aux）；prefix 用于 xr 的 \\externaldocument[前缀]。"""
+def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: int = 0,
+              origin: tuple[str, str | None] | None = None) -> AuxData:
+    """读取 .aux（及其 \\@input 的子 aux）；prefix 用于 xr 的 \\externaldocument[前缀]。
+    origin=(外部文档名, 跳转地址或 None)：xr 外部文档的标签记下出处，供页面显示与跨文档跳转；
+    外部文档的引文编号与目录不读（各文档有自己的参考文献表，与 xr 的 nocite 一致）。"""
     data = data or AuxData()
     if not path.is_file() or depth > 8:
         return data
@@ -174,9 +180,12 @@ def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: 
                     page=inner[1] if len(inner) > 1 else "",
                     title=tex_to_plain(inner[2]) if len(inner) > 2 else "",
                     anchor=inner[3] if len(inner) > 3 else "",
+                    external=origin[0] if origin else "",
+                    href=origin[1] if origin else None,
+                    key=key if origin else "",
                 )
                 data.labels.setdefault(prefix + key, info)
-            elif kind == "bibcite" and not prefix:
+            elif kind == "bibcite" and not prefix and origin is None:
                 groups, _ = _groups(text, i, 2)
                 if len(groups) < 2:
                     continue
@@ -193,7 +202,7 @@ def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: 
                     )
                 else:
                     data.cites[key] = CiteInfo(number=tex_to_plain(value))
-            elif kind == "@writefile" and not prefix:
+            elif kind == "@writefile" and not prefix and origin is None:
                 groups, _ = _groups(text, i, 2)
                 if len(groups) < 2 or groups[0] != "toc":
                     continue
@@ -215,7 +224,7 @@ def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: 
             elif kind == "@input":
                 groups, _ = _groups(text, i, 1)
                 if groups:
-                    parse_aux(path.parent / groups[0], data, prefix, depth + 1)
+                    parse_aux(path.parent / groups[0], data, prefix, depth + 1, origin)
         except TexError:
             continue
     return data

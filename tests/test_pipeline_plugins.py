@@ -24,10 +24,11 @@ def doc_json(cfg, tmp_path, *off, **kw):
 def test_default_pipeline_fields(cfg, tmp_path):
     _, res = doc_json(cfg, tmp_path)
     doc = res.json()
-    assert list(doc)[:10] == ["paper", "document", "header", "rows", "toc", "bib", "katex_macros", "sync_global",
-                              "stats", "options"]
+    assert list(doc)[:11] == ["paper", "document", "header", "rows", "toc", "toc_langs", "bib", "katex_macros",
+                              "sync_global", "stats", "options"]
     _, res = doc_json(cfg, tmp_path / "nokatex", "katex")  # 插件补的字段按插件顺序放在 bib 之后，核心字段顺序不变
-    assert list(res.json())[:9] == ["paper", "document", "header", "rows", "toc", "bib", "sync_global", "stats", "options"]
+    assert list(res.json())[:10] == ["paper", "document", "header", "rows", "toc", "toc_langs", "bib", "sync_global",
+                                     "stats", "options"]
     assert "sync" in doc["header"] and not doc["header"]["base"].get("disabled")
     assert all("sync" in r for r in doc["rows"] if r["type"] == "block")
 

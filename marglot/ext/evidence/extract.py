@@ -21,7 +21,7 @@ from pathlib import Path
 import shutil
 
 from ... import tools
-from .evidence import _loose, cite_commands, flatten_html
+from .evidence import _loose, cite_commands, flatten_html, quote_key
 
 SENTENCE_END = {"zh": "。！？；", "en": ""}  # 分号也切：前后两半常引不同文献
 DEVNUM = re.compile(r'<span class="devnum"[^>]*>(.*?)</span>', re.S)
@@ -179,10 +179,6 @@ def write_candidates(items: list[dict], out_dir: Path, stamp: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _norm_ws(text: str) -> str:
-    return re.sub(r"\s+", "", text)
-
-
 LONG_SENTENCE = 200
 CLAUSE = re.compile(r"[，：,:]|\$[^$]{40,}\$")
 
@@ -305,13 +301,13 @@ def dedupe_against(items: list[dict], existing: list[dict]) -> tuple[list[dict],
     for claim in existing:
         anchor = claim.get("anchor") or {}
         keys = sorted(anchor.get("cite") or [])
-        quotes = [_norm_ws(q) for q in (anchor.get("quote") or {}).values() if q]
+        quotes = [quote_key(q) for q in (anchor.get("quote") or {}).values() if q]  # 编号漂移不影响去重
         for i, item in enumerate(items):
             if i in taken or item["doc"] != claim.get("doc", "main") or item["anchor"]["para"] != anchor.get("para"):
                 continue
             if sorted(item["anchor"]["cite"]) != keys:
                 continue
-            cand = [_norm_ws(q) for q in item["anchor"]["quote"].values() if q]
+            cand = [quote_key(q) for q in item["anchor"]["quote"].values() if q]
             if any(q in c or c in q for q in quotes for c in cand):
                 taken.add(i)
                 matched.append((claim["id"], i))

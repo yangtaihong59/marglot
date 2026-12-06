@@ -1,0 +1,83 @@
+/* PDF 阅读器（插件 pdf-view；pdf.js 的页面、文字层、链接层样式在 vendor/pdfjs/pdf_viewer.css）。按 static/DESIGN.md，
+   只用 app.css 的 token：桌面右侧停靠面板，手机与平板底部抽屉。页面是白纸，深色主题下也保持白底。 */
+#pdf-chip[aria-expanded="true"] { color: var(--accent); }
+
+.pdf-drawer {
+  position: fixed; top: var(--frame-top); right: var(--card-gap); bottom: var(--frame-bottom); z-index: 60;
+  width: min(900px, 60vw, calc(100vw - 2 * var(--s-2)));
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); border-radius: var(--card-r); box-shadow: var(--shadow-2);
+  font-family: var(--ui); color: var(--text);
+  transition: transform var(--dur-2) var(--ease);
+}
+.pdf-drawer[hidden] { display: none; }
+.pdf-drawer .sheet-grab { display: none; }
+.pdf-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-1) var(--s-4); flex-wrap: wrap; }
+.pdf-title { font-size: var(--t-14); font-weight: 600; margin-right: var(--s-1); }
+.pdf-head .seg[hidden] { display: none; }
+.pdf-head .seg button { min-height: 24px; padding: 0 var(--s-2); }
+#pdf-sync[aria-pressed="true"]:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
+#pdf-sync:disabled { opacity: .4; cursor: not-allowed; }
+
+/* 工具条：目录、页码、缩放、搜索 */
+.pdf-tools { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-3) var(--s-2) var(--s-3); flex-wrap: wrap; font-size: var(--t-13); }
+#pdf-outline-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.pdf-pageno { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pdf-pageno input { width: 3.2em; height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: var(--fill-2); color: var(--text); text-align: center; font: inherit; }
+#pdf-zoom { height: 26px; font-size: var(--t-13); }
+.pdf-find { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; min-width: 0; }
+.pdf-find input { width: 11em; min-width: 6em; height: 26px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: var(--fill-2); color: var(--text); font: inherit; }
+#pdf-find-n { min-width: 3.2em; text-align: right; font-size: var(--t-12); font-variant-numeric: tabular-nums; }
+.pdf-find .ib { width: 26px; min-width: 26px; height: 26px; }
+
+.pdf-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3);
+  padding: 0 var(--s-4) var(--s-2); border-bottom: .5px solid var(--sep);
+  font-size: var(--t-12); color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.pdf-meta:empty { display: none; }
+.pdf-meta .link { font-size: var(--t-12); margin-left: auto; }
+
+/* 正文区：pdf.js 要求滚动容器绝对定位 */
+.pdf-body { position: relative; flex: 1; min-height: 0; }
+.pdf-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: var(--fill-1); outline: none; }
+.pdf-scroll .pdfViewer { padding: var(--s-2) 0 var(--s-6); }
+.pdf-scroll .pdfViewer .page { margin: var(--s-2) auto; border: 0; box-shadow: 0 0 0 .5px var(--sep-strong), 0 1px 3px rgb(0 0 0 / .08); border-radius: 2px; background: #fff; }
+.pdf-outline {
+  position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: min(300px, 80%); overflow: auto; overscroll-behavior: contain;
+  padding: var(--s-2) var(--s-2) var(--s-6); background: var(--surface); box-shadow: var(--shadow-2); font-size: var(--t-13);
+}
+.pdf-outline ul { list-style: none; margin: 0; padding: 0 0 0 var(--s-3); }
+.pdf-outline > ul { padding-left: 0; }
+.pdf-outline a { display: block; padding: 4px var(--s-2); border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; line-height: 1.35; }
+.pdf-outline a:hover { background: var(--fill-2); color: var(--text); }
+.pdf-outline .muted { margin: var(--s-3); }
+
+/* 按句定位的高亮：PDF 上（页面坐标）与段落视图里（覆盖层，不改正文） */
+.pdf-hit { position: absolute; z-index: 3; pointer-events: none; border-radius: 2px; background: rgb(255 196 0 / .38); mix-blend-mode: multiply; animation: pdf-hit 2.6s var(--ease) forwards; }
+.pdf-hit-doc { position: absolute; z-index: 1; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); animation: pdf-hit 2.6s var(--ease) forwards; }
+@keyframes pdf-hit { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+
+@media (max-width: 900px),
+       (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
+  .pdf-drawer {
+    top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: 92dvh;
+    border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-3);
+    padding-bottom: var(--safe-bottom);
+  }
+  .pdf-drawer .sheet-grab { display: block; flex: none; height: 5px; width: 36px; margin: var(--s-2) auto 0; border-radius: 3px; background: var(--fill-3); }
+  .pdf-head .seg button { min-height: 32px; font-size: var(--t-14); }
+  .pdf-head .ib, .pdf-tools .ib { width: 40px; min-width: 40px; height: 40px; }
+  .pdf-pageno input, #pdf-zoom, .pdf-find input { height: 36px; font-size: 16px; }
+  .pdf-find { margin-left: 0; flex: 1 1 100%; }
+  .pdf-find input { flex: 1; width: auto; }
+}
+/* 平板：顶栏留着 PDF 胶囊（44 px 点按目标）；抽屉铺满宽度，页面尽量大 */
+@media (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
+  #bar-status > #pdf-chip { display: inline-flex !important; }
+  .pdf-head .seg button, .pdf-head .ib, .pdf-tools .ib { min-height: 44px; min-width: 44px; }
+  .pdf-find { flex: 1 1 auto; margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdf-drawer { transition: none; }
+}

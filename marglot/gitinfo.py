@@ -79,6 +79,24 @@ def snapshot(repo: Path, prefix: str, ref: str, message: str) -> str | None:
                 pass
 
 
+def read_snapshot(repo: Path, prefix: str, refdir: str) -> str | None:
+    """标为已读时的稿件版本：稿件目录干净时为 HEAD；有未提交改动时把工作区记成快照提交（同 snapshot），
+    按树去重——同样内容的工作区只留一个提交，指在 <refdir>/<树前 12 位> 上以免被 gc。失败返回 None。"""
+    pending = f"{refdir}/pending"
+    commit = snapshot(repo, prefix, pending, "paper-review: 标为已读时的稿件快照")
+    if not commit or commit == resolve(repo, "HEAD"):
+        return commit
+    tree = git(repo, "rev-parse", commit + "^{tree}", check=False)
+    ref = f"{refdir}/{tree[:12]}"
+    existing = resolve(repo, ref)
+    if existing:
+        commit = existing
+    else:
+        git(repo, "update-ref", ref, commit, check=False)
+    git(repo, "update-ref", "-d", pending, check=False)
+    return commit
+
+
 def dirty(repo: Path, prefix: str, zh_root: str = "zh") -> dict:
     """稿件目录下未提交的改动：按中文目录（默认 zh/）与其余（英文、共享）分开计数。"""
     out = git(repo, "status", "--porcelain", "--untracked-files=no", "--", prefix, check=False)

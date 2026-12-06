@@ -20,7 +20,7 @@
 
   function create(ctx) {
     const { api, esc, findQuote, toast } = ctx;
-    const E = { claims: [], byPara: new Map(), byId: new Map(), statuses: {}, counts: {}, open: null };
+    const E = { claims: [], byPara: new Map(), byId: new Map(), statuses: {}, counts: {}, open: null, ignore: null };
 
     function fmtTime(iso) {
       if (!iso) return '';
@@ -34,6 +34,7 @@
         E.claims = data.claims || [];
         E.statuses = data.statuses || {};
         E.counts = data.counts || {};
+        E.ignore = data.layout_rules || null;  // 引用编号与交叉引用编号不算引文内容（与后端锚点判定同一份规则）
         if (data.errors && data.errors.length) toast(`证据库有 ${data.errors.length} 个文件读不了：${data.errors[0]}`, true);
       } catch (err) {
         E.claims = [];
@@ -124,7 +125,7 @@
           const quote = (claim.anchor.quote || {})[lang];
           const root = rowEl.querySelector(`.cells > .cell[data-lang="${lang}"] > .content`);
           if (!quote || !root || root.querySelector(`[data-claim="${claim.id}"]`)) continue;
-          const hit = findQuote(root, quote);
+          const hit = findQuote(root, quote, { ignore: E.ignore });
           if (!hit) continue;
           const nodes = wrap(hit, claim);
           const last = nodes[nodes.length - 1];
@@ -433,7 +434,8 @@
     function jump(dir) {
       const marks = Array.from(document.querySelectorAll('.ev-badge')).filter((b) => {
         const c = E.byId.get(b.dataset.claim);
-        return c && ['awaiting-author', 'disputed', 'author-rejected'].includes(statusOf(c)) && !b.closest('.row[hidden]');
+        // 只按页面上实际显示的标记排顺序（另一语言被隐藏的格子、折叠条里的段不占位置）
+        return c && ['awaiting-author', 'disputed', 'author-rejected'].includes(statusOf(c)) && !b.closest('.row[hidden]') && b.getClientRects().length;
       });
       if (!marks.length) { toast('没有待作者确认的证据'); return; }
       const mid = window.innerHeight * 0.35;

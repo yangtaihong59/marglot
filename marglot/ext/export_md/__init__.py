@@ -33,7 +33,8 @@ def add_reply(sub, add_common) -> None:
     reply.add_argument("--id", type=int, help="批注编号")
     reply.add_argument("--status", choices=("open", "addressed", "declined", "closed"))
     reply.add_argument("--reply", default=None, help="回复内容（显示在网页批注下方）")
-    reply.add_argument("--batch", type=Path, help='批量文件：[{"id": 3, "status": "addressed", "reply": "…"}, …]')
+    reply.add_argument("--by", default=None, help="回复署名（如模型名；未给时取配置的 reply_by，否则留空）")
+    reply.add_argument("--batch", type=Path, help='批量文件：[{"id": 3, "status": "addressed", "reply": "…", "by": "…"}, …]')
 
 
 def add_dedupe(sub, add_common) -> None:
@@ -78,19 +79,29 @@ def export(cfg, paper, args) -> int:
     return 0
 
 
+def default_reply_by(cfg, paper) -> str | None:
+    """未传 --by 时的默认回复署名：依次取论文/defaults 配置、插件配置与顶层配置；未配置时留空。"""
+    raw = ((getattr(paper, "settings", {}) or {}).get("reply_by")
+           or (cfg.extra.get("plugins", {}).get("export-md") or {}).get("reply_by")
+           or cfg.extra.get("reply_by"))
+    return str(raw).strip() or None if raw else None
+
+
 def reply(cfg, paper, args) -> int:
     from .exporting import load_batch
 
     store = storemod.open_store(paper, args.state_dir)
+    by = (args.by or "").strip() or default_reply_by(cfg, paper)
     if args.batch:
-        results = store.reply_many(load_batch(args.batch))
+        results = store.reply_many(load_batch(args.batch), default_by=by)
         print(json.dumps({"updated": [r["id"] for r in results]}, ensure_ascii=False))
         return 0
     if args.id is None or args.status is None:
         print("错误：单条回复需要 --id 与 --status（或用 --batch 文件）", file=sys.stderr)
         return 2
-    result = store.reply(args.id, args.status, args.reply)
-    print(json.dumps({"id": result["id"], "status": result["status"], "reply": result["reply"]}, ensure_ascii=False))
+    result = store.reply(args.id, args.status, args.reply, reply_by=by)
+    print(json.dumps({"id": result["id"], "status": result["status"], "reply": result["reply"],
+                      "reply_by": result["reply_by"]}, ensure_ascii=False))
     return 0
 
 

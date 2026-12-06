@@ -40,6 +40,11 @@ features:
     details: 核心只管注册、生命周期、事件与数据契约。LaTeX 解析、公式、对比、同步都是插件，第三方插件用同一套接口。
     link: /plugins/
     linkText: 插件总览
+  - icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 10l3 2.5L7 15"/><path d="M12.5 15H17"/></svg>'
+    title: 命令行与 MCP 皆可
+    details: 网页能做的事，命令行和 MCP 都能做：批注、提交一轮、导出、回复。插件新增的命令自动同时获得命令行与 MCP 入口。
+    link: /guide/mcp
+    linkText: 命令行与 MCP
 ---
 
 <section class="mg-flow-sec">

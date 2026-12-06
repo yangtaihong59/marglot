@@ -212,7 +212,8 @@ def test_v1_store_migrates_to_main_with_backup(tmp_path):
     assert "doc" not in [r[1] for r in old.execute("PRAGMA table_info(annotations)")]
     notes = store.list()
     assert [n["doc"] for n in notes] == ["main"] * 3 and notes[1]["reply"] == "已改"
-    assert store.reads() == {"intro-01": {"zh_sha": "a", "en_sha": "b", "read_at": "2026-01-01T00:00:00+00:00"}}
+    assert store.reads() == {"intro-01": {"zh_sha": "a", "en_sha": "b", "read_at": "2026-01-01T00:00:00+00:00",
+                                          "commit_sha": None}}
     assert store.reads("supp") == {}
     # 迁移后同段同内容在不同文档不算重复。
     a = store.create(para_id="x", text="同一句", doc="main")

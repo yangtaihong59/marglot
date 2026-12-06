@@ -40,16 +40,38 @@ def live(cfg, tmp_path_factory):
     thread.join(timeout=10)
 
 
-def test_one_sided_runs_fold(live, browser):
-    url, *_ = live
-    ctx, page, errors = open_page(browser, url, viewport={"width": 1600, "height": 1000})
+@pytest.fixture
+def one_sided_url(demo_cfg, tmp_path):
+    """demo 稿件英文多出连续两段（中文没有）：形成一段单侧折叠条，不依赖真实稿件当前是否有缺段。"""
+    from conftest import tbl
+    from test_ui_plugins import serve
+
+    from marglot.server import create_app
+
+    tex = demo_cfg.papers[0].manuscript / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(
+        "%%¶ intro-04", "%%¶ intro-en1\nOnly the English draft has this sentence.\n"
+                       "%%¶ intro-en2\nAnd this one as well.\n%%¶ intro-04", 1), encoding="utf-8")
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl()))
+    yield url + "?paper=demo"
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+def test_one_sided_runs_fold(one_sided_url, browser):
+    ctx = browser.new_context(viewport={"width": 1600, "height": 1000})
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(one_sided_url, wait_until="networkidle")
+    page.wait_for_selector("#doc .row")
     bars = page.locator("#doc > .fold-bar")
     assert bars.count() >= 1
     label = bars.first.inner_text()
     assert "缺" in label and "段" in label and "点击展开" in label
     run = page.evaluate("document.querySelector('.fold-bar').dataset.run")
     rows = page.locator(f'#doc > .row[data-run="{run}"]')
-    assert rows.count() >= 1
+    assert rows.count() == 2
     # 折叠时缺失一侧不占位，存在的一侧占满整行
     assert page.evaluate(f"""(() => {{ const r = document.querySelector('#doc > .row[data-run="{run}"]');
         const m = r.querySelector('.cell.missing, .heading-cells > .missing'); return m ? getComputedStyle(m).display : 'none'; }})()""") == "none"

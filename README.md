@@ -4,11 +4,16 @@
 
 > 原名 **paper-review**（2026-11-29 更名，旧仓库地址自动跳转）。Marglot 取 margin（页边）与 polyglot（多语）：在页边给多语稿件批注；中文名“朱批”取古人以朱笔在页边批注之意。
 
-一个面向 LaTeX 稿件的本地工具：以中文为主稿，用稳定段落编号同步英文，并在网页中逐段对照、批注和回复。一个服务可同时管理多篇论文，每篇论文下可有多个 LaTeX 文档（正文、补充材料、cover letter、审稿回复等）。页面仅监听回环地址，数学公式使用随仓库提供的 KaTeX，无需前端构建或 CDN。桌面、手机和 8–11 英寸平板各有专门的版式。
+一个面向 LaTeX 稿件的本地工具：以中文为主稿，用稳定段落编号同步英文，并在网页中逐段对照、批注和回复。一个服务可同时管理多篇论文，每篇论文下可有多个 LaTeX 文档（正文、补充材料、cover letter、审稿回复等）。页面仅监听回环地址，数学公式使用随仓库提供的 KaTeX，PDF 使用随仓库提供的 pdf.js，无需前端构建或 CDN。桌面、手机和 8–11 英寸平板各有专门的版式。
+
+## 设计原则
+
+- **万物皆插件**：核心只管注册、生命周期、事件与数据契约；LaTeX 解析、公式、对比、同步、导出等都是插件，第三方插件用同一套接口（见“插件”一节）。
+- **命令行与 MCP 皆可**：网页能做的事，命令行和 MCP 都能做。`python -m marglot mcp` 是 stdio MCP 服务，工具清单由命令行注册表自动生成；插件新增的命令自动同时获得命令行与 MCP 入口（见[命令行与 MCP](https://yangtaihong59.github.io/marglot/guide/mcp)）。
 
 ## 快速开始
 
-需要 Python **3.11 或更高版本**、Git；生成 PDF 插图预览可选安装 `pdftoppm`。克隆后：
+需要 Python **3.11 或更高版本**、Git；顶栏页数可选安装 `pdfinfo`，证据核实需要 `pdftoppm` 与 `pdftotext`。克隆后：
 
 ```bash
 python3 -m venv .venv
@@ -104,19 +109,31 @@ en = "response.tex"
 
 ```bash
 python -m marglot export --config config.local.toml --paper my-paper --round latest [--doc main]
-python -m marglot reply --config config.local.toml --paper my-paper --id 1 --status addressed --reply '已修改'
+python -m marglot reply --config config.local.toml --paper my-paper --id 1 --status addressed --reply '已修改' [--by <署名>]
 python -m marglot rebuild --config config.local.toml --paper my-paper [--doc supp | --all] [--compile]
 python -m marglot rebuild --config config.local.toml --all-papers
+```
+
+网页上的批注与轮次操作在命令行里也都有（输出 JSON），同时也是 MCP 工具：
+
+```bash
+python -m marglot note list     --paper my-paper [--status open] [--round all|current|latest|N]
+python -m marglot note add      --paper my-paper --para intro-01 --text "…" [--quote "…"]
+python -m marglot note followup --paper my-paper --id 3 --text "…"     # 追问；note accept 接受处理
+python -m marglot round submit  --paper my-paper [--note "…"]          # 与网页“提交”相同
+python -m marglot mcp --config config.local.toml                        # stdio MCP 服务
 ```
 
 对比基准默认取已有同步点或 HEAD。配置 `default_base = "last-round"` 时，基准是**最近一轮提交批注时页面上的稿件**：依次取该轮记录的工作区快照、提交时的 HEAD、同步 tag；“和上一轮对比”因此只标出这一轮之后的改动。`page_limit` 设置英文正文页数上限（默认 12）。
 
 ## 页面功能
 
+- **PDF 阅读器**（`pdf-view`）：顶栏“PDF”或 `f` 键打开已登记文档中 / 英文的构建产物 PDF（本地 pdf.js：选中复制、搜索、缩放、目录与链接）；编译加 `-synctex=1` 时段落与 PDF 位置同步滚动，⌥/Alt + 单击按句互相定位。PDF 插图在页面里按显示宽度矢量渲染。
+- **跨文档引用**：xr / xr-hyper 的 `\externaldocument` 按编译目录读外部文档的 `.aux`，同一论文里已登记文档的标签可点过去；子目录里的附件文档也可登记。
 - **对照与对比**：中英逐段并排，相对对比基准标出“本轮修改”（中文逐字、英文逐词），只在一种语言里删掉的段也标“本轮删除”；可在设置里只看中文、英文或本轮改过的段落。目录只用当前视图的语言。
 - **论文与文档切换**：左上角“论文 ▾ / 文档 ▾”就是切换器，下拉列表里带各文档的本轮与待处理批注数。
 - **图表的逻辑位置**：图表按段落逻辑排版，不跟随为 PDF 版面而放的源码位置（LaTeX 与 PDF 不受影响）。优先级：中文编号行 `%%¶ fig-03 after=meth-15` 显式锚点；段号前缀错位的浮动体移到第一个同前缀且引用它的段落之后；先于首次 `\ref` 出现的浮动体移到该段之后。被移动的图表注明 PDF 中的原位置；设置里可切回“LaTeX 源码”，`config.toml` 中 `floats = "source"` 关闭此功能。
-- **阅读进度**：逐段标已读（段落改动后回到未读），顶栏圆环显示进度，可跳到上一段 / 下一段未读，缺失的段不计入进度；可选“标已读后跳到下一段未读”与“突出未读段”。
+- **阅读进度**：逐段标已读（段落改动后回到未读，点“读后有改动”可看标为已读时 → 现在的差异），顶栏圆环显示进度，可跳到上一段 / 下一段未读，缺失的段不计入进度；可选“标已读后跳到下一段未读”与“突出未读段”。
 - **引用悬停**：`\cite` 编号取自各语言 `.aux`，悬停显示 `.bbl` 中的条目；压缩后的引用组（如 [17–19]）悬停列出组内全部文献。
 - **批注与轮次**：选中文字批注，自动带引文；可跨段批注、加分类标签。批注栏默认只显示“本轮 + 待处理”，可按轮次与状态筛选，历史批注折叠；点“提交批注”先看提交页（按文档、段落分组），确认后锁定本轮。
 - **接受 / 再改**：处理方回复后可“接受”或“再改”（追问挂在原批注下形成对话串）；已提交批注可展开该段提交时与现在的行内差异。
@@ -161,7 +178,7 @@ python -m marglot rebuild --config config.local.toml --all-papers
 
 ## 插件
 
-除核心（论文与文档注册、段落模型与中英对齐、批注存储协议、HTTP 与事件总线、插件加载）外，功能都是插件，内置 24 个，实现在 `marglot/ext/<插件>/`。公开版默认关闭下面几个，需要时在配置里点名：
+除核心（论文与文档注册、段落模型与中英对齐、批注存储协议、HTTP 与事件总线、插件加载）外，功能都是插件，内置 25 个，实现在 `marglot/ext/<插件>/`。公开版默认关闭下面几个，需要时在配置里点名：
 
 | 插件 | 作用 | 为什么默认关 |
 |---|---|---|
@@ -176,7 +193,7 @@ enable  = ["zh-en-sync", "sync-badges"]   # 打开默认关闭的插件，或点
 disable = ["drafts"]                      # 关掉默认开启的插件
 ```
 
-名字写错或依赖缺失时服务在启动时直接报错。运行中的服务可用 `GET /api/plugins` 查看全部插件、启用状态、钩子与外部命令声明。第三方插件经 entry points 组 `marglot.plugins` 分发，只在 `enable` 里点名才加载；写法见 [PLUGINS.md](PLUGINS.md) 与示例 `examples/marglot-hello/`，完整说明见[文档站](https://yangtaihong59.github.io/marglot/plugins/)。
+名字写错或依赖缺失时服务在启动时直接报错。运行中的服务可用 `GET /api/plugins`（或命令 `plugins`）查看全部插件、启用状态、钩子与外部命令声明。插件登记的命令行子命令自动也是 MCP 工具，插件作者不用写 MCP 代码。第三方插件经 entry points 组 `marglot.plugins` 分发，只在 `enable` 里点名才加载；写法见 [PLUGINS.md](PLUGINS.md) 与示例 `examples/marglot-hello/`，完整说明见[文档站](https://yangtaihong59.github.io/marglot/plugins/)。
 
 ## 数据与安全
 
@@ -197,4 +214,4 @@ corepack pnpm install
 corepack pnpm docs:build      # 或 docs:dev 本地预览
 ```
 
-KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；项目其余代码尚未声明开源许可。
+KaTeX 使用 MIT 许可，见 `static/vendor/katex/LICENSE`；pdf.js 使用 Apache-2.0 许可，见 `static/vendor/pdfjs/LICENSE`；项目其余代码尚未声明开源许可。

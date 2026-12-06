@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#f7f7f8">
 <meta name="format-detection" content="telephone=no">
 <meta name="application-name" content="{{APP_NAME}}" data-short="{{APP_SHORT}}">
 <meta name="marglot-plugins" content="{{PLUGIN_NAMES}}">
@@ -126,6 +126,10 @@
   <div id="toc-scrim" hidden></div>
   <main id="doc"><div class="loading">正在解析稿件…</div></main>
 </div>
+<div class="splitter" id="split-toc" data-plugin="toc" data-var="--toc-w-user" data-dir="1" data-min="180" data-max="440" data-squeeze role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整目录宽度（拖动或 ← →，双击恢复）" title="拖动调整宽度，双击恢复"></div>
+<div class="splitter" id="split-rail" data-plugin="rail" data-var="--rail-w" data-dir="-1" data-min="220" data-max="520" data-needs="notes-side" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整批注侧栏宽度（拖动或 ← →，双击恢复）" title="拖动调整宽度，双击恢复"></div>
+<div class="splitter" id="split-panel" data-dir="-1" data-min="320" data-max="1200" data-squeeze role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整右侧面板宽度（拖动或 ← →，双击恢复）" title="拖动调整宽度，双击恢复"></div>
+<div class="card-head" id="rail-head" data-plugin="rail"><span>批注</span><button class="ib card-close" type="button" data-for="rail-toggle" title="关闭批注侧栏（s）" aria-label="关闭批注侧栏（s）"><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button></div>
 <div id="tooltip" role="tooltip" hidden></div>
 <button id="sel-note" class="btn primary small" type="button" hidden>＋ 批注</button>
 <div id="toast" role="status" hidden></div>

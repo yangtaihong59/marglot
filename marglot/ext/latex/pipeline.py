@@ -12,16 +12,17 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlencode
 
 from ...config import DocConfig
 from ...model import Item
 from ...providers import FileProvider, WorktreeProvider
 from . import diff as diffmod
 from .auxdata import AuxData, parse_aux, parse_bbl, parse_bib_titles
-from .macros import Macro, parse_definitions
-from .render import BibResolver, BlockRender, Node, RefResolver, Renderer, has_visible_content, to_html, visible_text
+from .macros import Macro, parse_definitions, parse_tabular_envs
+from .render import BibResolver, BlockRender, Node, RefResolver, Renderer, anchor_id, has_visible_content, to_html, visible_text
 from .structure import Block, Heading, LangWalk, preamble_sources, walk_language
-from .texutil import TexError, fingerprint, match_brace, uncomment
+from .texutil import TexError, fingerprint, match_brace, toc_title_source, uncomment
 
 # ---------------------------------------------------------------------------
 # 语言环境：导言区宏、共享表体、构建产物
@@ -40,6 +41,7 @@ class LangEnv:
     names: dict[str, str]
     externals: list[tuple[str, str]]
     supp_macros: dict[str, Macro] = field(default_factory=dict)
+    env_aliases: dict[str, str] = field(default_factory=dict)
 
     # 核心合同（marglot.model）：本次读到的源文件与遍历告警。
     @property
@@ -73,6 +75,7 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
                              lang_root=lang_root, stem_ids=doc.id != "main")
     sources = preamble_sources(provider, lang, walk.preamble, lang_root=lang_root)
     macros: dict[str, Macro] = {}
+    env_aliases: dict[str, str] = {}
     tables: dict[tuple[str, str], str] = {}
     graphicspath: list[str] = []
     doc_class = "article"
@@ -84,6 +87,7 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
             if macro.name in macros and "providecommand" in plain and macro.source == rel:
                 continue
             macros[macro.name] = macro
+        env_aliases.update(parse_tabular_envs(plain))
         tables.update(parse_tddefs(plain))
         gp = re.search(r"\\graphicspath\s*\{((?:\{[^{}]*\})+)\}", plain)
         if gp:
@@ -93,7 +97,8 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
             doc_class = dc[1].strip()
         if re.search(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^{}]*\bnatbib\b", plain):
             cite_style = "natbib"
-        for m in re.finditer(r"\\externaldocument\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}", plain):
+        # xr / xr-hyper：\externaldocument[前缀][选项（如 nocite）]{文件}[网址]
+        for m in re.finditer(r"\\externaldocument\s*(?:\[([^\]]*)\])?\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}", plain):
             externals.append((m[1] or "", m[2]))
     # 后备：补齐 shared/tables/ 中导言区未引入的表体（与 zh_en_sync 的读取范围一致）。
     shared_files = sorted(
@@ -119,7 +124,8 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
         macro = macros.get(macro_name)
         if macro and macro.safe and "\\" not in macro.body:
             names[key] = macro.body.strip()
-    return LangEnv(lang, walk, macros, tables, graphicspath, doc_class, cite_style, names, externals)
+    return LangEnv(lang, walk, macros, tables, graphicspath, doc_class, cite_style, names, externals,
+                   env_aliases=env_aliases)
 
 
 def empty_env(lang: str) -> LangEnv:
@@ -129,16 +135,22 @@ def empty_env(lang: str) -> LangEnv:
 
 
 def load_aux(manuscript: Path, lang: str, build_dir: str, stem: str, externals: list[tuple[str, str]],
-             base: Path | None = None) -> tuple[AuxData, dict]:
-    """读取 <base>/<build_dir>/<stem>.aux 与 .bbl；base 默认中文 <稿件>/zh、英文 <稿件>。xr 外部文档限定在稿件内。"""
+             base: Path | None = None, links: dict[Path, str] | None = None) -> tuple[AuxData, dict]:
+    """读取 <base>/<build_dir>/<stem>.aux 与 .bbl；base 默认中文 <稿件>/zh、英文 <稿件>。
+
+    xr 外部文档（\\externaldocument，路径相对编译目录：先按 base，找不到再按稿件根目录——主文件在子目录、
+    在稿件根目录编译的文档）限定在稿件内，其标签记下出处；
+    links 把外部文档的 aux 路径映射到本工具里已登记文档的地址，跨文档引用据此可点。"""
     if base is None:
         base = manuscript / "zh" if lang == "zh" else manuscript
     aux_path = base / build_dir / f"{stem}.aux"
     aux = parse_aux(aux_path)
     for prefix, target in externals:
-        external = (base / target).with_suffix(".aux") if not target.endswith(".aux") else base / target
-        if external.resolve().is_relative_to(manuscript.resolve()):
-            parse_aux(external, aux, prefix=prefix)
+        name = target if target.endswith(".aux") else target + ".aux"
+        external = next((d / name for d in dict.fromkeys((base, manuscript)) if (d / name).is_file()), base / name)
+        resolved = external.resolve()
+        if resolved.is_relative_to(manuscript.resolve()):
+            parse_aux(external, aux, prefix=prefix, origin=(resolved.stem, (links or {}).get(resolved)))
     bbl = parse_bbl(base / build_dir / f"{stem}.bbl")
     return aux, bbl
 
@@ -185,11 +197,27 @@ class HeadingBlock:
         return fingerprint(self.raw)
 
 
+# 标题里需要按目录口径另行处理的命令（书签版本、修订宏、标签等）。
+TOC_SPECIAL = re.compile(r"\\(?:texorpdfstring|revdel|revdelblk|revadd|label|index|protect)(?![A-Za-z@])")
+
+
+def toc_text(renderer: Renderer, title: str, text: str) -> str:
+    """目录用的标题文字（公式以 $..$ 表示）：\\texorpdfstring 取书签版本，修订宏只留新文。
+    没有这些命令时就是标题的可见文字；有时另渲染一遍清理后的源码，渲染器的计数原样恢复（不影响统计）。"""
+    if not TOC_SPECIAL.search(title):
+        return text
+    counts, last_char = Counter(renderer.counts), renderer.last_char
+    try:
+        return visible_text(renderer.inline(toc_title_source(title))).strip()
+    finally:
+        renderer.counts, renderer.last_char = counts, last_char
+
+
 def heading_item(heading: Heading, info: dict, tokens: list) -> Item:
     item = Item(type="heading", id=heading.block_id, file=heading.file, line=heading.line, html=info["html"],
                 tokens=tokens, level=heading.level, starred=heading.starred, label=heading.label,
-                number=info["number"], text=info["text"], anchor=info["anchor"], source=heading,
-                native={"info": info})
+                number=info["number"], text=info["text"], title=info.get("toc_text", info["text"]),
+                anchor=info["anchor"], source=heading, native={"info": info})
     item.as_block = lambda: heading_as_block(item)
     return item
 
@@ -296,13 +324,15 @@ class Rendered:
 def render_language(env: LangEnv, aux: AuxData, bbl: dict, bib_titles: dict, assets,
                     supp: tuple[AuxData, dict] | None = None) -> Rendered:
     main_renderer = Renderer(env.lang, env.macros, env.tables, RefResolver(aux.labels),
-                             BibResolver(aux.cites, bbl, bib_titles, env.cite_style), assets, env.names, env.doc_class)
+                             BibResolver(aux.cites, bbl, bib_titles, env.cite_style), assets, env.names, env.doc_class,
+                             env.env_aliases)
     supp_renderer = None
     if supp is not None:
         supp_aux, supp_bbl = supp
         supp_renderer = Renderer(env.lang, env.macros, env.tables, RefResolver(supp_aux.labels),
                                  BibResolver(supp_aux.cites, supp_bbl, bib_titles, env.cite_style), assets,
-                                 {"figure": "Figure", "table": "Table"} if env.lang == "en" else env.names, "article")
+                                 {"figure": "Figure", "table": "Table"} if env.lang == "en" else env.names, "article",
+                                 env.env_aliases)
         # 补充材料的 \thetable = S\arabic{table} 等定义在其导言区，已并入 env.macros。
     toc_by_level: dict[str, list[tuple[str, str]]] = {}
     for level, number, title in aux.toc:
@@ -331,6 +361,7 @@ def render_language(env: LangEnv, aux: AuxData, bbl: dict, bib_titles: dict, ass
                 if aux_title is not None and normalize_title(aux_title) != normalize_title(info["text"]):
                     renderer.counts["toc_mismatch"] += 1
                     info["number"] = info["source_number"]
+                info["toc_text"] = toc_text(renderer, item.title, info["text"])
                 out.append(heading_item(item, info, diffmod.tokens(info["nodes"], env.lang)))
                 continue
             rendered = renderer.render_block(item.content, item.env)
@@ -382,8 +413,26 @@ def bib_titles_for(pipe) -> dict:
     return pipe.cache["bib_titles"]
 
 
-def doc_aux(doc: DocConfig, lang: str, env: LangEnv) -> tuple[AuxData, dict]:
-    aux, bbl = load_aux(doc.root, lang, doc.build_dir, doc.stem(lang), env.externals, doc.lang_dir(lang))
+def doc_links(pipe, lang: str) -> dict[Path, str]:
+    """同一篇论文里其他已登记文档的 aux 路径 → 跳转地址前缀（?paper=…&doc=…#L-<语言>-，后接标签名）。
+    对方没有这种语言（如只有英文的扩展结果）时跳到它有的那种语言。"""
+    links: dict[Path, str] = {}
+    try:
+        docs = pipe.paper.docs()[0]
+    except Exception:  # noqa: BLE001 - 文档清单读不到时跨文档引用只显示编号
+        return links
+    for other in docs:
+        target = lang if other.main(lang) else next(iter(other.langs()), None)
+        if other.id == pipe.doc.id or target is None:
+            continue
+        path = (other.lang_dir(target) / other.build_dir / f"{other.stem(target)}.aux").resolve()
+        query = {"paper": pipe.paper.id} if other.id == "main" else {"paper": pipe.paper.id, "doc": other.id}
+        links[path] = "?" + urlencode(query) + "#" + anchor_id(target, "")
+    return links
+
+
+def doc_aux(doc: DocConfig, lang: str, env: LangEnv, links: dict[Path, str] | None = None) -> tuple[AuxData, dict]:
+    aux, bbl = load_aux(doc.root, lang, doc.build_dir, doc.stem(lang), env.externals, doc.lang_dir(lang), links)
     if doc.kind == "supplement":
         # 补充材料引用正文标签（M- 前缀）时，正文 aux 以 xr 方式并入。
         parse_aux(doc.lang_dir(lang) / doc.build_dir / "main.aux", aux, prefix="M-")
@@ -403,7 +452,7 @@ def render(pipe, env: LangEnv, lang: str, assets=None, base: bool = False) -> Re
     doc = pipe.doc
     has_lang = bool(doc.main(lang))
     if base or has_lang:
-        aux, bbl = doc_aux(doc, lang, env)
+        aux, bbl = doc_aux(doc, lang, env, doc_links(pipe, lang))
     else:
         aux, bbl = AuxData(), {}
     supp = supp_aux(doc, lang) if pipe.include_supp and (base or has_lang) else None

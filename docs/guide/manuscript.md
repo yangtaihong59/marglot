@@ -16,7 +16,7 @@ my-paper/
 │   │   ├── main.tex         # 中文主稿
 │   │   └── sections/*.tex
 │   ├── shared/              # 两种语言共用的宏、表体
-│   ├── figures/             # 插图（PDF 图的预览放 figures/previews/）
+│   ├── figures/             # 插图（PDF 图由浏览器直接渲染）
 │   └── build/               # 编译产物：.aux、.bbl、.pdf
 └── paper-session/           # Marglot 的批注库与缓存，不要提交（加入 .gitignore）
 ```

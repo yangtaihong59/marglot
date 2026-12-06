@@ -32,10 +32,10 @@
 
 /* ---- 证据抽屉：桌面右侧浮起面板 ---- */
 .ev-drawer {
-  position: fixed; top: var(--s-2); right: var(--s-2); bottom: var(--s-2); z-index: 60;
+  position: fixed; top: var(--frame-top); right: var(--card-gap); bottom: var(--frame-bottom); z-index: 60;
   width: min(440px, calc(100vw - 2 * var(--s-2)));
   display: flex; flex-direction: column; overflow: hidden;
-  background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-2);
+  background: var(--surface); border-radius: var(--card-r); box-shadow: var(--shadow-2);
   font-family: var(--ui); color: var(--text);
   transition: transform var(--dur-2) var(--ease);
 }

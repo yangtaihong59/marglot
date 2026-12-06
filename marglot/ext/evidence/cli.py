@@ -9,6 +9,7 @@
   review evidence sign    --paper my-paper --claim c0007 --hash <当前哈希> --model X --verdict support --reason "…" [--agent 会话名]
   review evidence sign    --paper my-paper --batch signs.json                  # [{"claim","hash","model","verdict","reason"}, …]
   review evidence check   --paper my-paper [--claim c0007] [--write]          # 摘录对 PDF、图片 sha、引文在段中；--write 记 tool 记录
+  review evidence migrate --paper my-paper [--write]                      # 哈希 v2→v3：列出（--write 才追加）migration 记录
   review evidence crop    --paper my-paper --pdf materials/…/x.pdf --page 3 [--bbox x,y,w,h] [--dpi 200] --out img/c0007-1.png
   review evidence extract --paper my-paper [--doc main] [--para rel-01,rel-02] [--lang zh]
   review evidence extract --paper my-paper --doc supp --per-cite [--pdf-search DIR …]  # 每个 \\cite 一条可 import 的主张
@@ -32,7 +33,7 @@ def add_parser(sub, add_common) -> None:
     ev = sub.add_parser("evidence", help="结构化证据与双重核实：主张、AI 签名、机械检查、候选抽取",
                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ev.add_argument("action", choices=("list", "show", "para", "add", "import", "sign", "check", "crop", "extract",
-                                        "sources", "refnote"))
+                                        "sources", "refnote", "migrate"))
     add_common(ev)
     ev.add_argument("--paper", required=True)
     ev.add_argument("--doc", default=None, help="文档 id（默认 main）")
@@ -53,7 +54,8 @@ def add_parser(sub, add_common) -> None:
     ev.add_argument("--verdict", default=None, choices=("support", "partial", "refute", "unknown"))
     ev.add_argument("--reason", default=None)
     ev.add_argument("--batch", type=Path, default=None)
-    ev.add_argument("--write", action="store_true", help="check：把结果追加为 tool 记录")
+    ev.add_argument("--write", action="store_true",
+                    help="check：把结果追加为 tool 记录；migrate：追加迁移记录（不加只列出）")
     ev.add_argument("--pdf", default=None)
     ev.add_argument("--page", type=int, default=None)
     ev.add_argument("--bbox", default=None, help="x,y,w,h（PDF 点，原点左上）")
@@ -112,7 +114,7 @@ def do_list(cfg, paper, args, store) -> int:
     if args.unsigned_by:
         records = store.attestations()
         items = [c for c in items if not any(r.get("claim") == c["id"] and r.get("kind") == "ai" and
-                                             r.get("model") == args.unsigned_by and r.get("hash") == c["check"]["hash"]
+                                             r.get("model") == args.unsigned_by and r.get("hash") in c["check"]["accepted"]
                                              for r in records)]
     if args.json:
         print(json.dumps({"claims": items, "counts": data["counts"], "errors": data["errors"]}, ensure_ascii=False,
@@ -209,6 +211,15 @@ def do_check(cfg, paper, args, store) -> int:
         store.append(records)
         print(f"已写入 {len(records)} 条机械检查记录")
     return 1 if bad else 0
+
+
+def do_migrate(cfg, paper, args, store) -> int:
+    """v2 签名登记到 v3 哈希。只追加 kind=migration 记录，不改已有记录；不加 --write 只列出。"""
+    plan = store.migrate(write=args.write)
+    for rec in plan:
+        print(f"{rec['claim']}\tv2 {rec['from_hash'][:12]} → v3 {rec['hash'][:12]}")
+    print(f"{'已追加' if args.write else '将追加（加 --write 写入）'} {len(plan)} 条迁移记录", file=sys.stderr)
+    return 0
 
 
 def do_crop(cfg, paper, args, store) -> int:
@@ -334,4 +345,4 @@ def do_refnote(cfg, paper, args, store) -> int:
 
 ACTIONS = {"list": do_list, "show": do_show, "para": do_para, "add": do_add, "import": do_add, "sign": do_sign,
            "check": do_check, "crop": do_crop, "extract": do_extract, "sources": do_sources,
-           "refnote": do_refnote}
+           "refnote": do_refnote, "migrate": do_migrate}

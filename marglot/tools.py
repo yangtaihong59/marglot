@@ -24,6 +24,7 @@ from typing import Iterable, Sequence
 
 CORE_CAPABILITIES = (
     "exec:git（读取稿件历史、工作区状态；提交一轮时写快照 ref refs/paper-review/<论文>/round-<n>）",
+    "exec:python（MCP 服务把工具调用当作命令行命令 python -m marglot … 在子进程里运行）",
 )
 
 TimeoutExpired = subprocess.TimeoutExpired

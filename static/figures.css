@@ -1,0 +1,24 @@
+/* PDF 插图（插件 figures）：占位元素按页面宽高比（--ar，拿到 PDF 页面尺寸后写入）占好位置，canvas 铺满它。
+   宽度与 <img> 插图一致：最多占满一栏、高不超过 --fig-maxh；共用插图行（.media）里另有宽度上限。 */
+.fig-pdf {
+  --ar: 1.6;
+  --fig-maxh: 78vh;
+  display: inline-block;
+  vertical-align: top;
+  width: min(100%, calc(var(--fig-maxh) * var(--ar)));
+  aspect-ratio: var(--ar);
+  overflow: hidden;
+  background: var(--media-bg);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+  cursor: zoom-in;
+}
+.fig-pdf canvas { display: block; width: 100%; height: 100%; }
+.fig-pdf.fig-error { cursor: default; padding: var(--s-2); font-size: var(--t-12); color: var(--red); aspect-ratio: auto; }
+.row.wide .media .fig-pdf { width: min(100%, 1180px, calc(var(--fig-maxh) * var(--ar))); }
+.row:not(.wide) .media .fig-pdf { width: min(100%, 620px, calc(var(--fig-maxh) * var(--ar))); }
+.media .fig-pdf { flex: 0 1 auto; }
+@media (max-width: 900px) { .fig-pdf { --fig-maxh: 60vh; } }
+@media (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
+  .fig-pdf { --fig-maxh: 56vh; }
+}

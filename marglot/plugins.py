@@ -83,6 +83,7 @@ class CliCommand:
     run: Callable         # (cfg, paper, args) -> int
     plugin: str = ""
     order: int = 70       # 帮助文本中的位置（核心：serve 10、rebuild 40、list 90；同值按登记顺序）
+    mcp: bool = True      # 是否同时作为 MCP 工具（python -m marglot mcp）；只有长驻、交互式的命令才设 False
 
 
 @dataclass
@@ -111,8 +112,9 @@ class PluginContext:
     def add_routes(self, register: Callable) -> None:
         self._host._contrib(self.name).routes.append(register)
 
-    def add_command(self, name: str, add_parser: Callable, run: Callable, order: int = 70) -> None:
-        self._host._add_command(CliCommand(name, add_parser, run, self.name, order))
+    def add_command(self, name: str, add_parser: Callable, run: Callable, order: int = 70, mcp: bool = True) -> None:
+        """登记命令行子命令；它自动也是 MCP 工具（mcp=False 只给长驻、交互式的命令用）。"""
+        self._host._add_command(CliCommand(name, add_parser, run, self.name, order, mcp))
 
     def add_hook(self, hook: str, fn: Callable) -> None:
         """登记核心钩子（见 CORE_HOOKS）。"""

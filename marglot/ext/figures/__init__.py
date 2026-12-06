@@ -1,10 +1,10 @@
-"""内置插件 figures：正文图片登记与预览（PDF 图经 pdftoppm 转 PNG，缓存在 <state>/previews/）。
+"""内置插件 figures：正文图片登记；PDF 图在浏览器里用 pdf.js 按显示宽度与像素密度渲染（矢量清晰，前端 static/figures.js）。
 
 - 钩子 ``doc.assets``：渲染前按稿件的 \\graphicspath 配好图片登记表（存在 ``PaperState.ext["figures"]``，跨构建保留），
   渲染器据此给 \\includegraphics 生成 <img>；
 - 钩子 ``doc.signature``：登记过的图片源文件改动时更新页面版本；
-- 钩子 ``doc.rebuilt``：命令行 rebuild 预先生成缺失的预览（``--no-previews`` 跳过），输出 ``previews`` 与“图片预览 n/m”；
-- HTTP：``GET /api/papers/{pid}/figures/{fid}.png``（只按登记过的编号提供）。
+- 钩子 ``doc.rebuilt``：命令行 rebuild 输出 ``figures``（登记的图）与“插图 n 张（PDF n）”；
+- HTTP：``GET /api/papers/{pid}/figures/{fid}.{pdf|png|jpg|jpeg}``（只按登记过的编号与扩展名提供源文件）。
 关闭后渲染器拿不到图片登记表，正文中的图片显示为“图片插件未启用”占位，图片接口不存在。
 """
 
@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
 from ...plugins import Plugin, PluginContext
-from .registry import FigureRegistry
+from .registry import MEDIA_TYPES, FigureRegistry
 
 LANGS = ("zh", "en")
 KEY = "figures"  # PaperState.ext 里本插件的键
@@ -30,8 +30,7 @@ def registry_of(state) -> FigureRegistry | None:
 def attach(pipe, envs) -> FigureRegistry:
     figures = pipe.ext.get(KEY)
     if figures is None:
-        figures = pipe.ext[KEY] = FigureRegistry(pipe.paper.id, pipe.paper.dir, pipe.paper.manuscript, pipe.state_dir,
-                                                 {}, doc_id=pipe.doc.id)
+        figures = pipe.ext[KEY] = FigureRegistry(pipe.paper.id, pipe.paper.dir, pipe.paper.manuscript, {}, doc_id=pipe.doc.id)
     figures.graphicspaths = {lang: envs[lang].graphicspath for lang in LANGS}
     figures.bases = {lang: pipe.doc.lang_dir(lang) for lang in LANGS}
     return figures
@@ -49,32 +48,25 @@ def signature_parts(paper, repo, state_dir, ext) -> list[str]:
 
 
 def rebuilt(state, built, args) -> dict:
-    previews = []
     figures = registry_of(state)
-    if not getattr(args, "no_previews", False) and figures is not None:
-        for fid in list(figures.items):
-            path = figures.preview(fid)
-            previews.append({"id": fid, "file": str(figures.items[fid].source), "preview": str(path) if path else None})
-    lines = []
-    if previews:
-        missing = [p for p in previews if not p["preview"]]
-        lines.append(f"  图片预览 {len(previews) - len(missing)}/{len(previews)}")
-    return {"fields": {"previews": previews}, "lines": lines}
+    items = [{"id": ref.id, "file": str(ref.source), "pdf": ref.pdf} for ref in (figures.items.values() if figures else [])]
+    lines = [f"  插图 {len(items)} 张（PDF {sum(i['pdf'] for i in items)}，浏览器按显示宽度渲染）"] if items else []
+    return {"fields": {"figures": items}, "lines": lines}
 
 
 def routes(app, services) -> None:
     registry = services["registry"]
 
-    @app.get("/api/papers/{pid}/figures/{fid}.png")
-    def figure(pid: str, fid: str, doc: str | None = None) -> FileResponse:
-        if not re.fullmatch(r"[0-9a-f]{16}", fid):
+    @app.get("/api/papers/{pid}/figures/{fid}.{ext}")
+    def figure(pid: str, fid: str, ext: str, doc: str | None = None) -> FileResponse:
+        if not re.fullmatch(r"[0-9a-f]{16}", fid) or "." + ext not in MEDIA_TYPES:
             raise HTTPException(404, "图片编号不合法")
         figures = registry_of(registry.state(pid, doc))
-        path = figures.preview(fid) if figures is not None else None
-        if path is None or not path.is_file():
-            raise HTTPException(404, "没有这张图的预览")
-        media = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-        return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
+        path = figures.file(fid, ext) if figures is not None else None
+        if path is None:
+            raise HTTPException(404, "没有这张图")
+        # 地址里带版本号 v（源文件修改时间），图改了换新地址。
+        return FileResponse(path, media_type=MEDIA_TYPES["." + ext], headers={"Cache-Control": "private, max-age=3600"})
 
 
 def _setup(ctx: PluginContext) -> None:
@@ -82,10 +74,11 @@ def _setup(ctx: PluginContext) -> None:
     ctx.add_hook("doc.signature", signature_parts)
     ctx.add_hook("doc.rebuilt", rebuilt)
     ctx.add_routes(routes)
+    ctx.add_style("static/figures.css")
+    ctx.add_script("static/figures.js")
 
 
 FIGURES = Plugin(
-    name="figures", version="1", summary="正文图片与 PDF 图预览（pdftoppm 转 PNG）",
+    name="figures", version="2", summary="正文图片：PDF 图由浏览器里的 pdf.js 按显示宽度渲染（矢量清晰），PNG / JPG 原样显示",
     setup=_setup, requires=("source-latex",),
-    capabilities=("exec:pdftoppm（PDF 图转 PNG 预览）", "write:<论文>/paper-session/review/previews/"),
 )

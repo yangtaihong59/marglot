@@ -322,3 +322,46 @@ def fingerprint(text: str) -> str:
     import hashlib
 
     return hashlib.sha1(normalized(text).encode("utf-8")).hexdigest()[:8]
+
+
+# 目录标题：书签版本、修订宏与不显示的命令。
+TOC_DROP_ONE = {"label", "revdel", "revdelblk", "index"}   # 连同一个参数丢掉
+TOC_KEEP_ONE = {"revadd"}                                  # 只保留参数
+TOC_DROP_BARE = {"protect", "nolinebreak", "linebreak", "newline", "unskip", "hfill"}
+
+
+def toc_title_source(title: str) -> str:
+    """标题源码 → 目录用的源码：``\\texorpdfstring{A}{B}`` 取 B，``\\revdel{x}`` 丢弃、``\\revadd{y}`` 留 y，
+    去掉 ``\\label``、``\\protect`` 等；其余（文字、``$..$`` 公式、普通宏）原样保留，交给渲染器。
+    不平衡的输入原样返回。"""
+    try:
+        return _toc_clean(title)
+    except TexError:
+        return title
+
+
+def _toc_clean(src: str) -> str:
+    out: list[str] = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if c != "\\":
+            out.append(c)
+            i += 1
+            continue
+        name, j = read_command(src, i)
+        if name == "texorpdfstring":
+            _, j = read_group(src, j)
+            pdf, j = read_group(src, j)
+            out.append(_toc_clean(pdf or ""))
+        elif name in TOC_DROP_ONE:
+            _, j = read_group(src, j)
+        elif name in TOC_KEEP_ONE:
+            arg, j = read_group(src, j)
+            out.append(_toc_clean(arg or ""))
+        elif name in TOC_DROP_BARE:
+            j = skip_ws(src, j, allow_par=False) if name == "protect" else j
+        else:
+            out.append(src[i:j])
+        i = j
+    return re.sub(r"\s+", " ", "".join(out)).strip()

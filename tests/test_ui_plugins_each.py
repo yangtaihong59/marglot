@@ -17,10 +17,11 @@ from test_ui_plugins import serve  # noqa: E402
 GONE = {
     "builds": ["#docs-panel .bstate"],
     "pages": ["#pages-chip"],
+    "pdf-view": ["#pdf-chip", "#settings-panel [data-section=pdf]"],
     "init-docs": ["#docs-panel [data-act=declaration]", "#toml-dialog"],
     "evidence-ui": ["#f-evidence", "#ev-overview-btn"],
     "katex": ["script[src*='katex.min.js']", "#doc .katex"],
-    "figures": ["#doc img.fig-img"],
+    "figures": ["#doc .fig-img"],
     "floats": ["#settings-panel [data-plugin=floats]:not([hidden])"],
     "sync-badges": ["#settings-panel [data-plugin=sync-badges]:not([hidden])", "#doc .badge.sync"],
     "diff-view": ["#settings-panel [data-plugin=diff-view]:not([hidden])", "#pbar-diff"],

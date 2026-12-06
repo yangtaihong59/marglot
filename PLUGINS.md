@@ -2,6 +2,8 @@
 
 Marglot 的核心只管论文与文档注册、段落模型与中英对齐、批注存储合同、HTTP 与事件总线、插件加载。其余功能，包括 LaTeX 解析、KaTeX、diff、同步、导出、构建、页数、证据、目录、批注侧栏、阅读进度、快捷键说明和草稿，都是插件。内置插件与第三方插件用的是同一套接口。
 
+**命令行与 MCP 皆可**：网页能做的事，命令行和 MCP 都能做。插件用 `ctx.add_command` 登记的命令行子命令自动也是 MCP 工具（`python -m marglot mcp`），插件作者不用写任何 MCP 代码。
+
 核心不按名字认插件：后端核心模块与前端 `app.js`、`plugins.js` 只经钩子、插槽、事件与服务调用插件；唯一按名字列出插件的是组合根 `marglot/builtin.py`。内置插件的实现在 `marglot/ext/<插件>/`。`tests/test_boundaries.py` 检查：核心不导入 `marglot.ext`、插件之间不互相导入、插件不导入核心的私有符号、核心文件里不出现插件名（例外逐条写明原因）。
 
 ## 1. 最小插件
@@ -54,7 +56,7 @@ greeting = "你好"
 |---|---|
 | `ctx.add_routes(register)` | `register(app, services)` 挂 FastAPI 路由。`services`：`registry`、`cfg`、`get_built`。路由自动经过访问守卫与 CSP |
 | `ctx.options` | 宿主运行参数：`create_app(..., **options)` 的关键字参数，命令行 `serve` 上插件登记的参数也原样放在这里 |
-| `ctx.add_command(name, add_parser, run, order=70)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int` |
+| `ctx.add_command(name, add_parser, run, order=70, mcp=True)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int`。它自动也是 MCP 工具：参数定义转成工具的输入格式，调用即运行该命令、返回标准输出；输出 JSON 最便于代理使用。只有长驻、交互式的命令才传 `mcp=False` |
 | `ctx.add_serve_args(fn)` | 给 `serve` 加参数 |
 | `ctx.add_script(path, early=False)` / `ctx.add_style(path, early=False)` | 前端资源，只允许 `static/**.js/.css`；`early=True` 放在核心脚本与样式之前（第三方库） |
 | `ctx.add_hook(name, fn)` | 核心钩子，见下表 |

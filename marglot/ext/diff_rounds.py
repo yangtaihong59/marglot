@@ -2,7 +2,8 @@
 
 - 钩子 ``doc.base``：选定对比基准（config 的 ``default_base``：last-round / 显式 ref / 同步 tag / HEAD；或页面所选 ref），
   用同一组源/渲染插件渲染基准版本，供核心逐段标记新增/修改/删除并做行内 diff；
-- HTTP：``GET /api/papers/{pid}/refs``（基准候选）、``GET /api/papers/{pid}/para-diff``（某段相对某基准的对比）；
+- HTTP：``GET /api/papers/{pid}/refs``（基准候选）、``GET /api/papers/{pid}/para-diff``（某段相对某基准的对比）、
+  ``GET /api/papers/{pid}/read-base``（“读后有改动”的段落在标为已读时所在的版本）；
 - 前端：基准下拉、“改动段落显示对比”、“只看本轮改过的段落”、段落工具条“对比”、批注里的“改前与改后”。
 
 轮次快照 ``refs/paper-review/<论文>/round-<n>`` 仍由核心在提交时写（批注数据的一部分），本插件只读取。
@@ -14,13 +15,14 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
 
 from .. import gitinfo
 from ..config import PaperConfig
-from ..document import manuscript_prefix
+from ..document import Pipeline, manuscript_prefix
 from ..gitinfo import git, resolve
 from ..plugins import Plugin, PluginContext
 from ..providers import GitProvider
@@ -159,6 +161,57 @@ def base(pipe) -> dict:
     return {"name": base_name, "commit": base_commit, "note": base_note, "error": error, "rendered": rendered}
 
 
+READ_BASE_LIMIT = 12  # 找读时版本最多渲染的候选版本数（每个约 0.3 s，结果按提交缓存）
+
+
+def para_shas(state, commit: str) -> dict[str, dict[str, str]]:
+    """某个版本里各段的内容指纹 {段落编号: {语言: sha}}（用同一组源/渲染插件渲染该版本；按提交缓存）。"""
+    cache = state.ext.setdefault("diff-rounds", {}).setdefault("para_shas", {})
+    if commit not in cache:
+        doc = state.doc
+        pipe = Pipeline(state.paper, state.repo, doc, False, state.state_dir, None, state.plugins, ext={})
+        rendered = pipe.render_at(GitProvider(state.repo, commit, doc.root.relative_to(state.repo).as_posix()))
+        shas: dict[str, dict[str, str]] = {}
+        for lang, result in rendered.items():
+            for item in result.items:
+                if item.type == "block" and item.id and item.sha:
+                    shas.setdefault(item.id, {})[lang] = item.sha
+        cache[commit] = shas
+    return cache[commit]
+
+
+def _when(stamp: str | None) -> float | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def read_candidates(repo: Path, prefix: str, mark: dict, rounds: list[dict]) -> list[tuple[str, float | None]]:
+    """可能是读时版本的提交及其时间：先用读时记下的版本，再按与读时时间的远近（前后都算：读时的未提交改动
+    常在稍后才提交）试轮次快照与涉及稿件的提交。"""
+    timed: list[tuple[str, float | None]] = []
+    for r in rounds:
+        for ref in (r.get("snapshot_sha"), r.get("commit_sha")):
+            if ref:
+                timed.append((ref, _when(r.get("submitted_at"))))
+    log = git(repo, "log", "-n", "200", "--format=%H%x09%cI", "--", prefix, check=False)
+    for line in log.splitlines():
+        sha, _, stamp = line.partition("\t")
+        timed.append((sha, _when(stamp)))
+    at = _when(mark.get("read_at"))
+    if at is not None:
+        timed.sort(key=lambda x: (x[1] is None, abs((x[1] or 0) - at)))
+    out: list[tuple[str, float | None]] = []
+    seen: set[str] = set()
+    for ref, when in [(mark.get("commit_sha"), at)] + timed:
+        commit = gitinfo.resolve(repo, ref) if ref else None
+        if commit and commit not in seen:
+            seen.add(commit)
+            out.append((commit, when))
+    return out
+
+
 def routes(app, services) -> None:
     registry, cfg, get_built = services["registry"], services["cfg"], services["get_built"]
 
@@ -190,6 +243,36 @@ def routes(app, services) -> None:
                 return {"base": base, "para": para, "changed": row.get("changed"), "diff": row.get("diff"),
                         "base_note": built.doc["header"]["base"].get("note")}
         raise HTTPException(404, "没有这个段落")
+
+    @app.get("/api/papers/{pid}/read-base")
+    def read_base(pid: str, para: str, doc: str | None = None) -> dict:
+        """“读后有改动”：找该段标为已读时的版本（段落指纹与已读记录一致的提交或快照），交给 para-diff 做对比。"""
+        if len(para) > 200:
+            raise HTTPException(400, "参数不合法")
+        state = registry.state(pid, doc)
+        paper = registry.paper(pid)
+        store = registry.store(pid)
+        mark = store.reads(state.doc_id).get(para)
+        if not mark:
+            raise HTTPException(404, "这一段没有已读记录")
+        want = {lang: mark.get(f"{lang}_sha") for lang in ("zh", "en") if mark.get(f"{lang}_sha")}
+        candidates = read_candidates(cfg.repo, manuscript_prefix(paper, cfg.repo), mark, store.rounds())
+        for commit, _ in candidates[:READ_BASE_LIMIT]:
+            try:
+                got = para_shas(state, commit).get(para, {})
+            except Exception:  # noqa: BLE001 - 某个旧版本读不出时试下一个
+                continue
+            if want and all(got.get(lang) == sha for lang, sha in want.items()):
+                return {"base": commit, "para": para, "read_at": mark.get("read_at"), "exact": True}
+        # 读时的稿件没有提交过（当时有未提交改动，旧记录也没记版本）：退而用读时之前最近的一版，并明确说明。
+        at = _when(mark.get("read_at"))
+        before = [(c, t) for c, t in candidates if t is not None and at is not None and t <= at + 1]
+        if before:
+            commit, when = max(before, key=lambda x: x[1])
+            return {"base": commit, "para": para, "read_at": mark.get("read_at"), "exact": False,
+                    "base_time": datetime.fromtimestamp(when, timezone.utc).isoformat(timespec="seconds")}
+        raise HTTPException(404, "找不到标为已读时的版本：当时的稿件未提交、也不在任何轮次快照里。"
+                                 "可以重新标为已读（今后会同时记下版本），或在设置里选对比基准查看改动")
 
 
 def _setup(ctx: PluginContext) -> None:

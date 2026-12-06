@@ -18,6 +18,7 @@ from pathlib import Path
 from . import gitinfo
 from .config import DocConfig, PaperConfig
 from .model import SECTION_LEVELS, Item
+from .outline import language_outlines
 from .providers import WorktreeProvider
 
 LANGS = ("zh", "en")
@@ -91,7 +92,7 @@ NO_SYNC = {"ok": False, "result": None, "error": "本文档未参与同步检查
 NO_BASE = {"ref": "", "commit": None, "short": "", "note": "", "requested": None, "disabled": True}
 # /document 响应的字段顺序：核心字段在前（PAYLOAD_HEAD），插件在 doc.finish 里补的字段按插件顺序跟在其后，
 # 最后是 PAYLOAD_TAIL。默认集合下与插件化之前的响应逐字节相同。
-PAYLOAD_HEAD = ("paper", "document", "header", "rows", "toc", "bib")
+PAYLOAD_HEAD = ("paper", "document", "header", "rows", "toc", "toc_langs", "bib")
 PAYLOAD_TAIL = ("sync_global", "stats", "options")
 
 
@@ -270,17 +271,24 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
         rows.append(row)
 
     # 基准中有、当前已删除的段落：放在其前一个仍存在的条目之后。
+    ghosts: list[tuple[str, dict]] = []  # 按语言的标题序列也要知道它们的位置：(key, {语言: 其前一个该语言仍有的条目})
     if has_base:
         present = set(order)
         positions = {row["key"]: i for i, row in enumerate(rows)}
         inserts: dict[int, list[dict]] = {}
         previous_present = None
+        lang_keys = {lang: set(keys[lang]) for lang in LANGS}
+        previous_in: dict[str, str | None] = {lang: None for lang in LANGS}
         for key in base_order:
             if key in present:
                 previous_present = key
+                for lang in LANGS:
+                    if key in lang_keys[lang]:
+                        previous_in[lang] = key
                 continue
             if not key.startswith("b:"):
                 continue
+            ghosts.append((key, dict(previous_in)))
             ghost = {"type": "block", "key": key, "id": key[2:], "deleted": True, "kind": "deleted",
                      "zh": None, "en": None, "diff": {}, "changed": {}, "sync": {"state": "deleted", "warnings": []},
                      "media": [], "media_shared": False, "wide": False, "unmarked": key.startswith("b:~")}
@@ -364,6 +372,8 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
         for i, r in enumerate(rows)
         if r["type"] == "heading" and r["level"] in SECTION_LEVELS
     ]
+    # 按语言的标题序列（目录按一种语言的标题建；上面的 outline 字段保持不变，向后兼容）。
+    by_lang = language_outlines(entries, keys, ghosts)
     bib = {}
     for lang in LANGS:
         bib.update(rendered[lang].bib_tables(lang))
@@ -373,6 +383,7 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
         "header": header,
         "rows": rows,
         "toc": outline,
+        "toc_langs": by_lang,
         "bib": bib,
         "sync_global": global_sync,
         "stats": doc_stats,

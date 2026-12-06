@@ -9,12 +9,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .texutil import TexError, match_brace, read_optional, skip_ws, uncomment
+from .texutil import TABULAR_ENVS, TexError, match_brace, read_optional, skip_ws, uncomment
 
 DEFINE = re.compile(r"\\(newcommand|renewcommand|providecommand|DeclareRobustCommand)\*?\s*")
+ENV_DEFINE = re.compile(r"\\(?:newenvironment|renewenvironment)\*?\s*")
+BEGIN_ENV = re.compile(r"\\begin\s*\{([^{}]+)\}")
 UNSAFE = re.compile(
-    r"\\(?:if[A-Za-z]*|else|fi|csname|endcsname|expandafter|def|gdef|edef|let|makeatletter|makeatother"
-    r"|PackageError|begingroup|endgroup|@[A-Za-z]+|noexpand|futurelet|afterassignment|relax\b|setbox|colorbox)"
+    r"\\(?:if[A-Za-z]*|else|fi|csname|endcsname|expandafter|def|gdef|edef|xdef|let|global|detokenize"
+    r"|makeatletter|makeatother|PackageError|begingroup|endgroup|@[A-Za-z]+|noexpand|futurelet"
+    r"|afterassignment|relax|setbox|savebox|usebox|sbox|colorbox)(?![A-Za-z])"
 )
 
 
@@ -81,6 +84,43 @@ def parse_definitions(text: str, source: str) -> list[Macro]:
             continue
         found.append(Macro(match[1], 0, None, r"\operatorname{" + text[match.end() : end - 1] + "}", source))
     return found
+
+
+def parse_tabular_envs(text: str) -> dict[str, str]:
+    """解析 \\newenvironment / \\renewenvironment：开始代码含 \\begin{X}（X 属 TABULAR_ENVS）时记为 X 的别名。"""
+    text = uncomment(text)
+    aliases: dict[str, str] = {}
+    for match in ENV_DEFINE.finditer(text):
+        i = match.end()
+        try:
+            j = skip_ws(text, i)
+            if j >= len(text) or text[j] != "{":
+                continue
+            end = match_brace(text, j)
+            name = text[j + 1 : end - 1].strip()
+            if not name:
+                continue
+            nargs_text, i = read_optional(text, end)
+            nargs = int(nargs_text) if nargs_text and nargs_text.strip().isdigit() else 0
+            _, i = read_optional(text, i) if nargs else (None, i)
+            j = skip_ws(text, i)
+            if j >= len(text) or text[j] != "{":
+                continue
+            end = match_brace(text, j)
+            begin_code = text[j + 1 : end - 1]
+            # 确认结束代码组存在，跳过残缺定义。
+            j = skip_ws(text, end)
+            if j >= len(text) or text[j] != "{":
+                continue
+            match_brace(text, j)
+        except (TexError, ValueError):
+            continue
+        target = next((m[1].strip() for m in BEGIN_ENV.finditer(begin_code) if m[1].strip() in TABULAR_ENVS), None)
+        if target is not None:
+            aliases[name] = target
+        else:
+            aliases.pop(name, None)
+    return aliases
 
 
 def katex_macros(macros: dict[str, Macro]) -> dict[str, str]:

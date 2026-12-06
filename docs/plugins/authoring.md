@@ -66,7 +66,7 @@ python -m marglot hello --paper example
 |---|---|
 | `ctx.add_routes(register)` | `register(app, services)` 挂 FastAPI 路由。`services` 含 `registry`、`cfg`、`get_built`。路由自动经过访问守卫与 CSP |
 | `ctx.options` | 宿主运行参数：`create_app(..., **options)` 的关键字参数，命令行 `serve` 上插件登记的参数也原样放在这里 |
-| `ctx.add_command(name, add_parser, run, order=70)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int`。`order` 决定在帮助里的位置 |
+| `ctx.add_command(name, add_parser, run, order=70, mcp=True)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int`。`order` 决定在帮助里的位置。它自动也是 MCP 工具（见[命令行与 MCP](../guide/mcp)），插件不用写任何 MCP 代码；输出 JSON 最便于代理使用。只有长驻、交互式的命令才传 `mcp=False` |
 | `ctx.add_serve_args(fn)` | 给 `serve` 加参数 |
 | `ctx.add_script(path, early=False)`、`ctx.add_style(path, early=False)` | 前端资源，只允许 `static/` 下的 `.js` / `.css`；`early=True` 放在核心脚本与样式之前（用于第三方库） |
 | `ctx.add_hook(name, fn)` | 核心钩子，见下表 |

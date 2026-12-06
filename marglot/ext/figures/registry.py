@@ -1,5 +1,5 @@
-"""插图：按 \\graphicspath 找到图文件，提供 PNG 预览（论文自带的 figures/previews/*.png，
-缺失或比 PDF 旧时用 pdftoppm 生成，缓存在 <论文>/paper-session/review/previews/）。
+"""插图：按 \\graphicspath 找到图文件并登记。PDF 图原样交给浏览器（前端用 pdf.js 按显示宽度渲染，保持矢量清晰），
+PNG / JPG 原样发送。
 
 服务端只按登记过的编号提供图片，不接受任意路径。
 """
@@ -7,16 +7,11 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from ... import tools
-
 EXTENSIONS = ("", ".pdf", ".png", ".jpg", ".jpeg")
-PREVIEW_DPI = 200
-STALE_TOLERANCE = 120.0  # 秒；预览比 PDF 旧超过这个量才视为过期
+MEDIA_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
 
 @dataclass
@@ -26,23 +21,25 @@ class FigureRef:
     source: Path
     url: str
 
+    @property
+    def pdf(self) -> bool:
+        return self.source.suffix.lower() == ".pdf"
+
     def as_dict(self) -> dict:
-        return {"id": self.id, "name": self.name, "url": self.url, "file": self.source.name}
+        return {"id": self.id, "name": self.name, "url": self.url, "file": self.source.name, "pdf": self.pdf}
 
 
 class FigureRegistry:
-    def __init__(self, paper_id: str, paper_dir: Path, manuscript: Path, cache_dir: Path,
-                 graphicspaths: dict[str, list[str]], doc_id: str | None = None):
+    def __init__(self, paper_id: str, paper_dir: Path, manuscript: Path, graphicspaths: dict[str, list[str]],
+                 doc_id: str | None = None):
         self.paper_id = paper_id
         self.paper_dir = paper_dir.resolve()
         self.manuscript = manuscript.resolve()
-        self.cache_dir = cache_dir
         self.graphicspaths = graphicspaths
         self.doc_id = doc_id
         # 各语言主文件所在目录（\graphicspath 相对它解析）；未设置时为 <稿件>/zh 与 <稿件>。
         self.bases: dict[str, Path] = {}
         self.items: dict[str, FigureRef] = {}
-        self.lock = threading.Lock()
 
     def register(self, lang: str, name: str) -> FigureRef | None:
         base = self.bases.get(lang) or (self.manuscript / "zh" if lang == "zh" else self.manuscript)
@@ -50,7 +47,7 @@ class FigureRegistry:
         for directory in dirs:
             for ext in EXTENSIONS:
                 candidate = (base / directory / (name + ext)).resolve()
-                if candidate.is_file() and candidate.is_relative_to(self.paper_dir):
+                if candidate.is_file() and candidate.is_relative_to(self.paper_dir) and candidate.suffix.lower() in MEDIA_TYPES:
                     return self._add(name, candidate)
         # 中文稿可能没有自己的 graphicspath：退回英文稿的。
         if lang == "zh":
@@ -64,66 +61,14 @@ class FigureRegistry:
         except OSError:
             version = 0
         doc_q = f"&doc={self.doc_id}" if self.doc_id and self.doc_id != "main" else ""
-        ref = FigureRef(fid, name, path, f"api/papers/{self.paper_id}/figures/{fid}.png?v={version}{doc_q}")
+        ext = path.suffix.lower().lstrip(".")
+        ref = FigureRef(fid, name, path, f"api/papers/{self.paper_id}/figures/{fid}.{ext}?v={version}{doc_q}")
         self.items[fid] = ref
         return ref
 
-    def preview(self, fid: str) -> Path | None:
-        """返回可直接发送的 PNG/JPG 路径；需要时生成。"""
+    def file(self, fid: str, ext: str) -> Path | None:
+        """登记过的图片源文件（扩展名须与登记的一致）；没有时为 None。"""
         ref = self.items.get(fid)
-        if ref is None:
+        if ref is None or ref.source.suffix.lower().lstrip(".") != ext or not ref.source.is_file():
             return None
-        source = ref.source
-        if source.suffix.lower() in (".png", ".jpg", ".jpeg"):
-            return source
-        if source.suffix.lower() != ".pdf":
-            return None
-        bundled = source.parent / "previews" / (source.stem + ".png")
-        try:
-            pdf_mtime = source.stat().st_mtime
-        except OSError:
-            return None
-        if bundled.is_file() and bundled.stat().st_mtime + STALE_TOLERANCE >= pdf_mtime:
-            return bundled
-        return self.generate(source)
-
-    def generate(self, source: Path) -> Path | None:
-        stat = source.stat()
-        digest = hashlib.sha1(f"{source}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()[:10]
-        target = self.cache_dir / "previews" / f"{source.stem}-{digest}.png"
-        if target.is_file():
-            return target
-        if shutil.which("pdftoppm") is None:
-            return None
-        with self.lock:
-            if target.is_file():
-                return target
-            target.parent.mkdir(parents=True, exist_ok=True)
-            stem = target.with_suffix("")
-            try:
-                tools.run("figures", ["pdftoppm", "-png", "-r", str(PREVIEW_DPI), "-f", "1", "-l", "1", "-singlefile",
-                                   str(source), str(stem)], check=True, timeout=120, text=False)
-            except (tools.CalledProcessError, tools.TimeoutExpired, OSError):
-                return None
-            # 清理同一图的旧版本缓存。
-            for old in target.parent.glob(f"{source.stem}-*.png"):
-                if old != target:
-                    try:
-                        old.unlink()
-                    except OSError:
-                        pass
-        return target if target.is_file() else None
-
-    def status(self) -> list[dict]:
-        rows = []
-        for ref in self.items.values():
-            source = ref.source
-            bundled = source.parent / "previews" / (source.stem + ".png")
-            kind = "image"
-            if source.suffix.lower() == ".pdf":
-                if bundled.is_file() and bundled.stat().st_mtime + STALE_TOLERANCE >= source.stat().st_mtime:
-                    kind = "bundled-preview"
-                else:
-                    kind = "generated-preview"
-            rows.append({"id": ref.id, "file": str(source), "preview": kind})
-        return rows
+        return ref.source

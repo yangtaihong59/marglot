@@ -107,7 +107,6 @@ disable = ["drafts"]                 # 关闭：默认开启的插件
 | 路径 | 内容 |
 |---|---|
 | `annotations.sqlite` | 批注、已读标记、轮次记录 |
-| `previews/` | PDF 图片预览缓存 |
 | `cache/` | `rebuild` 写出的渲染快照与统计 |
 | `builds/` | 编译日志与结果（`builds` 插件） |
 | `events/` | 提交一轮时写出的事件（`round-events` 插件） |

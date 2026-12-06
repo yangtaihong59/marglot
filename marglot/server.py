@@ -23,6 +23,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from . import branding, config, gitinfo, tools
+from . import rounds as roundsmod
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
 from .plugins import PluginError, PluginHost, available_plugins
@@ -325,10 +326,16 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         did = registry.doc(pid, doc).id
         payload = await json_body(request)
         items = payload.get("items") if isinstance(payload.get("items"), list) else [payload]
+        commit = None
+        if any(bool(item.get("read", True)) for item in items[:2000]):
+            # 记下读时的稿件版本（提交，或含未提交改动的工作区快照），“读后有改动”据此复原读时那一版。
+            paper = registry.paper(pid)
+            commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo),
+                                           f"refs/paper-review/{paper.name}/reads")
         try:
             for item in items[:2000]:
                 store.set_read(str(item.get("para_id", "")), bool(item.get("read", True)), item.get("zh_sha"),
-                               item.get("en_sha"), doc=did)
+                               item.get("en_sha"), doc=did, commit_sha=commit)
         except StoreError as exc:
             raise store_error(exc) from None
         return {"reads": store.reads(did)}
@@ -342,21 +349,10 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         store = registry.store(pid)
         paper = registry.paper(pid)
         payload = await json_body(request)
-        head = gitinfo.head(cfg.repo)
-        sync_tag = host.hook("round.sync_tag")  # 稿件当前的同步点（没有提供者时不记）
-        tag = sync_tag(paper) if sync_tag else None
-        # 记下此刻页面所渲染的稿件（工作区，含未提交改动），作为下一轮“和上一轮对比”的基准。
-        number = store.current_round()["round"]
-        snap = gitinfo.snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo),
-                                f"refs/paper-review/{paper.name}/round-{number}",
-                                f"paper-review: {paper.name} 第 {number} 轮提交时的稿件快照")
         try:
-            submitted = store.submit_round(commit=head.get("commit"), sync_tag=tag,
-                                           note=str(payload.get("note") or "")[:2000] or None, snapshot=snap)
+            return roundsmod.submit(cfg, paper, store, host, payload.get("note"), paper.state_dir(state_root))
         except StoreError as exc:
             raise store_error(exc) from None
-        host.emit("round.submitted", paper=paper, state_dir=paper.state_dir(state_root), submitted=submitted, store=store)
-        return {"submitted": submitted, "current": store.current_round()}
 
     return app
 

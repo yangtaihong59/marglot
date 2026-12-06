@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from .macros import Macro, parse_definitions
+from .macros import Macro, parse_definitions, parse_tabular_envs
 from .texutil import (
     FLOAT_ENVS,
     LIST_ENVS,
@@ -152,6 +152,9 @@ class LabelRef:
     source: str  # aux | source
     page: str = ""
     source_number: str = ""
+    external: str = ""
+    href: str | None = None
+    key: str = ""
 
 
 class RefResolver:
@@ -166,7 +169,7 @@ class RefResolver:
         src = self.source.get(key)
         if info is not None:
             kind = info.kind if info.anchor else (src[1] if src else "label")
-            return LabelRef(info.number, kind, "aux", info.page, src[0] if src else "")
+            return LabelRef(info.number, kind, "aux", info.page, src[0] if src else "", info.external, info.href, info.key)
         if src is not None:
             return LabelRef(src[0], src[1], "source", "", src[0])
         return None
@@ -315,7 +318,7 @@ ACCENT_MARKS = {
 STAR_COMMANDS = {
     "section", "subsection", "subsubsection", "paragraph", "vspace", "hspace", "\\", "ref", "footnote", "caption",
     "cite", "citet", "citep", "citeauthor", "includegraphics", "newcommand", "renewcommand", "providecommand",
-    "DeclareRobustCommand", "label", "item",
+    "DeclareRobustCommand", "newenvironment", "renewenvironment", "label", "item",
 }
 CITE_COMMANDS = {
     "cite", "citep", "citet", "citealp", "citealt", "citeauthor", "citeyear", "citeyearpar", "citenum", "Citet",
@@ -363,6 +366,7 @@ class FloatCtx:
     kind: str
     label: str | None
     wide: bool
+    seen_table: bool = False
 
 
 @dataclass
@@ -384,9 +388,11 @@ class Renderer:
         figures,
         names: dict[str, str],
         doc_class: str = "IEEEtran",
+        env_aliases: dict[str, str] | None = None,
     ):
         self.lang = lang
         self.macros = dict(macros)
+        self.env_aliases: dict[str, str] = dict(env_aliases or {})
         self.tables = tables
         self.refs = refs
         self.bib = bib
@@ -415,6 +421,18 @@ class Renderer:
         self.pending_ctx: tuple[int, int] | None = None
 
     def format_counter(self, kind: str, n: int) -> str:
+        custom = self.expand_counter(kind, n)
+        if custom is not None:
+            return custom
+        if self.doc_class == "IEEEtran":
+            if kind == "table":
+                return roman(n)
+            return str(n)
+        return str(n)
+
+    def expand_counter(self, kind: str, n: int) -> str | None:
+        """按稿件对 \\the<计数器> 的重定义排编号（如 S\\arabic{table}、\\thesection.\\arabic{subsection}）；
+        没有重定义或排不出时为 None。"""
         macro = self.macros.get("the" + kind)
         if macro and macro.safe:
             body = macro.body
@@ -424,14 +442,11 @@ class Renderer:
             body = re.sub(r"\\roman\s*\{[^{}]*\}", roman(n).lower(), body)
             body = re.sub(r"\\Alph\s*\{[^{}]*\}", alpha(n), body)
             body = re.sub(r"\\alph\s*\{[^{}]*\}", alpha(n).lower(), body)
+            body = body.replace("\\the" + "subsection", self.heading_numbers.get("subsection", ""))
             body = body.replace("\\the" + "section", self.heading_numbers.get("section", ""))
             if "\\" not in body:
                 return body
-        if self.doc_class == "IEEEtran":
-            if kind == "table":
-                return roman(n)
-            return str(n)
-        return str(n)
+        return None
 
     def heading_number(self, level: str) -> str:
         if level == "part":
@@ -448,14 +463,20 @@ class Renderer:
             self.counters["subsection"] += 1
             self.counters["subsubsection"] = 0
             sec = self.heading_numbers.get("section", "")
-            if self.doc_class == "IEEEtran":
+            custom = self.expand_counter("subsection", self.counters["subsection"])
+            if custom is not None:  # 稿件重定义了 \thesubsection（如 S5.7）
+                num = custom
+            elif self.doc_class == "IEEEtran":
                 num = f"{sec}-{alpha(self.counters['subsection'])}"
             else:
                 num = f"{sec}.{self.counters['subsection']}"
         else:
             self.counters["subsubsection"] += 1
             sub = self.heading_numbers.get("subsection", "")
-            if self.doc_class == "IEEEtran":
+            custom = self.expand_counter("subsubsection", self.counters["subsubsection"])
+            if custom is not None:
+                num = custom
+            elif self.doc_class == "IEEEtran":
                 num = f"{sub}{self.counters['subsubsection']}"
             else:
                 num = f"{sub}.{self.counters['subsubsection']}"
@@ -889,6 +910,8 @@ class Parser:
         if name in TEXT_MATH:
             out.add(Math("\\" + name))
             return
+        if macro is not None and not macro.safe and self.fallback_macro(out, macro):
+            return
         self.unknown(out, name, star, start)
 
     def skip_args(self, nopt: int, nreq: int) -> None:
@@ -934,6 +957,31 @@ class Parser:
         self.expansions += 1
         self.src = self.src[: start] + expansion + self.src[self.pos :]
         self.pos = start
+
+    def fallback_macro(self, out: Builder, macro: Macro) -> bool:
+        """含无法展开 TeX 原语的用户宏：不展开，改为渲染其最后一个必选参数。"""
+        nreq = macro.nargs - (1 if macro.default is not None else 0)
+        if nreq <= 0:
+            return False
+        if macro.default is not None:
+            self.take_optional()
+        req = [self.take() for _ in range(nreq)]
+        last = req[-1]
+        in_table_after = bool(
+            self.r.float_stack and self.r.float_stack[-1].kind == "table" and self.r.float_stack[-1].seen_table
+        )
+        if in_table_after:
+            nodes = self.r.flow(last)
+            if nodes:
+                out.block(Node("div", {"class": "tab-note"}, nodes))
+                self.r.last_char = ""
+        elif out.mode == "flow":
+            for node in self.r.flow(last):
+                out.block(node)
+            self.r.last_char = ""
+        else:
+            out.add(self.r.inline(last))
+        return True
 
     def unknown(self, out: Builder, name: str, star: bool, start: int) -> None:
         """未知宏：以可见源码显示命令名，参数按行内内容渲染（不丢弃）。"""
@@ -1113,6 +1161,22 @@ class Parser:
     c_providecommand = c_newcommand
     c_DeclareRobustCommand = c_newcommand
 
+    def c_newenvironment(self, out, name, star, start):
+        # 块内环境定义：登记表格环境别名供后文使用，不渲染。
+        snippet_start = start
+        try:
+            end = match_brace(self.src, skip_ws(self.src, self.pos))
+            _, end = read_optional(self.src, end)
+            _, end = read_optional(self.src, end)
+            end = match_brace(self.src, skip_ws(self.src, end))
+            end = match_brace(self.src, skip_ws(self.src, end))
+        except TexError:
+            return
+        self.r.env_aliases.update(parse_tabular_envs(self.src[snippet_start:end]))
+        self.pos = end
+
+    c_renewenvironment = c_newenvironment
+
     def c_def(self, out, name, star, start):
         m = re.compile(r"\s*\\([A-Za-z@]+)\s*\{").match(self.src, self.pos)
         if not m:
@@ -1192,6 +1256,13 @@ class Parser:
             if self.r.lang == "zh":
                 prefix = {"figure": "图 ", "table": "表 ", "equation": "式 ", "section": "第 ",
                           "subsection": "第 "}.get(resolved.kind, "")
+        if resolved.external:
+            # xr 外部文档的标签：登记过的文档可点过去（整页跳转到那个文档的锚点），否则只显示编号。
+            if resolved.href:
+                return Node("a", {"class": cls + " xdoc", "href": resolved.href + (resolved.key or key),
+                                  "title": title + f"（外部文档 {resolved.external}，点击跳转）"}, [prefix + text])
+            return Node("span", {"class": cls + " xdoc external",
+                                 "title": title + f"（外部文档 {resolved.external}，未在本工具登记，不能跳转）"}, [prefix + text])
         return Node("a", {"class": cls, "href": "#" + anchor_id(self.r.lang, key), "title": title}, [prefix + text])
 
     def c_ref(self, out, name, star, start):
@@ -1392,6 +1463,10 @@ class Parser:
             return
         if self.r.block is not None:
             self.r.block.media.append(ref.as_dict())
+        if ref.pdf:  # PDF 图：占位元素，前端按显示宽度与像素密度渲染（矢量清晰）
+            out.add(Node("span", {"class": "fig-img fig-pdf", "data-src": ref.url, "role": "img", "aria-label": path,
+                                  "data-fig": ref.id}))
+            return
         out.add(Node("img", {"class": "fig-img", "src": ref.url, "alt": path, "loading": "lazy", "data-fig": ref.id}))
 
     def expand_text_macros(self, text: str) -> str:
@@ -1449,8 +1524,9 @@ class Parser:
             ctx, self.r.pending_ctx = self.r.pending_ctx, None
         virtual = ctx is not None
         parts, items = ctx if ctx else (0, 0)
+        canonical = self.r.env_aliases.get(env, env)
         try:
-            args, body_start = read_env_args(self.src, self.pos, env)
+            args, body_start = read_env_args(self.src, self.pos, canonical)
         except TexError:
             args, body_start = [], self.pos
         if env in VERBATIM_ENVS:
@@ -1484,7 +1560,7 @@ class Parser:
         if env in FLOAT_ENVS:
             self.float_env(out, env, body, closed, virtual, parts)
             return
-        if env in TABULAR_ENVS:
+        if r.env_aliases.get(env, env) in TABULAR_ENVS:
             self.tabular_env(out, env, args, body, closed, virtual, parts)
             return
         if env in LIST_ENVS or env == "tablenotes":
@@ -1509,7 +1585,8 @@ class Parser:
             return
         if env in ("center", "flushleft", "flushright", "quote", "quotation", "verse", "minipage", "small",
                    "footnotesize", "scriptsize", "adjustbox", "threeparttable", "subfigure", "multicols", "landscape",
-                   "sideways", "spacing", "singlespace", "IEEEbiography", "IEEEbiographynophoto", "document"):
+                   "sideways", "spacing", "singlespace", "IEEEbiography", "IEEEbiographynophoto", "document",
+                   "subequations"):
             inner = r.flow(body)
             if not has_visible_content(inner):
                 return
@@ -1601,6 +1678,8 @@ class Parser:
         if node is None:
             return
         r.flag("tabular")
+        if r.float_stack:
+            r.float_stack[-1].seen_table = True
         out.block(node)
 
 

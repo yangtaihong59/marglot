@@ -1,4 +1,4 @@
-"""命令行：serve / export / reply / rebuild / dedupe / init-docs / list。
+"""命令行：serve / export / reply / rebuild / dedupe / init-docs / list / note / round / plugins / mcp。
 
 用法（在 tools/paper-review/ 下，或用 ./review 包装脚本在任意目录）：
   python -m marglot serve   --paper my-paper --port 8790
@@ -8,7 +8,11 @@
   python -m marglot rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
   python -m marglot rebuild --all-papers                     # 全部论文的全部文档
   python -m marglot init-docs --paper my-paper [--write] # 生成 paper-review.toml（文档清单）
-  python -m marglot list                                      # 论文与各自的文档
+  python -m marglot list [--json]                             # 论文与各自的文档
+  python -m marglot note <list|show|add|edit|delete|accept|followup> --paper …  # 批注（JSON 输出）
+  python -m marglot round <list|submit> --paper …             # 轮次（submit 与网页“提交”相同）
+  python -m marglot plugins                                   # 插件与启用状态（JSON）
+  python -m marglot mcp                                       # MCP 服务（stdio）：以上命令都是 MCP 工具
   python -m marglot evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
 """
 
@@ -25,6 +29,8 @@ from pathlib import Path
 from . import branding
 from . import config as configmod
 from . import store as storemod
+from . import tools
+from .notes_cli import add_note, add_round, run_note, run_round
 from .plugins import CliCommand, PluginError, PluginHost, available_plugins
 from .store import StoreError
 
@@ -62,23 +68,35 @@ def add_rebuild(sub, add_common) -> None:
     rebuild.add_argument("--doc", default=None, help="文档 id（默认 main）")
     rebuild.add_argument("--all", action="store_true", help="重建这篇论文的全部文档")
     rebuild.add_argument("--all-papers", action="store_true", help="重建全部论文的全部文档")
-    # --compile 由提供钩子 doc.compile 的插件执行；--no-previews 交给钩子 doc.rebuilt 的提供者。两个参数都留在
-    # 核心解析器里，使帮助文本不随插件开关变化。
+    # --compile 由提供钩子 doc.compile 的插件执行；参数留在核心解析器里，使帮助文本不随插件开关变化。
     rebuild.add_argument("--compile", action="store_true", help="先按 paper-review.toml 的 build 命令编译")
     rebuild.add_argument("--base", default=None, help="对比基准 ref（默认：本稿上一个同步 tag）")
     rebuild.add_argument("--supp", action="store_true", help="正文后接补充材料一起解析（旧用法；也可用 --doc supp）")
     rebuild.add_argument("--json", action="store_true", help="以 JSON 输出统计")
-    rebuild.add_argument("--no-previews", action="store_true", help="不预先生成缺失的图片预览")
 
 
 def add_list(sub, add_common) -> None:
     listing = sub.add_parser("list", help="列出论文与各自的文档")
     add_common(listing)
+    listing.add_argument("--json", action="store_true", help="以 JSON 输出")
 
 
-# 核心子命令；插件子命令按各自的 order 插在中间。
-CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10), CliCommand("rebuild", add_rebuild, None, "", 40),
-                 CliCommand("list", add_list, None, "", 90))
+def add_plugins(sub, add_common) -> None:
+    plugins = sub.add_parser("plugins", help="列出插件、启用状态、钩子、命令与外部命令声明（JSON，同 GET /api/plugins）")
+    add_common(plugins)
+
+
+def add_mcp(sub, add_common) -> None:
+    mcp = sub.add_parser("mcp", help="MCP 服务（stdio）：每个命令行命令（serve 等长驻命令除外）都是一个 MCP 工具")
+    add_common(mcp)
+
+
+# 核心子命令；插件子命令按各自的 order 插在中间。mcp=False 的命令不作为 MCP 工具。
+CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
+                 CliCommand("rebuild", add_rebuild, None, "", 40),
+                 CliCommand("note", add_note, None, "", 80), CliCommand("round", add_round, None, "", 85),
+                 CliCommand("list", add_list, None, "", 90), CliCommand("plugins", add_plugins, None, "", 92),
+                 CliCommand("mcp", add_mcp, None, "", 95, mcp=False))
 
 
 def preparse(argv: list[str] | None) -> argparse.Namespace:
@@ -148,7 +166,24 @@ def main(argv: list[str] | None = None) -> int:
         plugin_cmd = parse_host.commands().get(args.command)
         if plugin_cmd is not None and plugin_cmd.plugin not in host.enabled:
             raise PluginError(f"命令 {args.command} 属于插件 {plugin_cmd.plugin}，它在 config.toml 的 [plugins] 中未启用")
+        if args.command == "mcp":
+            from .mcp import serve_stdio
+
+            return serve_stdio(args)
+        if args.command == "plugins":
+            print(json.dumps({"plugins": host.describe(), "enabled": host.enabled, "tools": tools.declared()},
+                             ensure_ascii=False, indent=2))
+            return 0
         if args.command == "list":
+            if args.json:
+                out = []
+                for paper in cfg.papers:
+                    docs, info = paper.docs()
+                    out.append({"id": paper.id, "dir": paper.name, "name": paper.display_name, "source": paper.source,
+                                "declared": info["declared"], "errors": info["errors"],
+                                "docs": [d.as_dict(cfg.repo) for d in docs]})
+                print(json.dumps({"papers": out}, ensure_ascii=False, indent=2))
+                return 0
             for paper in cfg.papers:
                 docs, info = paper.docs()
                 print(f"{paper.id}\t{paper.name}\t{paper.source}\t"
@@ -174,6 +209,10 @@ def main(argv: list[str] | None = None) -> int:
             return serve(cfg, paper, args)
         if args.command == "rebuild":
             return rebuild(cfg, paper, args, host)
+        if args.command == "note":
+            return run_note(cfg, paper, args)
+        if args.command == "round":
+            return run_round(cfg, paper, args, host)
         if plugin_cmd is not None:
             return host.commands()[args.command].run(cfg, paper, args)
     except (KeyError, ValueError, StoreError, FileNotFoundError, OSError) as exc:

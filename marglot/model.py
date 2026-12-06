@@ -46,6 +46,7 @@ class Item:
     label: str | None = None    # 标题的交叉引用标签
     number: str = ""
     text: str = ""
+    title: str = ""             # 标题在目录里的文字（去掉修订删去的原文、取书签版本等）；空时同 text
     anchor: str = ""
     as_block: Callable[[], "Item"] | None = None  # 标题与另一语言的正文块同号时，按行内标题块显示
     source: Any = None          # 文档源的原始条目（行变换插件按需读取，核心不看）

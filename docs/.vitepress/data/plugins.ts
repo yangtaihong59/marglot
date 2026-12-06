@@ -1,4 +1,4 @@
-// 内置插件清单（24 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
+// 内置插件清单（25 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
 // 插件增删或默认值变化时只改这里（按 marglot/builtin.py 的 BUILTIN 顺序排列）。
 
 /** required：必须启用，关闭则拒绝启动；on：默认启用；public-off：公开版默认关闭，需要在 [plugins] enable 里点名 */
@@ -85,6 +85,11 @@ export const plugins: PluginInfo[] = [
     name: 'pages', group: 'assist', default: 'on',
     summary: '顶栏页数胶囊、信息栏页数，提交时记录页数；调用 `pdfinfo`。',
     hooks: ['document.payload', 'round.submitted', '前端'],
+  },
+  {
+    name: 'pdf-view', group: 'assist', default: 'on', requires: ['pages'],
+    summary: 'PDF 阅读器（本地 pdf.js：选中、搜索、缩放、目录与链接），SyncTeX 同步滚动与按句互相定位。',
+    hooks: ['路由', '前端'],
   },
   {
     name: 'export-md', group: 'assist', default: 'on',
