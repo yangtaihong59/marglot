@@ -6,7 +6,7 @@
    不导入别的插件单元（也就谈不上导入别人的私有符号），也不导入组合根 ``marglot.builtin``；
    要用别的插件的能力，声明 requires 后经 ``ctx.service`` 取。
 3. 插件不导入核心的私有符号（以下划线开头的名字）。
-4. 核心文件（后端核心模块与前端 app.js、plugins.js）里不出现任何具体插件名；例外逐条列在 NAME_EXCEPTIONS，并写明原因。
+4. 核心文件（后端核心模块与前端壳的公共脚本，见 FRONT_CORE）里不出现任何具体插件名；例外逐条列在 NAME_EXCEPTIONS，并写明原因。
 """
 
 from __future__ import annotations
@@ -121,7 +121,11 @@ def test_boundary_checker_catches_violations():
 # ---------------------------------------------------------------------------
 
 NAMES = sorted({p.name for p in BUILTIN}, key=len, reverse=True)
-FRONT_CORE = [TOOL / "static" / "app.js", TOOL / "static" / "plugins.js"]
+# 前端壳的公共脚本（应用与文档扩展在 static/shell/apps、static/shell/ext 与 drafts.js，各自属于一个插件）
+FRONT_CORE = [TOOL / "static" / "shell" / f"{name}.js" for name in (
+    "wm-core", "wm-keys", "wm-view", "shell", "review", "quote", "doc-render", "zoom", "review-bar", "poll", "touch")]
+# 窗口管理器里 floats 是浮动窗口层的字段名（DESIGN.md §2），与插件 floats（浮动体位置）无关
+FRONT_WORDS = {"static/shell/wm-core.js": {"floats"}, "static/shell/wm-view.js": {"floats"}}
 # (文件, 行内必须包含的片段, 原因)。每一条都是插件名作为普通词或冻结的外部格式出现，而不是核心在识别插件。
 NAME_EXCEPTIONS = [
     ("marglot/cli.py", "init-docs", "模块文档字符串即 --help 的 epilog，验收要求帮助文本与 62aaa4a 逐字一致"),
@@ -130,6 +134,10 @@ NAME_EXCEPTIONS = [
     ("marglot/config.py", '"figures", "sections"', "SKIP_DIRS 里的 figures 是论文目录下的图片目录名，与插件无关"),
     ("marglot/document.py", '"toc"', "/document 响应的字段名（目录数据，属于段落模型），须与 62aaa4a 逐字节一致"),
     ("marglot/document.py", '"figures": sum', "stats 的字段名（kind=figure 的块数），须与 62aaa4a 逐字节一致"),
+    ("static/shell/shell.js", "'evidence'（{ pid }", "壳内事件名的说明：证据应用改了数据时发出，壳只转发"),
+    ("static/shell/touch.js", "a.name === 'toc'", "触屏底部栏的“目录”是固定入口（DESIGN.md §7），按应用名找，插件关闭时按钮隐藏"),
+    ("static/shell/touch.js", "env.showApp('toc'", "同上（点底部栏“目录”打开应用）"),
+    ("static/shell/touch.js", "env.plugins.has('pdf-view')", "段落操作条的“PDF 定位”是固定入口（DESIGN.md §7），插件关闭时不显示"),
 ]
 
 
@@ -153,6 +161,8 @@ def test_core_files_do_not_name_plugins():
     for path in [*CORE_FILES, *FRONT_CORE]:
         rel = path.relative_to(TOOL).as_posix()
         for no, name, line in name_hits(path):
+            if name in FRONT_WORDS.get(rel, ()):
+                continue
             ok = [i for i, (f, frag, _) in enumerate(NAME_EXCEPTIONS) if f == rel and frag in line and name in frag]
             if ok:
                 used.update(ok)

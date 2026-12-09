@@ -1,0 +1,363 @@
+"""平铺窗口壳（static/DESIGN.md）：纯逻辑核心（dwindle 切分 / 关闭 / 交换 / 方向焦点 / 工作区 /
+停靠 / 序列化往返）与快捷键匹配（Mac 的 altKey + event.code、Linux、Ctrl+Shift、输入框例外）在空白页里直接执行 JS；
+浏览器端走真实服务：文档窗口、引用开窗（Shift 浮动）、快捷键、布局记忆与完整的鼠标路径。"""
+
+from __future__ import annotations
+
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from conftest import single_doc_layout  # noqa: E402
+
+AREA = "{x: 0, y: 0, w: 1600, h: 900}"
+
+
+def js(page, body: str):
+    """在页面里执行一段以 C（WmCore）、K（WmKeys）、area 为前提的代码，返回其结果。"""
+    return page.evaluate(f"(() => {{ const C = WmCore, K = WmKeys, area = {AREA}; {body} }})()")
+
+
+THREE = """
+  let s = C.emptyState(), r;
+  for (let i = 0; i < 3; i += 1) { r = C.openWindow(s, 'doc', {i}, {area, gap: 10}); s = r.state; }
+  const ws = s.workspaces[1];
+"""
+
+
+def test_dwindle_split_and_layout(core):
+    out = js(core, THREE + "return {tree: ws.tree, focus: ws.focus, rects: [...C.layout(ws.tree, area, 10).rects]};")
+    # 宽窗口先左右切，右半（高 > 宽）再上下切；新窗口获得焦点
+    assert out["tree"] == {"split": "h", "ratio": 0.5, "a": {"win": "w1"},
+                           "b": {"split": "v", "ratio": 0.5, "a": {"win": "w2"}, "b": {"win": "w3"}}}
+    assert out["focus"] == "w3"
+    rects = dict(out["rects"])
+    assert rects["w1"] == {"x": 0, "y": 0, "w": 795, "h": 900}
+    assert rects["w3"] == {"x": 805, "y": 455, "w": 795, "h": 445}
+    # 方向显式给出时不看长宽比
+    tree = js(core, "let s = C.emptyState(); s = C.openWindow(s, 'doc', {}, {area}).state;"
+                    "return C.openWindow(s, 'doc', {}, {area, dir: 'v'}).state.workspaces[1].tree.split;")
+    assert tree == "v"
+
+
+def test_close_swap_focus_and_split_toggle(core):
+    out = js(core, THREE + """
+      const closed = C.removeWindow(ws, 'w2');
+      return {
+        closed: closed.tree, closedFocus: closed.focus,
+        swapped: C.swapWindows(ws, 'w1', 'w3').tree,
+        right: C.neighbor(ws, 'w1', 'r', area, 10), down: C.neighbor(ws, 'w2', 'd', area, 10),
+        up: C.neighbor(ws, 'w3', 'u', area, 10), left: C.neighbor(ws, 'w3', 'l', area, 10), none: C.neighbor(ws, 'w1', 'l', area, 10),
+        toggled: C.toggleSplit(ws, 'w3').tree.b.split,
+        ratio: C.setRatio(ws, 'b', 0.99).tree.b.ratio,
+      };""")
+    assert out["closed"] == {"split": "h", "ratio": 0.5, "a": {"win": "w1"}, "b": {"win": "w3"}}
+    assert out["closedFocus"] == "w3"  # 兄弟顶替父结点后，焦点给顶替者
+    assert out["swapped"]["a"] == {"win": "w3"} and out["swapped"]["b"]["b"] == {"win": "w1"}
+    assert (out["right"], out["down"], out["up"], out["left"], out["none"]) == ("w2", "w3", "w2", "w1", None)
+    assert out["toggled"] == "h" and out["ratio"] == 0.9
+
+
+def test_float_fullscreen_and_dock(core):
+    out = js(core, THREE + """
+      const fl = C.toggleFloat(ws, 'w3', area, 10);
+      const back = C.toggleFloat(fl, 'w3', area, 10);
+      const full = C.toggleFullscreen(ws, 'w2');
+      return {
+        fl: fl.tree, floats: fl.floats.map((f) => f.id), back: C.tiledIds(back.tree),
+        full: full.fullscreen, unfull: C.focusWindow(full, 'w1').fullscreen,
+        dockL: C.dockWindow(ws, 'w3', 'w1', 'l').tree, swap: C.dockWindow(ws, 'w1', 'w3', 'c').tree.a,
+        floated: C.floatWindow(ws, 'w2', {x: 5, y: 6, w: 300, h: 200}).floats,
+      };""")
+    assert out["fl"] == {"split": "h", "ratio": 0.5, "a": {"win": "w1"}, "b": {"win": "w2"}} and out["floats"] == ["w3"]
+    assert sorted(out["back"]) == ["w1", "w2", "w3"]
+    assert out["full"] == "w2" and out["unfull"] is None  # 焦点移走即退出全屏
+    assert out["dockL"]["a"] == {"split": "h", "ratio": 0.5, "a": {"win": "w3"}, "b": {"win": "w1"}}
+    assert out["swap"] == {"win": "w3"}
+    assert out["floated"] == [{"id": "w2", "x": 5, "y": 6, "w": 300, "h": 200}]
+
+
+def test_workspaces_and_serialization(core):
+    out = js(core, THREE + """
+      let t = C.moveToWorkspace(s, 'w3', 4, area, 10);
+      const moved = {active: t.active, ws4: t.workspaces[4].tree, ws1: C.tiledIds(t.workspaces[1].tree), where: C.workspaceOf(t, 'w3')};
+      t = C.switchWorkspace(t, 1);
+      t = C.closeWindow(t, 'w1');
+      const text = C.serialize(t);
+      return {moved, active: t.active, windows: Object.keys(t.windows), same: C.serialize(C.deserialize(text)) === text,
+              bad: C.deserialize('{oops').workspaces[1].tree, old: C.deserialize('{"version": 0}').version};""")
+    assert out["moved"] == {"active": 4, "ws4": {"win": "w3"}, "ws1": ["w1", "w2"], "where": 4}
+    assert out["active"] == 1 and out["windows"] == ["w2", "w3"]
+    assert out["same"] and out["bad"] is None and out["old"] == 2
+
+
+def test_keys_mac_linux_and_ctrl_shift(core):
+    out = js(core, """
+      const ev = (o) => Object.assign({altKey: false, ctrlKey: false, shiftKey: false, metaKey: false}, o);
+      return {
+        mac: K.match(ev({altKey: true, code: 'KeyH', key: '˙'})),            // Mac：Option+H 的 key 是 ˙
+        macShift: K.match(ev({altKey: true, shiftKey: true, code: 'KeyL', key: 'Ò'})),
+        linuxWs: K.match(ev({altKey: true, code: 'Digit3', key: '3'})),
+        moveWs: K.match(ev({altKey: true, shiftKey: true, code: 'Digit3', key: '#'})),
+        enter: K.match(ev({altKey: true, code: 'Enter'})), quit: K.match(ev({altKey: true, code: 'KeyQ', key: 'œ'})),
+        cmd: K.match(ev({metaKey: true, code: 'KeyQ'})), cmdAlt: K.match(ev({metaKey: true, altKey: true, code: 'KeyW'})),
+        plain: K.match(ev({code: 'KeyH', key: 'h'})), ctrlAlt: K.match(ev({altKey: true, ctrlKey: true, code: 'KeyH'})),
+        cs: K.match(ev({ctrlKey: true, shiftKey: true, code: 'KeyF'}), 'ctrl-shift'),
+        csSwap: K.match(ev({ctrlKey: true, shiftKey: true, altKey: true, code: 'KeyJ'}), 'ctrl-shift'),
+        csAltOnly: K.match(ev({altKey: true, code: 'KeyF'}), 'ctrl-shift'),
+        input: K.isEditable(document.getElementById('i')), div: K.isEditable(document.getElementById('d')),
+        labels: [K.label('alt', 'MacIntel'), K.label('alt', 'Linux x86_64', {shift: true}), K.label('ctrl-shift', 'Linux', {shift: true})],
+      };""")
+    assert out["mac"] == {"action": "focus", "arg": "l"}
+    assert out["macShift"] == {"action": "swap", "arg": "r"}
+    assert out["linuxWs"] == {"action": "workspace", "arg": 3} and out["moveWs"] == {"action": "movetows", "arg": 3}
+    assert out["enter"]["action"] == "launcher" and out["quit"]["action"] == "close"
+    assert out["cmd"] is None and out["cmdAlt"] is None  # 从不占用 Cmd 组合
+    assert out["plain"] is None and out["ctrlAlt"] is None
+    assert out["cs"] == {"action": "fullscreen", "arg": None} and out["csSwap"] == {"action": "swap", "arg": "d"}
+    assert out["csAltOnly"] is None
+    assert out["input"] and not out["div"]
+    assert out["labels"] == ["⌥", "Alt+Shift", "Ctrl+Shift+Alt"]
+
+
+# ---------------------------------------------------------------- 浏览器端（真实服务）
+
+def open_shell(browser, live_url, *, single=True, paper="example", **context):
+    """single：从只有一个正文窗口的布局开始（见 conftest.single_doc_layout）；False 为全新用户的默认版面。
+    paper：论文编号（rich_url 的论文是 demo）。"""
+    ctx = browser.new_context(**{"viewport": {"width": 1600, "height": 960}, **context})
+    if single:
+        single_doc_layout(ctx, paper)
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(live_url + f"?paper={paper}", wait_until="networkidle")
+    page.wait_for_selector(".win[data-id=w1] .row")
+    return ctx, page, errors
+
+
+def ws_state(page, n=1):
+    return page.evaluate(f"Tiling.state.workspaces[{n}]")
+
+
+def launch(page, label: str, *, keyboard=True):
+    if keyboard:
+        page.keyboard.press("Alt+Enter")
+    else:
+        page.click("#launch-btn")
+    page.wait_for_selector("#launcher:not([hidden]) li")
+    page.click(f'#launcher-list li:has-text("{label}")')
+
+
+def test_doc_windows_keys_and_persistence(browser, rich_url):
+    ctx, page, errors = open_shell(browser, rich_url, paper="demo")
+    assert page.is_visible(".win[data-id=w1] .row .cells .cell.zh") and page.is_visible(".win[data-id=w1] .badge.sync")
+    assert page.locator(".win[data-id=w1] .math .katex").count() > 0, "公式由 KaTeX 排版"
+    launch(page, "补充材料")
+    launch(page, "扩展结果", keyboard=False)
+    page.wait_for_selector(".win[data-id=w3] .row")
+    assert ws_state(page)["tree"]["b"]["split"] == "v" and ws_state(page)["focus"] == "w3"
+
+    page.keyboard.press("Alt+KeyH")  # Linux：Alt+h
+    assert ws_state(page)["focus"] == "w1"
+    # Mac：Option+L 产出特殊字符，只能按 code 认
+    page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: '¬', code: 'KeyL', altKey: true, bubbles: true}))")
+    assert ws_state(page)["focus"] == "w2"
+    page.keyboard.press("Alt+Shift+KeyJ")  # 与下方交换
+    assert ws_state(page)["tree"]["b"]["a"] == {"win": "w3"}
+    page.keyboard.press("Alt+KeyE")
+    assert ws_state(page)["tree"]["b"]["split"] == "h"
+    page.keyboard.press("Alt+KeyF")
+    assert ws_state(page)["fullscreen"] == "w2" and "fullscreen" in page.get_attribute(".win[data-id=w2]", "class")
+    page.keyboard.press("Alt+KeyF")
+    page.keyboard.press("Alt+KeyV")
+    assert [f["id"] for f in ws_state(page)["floats"]] == ["w2"]
+
+    # 输入框里不拦截普通按键（? 照常输入），mainMod 组合仍归窗口管理器
+    page.keyboard.press("Alt+Enter")
+    page.keyboard.type("?h")
+    assert page.input_value("#launcher-input") == "?h" and not page.locator(".win .help-pane").count()
+    page.keyboard.press("Alt+Shift+Digit2")
+    assert page.evaluate("Tiling.state.active") == 2 and not page.is_visible("#launcher")
+    assert [f["id"] for f in ws_state(page, 2)["floats"]] == ["w2"]
+    page.keyboard.press("Alt+Digit1")
+    page.keyboard.press("?")  # 输入框之外：打开快捷键帮助
+    page.wait_for_selector(".win .help-pane")
+    assert "⌥" in page.inner_text(".help-pane") or "Alt" in page.inner_text(".help-pane")
+    page.keyboard.press("Alt+KeyQ")
+    page.wait_for_selector(".win .help-pane", state="detached")
+
+    before = page.evaluate("JSON.stringify(Tiling.state.workspaces)")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(".win[data-id=w1] .row")
+    assert page.evaluate("JSON.stringify(Tiling.state.workspaces)") == before, "布局记在 localStorage"
+    assert page.evaluate("Tiling.state.windows.w3.state.doc") == "extended"
+    assert errors == []
+    ctx.close()
+
+
+def test_default_layout_toc_left_doc_right(browser, live_url):
+    """全新用户（没有布局记录）：左边“目录”、右边正文（正文占大头），焦点在正文；手机只显示正文，平板两格左目录、右正文。"""
+    ctx, page, errors = open_shell(browser, live_url, single=False)
+    page.wait_for_selector(".win[data-id=w2] .toc a")
+    st = ws_state(page)
+    assert page.evaluate("Tiling.state.windows.w2.app") == "toc" and page.evaluate("Tiling.state.windows.w1.app") == "doc"
+    assert st["tree"] == {"split": "h", "ratio": 0.28, "a": {"win": "w2"}, "b": {"win": "w1"}} and st["focus"] == "w1"
+    toc, doc = page.locator(".win[data-id=w2]").bounding_box(), page.locator(".win[data-id=w1]").bounding_box()
+    assert toc["x"] + toc["width"] < doc["x"] and 0.25 < toc["width"] / (toc["width"] + doc["width"]) < 0.31
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(".win[data-id=w1] .row")
+    assert ws_state(page)["tree"]["a"] == {"win": "w2"}, "刷新后照布局记录，不再重新摆"
+    assert errors == []
+    ctx.close()
+
+    touch = {"is_mobile": True, "has_touch": True}
+    tablet = {"viewport": {"width": 1180, "height": 820}, "screen": {"width": 1180, "height": 820}, **touch}
+    ctx, page, errors = open_shell(browser, live_url, single=False, **tablet)
+    page.wait_for_timeout(400)
+    toc, doc = page.locator(".win[data-id=w2]").bounding_box(), page.locator(".win[data-id=w1]").bounding_box()
+    assert "wm-tablet" in page.get_attribute("body", "class") and toc["x"] + toc["width"] < doc["x"], (toc, doc)
+    assert ws_state(page)["focus"] == "w1"
+    assert errors == []
+    ctx.close()
+
+    phone = {"viewport": {"width": 390, "height": 844}, **touch}
+    ctx, page, errors = open_shell(browser, live_url, single=False, **phone)
+    page.wait_for_timeout(400)
+    assert ws_state(page)["focus"] == "w1" and page.is_visible(".win[data-id=w1] .doc-root")
+    assert page.eval_on_selector_all(".ws:not(.off) > .win:not(.behind)", "els => els.map((e) => e.dataset.id)") == ["w1"]
+    assert errors == []
+    ctx.close()
+
+
+def test_compressed_cite_group_tooltip_lists_all(browser, live_url):
+    """悬停压缩后的引用组（如 [17–19]）显示组内全部文献，不只是被悬停的那一个。"""
+    ctx, page, errors = open_shell(browser, live_url)
+    cites = ".win[data-id=w1] .cite[data-cites]"
+    info = page.evaluate(f"""() => {{ const all = [...document.querySelectorAll('{cites}')];
+      const i = all.findIndex((c) => c.dataset.cites.split(',').length >= 3);
+      if (i < 0) return null; all[i].scrollIntoView({{block: 'center'}}); return {{i, n: all[i].dataset.cites.split(',').length}}; }}""")
+    assert info, "正文应至少有一个含 3 个以上文献的引用组"
+    page.locator(cites).nth(info["i"]).hover()
+    page.wait_for_selector("#tooltip:not([hidden])")
+    assert page.locator("#tooltip .tt-item").count() == info["n"]
+    assert errors == []
+    ctx.close()
+
+
+def test_reference_opens_beside_and_shift_floats(browser, rich_url):
+    ctx, page, errors = open_shell(browser, rich_url, paper="demo")
+    page.click('.win[data-id=w1] .doc-root a.xref[href^="#L-zh-fig:"] >> nth=0')
+    page.wait_for_selector(".win[data-id=w2] .row.flash")
+    st = ws_state(page)
+    assert st["tree"] == {"split": "h", "ratio": 0.5, "a": {"win": "w1"}, "b": {"win": "w2"}} and st["focus"] == "w2"
+    assert page.inner_text(".win[data-id=w2] .win-sub").startswith("→ fig:")
+    page.click(".win[data-id=w1] .doc-root a.xref.xdoc >> nth=0", modifiers=["Shift"])
+    page.wait_for_selector(".win[data-id=w3] .row")
+    st = ws_state(page)
+    assert [f["id"] for f in st["floats"]] == ["w3"] and page.evaluate("Tiling.state.windows.w3.state.doc") == "supp"
+    assert "floating" in page.get_attribute(".win[data-id=w3]", "class")
+    assert errors == []
+    ctx.close()
+
+
+def drag(page, src: str, x: float, y: float):
+    page.wait_for_timeout(300)  # 等上一次的开合 / 移动动画结束，再取位置
+    box = page.locator(src).bounding_box()
+    page.mouse.move(box["x"] + 8, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(x, y, steps=8)
+
+
+def test_mouse_paths(browser, rich_url):
+    ctx, page, errors = open_shell(browser, rich_url, paper="demo")
+    # 标题栏“左右切开新开” → 启动器点选；“上下切开新开”
+    page.click('.win[data-id=w1] [data-wm="split-h"]')
+    page.click('#launcher-list li:has-text("补充材料")')
+    page.click('.win[data-id=w2] [data-wm="split-v"]')
+    page.click('#launcher-list li:has-text("扩展结果")')
+    page.wait_for_selector(".win[data-id=w3]")
+    assert ws_state(page)["tree"]["b"] == {"split": "v", "ratio": 0.5, "a": {"win": "w2"}, "b": {"win": "w3"}}
+
+    # 拖 w3 标题栏到 w1 左半区：停靠预览 → 松手停靠（预览框的位置有过渡动画，等它停下再量）
+    t = page.locator(".win[data-id=w1]").bounding_box()
+    drag(page, ".win[data-id=w3] .win-title", t["x"] + 40, t["y"] + t["height"] / 2)
+    page.wait_for_timeout(250)
+    prev = page.locator(".dock-preview").bounding_box()
+    assert prev and abs(prev["width"] - t["width"] / 2) < 6 and abs(prev["x"] - t["x"]) < 4
+    page.mouse.up()
+    assert ws_state(page)["tree"]["a"] == {"split": "h", "ratio": 0.5, "a": {"win": "w3"}, "b": {"win": "w1"}}
+    assert not page.locator(".dock-preview").count()
+
+    # 拖到中间：交换（预览为整窗；先等停靠后的移动动画结束再量位置）
+    page.wait_for_timeout(300)
+    t = page.locator(".win[data-id=w2]").bounding_box()
+    drag(page, ".win[data-id=w3] .win-title", t["x"] + t["width"] / 2, t["y"] + t["height"] / 2)
+    assert "swap" in page.get_attribute(".dock-preview", "class")
+    page.mouse.up()
+    assert ws_state(page)["tree"]["b"] == {"win": "w3"}
+
+    # 分隔条拖动与双击
+    sp = page.locator('.ws:not(.off) > .split[data-path=""]').bounding_box()
+    page.mouse.move(sp["x"] + sp["width"] / 2, 500)
+    page.mouse.down()
+    page.mouse.move(1100, 500, steps=5)
+    page.mouse.up()
+    assert 0.65 < ws_state(page)["tree"]["ratio"] < 0.72
+    page.dblclick('.ws:not(.off) > .split[data-path=""]')
+    assert ws_state(page)["tree"]["ratio"] == 0.5
+
+    # 右键菜单：全部操作；切换分割方向、浮动
+    page.click(".win[data-id=w1] .win-title", button="right")
+    items = page.inner_text("#win-menu")
+    for text in ("左右切开新开", "上下切开新开", "浮动", "全屏", "切换分割方向", "移到工作区", "关闭"):
+        assert text in items
+    page.click('#win-menu [data-wm="togglesplit"]')
+    assert ws_state(page)["tree"]["a"]["split"] == "v"
+    page.dblclick(".win[data-id=w1] .win-title")  # 双击标题栏全屏
+    assert ws_state(page)["fullscreen"] == "w1"
+    page.click('.win[data-id=w1] [data-wm="fullscreen"]')
+    assert ws_state(page)["fullscreen"] is None
+
+    # 拖到空处（顶栏空白）→ 浮动；浮动窗拖角缩放、拖标题栏移动
+    spacer = page.locator("#wbar .spacer").bounding_box()
+    drag(page, ".win[data-id=w2] .win-title", spacer["x"] + 50, spacer["y"] + 10)
+    page.mouse.up()
+    f = ws_state(page)["floats"]
+    assert [x["id"] for x in f] == ["w2"]
+    page.wait_for_timeout(300)
+    se = page.locator('.win[data-id=w2] .win-edge[data-edge="se"]').bounding_box()
+    page.mouse.move(se["x"] + 6, se["y"] + 6)
+    page.mouse.down()
+    page.mouse.move(se["x"] + 66, se["y"] + 46, steps=4)
+    page.mouse.up()
+    g = ws_state(page)["floats"][0]
+    assert abs(g["w"] - f[0]["w"] - 60) < 2 and abs(g["h"] - f[0]["h"] - 40) < 2
+
+    # 拖标题栏到顶栏工作区编号 → 移过去；编号显示窗口数
+    d = page.locator('#ws-list [data-ws="5"]').bounding_box()
+    drag(page, ".win[data-id=w2] .win-title", d["x"] + 6, d["y"] + 6)
+    page.mouse.up()
+    assert page.evaluate("Tiling.state.active") == 5 and [x["id"] for x in ws_state(page, 5)["floats"]] == ["w2"]
+    assert page.inner_text('#ws-list [data-ws="1"] .ws-count') == "2"
+    page.click('#ws-list [data-ws="1"]')
+    # 标题栏“移到工作区”下拉
+    page.select_option('.win[data-id=w3] .win-ws', "7")
+    assert page.evaluate("Tiling.state.active") == 7 and ws_state(page, 7)["tree"] == {"win": "w3"}
+    page.click('.win[data-id=w3] [data-wm="close"]')
+    assert "w3" not in page.evaluate("Object.keys(Tiling.state.windows)")
+    assert errors == []
+    ctx.close()
+
+
+def test_root_serves_shell(live_url):
+    """`/` 是平铺窗口壳：占位符都已填好，只加载壳与插件声明的资源；开发期的 /tiling 入口已删除。"""
+    import urllib.error
+    import urllib.request
+
+    html = urllib.request.urlopen(live_url + "?paper=example", timeout=30).read().decode()
+    assert "static/shell/wm-core.js" in html and "static/shell.css" in html and "static/content.css" in html
+    assert "{{" not in html and "katex.min.js" in html and "static/app.js" not in html
+    with pytest.raises(urllib.error.HTTPError) as err:
+        urllib.request.urlopen(live_url + "tiling", timeout=30)
+    assert err.value.code == 404

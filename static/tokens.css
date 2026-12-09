@@ -1,0 +1,231 @@
+/* Marglot · 朱批（原 paper-review）：长时间阅读的中英对照页面。设计约定见 static/DESIGN.md；颜色、字号、间距、圆角、阴影、动效都是 token。 */
+
+/* ============================================================ tokens */
+:root {
+  /* 颜色：浅色 */
+  --bg: #ffffff;
+  /* 工作区底色；--desk-muted 是其上（顶栏）的次要文字，对比度不低于白底上的 --muted */
+  --desk: #f7f7f8;
+  --desk-muted: #636367;
+  --chrome: rgb(255 255 255 / .82);
+  --chrome-solid: #f9f9fb;
+  --surface: #ffffff;
+  --fill-1: rgb(120 120 128 / .06);
+  --fill-2: rgb(120 120 128 / .11);
+  --fill-3: rgb(120 120 128 / .18);
+  --text: #1d1d1f;
+  --text-2: #424245;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --sep: rgb(60 60 67 / .12);
+  --sep-strong: rgb(60 60 67 / .22);
+  --accent: #0071e3;
+  --accent-hover: #0077ed;
+  --accent-soft: rgb(0 113 227 / .10);
+  --accent-wash: rgb(0 113 227 / .05);
+  --accent-text: #ffffff;
+  --link: #0066cc;
+  /* 语义色：文字用（对比度够）；圆点用 --dot-*（系统色，小面积更清楚） */
+  --orange: #b25000;
+  --purple: #8944ab;
+  --green: #248a3d;
+  --red: #d70015;
+  --gray: #8e8e93;
+  --dot-orange: #ff9500;
+  --dot-purple: #af52de;
+  --dot-green: #34c759;
+  --dot-red: #ff3b30;
+  --dot-gray: #aeaeb2;
+  --yellow-bg: #fff4c2;
+  --yellow-line: #e8c547;
+  --soft: 12%;
+  --ins-fg: #0040dd;
+  --ins-bg: rgb(0 113 227 / .12);
+  --del-fg: #c0001a;
+  --del-bg: rgb(255 59 48 / .11);
+  --unk-fg: #8944ab;
+  --unk-bg: rgb(175 82 222 / .07);
+  --unk-border: rgb(175 82 222 / .38);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .05), 0 0 0 .5px rgb(0 0 0 / .07);
+  --shadow-2: 0 8px 28px rgb(0 0 0 / .12), 0 1px 4px rgb(0 0 0 / .06), 0 0 0 .5px rgb(0 0 0 / .08);
+  --shadow-3: 0 20px 60px rgb(0 0 0 / .18), 0 0 0 .5px rgb(0 0 0 / .08);
+  --scrim: rgb(0 0 0 / .28);
+  --focus-ring: 0 0 0 3px rgb(0 113 227 / .32);
+  --media-bg: #ffffff;
+
+  /* 字体 */
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", Inter, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --zh-serif: "Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", serif;
+  --zh-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  --en-serif: ui-serif, "New York", Charter, "Bitstream Charter", "Iowan Old Style", "Source Serif 4", "Source Serif Pro", Georgia, serif;
+  --en-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --zh-font: var(--zh-serif);
+  --en-font: var(--en-serif);
+
+  /* 字号阶梯（界面）与正文 */
+  --t-11: 11px;
+  --t-12: 12px;
+  --t-13: 13px;
+  --t-14: 14px;
+  --t-15: 15px;
+  --t-17: 17px;
+  --fs: 16.5px;
+  --lh-zh: 1.8;
+  --lh-en: 1.6;
+
+  /* 间距、圆角 */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 14px;
+  --r-pill: 999px;
+
+  /* 动效 */
+  --dur-1: 150ms;
+  --dur-2: 200ms;
+  --dur-3: 250ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+
+  /* 布局 */
+  --col-gap: 40px;
+  --tap: 44px;
+  /* 安全区：iPhone 刘海与底部横条。--sim-safe-* 只给截图脚本模拟用，默认 0。 */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--sim-safe-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--sim-safe-bottom, 0px));
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* 兼容旧名（证据分支或旧代码仍可能引用） */
+  --shadow: var(--shadow-1);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161618;
+    --desk: #131315;
+    --desk-muted: #98989d;
+    --chrome: rgb(28 28 30 / .8);
+    --chrome-solid: #1c1c1e;
+    --surface: #232325;
+    --fill-1: rgb(255 255 255 / .05);
+    --fill-2: rgb(255 255 255 / .085);
+    --fill-3: rgb(255 255 255 / .14);
+    --text: #e8e8ed;
+    --text-2: #c7c7cc;
+    --muted: #98989d;
+    --faint: #6e6e73;
+    --sep: rgb(255 255 255 / .09);
+    --sep-strong: rgb(255 255 255 / .16);
+    --accent: #0a84ff;
+    --accent-hover: #409cff;
+    --accent-soft: rgb(10 132 255 / .18);
+    --accent-wash: rgb(10 132 255 / .08);
+    --accent-text: #ffffff;
+    --link: #3d9bff;
+    --orange: #ff9f0a;
+    --purple: #bf5af2;
+    --green: #30d158;
+    --red: #ff453a;
+    --gray: #8e8e93;
+    --dot-orange: #ff9f0a;
+    --dot-purple: #bf5af2;
+    --dot-green: #30d158;
+    --dot-red: #ff453a;
+    --dot-gray: #636366;
+    --yellow-bg: rgb(255 214 10 / .16);
+    --yellow-line: rgb(255 214 10 / .45);
+    --soft: 18%;
+    --ins-fg: #64a8ff;
+    --ins-bg: rgb(10 132 255 / .22);
+    --del-fg: #ff7b72;
+    --del-bg: rgb(255 69 58 / .18);
+    --unk-fg: #d48cf5;
+    --unk-bg: rgb(191 90 242 / .10);
+    --unk-border: rgb(191 90 242 / .45);
+    --shadow-1: 0 1px 2px rgb(0 0 0 / .3), 0 0 0 .5px rgb(255 255 255 / .08);
+    --shadow-2: 0 12px 36px rgb(0 0 0 / .5), 0 0 0 .5px rgb(255 255 255 / .12);
+    --shadow-3: 0 24px 72px rgb(0 0 0 / .6), 0 0 0 .5px rgb(255 255 255 / .12);
+    --scrim: rgb(0 0 0 / .5);
+    --focus-ring: 0 0 0 3px rgb(10 132 255 / .45);
+    --media-bg: #f2f2f2;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161618;
+  --desk: #131315;
+  --desk-muted: #98989d;
+  --chrome: rgb(28 28 30 / .8);
+  --chrome-solid: #1c1c1e;
+  --surface: #232325;
+  --fill-1: rgb(255 255 255 / .05);
+  --fill-2: rgb(255 255 255 / .085);
+  --fill-3: rgb(255 255 255 / .14);
+  --text: #e8e8ed;
+  --text-2: #c7c7cc;
+  --muted: #98989d;
+  --faint: #6e6e73;
+  --sep: rgb(255 255 255 / .09);
+  --sep-strong: rgb(255 255 255 / .16);
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --accent-soft: rgb(10 132 255 / .18);
+  --accent-wash: rgb(10 132 255 / .08);
+  --accent-text: #ffffff;
+  --link: #3d9bff;
+  --orange: #ff9f0a;
+  --purple: #bf5af2;
+  --green: #30d158;
+  --red: #ff453a;
+  --gray: #8e8e93;
+  --dot-orange: #ff9f0a;
+  --dot-purple: #bf5af2;
+  --dot-green: #30d158;
+  --dot-red: #ff453a;
+  --dot-gray: #636366;
+  --yellow-bg: rgb(255 214 10 / .16);
+  --yellow-line: rgb(255 214 10 / .45);
+  --soft: 18%;
+  --ins-fg: #64a8ff;
+  --ins-bg: rgb(10 132 255 / .22);
+  --del-fg: #ff7b72;
+  --del-bg: rgb(255 69 58 / .18);
+  --unk-fg: #d48cf5;
+  --unk-bg: rgb(191 90 242 / .10);
+  --unk-border: rgb(191 90 242 / .45);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .3), 0 0 0 .5px rgb(255 255 255 / .08);
+  --shadow-2: 0 12px 36px rgb(0 0 0 / .5), 0 0 0 .5px rgb(255 255 255 / .12);
+  --shadow-3: 0 24px 72px rgb(0 0 0 / .6), 0 0 0 .5px rgb(255 255 255 / .12);
+  --scrim: rgb(0 0 0 / .5);
+  --focus-ring: 0 0 0 3px rgb(10 132 255 / .45);
+  --media-bg: #f2f2f2;
+  color-scheme: dark;
+}
+body.font-sans { --zh-font: var(--zh-sans); --en-font: var(--en-sans); }
+/* 版心变量放在 body 上：字号（--fs）与“版心”宽度设置都在 body 上切换，这样才能一起生效。
+   标准档：中文每行约 44 字、英文约 95 字符（用户此前选定的加宽版心）；窄档英文约 72 字符。 */
+body {
+  --measure-scale: 1;
+  --dual-max: 1340px;
+  --measure-zh: calc(var(--fs) * 44 * var(--measure-scale));
+  --measure-en: calc(var(--fs) * 43.5 * var(--measure-scale));
+}
+/* 正文内容边界：段落、图卡、表格、缺段条、段下批注共用同一条左右边界。
+   有底色的块向两侧外扩 --bleed（负外边距），再用同样大小的内边距收回，文字的 x 位置与普通段落一致。
+   --row-max 是当前视图一行正文的宽度，缺段条按它与正文行对齐。 */
+body { --bleed: 12px; --row-max: var(--dual-max); }
+
+body.width-s { --measure-scale: .76; --dual-max: 1120px; }
+body.width-l { --measure-scale: 1.18; --dual-max: 1640px; }
+body.size-s { --fs: 15px; }
+body.size-l { --fs: 18.5px; }
+

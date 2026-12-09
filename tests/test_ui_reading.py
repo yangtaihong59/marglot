@@ -1,0 +1,433 @@
+"""浏览器端：已读与阅读进度（进度环、u / p、读完自动跳下一段、未读标记）、读后对比、段内对比与
+对比基准切换、“改动段落显示对比”、表格对比、上下翻按文中顺序、PDF 插图按显示宽度绘制。
+演示稿件用 conftest 的 live_url（临时 state）；改稿件的用例用 demo 稿件的临时副本。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from conftest import serve, tbl, wait_until  # noqa: E402
+from test_figures import add_figures  # noqa: E402
+from test_table_diff import NEW_ROWS, OLD_ROWS  # noqa: E402
+from test_ui_shell import open_shell  # noqa: E402
+
+from marglot.server import create_app  # noqa: E402
+
+W1 = ".win[data-id=w1]"
+ROWS = f"{W1} .doc-root > .row"
+
+
+# demo 稿件 intro-01 的一处改动（读后对比用）
+OLD = "审阅者把中文稿与英文稿并排阅读。"
+NEW = "审阅者把中文稿与英文稿并排逐段阅读。"
+# 读后差异与本轮对比同一位置：段落中文栏内、替换正文显示
+READ_DIFF = ' .cell[data-lang="zh"] .diff[data-key="read"]'
+
+
+def read_legend(page, row: str) -> str:
+    """等读后差异载入完，返回其说明行；同时确认是原位显示（正文隐藏，没有另开的框）。"""
+    legend = row + READ_DIFF + ":not([hidden]) .diff-legend"
+    page.wait_for_function("(s) => { const e = document.querySelector(s); return e && !e.textContent.startsWith('载入中'); }", arg=legend)
+    assert "view-diff" in page.get_attribute(row, "class")
+    assert not page.is_visible(row + ' .cell[data-lang="zh"] .content')
+    return page.inner_text(legend)
+
+
+def call(url: str, path: str, body: dict | None = None, method: str = "GET") -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url + "api/papers/demo/" + path, data=data, method=method,
+                                 headers={"X-Paper-Review": "1", "Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=60).read())
+
+
+def progress(page) -> tuple[int, int]:
+    read, total = page.inner_text("#progress-text").split("/")
+    return int(read), int(total)
+
+
+def readable_rows(page, view: str) -> list[str]:
+    """当前视图下该计入进度的段（按渲染事实）。"""
+    return page.evaluate("""([view, rows]) => [...document.querySelectorAll(rows + '.block')].filter((el) => {
+        const sel = view === 'zh' ? ['.cell.zh'] : view === 'en' ? ['.cell.en'] : ['.cell.zh', '.cell.en'];
+        return !el.classList.contains('deleted') && sel.some((s) => { const c = el.querySelector(s); return c && !c.classList.contains('missing') && !c.classList.contains('cut'); });
+    }).map((el) => el.dataset.pid)""", [view, ROWS])
+
+
+def set_view(page, view: str) -> None:
+    page.click(f'{W1} .win-tools [data-view="{view}"]')
+
+
+def press(page, key: str) -> str:
+    """先清掉旧的高亮，按键后返回被高亮（跳到）的段。"""
+    page.evaluate("document.querySelectorAll('.row.flash').forEach((e) => e.classList.remove('flash'))")
+    page.keyboard.press(key)
+    page.wait_for_selector(f"{ROWS}.flash")
+    return page.evaluate(f"document.querySelector('{ROWS}.flash').dataset.pid")
+
+
+def wait_read(page, n: int) -> None:
+    wait_until(page, f"document.querySelector('#progress-text').textContent.split('/')[0] === '{n}'")
+
+
+def test_progress_denominator_excludes_missing(live_url, browser):
+    """进度分母不计当前视图里读不到的段；顶栏进度环跟随焦点文档窗口。"""
+    ctx, page, errors = open_shell(browser, live_url)
+    for view in ("dual", "zh", "en"):
+        set_view(page, view)
+        assert progress(page)[1] == len(readable_rows(page, view)), view
+    assert errors == []
+    ctx.close()
+
+
+def test_jump_unread_auto_advance_and_marks(live_url, browser):
+    """u / p 跳到下一段 / 上一段未读，读完自动跳下一段，未读标记。"""
+    ctx, page, errors = open_shell(browser, live_url)
+    set_view(page, "zh")
+    pids = readable_rows(page, "zh")
+    page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
+    first = press(page, "u")
+    assert first == pids[0]
+    page.click(f'{ROWS}[data-pid="{first}"] .act-read', force=True)
+    wait_read(page, 1)
+    second = press(page, "u")
+    assert second == pids[1]
+    assert press(page, "p") == pids[-1]  # 向前越过已读的第一段，循环到末尾
+    # 顶栏按钮等同按键
+    page.evaluate("document.querySelectorAll('.row.flash').forEach((e) => e.classList.remove('flash'))")
+    page.click("#unread-next")
+    page.wait_for_selector(f'{ROWS}.flash[data-pid="{pids[1]}"]')
+    # 自动跳转：默认关，设置里打开后标已读直接跳下一段未读
+    assert page.evaluate("localStorage.getItem('paper-review:autoNextUnread')") in (None, "false")
+    page.click("#settings-btn")
+    page.check(".settings-pane [data-pref=autoNextUnread]")
+    assert page.evaluate("JSON.parse(localStorage.getItem('paper-review:autoNextUnread'))") is True
+    page.click(f"{W1} .win-title")
+    page.click(f'{ROWS}[data-pid="{second}"] .act-read', force=True)
+    wait_read(page, 2)
+    page.wait_for_selector(f'{ROWS}.flash[data-pid="{pids[2]}"]')
+    # 未读标记：可读段带 is-unread，个数 = 总数 − 已读；标已读后消失；设置开关 hl-unread
+    assert page.locator(f"{ROWS}.is-unread").count() == progress(page)[1] - progress(page)[0]
+    assert "is-unread" not in page.get_attribute(f'{ROWS}[data-pid="{second}"]', "class")
+    assert page.evaluate("document.body.classList.contains('hl-unread')")
+    page.uncheck(".settings-pane [data-pref=hlUnread]")
+    assert not page.evaluate("document.body.classList.contains('hl-unread')")
+    assert errors == []
+    ctx.close()
+
+
+@pytest.fixture
+def demo(demo_cfg, tmp_path):
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl()))
+    yield demo_cfg, url
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+def open_demo(browser, url):
+    ctx = browser.new_context(viewport={"width": 1600, "height": 960})
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(url + "?paper=demo", wait_until="networkidle")
+    page.wait_for_selector(f"{ROWS}")
+    return ctx, page, errors
+
+
+def mark_read(page, pid: str) -> None:
+    sel = f'{ROWS}[data-pid="{pid}"]'
+    page.hover(sel + " .row-head")
+    page.click(sel + " .act-read")
+    wait_until(page, f"document.querySelector('{sel}').classList.contains('is-read')")
+
+
+def test_read_then_edit_shows_diff_since_read(demo, browser):
+    """标为已读后段落被改：“读后有改动”可点，原位显示“标为已读时 → 现在”；读时版本找不到时改用读前最近一版并说明。"""
+    cfg, url = demo
+    head = subprocess.run(["git", "-C", str(cfg.repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    ctx, page, errors = open_demo(browser, url)
+    row = f'{ROWS}[data-pid="intro-01"]'
+    mark_read(page, "intro-01")
+    assert call(url, "reads")["reads"]["intro-01"]["commit_sha"] == head
+    assert not page.is_visible(row + " .read-mark")
+
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW), encoding="utf-8")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(row + " .act-readdiff:not([hidden])")
+    badge = page.locator(row + " .act-readdiff")
+    assert badge.inner_text() == "读后有改动 · 本轮"
+    assert badge.evaluate("(b) => b.tagName") == "BUTTON" and "点击查看" in badge.get_attribute("aria-label")
+    badge.click()
+    assert "标为已读时" in read_legend(page, row)
+    assert page.locator(row + READ_DIFF + " ins", has_text="逐段").count() == 1
+    assert badge.get_attribute("aria-expanded") == "true"
+    # 同一位置一次只显示一种对比：点“对比”换成相对对比基准的本轮对比
+    page.hover(row + " .row-head")
+    page.click(row + " .act-diff")
+    assert page.is_visible(row + ' .cell[data-lang="zh"] .diff[data-key="base"]')
+    assert not page.is_visible(row + READ_DIFF) and badge.get_attribute("aria-expanded") == "false"
+    badge.click()
+    assert page.is_visible(row + READ_DIFF) and not page.is_visible(row + ' .cell[data-lang="zh"] .diff[data-key="base"]')
+    badge.click()
+    assert not page.is_visible(row + READ_DIFF) and "view-diff" not in page.get_attribute(row, "class")
+
+    # 读时版本找不到：改用读之前最近一版，并说明
+    call(url, "reads", {"para_id": "intro-01", "read": True, "zh_sha": "deadbeef", "en_sha": None}, "PUT")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(row + " .act-readdiff:not([hidden])")
+    page.click(row + " .act-readdiff")
+    assert "找不到标为已读时" in read_legend(page, row)
+    assert not errors, errors
+    ctx.close()
+
+
+def test_earlier_round_read_diff_base_switch_and_show_diff(demo, browser):
+    """对比基准在窗口的面板里切换（“其他 ref…”输入提交号）；B 类（之前轮次改过）与 A 类（本轮改过）的徽标与对比；
+    “改动段落显示对比”展开 / 收起，手动点开的不收。"""
+    cfg, url = demo
+    repo = cfg.repo
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    ctx, page, errors = open_demo(browser, url)
+    for pid in ("intro-01", "intro-04"):
+        mark_read(page, pid)
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW), encoding="utf-8")
+    for args in (["add", "-A"], ["-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", "-c", "commit.gpgsign=false",
+                                 "commit", "-qm", "edit intro-01"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    after_b = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    tex.write_text(tex.read_text(encoding="utf-8").replace("稳定的编号", "稳定的段落编号"), encoding="utf-8")
+
+    # 面板里换对比基准：其他 ref… → 输入提交号；窗口状态记下 base
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(ROWS)
+    page.click(f"{W1} .f-btn")
+    page.wait_for_selector(f"{W1} .doc-panel .base-select optgroup", state="attached")
+    page.once("dialog", lambda d: d.accept(after_b))
+    page.select_option(f"{W1} .doc-panel .base-select", "__custom")
+    row_b = f'{ROWS}[data-pid="intro-01"]'
+    row_a = f'{ROWS}[data-pid="intro-04"]'
+    page.wait_for_selector(row_b + " .act-readdiff:not([hidden])")
+    page.wait_for_selector(row_a + " .act-readdiff:not([hidden])")
+    wait_until(page, f"Tiling.state.windows.w1.state.base === '{after_b}'")  # 窗口状态防抖后写入
+    badge_b = page.locator(row_b + " .act-readdiff")
+    badge_a = page.locator(row_a + " .act-readdiff")
+    assert badge_b.inner_text() == "读后有改动 · 之前轮次" and badge_a.inner_text() == "读后有改动 · 本轮"
+    assert "之前轮次" in badge_b.get_attribute("aria-label") and "标为已读时" in badge_b.get_attribute("aria-label")
+
+    btn_b = page.locator(row_b + " .act-diff")
+    assert btn_b.count() == 1
+    page.hover(row_b + " .row-head")
+    btn_b.click()
+    assert "标为已读时" in read_legend(page, row_b)
+    assert page.locator(row_b + READ_DIFF + " ins", has_text="逐段").count() == 1
+    assert btn_b.get_attribute("aria-pressed") == "true" and badge_b.get_attribute("aria-expanded") == "true"
+    btn_b.click()
+    assert not page.is_visible(row_b + READ_DIFF) and btn_b.get_attribute("aria-pressed") == "false"
+
+    # 改动段落显示对比：B 类展开读后差异、A 类展开本轮对比；取消收起
+    page.click(f"{W1} .f-btn")
+    page.check(f"{W1} .doc-panel .f-diff")
+    read_legend(page, row_b)
+    assert "view-diff" in page.get_attribute(row_a, "class")
+    page.uncheck(f"{W1} .doc-panel .f-diff")
+    assert not page.is_visible(row_b + READ_DIFF) and "view-diff" not in page.get_attribute(row_a, "class")
+    page.click(f"{W1} .f-btn")
+    # 手动点开的不收
+    page.hover(row_b + " .row-head")
+    btn_b.click()
+    page.wait_for_selector(row_b + READ_DIFF + ":not([hidden])")
+    page.click(f"{W1} .f-btn")
+    page.check(f"{W1} .doc-panel .f-diff")
+    page.uncheck(f"{W1} .doc-panel .f-diff")
+    assert page.is_visible(row_b + READ_DIFF)
+    page.click(f"{W1} .f-btn")
+    page.hover(row_b + " .row-head")
+    btn_b.click()
+    # 手机（同一份布局与窗口状态）：轻点 B 类段，操作条有“对比”，点开是读后差异
+    phone = phone_like(browser, ctx)
+    tap_row(phone, "intro-01")
+    assert phone.locator('#pbar [data-act=".act-diff"]').count() == 1
+    phone.click('#pbar [data-act=".act-diff"]')
+    assert "标为已读时" in read_legend(phone, row_b)
+    phone.context.close()
+    # 读后有改动的段重新标为已读：只因读后有改动而显示的“对比”按钮隐藏，手机操作条里也没有
+    page.hover(row_b + " .row-head")
+    page.click(row_b + " .act-read")
+    wait_until(page, f"document.querySelector('{row_b} .act-diff').hidden")
+    phone = phone_like(browser, ctx)
+    tap_row(phone, "intro-01")
+    assert phone.locator('#pbar [data-act=".act-read"]').count() == 1
+    assert phone.locator('#pbar [data-act=".act-diff"]').count() == 0
+    phone.context.close()
+    assert not errors, errors
+    ctx.close()
+
+
+def phone_like(browser, ctx):
+    """与 ctx 同一份本地存储（布局、窗口状态、偏好）的手机页面。"""
+    phone = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                                storage_state=ctx.storage_state())
+    page = phone.new_page()
+    page.goto(ctx.pages[0].url, wait_until="networkidle")
+    page.wait_for_selector(ROWS)
+    return page
+
+
+def tap_row(page, pid: str) -> None:
+    """手机上轻点一段的正文（先滚到窗口中间），等段落操作条出现。"""
+    sel = f'{ROWS}[data-pid="{pid}"]'
+    page.evaluate(f"document.querySelector('{sel}').scrollIntoView({{block: 'center'}})")
+    page.wait_for_timeout(200)
+    b = page.locator(f"{sel} .cell.zh .content").first.bounding_box()
+    page.touchscreen.tap(b["x"] + 30, b["y"] + 12)
+    page.wait_for_selector("#pbar:not([hidden])")
+
+
+def test_read_diff_without_diff_view_plugin(demo_cfg, tmp_path, browser):
+    """关掉 diff-view 插件时“读后有改动”只是文字徽标，没有对比按钮，页面照常。"""
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl(["diff-view"])))
+    try:
+        ctx, page, errors = open_demo(browser, url)
+        row = f'{ROWS}[data-pid="intro-01"]'
+        mark_read(page, "intro-01")
+        tex = demo_cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+        tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW), encoding="utf-8")
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector(row + " .read-mark:not([hidden])")
+        badge = page.locator(row + " .read-mark")
+        assert badge.inner_text() == "读后有改动" and badge.evaluate("(b) => b.tagName") == "SPAN"
+        assert page.locator(row + " .act-diff").count() == 0
+        assert not errors, errors
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_table_diff_in_window(demo, browser):
+    """段内对比里表格仍是表格，只有改动的格带差分。"""
+    cfg, url = demo
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD_ROWS, NEW_ROWS), encoding="utf-8")
+    ctx, page, errors = open_demo(browser, url)
+    row = f'{ROWS}[data-pid="intro-03"]'
+    page.hover(row + " .row-head")
+    hit = page.evaluate(f"""() => {{ const b = document.querySelector('{row} .act-diff').getBoundingClientRect();
+      const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!(e && e.closest('.act-diff')); }}""")
+    assert hit, "“对比”按钮可见、没被盖住"
+    page.click(row + " .act-diff")
+    diff = row + ' .cell[data-lang="zh"] .diff'
+    page.wait_for_selector(diff + " table.dtable")
+    assert page.locator(diff + " table").count() == 1 and page.locator(diff + " tr").count() == 3
+    mod = page.locator(diff + " td.dc-mod")
+    assert mod.count() == 1 and mod.locator("del.d").inner_text() == "2" and mod.locator("ins.d").inner_text() == "3"
+    assert page.locator(diff + " tr.dr-add td.dc-add").all_inner_texts() == ["5", "6"]
+    assert not errors, errors
+    ctx.close()
+
+
+def test_unread_and_pending_follow_text_order(demo_cfg, tmp_path, browser):
+    """未读与待处理批注按文中顺序走，
+    收在“缺 N 段”折叠条里的段跳到时先展开。"""
+    ms = demo_cfg.papers[0].manuscript
+    tex = ms / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace("%%¶ intro-02", "%%¶ intro-new\n新插的一段，英文稿还没有。\n%%¶ intro-02", 1),
+                   encoding="utf-8")
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl()))
+    try:
+        for pid in ("intro-04", "intro-new"):  # 创建先后是 intro-04 在前，文中顺序是 intro-new 在前
+            req = urllib.request.Request(url + "api/papers/demo/annotations", method="POST",
+                                         data=json.dumps({"para_id": pid, "lang": "zh", "text": "看一下"}).encode(),
+                                         headers={"X-Paper-Review": "1", "Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=30).read()
+        req = urllib.request.Request(url + "api/papers/demo/rounds/submit", method="POST", data=b"{}",
+                                     headers={"X-Paper-Review": "1", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=60).read()
+        ctx, page, errors = open_demo(browser, url)
+        page.set_viewport_size({"width": 1400, "height": 600})
+        seen = []
+        for _ in range(8):
+            page.click("#unread-next")
+            page.wait_for_timeout(250)
+            seen.append(page.evaluate(f"document.querySelector('{ROWS}.flash').dataset.pid"))
+            page.evaluate("document.querySelectorAll('.row.flash').forEach((e) => e.classList.remove('flash'))")
+        order = page.evaluate(f"[...document.querySelectorAll('{ROWS}')].map((e) => e.dataset.pid)")
+        idx = [order.index(p) for p in seen]
+        wrap = next((k for k in range(1, len(idx)) if idx[k] < idx[k - 1]), len(idx))
+        assert idx[:wrap] == sorted(idx[:wrap]) and "intro-new" in seen, seen
+        assert page.evaluate(f"document.querySelector('{ROWS}[data-pid=\"intro-new\"]').getClientRects().length") > 0
+        assert "待处理 2" in page.inner_text("#pending-group")
+        hits = []
+        for _ in range(2):
+            page.click("#pending-next")
+            page.wait_for_timeout(400)
+            hits.append(page.evaluate(f"document.querySelector('{W1} .note.active').closest('.row').dataset.pid"))
+        assert hits == ["intro-new", "intro-04"], hits
+        assert not errors, errors
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_one_sided_runs_fold(demo_cfg, tmp_path, browser):
+    """双栏里连续只有一种语言的段落收成一条折叠条（缺失一侧不占位），点开显示、再点收起。"""
+    tex = demo_cfg.papers[0].manuscript / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(
+        "%%¶ intro-04", "%%¶ intro-en1\nOnly the English draft has this sentence.\n"
+                       "%%¶ intro-en2\nAnd this one as well.\n%%¶ intro-04", 1), encoding="utf-8")
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl()))
+    try:
+        ctx, page, errors = open_demo(browser, url)
+        bar = page.locator(f"{W1} .doc-root > .fold-bar")
+        assert bar.count() == 1 and "中文缺 2 段" in bar.inner_text() and "点击展开" in bar.inner_text()
+        run = bar.get_attribute("data-run")
+        rows = f'{ROWS}[data-run="{run}"]'
+        assert page.locator(rows).count() == 2
+        missing = f"getComputedStyle(document.querySelector('{rows} .cell.missing')).display"
+        assert page.evaluate(missing) == "none", "折叠时缺失一侧不占位"
+        bar.locator(".fold-toggle").click()
+        assert "点击收起" in bar.inner_text() and page.evaluate(missing) != "none"
+        bar.locator(".fold-toggle").click()
+        assert "点击展开" in bar.inner_text() and page.evaluate(missing) == "none"
+        assert not errors, errors
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_pdf_figure_renders_at_display_width(demo_cfg, tmp_path, browser):
+    """PDF 插图由 pdf.js 按显示宽度 × 像素密度画到 canvas，宽高比取自 PDF 页面；窗口变窄后按新宽度重画。PNG 插图仍是 <img>。"""
+    add_figures(demo_cfg.papers[0].manuscript)
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl()))
+    try:
+        ctx = browser.new_context(viewport={"width": 1200, "height": 900}, device_scale_factor=2)
+        page = ctx.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.goto(url + "?paper=demo", wait_until="networkidle")
+        page.wait_for_selector(ROWS)
+        set_view(page, "en")
+        fig = f'{ROWS}[data-pid="fig-01"] .cell[data-lang="en"] .fig-pdf'
+        page.evaluate(f"document.querySelector('{ROWS}[data-pid=\"fig-01\"]').scrollIntoView({{block: 'center'}})")
+        wait_until(page, f"!!document.querySelector('{fig} canvas')")
+        size = page.evaluate(f"(() => {{ const e = document.querySelector('{fig}'); const c = e.querySelector('canvas');"
+                             " return [e.clientWidth, c.width, e.clientHeight, c.height]; })()")
+        assert abs(size[1] - 2 * size[0]) <= 2 and abs(size[3] - 2 * size[2]) <= 3, size
+        assert abs(size[0] / size[2] - 612 / 792) < 0.02, "宽高比取自 PDF 页面"
+        page.set_viewport_size({"width": 700, "height": 900})
+        wait_until(page, f"(() => {{ const e = document.querySelector('{fig}');"
+                         f" return Math.abs(e.querySelector('canvas').width - 2 * e.clientWidth) <= 2 && e.clientWidth < {size[0]}; }})()")
+        png = f'{ROWS}[data-pid="fig-02"] .cell[data-lang="en"] img.fig-img'
+        assert page.evaluate(f"document.querySelector('{png}').naturalWidth") == 1
+        assert not errors, errors
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

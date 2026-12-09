@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from marglot import cli
 from marglot.builtin import BUILTIN
 from marglot.server import create_app
-from conftest import tbl
+from conftest import page_plugins, tbl
 
 H = {"X-Paper-Review": "1"}
 
@@ -74,7 +74,7 @@ def test_builds_off(cfg, tmp_path, plugins_off, capsys):
     assert off.post("/api/papers/example/rebuild?compile=1", headers=H).status_code == 404
     assert off.post("/api/rebuild-all?compile=1", headers=H).status_code == 404
     assert off.post("/api/papers/example/rebuild", headers=H).json()["ok"]  # 重新解析是核心功能
-    assert "static/builds.js" not in off.get("/").text and "static/builds.js" in on.get("/").text
+    assert "builds" not in page_plugins(off.get("/").text) and "builds" in page_plugins(on.get("/").text)
     plugins_off("builds")
     assert cli.main(["rebuild", "--paper", "example", "--compile", "--state-dir", str(tmp_path)]) == 2
     assert "builds" in capsys.readouterr().err

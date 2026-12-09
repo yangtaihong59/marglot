@@ -164,6 +164,25 @@ def test_synctex_positions_offsets_headline_and_columns(tmp_path):
     assert paras["p1"][:2] == [1, pytest.approx(92, abs=0.5)] and paras["p1"][4] == pytest.approx(49, abs=0.5)
 
 
+def test_synctex_heading_inside_paragraph_block(tmp_path):
+    """标题写在段落标记之后（%%¶ p2 / \\subsubsection{…} / 正文）：标题只占自己那一行，正文的记录仍归段 p2。"""
+    (tmp_path / "sections").mkdir()
+    (tmp_path / "sections" / "a.tex").write_text("x\n" * 40)
+    a = tmp_path / "sections" / "a.tex"
+    blocks = {"p1": [(a, 1)], "p2": [(a, 10)], "h:subsubsection:p2": [(a, 11)], "p3": [(a, 20)]}
+    lines = ["{1"]
+    lines += [f"(2,{2 + i}:{sp(49)},{sp(100 + 12 * i)}:{sp(250)},{sp(8)},{sp(2)}" for i in range(3)]
+    lines += [f"(2,11:{sp(49)},{sp(200)}:{sp(250)},{sp(8)},{sp(2)}"]
+    lines += [f"(2,12:{sp(49)},{sp(220 + 12 * i)}:{sp(250)},{sp(8)},{sp(2)}" for i in range(4)]
+    lines += [f"(2,21:{sp(49)},{sp(400)}:{sp(250)},{sp(8)},{sp(2)}", "}1"]
+    path = tmp_path / "main.synctex.gz"
+    write_synctex(path, "\n".join(lines) + "\n")
+    paras, _ = synctex.para_positions(path, [tmp_path], blocks)
+    assert paras["h:subsubsection:p2"][1:4:2] == [pytest.approx(192, abs=0.5), pytest.approx(202, abs=0.5)], "标题只有它那一行"
+    assert paras["p2"][:4] == [1, pytest.approx(212, abs=0.5), 1, pytest.approx(258, abs=0.5)], "其后的正文归段 p2"
+    assert paras["p3"][1] == pytest.approx(392, abs=0.5)
+
+
 @needs_pdflatex
 def test_sync_map_from_real_build(demo_cfg, tmp_path):
     ms = demo_cfg.papers[0].manuscript

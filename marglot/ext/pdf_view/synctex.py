@@ -117,8 +117,13 @@ def para_positions(path: Path, compile_dirs: list[Path], blocks: dict[str, list[
         if not lst:
             continue
         i = bisect.bisect_right(keys[tag], line) - 1
-        if i >= 0:
-            grouped.setdefault(lst[i][1], []).append((page, top, bottom, x))
+        if i < 0:
+            continue
+        pid = lst[i][1]
+        # 写在段落标记之后的标题（%%¶ p 下一行就是 \subsubsection{…}，键为 h:<级>:p）只占它自己那一行，其后的正文仍属段 p。
+        if pid.startswith("h:") and line > lst[i][0] and i > 0 and pid.split(":", 2)[2].split("#")[0] == lst[i - 1][1]:
+            pid = lst[i - 1][1]
+        grouped.setdefault(pid, []).append((page, top, bottom, x))
     mid = right_column(line_x)  # 横坐标 ≥ mid 的记录在右栏
     out: dict[str, list] = {}
     for pid, recs in grouped.items():

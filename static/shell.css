@@ -1,0 +1,520 @@
+/* Marglot 平铺窗口壳（Hyprland 式）：顶栏、工作区、窗口、各应用与触屏形态。设计见 static/DESIGN.md；
+   颜色、字号、圆角、动效 token 在 tokens.css，正文内容样式（行、单元格、徽标、表、图、公式、批注卡）在 content.css。 */
+
+/* ============================================================ token */
+:root {
+  --wm-r: 10px;                 /* 窗口圆角 */
+  --wm-border: 1px;             /* 描边（焦点与非焦点相同，焦点只靠标题前的小圆点区分） */
+  --wm-head: 30px;              /* 标题栏 */
+  --wm-bar: 34px;               /* 顶栏 */
+  --wm-active: linear-gradient(135deg, var(--accent), var(--dot-purple));
+  --wm-inactive: var(--sep-strong);
+  --wm-dim: rgb(0 0 0 / .04);   /* 非焦点窗口的遮罩 */
+  --wm-dur: 300ms;              /* 与 wm-view.js 的 ANIM_MS 一致 */
+  --wm-ease: cubic-bezier(.05, .9, .1, 1.05);       /* Hyprland 默认曲线：快起、略过冲后落定 */
+  --m-bar: 52px;                /* 触屏底部栏 */
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --wm-dim: rgb(0 0 0 / .1); }
+}
+:root[data-theme="dark"] { --wm-dim: rgb(0 0 0 / .1); }
+
+/* ============================================================ 页面：顶栏 + 工作区 */
+body {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--desk);
+}
+
+#wbar {
+  height: var(--wm-bar);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 calc(var(--s-2) + 2px);
+  font: var(--t-13)/1 var(--ui);
+  color: var(--desk-muted);
+}
+#wbar .spacer { flex: 1; }
+#ws-list { display: flex; gap: 3px; }
+.ws-dot {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--faint);
+  font: 600 var(--t-11)/22px var(--ui);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), min-width var(--dur-2) var(--ease);
+}
+.ws-dot.used { color: var(--text-2); background: var(--fill-1); }
+.ws-dot:hover { background: var(--fill-2); }
+.ws-dot { position: relative; }
+.ws-count { position: absolute; top: -3px; right: -3px; min-width: 12px; height: 12px; padding: 0 3px; border-radius: var(--r-pill); background: var(--surface); color: var(--muted); box-shadow: 0 0 0 1px var(--sep-strong); font: 600 9px/12px var(--ui); }
+.ws-dot.drop-target { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.ws-paper { display: inline-block; max-width: 6.5em; margin-left: 4px; overflow: hidden; vertical-align: top; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* 拖窗口到别的论文的工作区：不可放，编号下方写出该工作区的论文 */
+.ws-dot.drop-deny { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); box-shadow: 0 0 0 2px var(--red); cursor: not-allowed; }
+.ws-dot.drop-deny::after { content: "不可放：" attr(data-paper-name); position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; padding: 3px 8px;
+  border-radius: var(--r-pill); background: var(--red); color: #fff; font: 600 var(--t-11)/1.4 var(--ui); white-space: nowrap; pointer-events: none; }
+.ws-dot.current { min-width: 34px; color: var(--accent-text); background: var(--wm-active); }
+#paper-picker { position: relative; display: inline-flex; align-items: center; gap: 4px; margin-left: var(--s-2); color: var(--text); font-weight: 600; }
+
+#desk { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+
+/* ============================================================ 工作区层与切换动画 */
+.ws { position: absolute; inset: 0; }
+.ws.off { visibility: hidden; pointer-events: none; }
+.ws.slide-in-r, .ws.slide-in-l, .ws.slide-out-l, .ws.slide-out-r { will-change: transform; animation-duration: var(--wm-dur); animation-timing-function: cubic-bezier(.2, .9, .2, 1); }
+.ws.slide-in-r { animation-name: ws-in-r; }
+.ws.slide-in-l { animation-name: ws-in-l; }
+.ws.slide-out-l { animation-name: ws-out-l; animation-fill-mode: forwards; }
+.ws.slide-out-r { animation-name: ws-out-r; animation-fill-mode: forwards; }
+@keyframes ws-in-r { from { transform: translateX(calc(100% + 16px)); } to { transform: none; } }
+@keyframes ws-in-l { from { transform: translateX(calc(-100% - 16px)); } to { transform: none; } }
+@keyframes ws-out-l { from { transform: none; } to { transform: translateX(calc(-100% - 16px)); } }
+@keyframes ws-out-r { from { transform: none; } to { transform: translateX(calc(100% + 16px)); } }
+
+/* ============================================================ 窗口
+   所有窗口同一条细描边；焦点只用标题前的小圆点（.win-title::before）和非焦点的轻遮罩示意，不画彩色边框。
+   窗口本身不裁切，标题栏与内容各自按内圆角裁切。 */
+.win {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  container: win / inline-size;
+  border: var(--wm-border) solid var(--wm-inactive);
+  border-radius: var(--wm-r);
+  background: var(--bg);
+  transition: transform var(--wm-dur) var(--wm-ease);
+}
+/* 非焦点窗口略暗（遮罩淡入淡出） */
+.win::after { content: ""; position: absolute; inset: 0; z-index: 5; border-radius: calc(var(--wm-r) - var(--wm-border)); background: var(--wm-dim); pointer-events: none; transition: opacity var(--dur-3) var(--ease); }
+.win.focused::after { opacity: 0; }
+.win.floating { box-shadow: var(--shadow-3); }
+.win.behind { visibility: hidden; }
+/* 开窗：从 0.92 倍淡入并略过冲；关窗：缩小淡出；手机 / 平板换到另一个窗口：淡入上移 */
+.win-enter { animation: win-in var(--wm-dur) var(--wm-ease); }
+.win-leave { animation: win-out 200ms var(--ease) forwards; pointer-events: none; }
+.win-show { animation: win-show var(--dur-3) var(--ease); }
+@keyframes win-in { from { transform: scale(.92); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes win-out { to { transform: scale(.92); opacity: 0; } }
+@keyframes win-show { from { transform: translateY(8px); opacity: .4; } to { transform: none; opacity: 1; } }
+
+.win-head {
+  flex: none;
+  height: var(--wm-head);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 var(--s-1) 0 var(--s-3);
+  font: var(--t-12)/1 var(--ui);
+  color: var(--muted);
+  box-shadow: inset 0 -.5px 0 var(--sep);
+  border-radius: calc(var(--wm-r) - var(--wm-border)) calc(var(--wm-r) - var(--wm-border)) 0 0;
+  overflow: hidden;
+  user-select: none;
+}
+.win.floating .win-head { cursor: move; }
+.win-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: transparent; transition: background var(--dur-3) var(--ease); }
+.win.focused .win-title::before { background: var(--accent); }
+.win-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-2); }
+.win-tools { display: flex; align-items: center; gap: var(--s-2); min-width: 0; flex: 1; }
+.win-tools .picker { position: relative; display: inline-flex; align-items: center; color: var(--text); }
+.win-tools .picker-label::after { content: " ▾"; color: var(--faint); font-size: 10px; }
+.win-tools .seg { margin-left: auto; }
+.win-tools .seg button { height: 20px; min-width: 26px; font-size: var(--t-11); }
+.win-ctl { display: flex; gap: 0; opacity: .55; transition: opacity var(--dur-1) var(--ease); }
+.win:hover .win-ctl, .win.focused .win-ctl { opacity: 1; }
+.win-ctl .ib { width: 22px; height: 22px; }
+
+.win-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+  border-radius: 0 0 calc(var(--wm-r) - var(--wm-border)) calc(var(--wm-r) - var(--wm-border));
+}
+.win-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--mono); font-size: var(--t-11); }
+.win-ctl .win-ws { width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font-size: var(--t-12); text-align: center; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.win-ctl .win-ws:hover { background: var(--fill-2); }
+
+/* 浮动窗的边与角：拖动缩放（平铺窗不显示） */
+.win-edge { position: absolute; z-index: 3; display: none; }
+.win.floating .win-edge { display: block; }
+.win-edge[data-edge="n"], .win-edge[data-edge="s"] { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.win-edge[data-edge="e"], .win-edge[data-edge="w"] { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.win-edge[data-edge="n"] { top: 0; } .win-edge[data-edge="s"] { bottom: 0; }
+.win-edge[data-edge="e"] { right: 0; } .win-edge[data-edge="w"] { left: 0; }
+.win-edge[data-edge="ne"], .win-edge[data-edge="sw"] { width: 12px; height: 12px; cursor: nesw-resize; }
+.win-edge[data-edge="nw"], .win-edge[data-edge="se"] { width: 12px; height: 12px; cursor: nwse-resize; }
+.win-edge[data-edge="ne"] { top: 0; right: 0; } .win-edge[data-edge="nw"] { top: 0; left: 0; }
+.win-edge[data-edge="se"] { bottom: 0; right: 0; } .win-edge[data-edge="sw"] { bottom: 0; left: 0; }
+
+/* 拖标题栏时的停靠预览：目标窗口的对应半区；中间为整窗（交换） */
+.dock-preview {
+  position: absolute;
+  z-index: 50;
+  border-radius: var(--wm-r);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  pointer-events: none;
+  transition: left var(--dur-1) var(--ease), top var(--dur-1) var(--ease), width var(--dur-1) var(--ease), height var(--dur-1) var(--ease);
+}
+.dock-preview.swap { background: color-mix(in srgb, var(--dot-purple) 14%, transparent); box-shadow: inset 0 0 0 2px var(--dot-purple); }
+
+/* 窗口菜单（标题栏右键） */
+#win-menu { position: fixed; z-index: 95; min-width: 200px; padding: var(--s-1); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-2); font: var(--t-13)/1.3 var(--ui); }
+#win-menu button { display: block; width: 100%; padding: 6px var(--s-3); border: 0; border-radius: var(--r-sm); background: none; text-align: left; cursor: pointer; }
+#win-menu button:hover { background: var(--accent-soft); }
+#win-menu hr { border: 0; height: .5px; background: var(--sep); margin: var(--s-1) 0; }
+#win-menu .menu-ws { display: flex; align-items: center; gap: 2px; padding: 2px var(--s-3); color: var(--muted); }
+#win-menu .menu-ws span { flex: 1; }
+#win-menu .menu-ws button { width: 22px; padding: 4px 0; text-align: center; color: var(--text); }
+
+/* 拖动 */
+body.wm-dragging { user-select: none; }
+body.wm-dragging .win-body { pointer-events: none; }
+body.drag-h { cursor: col-resize; }
+body.drag-v { cursor: row-resize; }
+.win.dragging { opacity: .75; }
+.win.drop-target { outline: 2px dashed var(--accent); outline-offset: -6px; }
+
+/* 分隔条：窗间缝本身，命中区域向两侧各扩 3 px */
+.split { position: absolute; z-index: 5; }
+.split.h { cursor: col-resize; margin: 0 -3px; padding: 0 3px; }
+.split.v { cursor: row-resize; margin: -3px 0; padding: 3px 0; }
+.split::after { content: ""; position: absolute; inset: 35% 3px; border-radius: 2px; background: transparent; transition: background var(--dur-1) var(--ease); }
+.split.v::after { inset: 3px 35%; }
+.split:hover::after, body.wm-dragging .split::after { background: var(--sep-strong); }
+/* 平板两格之间的缝：触摸命中区放宽到约 26 px，拖动时不让浏览器滚动 */
+body.wm-tablet .split { touch-action: none; }
+body.wm-tablet .split.h { margin: 0 -10px; padding: 0 10px; }
+body.wm-tablet .split.v { margin: -10px 0; padding: 10px 0; }
+
+/* ============================================================ 文档应用 */
+.doc-root { padding: var(--s-3) clamp(12px, 4cqw, 32px) 50vh; }
+.doc-root.view-zh { --row-max: var(--measure-zh); }
+.doc-root.view-en { --row-max: var(--measure-en); }
+.doc-root .loading, .doc-root .doc-error { padding: var(--s-6) 0; color: var(--muted); text-align: center; }
+/* 窄窗口里双栏改为中英上下堆叠 */
+@container (max-width: 720px) {
+  .view-dual .cells, .view-dual .heading-cells { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); }
+  .view-dual .cell.en { padding-top: var(--s-3); box-shadow: inset 0 .5px 0 var(--sep-strong); }
+}
+
+/* ============================================================ 顶栏的审阅部分（跟随焦点文档窗口） */
+#wbar .unread-jump { height: 24px; color: var(--muted); }
+#wbar #submit-round { height: 24px; padding: 0 var(--s-3); border-radius: var(--r-pill); font: 500 var(--t-12)/24px var(--ui); }
+
+/* ============================================================ 文档窗口：筛选按钮、面板与小标签 */
+.win-tools .f-btn { width: 22px; height: 22px; flex: none; }
+.win-tools .f-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.doc-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(var(--wm-head) + 4px);
+  right: var(--s-2);
+  width: min(340px, calc(100% - 16px));
+  max-height: calc(100% - var(--wm-head) - 12px);
+  overflow: auto;
+  padding: var(--s-2) var(--s-2) 0;
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  font: var(--t-13)/1.4 var(--ui);
+}
+.doc-panel h4 { margin: var(--s-2) var(--s-1) var(--s-1); font-size: var(--t-12); color: var(--muted); font-weight: 600; }
+.doc-panel .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 4px var(--s-1); }
+.doc-chips { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); padding: var(--s-1) var(--s-3); background: var(--bg); box-shadow: inset 0 -.5px 0 var(--sep); }
+.doc-chips .f-summary { margin-left: auto; color: var(--muted); font-size: var(--t-12); }
+
+/* 段下批注卡与段落共用内容边界（外扩 --bleed） */
+.doc-root { --bleed: 12px; }
+
+/* ============================================================ 帮助、设置 */
+.app-pane { padding: var(--s-4) var(--s-5) var(--s-8); max-width: 760px; font: var(--t-14)/1.55 var(--ui); }
+.app-pane h4 { margin: var(--s-5) 0 var(--s-2); font-size: var(--t-13); color: var(--muted); font-weight: 600; }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-2) var(--s-4); margin: 0; }
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; color: var(--text-2); }
+kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(--r-xs); background: var(--fill-2); box-shadow: inset 0 -1px 0 var(--sep-strong); }
+
+/* ============================================================ 文档窗口：提示条（对比基准说明、稿件已更新） */
+.doc-banner { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4);
+  background: color-mix(in srgb, var(--orange) 12%, var(--bg)); color: var(--text); font: var(--t-13)/1.4 var(--ui); box-shadow: inset 0 -.5px 0 var(--sep); }
+.doc-root { position: relative; }
+
+/* ============================================================ 目录 */
+.toc-app { display: flex; flex-direction: column; min-height: 100%; padding: var(--s-2) var(--s-2) var(--s-4); font-family: var(--ui); }
+.toc-app .toc-head { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-2) var(--s-2); color: var(--muted); font-size: var(--t-12); }
+.toc-app .toc-langs { margin-left: auto; }
+.toc-app .toc-empty { padding: var(--s-4); }
+.toc-app .legend-show { align-self: flex-start; margin: var(--s-2); color: var(--muted); font-size: var(--t-11); }
+body:not(.legend-hidden) .toc-app .legend-show { display: none; }
+
+/* ============================================================ 批注列表 */
+.notes-pane { max-width: none; padding-top: var(--s-2); }
+.nl-tools { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2) 0; background: var(--bg); }
+.nl-tools .nl-count { margin-left: auto; font-size: var(--t-12); }
+.nl-doc h4 { margin: var(--s-4) 0 var(--s-1); }
+.nl-item { display: grid; gap: 2px; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-md); background: none; color: var(--text);
+  text-align: left; font: var(--t-13)/1.45 var(--ui); cursor: pointer; }
+.nl-item:hover { background: var(--fill-2); }
+.nl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--t-12); }
+.nl-para { font-family: var(--mono); color: var(--text-2); }
+.nl-quote { color: var(--muted); }
+
+/* ============================================================ 证据（样式沿用 evidence.css 的类） */
+.ev-pane { font-family: var(--ui); color: var(--text); }
+.ev-pane .ev-head .link { flex: none; }
+.ev-pane.ev-overview { width: auto; max-height: none; }
+.ev-pane .ev-scroll { max-height: none; }
+
+/* ============================================================ 文档管理 */
+.docs-pane .meta > div { padding: 2px 0; color: var(--text-2); font-size: var(--t-13); }
+.docs-pane .doc-item { padding: var(--s-2) 0; box-shadow: inset 0 -.5px 0 var(--sep); }
+.docs-pane .doc-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); }
+.docs-pane .doc-item.current .doc-open { font-weight: 600; }
+.docs-pane .toml-text { width: 100%; font: var(--t-12)/1.5 var(--mono); }
+
+/* ============================================================ 启动器 */
+#launcher { position: fixed; inset: 0; z-index: 90; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 16vh; animation: fade-in var(--dur-2) var(--ease); }
+.launcher-box { width: min(560px, 92vw); background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--shadow-3); overflow: hidden; }
+#launcher-input { width: 100%; border: 0; outline: none; padding: var(--s-4) var(--s-5); font-size: var(--t-17); background: transparent; box-shadow: inset 0 -.5px 0 var(--sep); }
+#launcher-list { list-style: none; margin: 0; padding: var(--s-2); max-height: 50vh; overflow: auto; }
+#launcher-list li { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); cursor: pointer; }
+#launcher-list li[aria-selected="true"] { background: var(--accent-soft); }
+#launcher-list .li-hint { color: var(--muted); font-size: var(--t-12); }
+
+/* ============================================================ 窄窗口（容器查询）
+   标题栏放不下时，窗口按钮收进“⋯”菜单，副标题让位；更窄时标题也让位（文档切换框里有文档名）。
+   正文双栏在窄窗口里上下堆叠（见上“文档应用”）。 */
+.win-more, .win-sheet-ctl { display: none; }
+@container win (max-width: 560px) {
+  .win-ctl, .win-sub { display: none; }
+  .win-more { display: inline-flex; flex: none; width: 24px; height: 24px; }
+  .win-tools { gap: var(--s-1); }
+  .doc-root { padding-left: 12px; padding-right: 12px; }
+}
+@container win (max-width: 380px) {
+  .win-head:has(.doc-picker) .win-title { display: none; }
+  .win-tools .seg button { min-width: 22px; padding: 0 4px; }
+}
+
+/* ============================================================ 触屏共用（手机与平板，§7）：底部栏、窗口与工作区面板、段落操作条、批注编辑框 */
+body.wm-touch { --wm-head: 40px; }
+body.wm-touch .win-head { gap: var(--s-1); padding-left: var(--s-3); font-size: var(--t-13); }
+body.wm-touch .win-ctl .ib, body.wm-touch .win-more { width: 36px; height: 36px; }
+body.wm-touch .win-ctl .win-ws { width: 36px; height: 36px; }
+body.wm-touch .win-tools .seg button { height: 30px; min-width: 36px; font-size: var(--t-13); }
+body.wm-touch .win-tools .f-btn { width: 34px; height: 34px; }
+body.wm-touch #win-menu button { min-height: 44px; }
+body.wm-touch #win-menu .menu-ws button { width: 32px; min-height: 40px; }
+body.wm-touch .win-ctl [data-wm="float"] { display: none; }   /* 触屏不浮动 */
+
+#mbar { display: none; }
+body.wm-touch #mbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1);
+  height: calc(var(--m-bar) + var(--safe-bottom));
+  padding: 0 max(var(--s-2), var(--safe-right)) var(--safe-bottom) max(var(--s-2), var(--safe-left));
+  background: var(--chrome-solid);
+  box-shadow: 0 -.5px 0 var(--sep-strong);
+  transition: transform var(--dur-2) var(--ease), margin var(--dur-2) var(--ease);
+}
+#mbar .mb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: var(--tap); height: var(--tap); padding: 0;
+  border: 0; border-radius: var(--r-lg); background: none; color: var(--text-2); cursor: pointer; }
+#mbar .mb:active { background: var(--fill-2); }
+#mbar .mb[hidden] { display: none; }
+#mbar .mb-ws { position: absolute; right: 3px; top: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill);
+  background: var(--wm-active); color: var(--accent-text); font: 700 10px/16px var(--ui); }
+#mbar .mb-slot { display: none; }
+#mbar #unread-group { height: var(--tap); padding: 0; gap: 0; background: none; box-shadow: none; }
+#mbar #unread-group .ib { width: 44px; height: var(--tap); color: var(--accent); }
+#mbar #progress { gap: 6px; padding: 0 4px; font: 500 var(--t-13)/1 var(--ui); color: var(--text-2); }
+#mbar .ring { width: 20px; height: 20px; }
+/* 面板、编辑框打开时底部栏让位 */
+body.m-sheet-open #mbar, body:has(.win.sheet) #mbar, body:has(.win:not(.behind) .note-editor) #mbar { transform: translateY(calc(100% + 2px)); }
+
+#sheet-scrim { position: fixed; inset: 0; z-index: 58; background: var(--scrim); touch-action: none; animation: fade-in var(--dur-2) var(--ease); }
+
+/* 窗口与工作区面板 */
+.m-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 62;
+  max-height: 82dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 max(var(--s-3), var(--safe-right)) calc(var(--s-4) + var(--safe-bottom)) max(var(--s-3), var(--safe-left));
+  background: var(--surface);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--shadow-3);
+  font: var(--t-15)/1.35 var(--ui);
+  animation: sheet-in var(--dur-3) var(--ease);
+}
+.m-sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: var(--s-2); padding: 22px var(--s-1) var(--s-2); background: var(--surface); }
+.m-sheet-head strong { font-size: var(--t-17); }
+.m-sheet-head .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-13); }
+.m-sheet-head .ib { align-self: center; margin-left: auto; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--fill-2); }
+.m-sheet-head::before, .win.sheet .win-head::before {
+  content: ""; position: absolute; top: var(--s-2); left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--fill-3);
+}
+.m-wins { list-style: none; margin: 0; padding: 0; }
+.m-win { display: flex; align-items: center; min-height: 56px; border-radius: var(--r-lg); background: var(--surface); transition: transform var(--dur-1) var(--ease); }
+.m-win.current { background: var(--accent-soft); }
+.m-win-open { flex: 1; min-width: 0; display: grid; gap: 2px; padding: var(--s-2) var(--s-3); border: 0; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.m-win-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.m-win-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--t-12)/1.3 var(--mono); }
+.m-win-sub:empty { display: none; }
+.m-win-close { flex: none; width: var(--tap); height: var(--tap); color: var(--muted); }
+.m-empty { padding: var(--s-4) var(--s-3); }
+.m-sheet h4 { margin: var(--s-4) var(--s-1) var(--s-2); color: var(--muted); font-size: var(--t-13); font-weight: 600; }
+.m-ws-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+.m-ws { display: grid; justify-items: start; gap: 2px; min-height: 60px; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-lg); background: var(--fill-1);
+  color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.m-ws b { font-size: var(--t-17); }
+.m-ws.current { background: var(--wm-active); color: var(--accent-text); }
+.m-ws-paper, .m-ws-count { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-12); opacity: .8; }
+
+/* 段落操作条：轻点段落后浮在底部栏上方 */
+#pbar {
+  position: fixed;
+  z-index: 33;
+  left: 50%;
+  bottom: calc(var(--m-bar) + var(--safe-bottom) + 10px);
+  display: none;
+  gap: 2px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+  box-shadow: var(--shadow-2);
+  transform: translateX(-50%);
+  animation: pbar-in var(--dur-2) var(--ease);
+  transition: bottom var(--dur-2) var(--ease);
+}
+body.wm-touch.p-active #pbar:not([hidden]) { display: flex; }
+body.header-away #pbar { bottom: calc(var(--safe-bottom) + 12px); }
+body.m-sheet-open #pbar, body:has(.win.sheet) #pbar, body:has(.win:not(.behind) .note-editor) #pbar { display: none !important; }
+#pbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 62px; height: 54px; padding: 0 var(--s-2);
+  border: 0; border-radius: 14px; background: none; color: var(--text); font: 500 var(--t-11)/1 var(--ui); cursor: pointer; }
+#pbar button:active { background: var(--fill-2); }
+#pbar button[aria-pressed="true"] { color: var(--accent); }
+#pbar button svg { width: 22px; height: 22px; }
+
+/* 批注编辑框：底部面板，跟随键盘（--kb、--vvh 由 touch.js 按 visualViewport 计算）；头部的取消 / 标题 / 保存见 content.css 的触屏一节 */
+body.wm-touch .doc-root .row > .notes > .note-editor {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--kb, 0px);
+  z-index: 70;
+  margin: 0;
+  max-height: calc(var(--vvh, 100dvh) - var(--safe-top) - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: var(--s-3);
+  padding: 0 max(var(--s-4), var(--safe-right)) calc(var(--s-3) + var(--safe-bottom)) max(var(--s-4), var(--safe-left));
+  background: var(--surface);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--shadow-3);
+  animation: sheet-in var(--dur-3) var(--ease);
+}
+body.wm-touch.kb-open .doc-root .row > .notes > .note-editor { padding-bottom: var(--s-3); }
+body.wm-touch .note-editor textarea { font-size: 17px; }
+
+/* ============================================================ 手机（§7）：不平铺，单窗占满；引用、PDF、证据、目录从底部滑出 */
+body.wm-phone #wbar {
+  --wm-bar: 44px;
+  height: calc(var(--wm-bar) + var(--safe-top));
+  padding: var(--safe-top) max(var(--s-2), var(--safe-right)) 0 max(var(--s-2), var(--safe-left));
+  gap: var(--s-1);
+  background: var(--chrome-solid);
+  box-shadow: 0 .5px 0 var(--sep-strong);
+  transition: margin var(--dur-2) var(--ease);
+}
+body.wm-phone #ws-list, body.wm-phone #launch-btn, body.wm-phone #help-btn, body.wm-phone #pending-group,
+body.wm-phone #pages-chip, body.wm-phone #ev-chip { display: none !important; }
+body.wm-phone #paper-picker { margin-left: var(--s-1); max-width: 55vw; font-size: var(--t-15); }
+body.wm-phone #paper-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.wm-phone #settings-btn { width: var(--tap); height: var(--tap); }
+body.wm-phone #wbar #submit-round { height: 32px; font-size: var(--t-14); }
+/* 向下读时顶栏与底栏收起（正文区随之变高；顶栏只上移到安全区为止） */
+body.wm-phone.header-away #wbar { margin-top: calc(-1 * var(--wm-bar)); }
+body.wm-phone.header-away #mbar { margin-bottom: calc(-1 * (var(--m-bar) + var(--safe-bottom))); }
+
+body.wm-phone .win:not(.sheet) { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; border: 0; border-radius: 0; box-shadow: none; }
+body.wm-phone .win::before, body.wm-phone .win::after { display: none; }
+body.wm-phone .win-head, body.wm-phone .win-body { border-radius: 0; }
+body.wm-phone .win-ctl, body.wm-phone .win-more, body.wm-phone .win-sub { display: none; }
+body.wm-phone .win:has(.doc-picker) .win-title { display: none; }   /* 论文名已在顶栏 */
+body.wm-phone .win-head { background: var(--bg); }
+body.wm-phone .doc-root { padding-left: max(20px, var(--safe-left)); padding-right: max(20px, var(--safe-right)); }
+body.wm-phone .doc-root .cells, body.wm-phone .doc-root .heading-cells { grid-template-columns: minmax(0, 1fr); }
+
+/* 底部面板里的窗口：贴底、跟随键盘；顶端有拖动条，“在新窗口打开”与收起 */
+body.wm-phone .win.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: var(--kb, 0px);
+  z-index: 60;
+  height: min(78dvh, calc(var(--vvh, 100dvh) - var(--safe-top) - 24px));
+  padding-bottom: var(--safe-bottom);
+  border: 0;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+}
+body.wm-phone .win.sheet:has(.pdf-app) { height: min(88dvh, calc(var(--vvh, 100dvh) - var(--safe-top) - 12px)); }
+body.wm-phone .win.sheet .win-head { position: relative; height: 52px; padding-top: 12px; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); }
+body.wm-phone .win.sheet .win-sheet-ctl { display: inline-flex; align-items: center; gap: var(--s-1); margin-left: auto; flex: none; }
+body.wm-phone .win.sheet .win-sheet-ctl .ib { width: 32px; height: 32px; border-radius: 50%; background: var(--fill-2); }
+body.wm-phone .win.sheet .win-body { background: var(--bg); }
+.sheet-enter { animation: sheet-in var(--dur-3) var(--ease); }
+.sheet-leave { animation: sheet-out 200ms var(--ease) forwards; pointer-events: none; }
+@keyframes sheet-out { to { transform: translateY(100%); } }
+
+/* 启动器在手机上贴顶、条目够大 */
+body.wm-phone #launcher { padding-top: calc(var(--safe-top) + var(--s-3)); }
+body.wm-phone .launcher-box { width: calc(100vw - 24px); }
+body.wm-touch #launcher-list li { min-height: var(--tap); align-items: center; }
+#launcher-list .li-label { flex: none; }
+#launcher-list .li-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.wm-touch #launcher-input { font-size: 17px; }
+/* 目录在面板里：不用 content.css 触屏一节的吸顶大标题 */
+body.wm-touch .toc-app .toc-head { position: static; margin: 0; padding: 0 var(--s-2) var(--s-2); font: var(--t-13)/1.3 var(--ui); color: var(--muted); }
+
+/* ============================================================ 平板（§7）：最多两格（横屏左右、竖屏上下），触屏控件，底部栏 */
+body.wm-tablet { --m-bar: 60px; }
+body.wm-tablet #wbar { --wm-bar: 48px; height: calc(var(--wm-bar) + var(--safe-top)); padding-top: var(--safe-top); }
+body.wm-tablet .ws-dot { min-width: 34px; height: 34px; line-height: 34px; }
+body.wm-tablet #wbar .ib { width: 40px; height: 40px; }
+body.wm-tablet #wbar #submit-round { height: 34px; font-size: var(--t-14); }
+body.wm-tablet .doc-root .row > .notes > .note-editor { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
+body.wm-tablet .m-sheet { left: max(0px, calc(50% - 300px)); right: max(0px, calc(50% - 300px)); }
+
+/* ============================================================ 减少动态效果 */
+@media (prefers-reduced-motion: reduce) {
+  .win, .ws-dot, #mbar, #wbar, #pbar, .m-win { transition: none; }
+  .win-enter, .win-leave, .win-show, .sheet-enter, .sheet-leave, .ws.slide-in-r, .ws.slide-in-l, .ws.slide-out-l, .ws.slide-out-r,
+  #launcher, .m-sheet, #pbar, #sheet-scrim, body.wm-touch .doc-root .row > .notes > .note-editor { animation: none; }
+}

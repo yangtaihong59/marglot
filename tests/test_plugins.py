@@ -11,7 +11,7 @@ from marglot import cli
 from marglot.builtin import BUILTIN
 from marglot.plugins import Plugin, PluginError, PluginHost, enabled_names, resolve_order
 from marglot.server import create_app
-from conftest import tbl
+from conftest import page_plugins, tbl
 
 H = {"X-Paper-Review": "1"}
 
@@ -75,12 +75,12 @@ def test_builtin_default_set_and_listing(cfg, tmp_path):
     data = client.get("/api/plugins").json()
     assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "figures", "floats", "zh-en-sync", "diff-rounds",
                                "builds", "pages", "pdf-view", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
-                               "diff-view", "sync-badges", "reading-progress", "toc", "rail", "drafts", "mobile-dock",
-                               "shortcuts-help"]
+                               "diff-view", "sync-badges", "reading-progress", "toc", "rail", "drafts"]
     html = client.get("/").text
-    # 插件资源在 plugins.js 之后、app.js 之前；占位符不残留
-    assert html.index("static/plugins.js") < html.index("static/evidence.js") < html.index("static/app.js")
-    assert 'href="static/evidence.css"' in html and "{{PLUGIN" not in html
+    # 插件样式在正文样式之后、壳样式之前，插件清单写进 meta；占位符不残留
+    assert html.index("static/content.css") < html.index('href="static/evidence.css"') < html.index("static/shell.css")
+    assert "evidence-ui" in page_plugins(html)
+    assert "{{" not in html
 
 
 def test_disable_evidence(cfg, tmp_path):
@@ -88,7 +88,7 @@ def test_disable_evidence(cfg, tmp_path):
     client = TestClient(app, base_url="http://127.0.0.1")
     assert client.get("/api/papers/example/evidence").status_code == 404
     html = client.get("/").text
-    assert "evidence.js" not in html and "evidence.css" not in html and "static/plugins.js" in html
+    assert "evidence.css" not in html and "evidence-ui" not in page_plugins(html)
     with pytest.raises(PluginError, match="evidence"):  # 只关后端、保留前端：依赖不满足，启动即报错
         create_app(cfg, "example", tmp_path, plugin_table=tbl(["evidence"]))
 

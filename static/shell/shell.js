@@ -1,0 +1,669 @@
+// 平铺窗口壳：应用注册、窗口实例、持久化、快捷键分发、启动器、引用路由、顶栏。设计见 static/DESIGN.md。
+// 加载顺序（index.html，均 defer）：wm-core → wm-keys → wm-view → shell → doc-render → 文档扩展 → 应用。
+// 应用与扩展在各自脚本里登记（Tiling.app / Tiling.docExt），DOMContentLoaded 时壳启动。
+'use strict';
+(function () {
+  const C = window.WmCore;
+  const K = window.WmKeys;
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const APPS = new Map();
+  const EXTS = [];
+  const STORE_KEY = 'tiling';
+
+  // ---------------------------------------------------------------- 登记
+  // 应用：依赖的服务端插件（spec.plugin）未启用时不登记，启动器里也就没有它。
+  function app(name, spec) { if (!spec.plugin || enabledPlugins().has(spec.plugin)) APPS.set(name, { name, ...spec }); }
+  // 文档扩展：名字即服务端插件名，插件未启用时不加载。
+  function docExt(name, spec) { if (enabledPlugins().has(name)) EXTS.push({ name, ...spec }); }
+  function enabledPlugins() {
+    const meta = document.querySelector('meta[name="marglot-plugins"]');
+    return new Set(((meta && meta.content) || '').split(/\s+/).filter(Boolean));
+  }
+
+  // ---------------------------------------------------------------- 共享服务（env）
+  const prefs = {
+    get(key, fallback) {
+      try { const v = localStorage.getItem('paper-review:' + key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
+    },
+    set(key, value) { try { localStorage.setItem('paper-review:' + key, JSON.stringify(value)); } catch { /* 浏览器禁用存储时忽略 */ } },
+  };
+
+  // retries：只给幂等请求（带 client_request_id 的新建批注、追问）用；超时或网络错误时用同一个 body 重试。
+  async function api(path, { method = 'GET', body, retries = 0, timeoutMs = 0 } = {}) {
+    const opts = { method, headers: {} };
+    if (method !== 'GET') {
+      opts.headers['X-Paper-Review'] = '1';
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body || {});
+    }
+    let res;
+    for (let attempt = 0; ; attempt += 1) {
+      const ctrl = timeoutMs ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        res = await fetch('api/' + path, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+        break;
+      } catch (err) {
+        if (attempt >= retries) {
+          const e = new Error(ctrl && ctrl.signal.aborted ? '请求超时，请检查网络后重试' : `网络错误：${err.message}`);
+          e.network = true;  // 离线草稿据此判断
+          throw e;
+        }
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      } finally { if (timer) clearTimeout(timer); }
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.detail) || `${res.status} ${res.statusText}`);
+    return data;
+  }
+
+  // 壳内事件：'focus'（焦点窗口变了，参数为窗口编号）、'review'（批注 / 已读变了，见 review.js）、'progress'（阅读进度变了）、
+  // 'doc'（文档窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
+  // 'reload'（{ pid, doc }：该文档要重新载入，如重新解析之后、点了更新提示条）、'evidence'（{ pid }：证据数据变了）。
+  const listeners = new Map();
+  function on(name, fn) {
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name).add(fn);
+    return () => listeners.get(name).delete(fn);
+  }
+  function emit(name, data) { for (const fn of listeners.get(name) || []) fn(data); }
+
+  // 同一论文的文档清单、同一文档的 /document 只请求一次，多个窗口共用。
+  const cache = new Map();
+  const once = (key, fn) => { if (!cache.has(key)) cache.set(key, fn().catch((err) => { cache.delete(key); throw err; })); return cache.get(key); };
+  const docsOf = (pid) => once('docs:' + pid, () => api(`papers/${pid}/docs`).then((d) => d.docs));
+  // base：对比基准（缺省为后端默认）；不同基准是不同的载入结果。
+  function loadDocument(pid, doc, base = '') {
+    const q = new URLSearchParams();
+    if (doc && doc !== 'main') q.set('doc', doc);
+    if (base) q.set('base', base);
+    return once(`doc:${pid}:${doc}:${base}`, () => api(`papers/${pid}/document?${q}`));
+  }
+  // 重新载入一篇文档（doc 为空时是这篇论文的全部文档）：丢掉缓存，打开着它的窗口收到 'reload' 后重载。
+  function reloadDoc(pid, doc = '') {
+    for (const key of [...cache.keys()]) {
+      if (key === 'docs:' + pid || key.startsWith(`doc:${pid}:${doc ? doc + ':' : ''}`)) cache.delete(key);
+    }
+    emit('reload', { pid, doc });
+  }
+
+  // 时间：月-日 时:分（接口给秒或 ISO 字符串）。
+  function fmtTime(value) {
+    if (value === null || value === undefined || value === '') return '–';
+    const d = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  let toastTimer = 0;
+  function toast(message, error = false) {
+    const t = $('#toast');
+    t.textContent = message;
+    t.className = error ? 'error' : '';
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, error ? 6000 : 2600);
+  }
+
+  // 单一提示框（文献引用等）：贴着元素下方，放不下时放上方。
+  const tooltip = {
+    show(el, html) {
+      const t = $('#tooltip');
+      t.innerHTML = html;
+      t.hidden = false;
+      const r = el.getBoundingClientRect();
+      t.style.left = `${Math.min(Math.max(8, r.left), window.innerWidth - t.offsetWidth - 8)}px`;
+      const below = r.bottom + 8;
+      t.style.top = `${below + t.offsetHeight > window.innerHeight ? Math.max(8, r.top - t.offsetHeight - 8) : below}px`;
+    },
+    hide() { $('#tooltip').hidden = true; },
+  };
+
+  // ---------------------------------------------------------------- 壳的状态
+  const W = {
+    state: null,          // WmState
+    frames: new Map(),    // 窗口 → { el, host, inst }
+    view: null,           // WmView
+    papers: [],
+    mainMod: 'alt',
+    lastDoc: null,        // 最近获得焦点的文档窗口
+    mode: 'desk',         // 'desk' | 'tablet' | 'phone'（§7）
+    sheet: null,          // 手机底部面板里的窗口 { id, temp }；temp 为面板专门开的（收起即关窗），否则是借来显示的已有窗口
+  };
+  const env = {
+    api, esc, prefs, fmtTime, toast, tooltip, docsOf, loadDocument, reloadDoc, on, emit, exts: EXTS,
+    plugins: enabledPlugins(),
+    paperName: (pid) => paperName(pid),
+    paper: () => wsPaper(),   // 当前工作区的论文（§2.3）
+    review: (pid) => window.Review.of(pid, env),
+    instance: (id) => (W.frames.get(id) || {}).inst || null,
+    focusedDoc: () => focusedDoc(),
+    showDoc: (pid, doc, target) => showDoc(pid, doc, target),
+    showApp: (appName, state, target, from) => showApp(appName, state, target, from),
+    whenDoc: (pid, doc, fn) => whenDoc(pid, doc, fn),
+    windows: () => windows(),
+    papersInUse: () => [...new Set(WS_NUMBERS.map((n) => wsPaper(n)).filter(Boolean))],
+    mode: () => W.mode,
+    get mainMod() { return W.mainMod; },
+  };
+  const curWs = () => W.state.workspaces[W.state.active] || C.emptyWorkspace();
+  const focused = () => curWs().focus;
+  const wsPaper = (n = W.state.active) => C.paperOf(W.state, n);
+
+  function load() {
+    let text = null;
+    try { text = localStorage.getItem('paper-review:' + STORE_KEY); } catch { /* 无存储时从空状态开始 */ }
+    return text ? C.deserialize(text) : C.emptyState();
+  }
+  function persist() {
+    for (const [id, f] of W.frames) if (f.inst && W.state.windows[id]) W.state.windows[id].state = f.inst.serialize();
+    try { localStorage.setItem('paper-review:' + STORE_KEY, C.serialize(W.state)); } catch { /* 浏览器禁用存储时忽略 */ }
+  }
+  let saveTimer = 0;
+  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 400); };
+
+  // 新状态生效：关掉消失的窗口，画出当前工作区，通知焦点变化，保存。
+  function commit(next, { animate = true } = {}) {
+    const before = focused();
+    const beforePaper = wsPaper();
+    W.state = next;
+    // 底部面板里的窗口关掉了、成了焦点窗口或不在当前工作区了：面板随之收起。
+    if (W.sheet && C.workspaceOf(next, W.sheet.id) !== next.active) W.sheet = null;
+    if (W.sheet && W.sheet.id === focused()) W.sheet = null;
+    for (const [id, f] of [...W.frames]) {
+      if (next.windows[id]) continue;
+      if (f.inst && f.inst.destroy) f.inst.destroy();
+      W.view.remove(id, f.el);
+      W.frames.delete(id);
+    }
+    W.view.render(next, { animate });
+    renderBar();
+    const now = focused();
+    if (now && now !== before) {
+      const f = W.frames.get(now);
+      if (f && f.inst && f.inst.focused) f.inst.focused();
+      if (next.windows[now].app === 'doc') W.lastDoc = now;
+    }
+    if (now !== before || wsPaper() !== beforePaper) emit('focus', now);
+    emit('wm');
+    persist();
+  }
+
+  // 配套界面（顶栏进度、提交批注）跟随的文档窗口：焦点窗口是文档时就是它，否则为最近获得焦点的文档窗口。
+  function focusedDoc() {
+    const ids = C.allIds(curWs());
+    const id = ids.includes(focused()) && W.state.windows[focused()].app === 'doc' ? focused()
+      : (ids.includes(W.lastDoc) ? W.lastDoc : ids.find((x) => W.state.windows[x].app === 'doc'));
+    return id ? { id, inst: env.instance(id) } : null;
+  }
+
+  // 在某文档里显示目标（提交清单、目录、批注列表的跳转）：当前工作区里已开着这篇文档的窗口就用它，否则在旁边新开。
+  // target 为空时只把文档窗口找出来或开出来（调用方等它载入后自己定位）。
+  function showDoc(pid, doc, target) {
+    dismissSheet();  // 手机：从面板里的目录、批注列表跳到文档，面板收起
+    const id = C.allIds(curWs()).find((x) => { const s = env.instance(x) && env.instance(x).serialize(); return s && s.pid === pid && s.doc === doc; });
+    if (!id) { openWindow({ app: 'doc', state: { pid, doc }, target }, { from: (focusedDoc() || {}).id }); return; }
+    focusId(id);
+    if (target) env.instance(id).open(target);
+  }
+
+  // 当前工作区里这篇文档的窗口载入好以后调用 fn(inst)（已载入则立即调用）：批注列表、证据跳到具体批注或主张时用。
+  function whenDoc(pid, doc, fn) {
+    const ready = () => C.allIds(curWs()).map((id) => env.instance(id)).find((inst) => {
+      const i = inst && inst.info && inst.info();
+      return i && i.pid === pid && i.doc === doc && i.data;
+    });
+    if (ready()) { fn(ready()); return; }
+    const off = on('doc', (e) => { if (e.kind === 'render' && ready()) { off(); fn(ready()); } });
+  }
+
+  // 配套应用（证据等）在当前工作区只开一个：已开着就把焦点给它并在里面打开目标，否则在 from 旁边新开。
+  // 手机上从窗口里发起时（from）显示在底部面板里。
+  function showApp(appName, state, target, from) {
+    const id = C.allIds(curWs()).find((x) => W.state.windows[x].app === appName);
+    if (!id) { openWindow({ app: appName, state, target }, { from, beside: true }); return; }
+    if (W.mode === 'phone' && from && id !== focused()) showSheet(id, false);
+    else focusId(id);
+    if (target !== undefined) env.instance(id).open(target);
+  }
+  const focusId = (id) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.focusWindow(ws, id)), { animate: false });
+
+  // ---------------------------------------------------------------- 手机的底部面板（§7）
+  // 引用、PDF、证据、目录等从窗口里打开的窗口不占满屏，而是从底部滑出；焦点留在原窗口。
+  // 收起：面板专门开的窗口关掉，借来显示的已有窗口回到后面。“在新窗口打开”：成为焦点窗口（占满屏）。
+  function showSheet(id, temp) {
+    const old = W.sheet;
+    W.sheet = { id, temp };
+    if (old && old.temp && old.id !== id) commit(C.closeWindow(W.state, old.id));
+    else commit(W.state, { animate: false });
+  }
+  function dismissSheet() {
+    const sh = W.sheet;
+    if (!sh) return;
+    W.sheet = null;
+    if (sh.temp) commit(C.closeWindow(W.state, sh.id));
+    else commit(W.state);
+  }
+  function promoteSheet() {
+    const sh = W.sheet;
+    if (!sh) return;
+    W.sheet = null;
+    commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.focusWindow(ws, sh.id)));
+  }
+
+  // 已实例化的全部窗口（各工作区；没去过的工作区里的窗口还没有实例）。
+  const windows = () => [...W.frames].filter(([, f]) => f.inst).map(([id, f]) => ({ id, app: W.state.windows[id].app, inst: f.inst }));
+
+  // ---------------------------------------------------------------- 工作区与论文（§2.3）
+  const WS_NUMBERS = Array.from({ length: 9 }, (_, i) => i + 1);
+  const windowCount = (n) => (W.state.workspaces[n] ? C.allIds(W.state.workspaces[n]).length : 0);
+  // 论文的工作区：已绑定该论文的；没有则第一个没有窗口的。
+  function workspaceFor(pid) {
+    return WS_NUMBERS.find((n) => wsPaper(n) === pid) || WS_NUMBERS.find((n) => !windowCount(n)) || null;
+  }
+
+  // 打开论文（URL ?paper=…&doc=…#目标）：切到它的工作区；还没有就占一个空工作区并开文档（默认正文）。
+  // 给了文档或目标（段落 id、L-… 锚点）时在该工作区里显示它（已开着这篇文档的窗口就用它）。
+  // 新占的工作区：声明了 startLeft（所占宽度比例）的应用（目录）默认开在文档左侧，焦点留在文档（§6）。
+  function openPaper(pid, doc, target) {
+    const n = WS_NUMBERS.find((k) => wsPaper(k) === pid);
+    if (!n) {
+      const id = openWindow({ app: 'doc', state: { pid, doc: doc || 'main' }, target });
+      const side = [...APPS.values()].find((spec) => spec.startLeft);
+      if (id && side && C.allIds(curWs()).length === 1) {
+        const res = C.openWindow(W.state, side.name, {}, { area: W.view.area(), gap: W.view.gap });
+        commit(C.updateWorkspace(res.state, res.state.active, (ws) =>
+          C.focusWindow({ ...ws, tree: { split: 'h', ratio: side.startLeft, a: { win: res.id }, b: { win: id } } }, id)), { animate: false });
+      }
+      return;
+    }
+    commit(C.switchWorkspace(W.state, n));
+    if (doc || target) showDoc(pid, doc || 'main', target);
+  }
+
+  // 顶栏论文选择器：换当前工作区的论文。空工作区弹启动器选文档；有文档窗口时原位改开新论文的同名文档（没有则正文）。
+  async function changePaper(pid) {
+    const ids = C.allIds(curWs()).filter((id) => C.paperOfWindow(W.state, id));
+    if (!ids.length) { commit(C.setPaper(W.state, W.state.active, pid)); openLauncher(); return; }
+    persist();  // 先收回各窗口最新的应用状态
+    const docs = new Set((await docsOf(pid)).map((d) => d.id));
+    const next = C.setPaper(W.state, W.state.active, pid);
+    for (const id of ids) {
+      const s = next.windows[id].state;
+      next.windows[id].state = { ...s, pid, doc: docs.has(s.doc) ? s.doc : 'main', base: '', anchor: null };
+      dropFrame(id);
+    }
+    commit(next, { animate: false });
+  }
+
+  // 丢掉窗口的框架与应用实例（下次渲染时按新状态重建）。
+  function dropFrame(id) {
+    const f = W.frames.get(id);
+    if (f.inst && f.inst.destroy) f.inst.destroy();
+    f.el.remove();
+    W.frames.delete(id);
+  }
+
+  // ---------------------------------------------------------------- 窗口框架与应用实例
+  const ICON = {
+    float: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.5" y="4.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 2.5h7a1 1 0 0 1 1 1v7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+    full: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    splitH: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 3v10M10.5 8h2.5M11.75 6.75v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    splitV: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M6.75 10.5h2.5M8 9.25v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    close: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    more: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="12.5" cy="8" r="1.3" fill="currentColor"/></svg>',
+    promote: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8 8M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+
+  // 窗口元素（懒创建：第一次被渲染时才建框架、实例化应用）。
+  function frameOf(id) {
+    if (W.frames.has(id)) return W.frames.get(id).el;
+    const el = document.createElement('div');
+    el.className = 'win';
+    el.dataset.id = id;
+    const btn = (action, icon, title) => `<button type="button" class="ib" data-wm="${action}" title="${title}" aria-label="${title}">${icon}</button>`;
+    el.innerHTML = '<div class="win-head"><span class="win-title"></span><span class="win-sub"></span><span class="win-tools"></span>' +
+      '<span class="win-ctl">' + btn('split-h', ICON.splitH, '左右切开，在右侧新开') + btn('split-v', ICON.splitV, '上下切开，在下方新开') +
+      btn('float', ICON.float, '浮动 / 平铺') + btn('fullscreen', ICON.full, '全屏 / 还原') +
+      '<select class="win-ws" aria-label="移到工作区" title="移到工作区"><option value="">⇥</option>' +
+      Array.from({ length: 9 }, (_, i) => `<option value="${i + 1}">工作区 ${i + 1}</option>`).join('') + '</select>' +
+      btn('close', ICON.close, '关闭') + '</span>' + btn('menu', ICON.more, '窗口操作').replace('class="ib"', 'class="ib win-more"') +
+      '<span class="win-sheet-ctl"><button type="button" class="btn small" data-wm="promote">在新窗口打开</button>' +
+      btn('sheet-close', ICON.close, '收起').replace('<button', '<button data-sheet-close') + '</span></div><div class="win-body"></div>' +
+      ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => `<div class="win-edge" data-edge="${e}" aria-hidden="true"></div>`).join('');
+    const frame = { el, host: null, inst: null };
+    W.frames.set(id, frame);
+    const head = el.querySelector('.win-head');
+    head.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button[data-wm]');
+      if (!b) return;
+      if (b.dataset.wm === 'menu') { const r = b.getBoundingClientRect(); openMenu(id, r.right - 200, r.bottom + 4); return; }
+      run({ action: b.dataset.wm }, id);
+    });
+    head.querySelector('.win-ws').addEventListener('change', (ev) => {
+      const n = +ev.target.value;
+      ev.target.value = '';
+      if (n) run({ action: 'movetows', arg: n }, id);
+    });
+    // 双击标题栏切换全屏；右键标题栏打开窗口菜单。
+    head.addEventListener('dblclick', (ev) => { if (!ev.target.closest('button, select, .seg, .picker')) run({ action: 'fullscreen' }, id); });
+    head.addEventListener('contextmenu', (ev) => { if (!K.isMainMod(ev, W.mainMod)) { ev.preventDefault(); openMenu(id, ev.clientX, ev.clientY); } });
+    instantiate(id, frame);
+    return el;
+  }
+
+  function instantiate(id, frame) {
+    const rec = W.state.windows[id];
+    const spec = APPS.get(rec.app);
+    const host = {
+      id,
+      state: rec.state || {},
+      body: frame.el.querySelector('.win-body'),
+      tools: frame.el.querySelector('.win-tools'),
+      env,
+      setTitle: (text) => { frame.el.querySelector('.win-title').textContent = text; },
+      setSub: (text) => { frame.el.querySelector('.win-sub').textContent = text; },
+      save: saveSoon,
+      openBeside: (req, opts) => openWindow(req, { ...opts, from: id, beside: true }),
+    };
+    frame.host = host;
+    if (!spec) { host.setTitle(rec.app); host.body.textContent = `没有应用 ${rec.app}`; frame.inst = { serialize: () => rec.state }; return; }
+    host.setTitle(spec.label);
+    frame.inst = spec.create(host);
+    if (rec.target && frame.inst.open) { frame.inst.open(rec.target); delete rec.target; }
+  }
+
+  // 新开窗口（启动器、引用）：req = { app, state, target }；from 给出时以发起窗口为切分对象。
+  // beside：从窗口里打开的（引用、配套应用）；手机上放进底部面板，焦点留在原窗口。
+  // 属于论文的窗口（state.pid）开在该论文的工作区：当前工作区放的是别的论文时，转到该论文的工作区（没有则占一个空的）；
+  // 当前工作区未选论文时随之绑定。
+  function openWindow(req, { float = false, from = null, dir = null, beside = false } = {}) {
+    let state = W.state;
+    const pid = req.state.pid;
+    if (pid && wsPaper() && wsPaper() !== pid) {
+      const n = workspaceFor(pid);
+      if (!n) { toast(`没有空的工作区可放 ${paperName(pid)}`, true); return null; }
+      state = C.switchWorkspace(state, n);
+      from = null;
+    }
+    if (pid) state = C.setPaper(state, state.active, pid);
+    if (from && C.workspaceOf(state, from) === state.active) state = C.updateWorkspace(state, state.active, (ws) => C.focusWindow(ws, from));
+    const area = W.view.area();
+    let rect = null;
+    if (float) {
+      const base = (from && W.frames.get(from)) ? W.frames.get(from).el : null;
+      const w = Math.min(area.w * 0.55, 900);
+      const h = Math.min(area.h * 0.7, 760);
+      const x = base ? base.offsetLeft + base.offsetWidth / 2 - w / 2 + 40 : area.x + (area.w - w) / 2;
+      const y = base ? base.offsetTop + base.offsetHeight / 2 - h / 2 + 40 : area.y + (area.h - h) / 2;
+      rect = { x: Math.max(area.x, Math.min(x, area.x + area.w - w)), y: Math.max(area.y, Math.min(y, area.y + area.h - h)), w, h };
+    }
+    const res = C.openWindow(state, req.app, req.state, { area, gap: W.view.gap, float, rect, dir });
+    if (req.target) res.state.windows[res.id].target = req.target;
+    if (W.mode === 'phone' && beside && from && state.active === W.state.active) {
+      const main = focused();
+      W.state = C.updateWorkspace(res.state, res.state.active, (ws) => C.focusWindow(ws, main));
+      showSheet(res.id, true);
+    } else commit(res.state);
+    return res.id;
+  }
+
+  // ---------------------------------------------------------------- 动作（快捷键、按钮共用）
+  function run({ action, arg }, id = focused()) {
+    const area = W.view.area();
+    const gap = W.view.gap;
+    const n = W.state.active;
+    const ws = curWs();
+    const upd = (fn) => commit(C.updateWorkspace(W.state, n, fn));
+    switch (action) {
+      case 'workspace':
+        commit(C.switchWorkspace(W.state, arg));
+        if (!windowCount(arg) && !wsPaper()) openLauncher();  // 新的空工作区先选论文
+        return;
+      case 'launcher': openLauncher(); return;
+      case 'select': focusId(arg); return;          // 手机窗口列表：切到这个窗口
+      case 'promote': promoteSheet(); return;       // 底部面板 → 正式窗口
+      case 'sheet-close': dismissSheet(); return;
+    }
+    if (action === 'split-h' || action === 'split-v') { openLauncher({ from: id, dir: action === 'split-h' ? 'h' : 'v' }); return; }
+    if (!id) return;
+    switch (action) {
+      case 'focus': { const to = C.neighbor(ws, id, arg, area, gap); if (to) upd((w) => C.focusWindow(w, to)); break; }
+      case 'swap': {
+        const to = C.neighbor(ws, id, arg, area, gap);
+        if (to && !C.isFloating(ws, id) && !C.isFloating(ws, to)) upd((w) => C.swapWindows(w, id, to));
+        break;
+      }
+      case 'movetows':
+        if (C.canMoveTo(W.state, id, arg)) commit(C.moveToWorkspace(W.state, id, arg, area, gap));
+        else toast(`工作区 ${arg} 放的是 ${paperName(wsPaper(arg))}，窗口只能移到同一论文的工作区`, true);
+        break;
+      case 'fullscreen': upd((w) => C.toggleFullscreen(w, id)); break;
+      case 'float': upd((w) => C.toggleFloat(w, id, area, gap)); break;
+      case 'togglesplit': upd((w) => C.toggleSplit(w, id)); break;
+      case 'close': commit(C.closeWindow(W.state, id)); break;
+    }
+  }
+
+  // ---------------------------------------------------------------- 快捷键
+  function onKey(ev) {
+    if (ev.defaultPrevented) return;
+    const hit = K.match(ev, W.mainMod);
+    if (hit) { ev.preventDefault(); ev.stopPropagation(); closeLauncher(); run(hit); return; }
+    if (K.isEditable(ev.target)) return;
+    if (ev.key === 'Escape') { closeLauncher(); closeMenu(); tooltip.hide(); return; }
+    if (document.querySelector('dialog[open], .zoom') || !$('#launcher').hidden) return;
+    if (ev.key === '?' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); openSingleton('help'); return; }
+    // 应用的单键只发给焦点窗口：无修饰键为 event.code，带 Shift 的写作 'Shift+KeyE'；Ctrl / Alt / Cmd 组合不算。
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const inst = env.instance(focused());
+    const fn = inst && inst.keys && inst.keys[(ev.shiftKey ? 'Shift+' : '') + ev.code];
+    if (fn) { ev.preventDefault(); fn(); }
+  }
+
+  // 帮助、设置这类应用同一工作区只开一个：已开着就把焦点给它。
+  function openSingleton(appName) {
+    const ws = curWs();
+    const open = C.allIds(ws).find((id) => W.state.windows[id].app === appName);
+    if (open) commit(C.updateWorkspace(W.state, W.state.active, (w) => C.focusWindow(w, open)));
+    else openWindow({ app: appName, state: {} });
+  }
+
+  // ---------------------------------------------------------------- 启动器（mainMod+Enter）
+  let launchItems = [];
+  let launchOpts = {};   // 从标题栏“横切 / 竖切新开”打开时：{ from, dir }
+  async function openLauncher(opts = {}) {
+    launchOpts = opts;
+    closeMenu();
+    const box = $('#launcher');
+    launchItems = [];
+    // 属于论文的应用（spec.paper）按论文列条目：已选论文的工作区只列该论文，未选的列全部论文。
+    const pids = wsPaper() ? [wsPaper()] : W.papers.map((p) => p.id);
+    for (const spec of APPS.values()) {
+      const lists = spec.paper ? await Promise.all(pids.map((pid) => spec.launchItems(env, pid)))
+        : [spec.launchItems ? spec.launchItems(env) : [{ label: spec.label, state: {} }]];
+      for (const it of lists.flat()) launchItems.push({ ...it, app: spec.name });
+    }
+    box.hidden = false;
+    const input = $('#launcher-input');
+    input.placeholder = { h: '在右侧新开…', v: '在下方新开…' }[opts.dir] ||
+      (wsPaper() ? '打开…（Enter 平铺，Shift+Enter 浮动）' : '先选论文：打开哪篇论文的哪个文档…');
+    input.value = '';
+    fillLauncher('');
+    input.focus();
+  }
+  // 收起时让出焦点：隐藏的输入框在浏览器真正失焦前仍是 activeElement，紧接着的单键（如 ?）会被当成输入而忽略。
+  function closeLauncher() { $('#launcher').hidden = true; if (document.activeElement === $('#launcher-input')) $('#launcher-input').blur(); }
+  function fillLauncher(q) {
+    const list = $('#launcher-list');
+    const hit = (it) => `${it.label} ${it.hint || ''}`.toLowerCase().includes(q.toLowerCase());
+    const items = launchItems.filter((it) => !q || hit(it));
+    list.innerHTML = items.map((it, i) => `<li role="option" data-i="${launchItems.indexOf(it)}" aria-selected="${i === 0}">` +
+      `<span class="li-label">${esc(it.label)}</span><span class="li-hint">${esc(it.hint || '')}</span></li>`).join('');
+  }
+  function pickLauncher(li, float) {
+    const it = launchItems[+li.dataset.i];
+    closeLauncher();
+    if (it.single) openSingleton(it.app);
+    else openWindow({ app: it.app, state: it.state }, { ...launchOpts, float });
+  }
+  function bindLauncher() {
+    const input = $('#launcher-input');
+    const list = $('#launcher-list');
+    input.addEventListener('input', () => fillLauncher(input.value.trim()));
+    input.addEventListener('keydown', (ev) => {
+      const items = [...list.children];
+      const cur = items.findIndex((li) => li.getAttribute('aria-selected') === 'true');
+      const sel = (i) => items.forEach((li, k) => li.setAttribute('aria-selected', String(k === i)));
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); sel(Math.min(items.length - 1, cur + 1)); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); sel(Math.max(0, cur - 1)); }
+      else if (ev.key === 'Enter' && items[cur] && !K.match(ev, W.mainMod)) { ev.preventDefault(); pickLauncher(items[cur], ev.shiftKey); }
+      else if (ev.key === 'Escape') closeLauncher();
+    });
+    list.addEventListener('click', (ev) => { const li = ev.target.closest('li'); if (li) pickLauncher(li, ev.shiftKey); });
+    $('#launcher').addEventListener('click', (ev) => { if (ev.target.id === 'launcher') closeLauncher(); });
+  }
+
+  // ---------------------------------------------------------------- 窗口菜单（标题栏右键）：全部窗口操作
+  function openMenu(id, x, y) {
+    const ws = curWs();
+    const floating = C.isFloating(ws, id);
+    const item = (action, text, arg = '', off = false) =>
+      `<button type="button" role="menuitem" data-wm="${action}" data-arg="${arg}"${off ? ' disabled' : ''}>${text}</button>`;
+    const menu = $('#win-menu');
+    menu.innerHTML = item('split-h', '左右切开新开…') + item('split-v', '上下切开新开…') + '<hr>' +
+      item('float', floating ? '取消浮动' : '浮动') + item('fullscreen', ws.fullscreen === id ? '还原' : '全屏') +
+      (floating ? '' : item('togglesplit', '切换分割方向')) + '<hr><div class="menu-ws"><span>移到工作区</span>' +
+      WS_NUMBERS.map((n) => item('movetows', String(n), n, !C.canMoveTo(W.state, id, n))).join('') +
+      '</div><hr>' + item('close', '关闭');
+    menu.dataset.win = id;
+    menu.hidden = false;
+    menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+  }
+  function closeMenu() { $('#win-menu').hidden = true; }
+  function bindMenu() {
+    const menu = $('#win-menu');
+    menu.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button[data-wm]');
+      if (!b) return;
+      closeMenu();
+      run({ action: b.dataset.wm, arg: b.dataset.arg ? +b.dataset.arg : null }, menu.dataset.win);
+    });
+    document.addEventListener('pointerdown', (ev) => { if (!menu.hidden && !menu.contains(ev.target)) closeMenu(); }, true);
+  }
+
+  // ---------------------------------------------------------------- 顶栏（工作区、论文、按钮）
+  // 工作区编号：窗口数 + 论文简称（论文 id，悬停显示全名）；论文选择器显示当前工作区的论文。
+  function renderBar() {
+    $('#ws-list').innerHTML = WS_NUMBERS.map((n) => {
+      const c = windowCount(n);
+      const pid = wsPaper(n);
+      const name = pid ? paperName(pid) : '未选论文';
+      return `<button type="button" class="ws-dot${n === W.state.active ? ' current' : ''}${c ? ' used' : ''}" data-ws="${n}" ` +
+        `data-paper-name="${esc(name)}" aria-label="工作区 ${n}（${esc(name)}，${c} 个窗口）" ` +
+        `title="工作区 ${n}：${esc(name)}，${c} 个窗口（可把窗口标题栏拖到这里）" aria-pressed="${n === W.state.active}">` +
+        `${n}${pid ? `<span class="ws-paper">${esc(pid)}</span>` : ''}${c ? `<span class="ws-count">${c}</span>` : ''}</button>`;
+    }).join('');
+    $('#paper-select').value = wsPaper() || '';
+    $('#paper-name').textContent = wsPaper() ? paperName(wsPaper()) : '选择论文';
+  }
+  const paperName = (pid) => { const p = W.papers.find((x) => x.id === pid); return p ? (p.name || p.dir) : pid; };
+  function bindBar() {
+    $('#ws-list').addEventListener('click', (ev) => { const b = ev.target.closest('[data-ws]'); if (b) run({ action: 'workspace', arg: +b.dataset.ws }); });
+    $('#launch-btn').addEventListener('click', () => openLauncher());
+    $('#help-btn').addEventListener('click', () => openSingleton('help'));
+    $('#settings-btn').addEventListener('click', () => openSingleton('settings'));
+    const sel = $('#paper-select');
+    sel.innerHTML = '<option value="" disabled>选择论文…</option>' +
+      W.papers.map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.dir)}</option>`).join('');
+    sel.addEventListener('change', () => changePaper(sel.value).catch((err) => toast(err.message, true)));
+  }
+
+  // ---------------------------------------------------------------- 设置（主题、mainMod）
+  function setTheme(theme) {
+    if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+    prefs.set('theme', theme);
+  }
+  function setMainMod(mod) { W.mainMod = K.MODS.includes(mod) ? mod : 'alt'; prefs.set('mainMod', W.mainMod); }
+
+  // ---------------------------------------------------------------- 形态：桌面 / 平板 / 手机（§7）
+  // 平板：触屏、视口宽 600–1500 px、屏幕两边都 ≥ 600 px（不看视口高度：键盘弹出不换版式；与 content.css 的平板媒体查询一致）。
+  // 手机：其余 ≤ 900 px 的视口（含窄的桌面浏览器窗口）。
+  const TABLET_Q = '(hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px)';
+  const PHONE_Q = '(max-width: 900px)';
+  const modeNow = () => (matchMedia(TABLET_Q).matches ? 'tablet' : (matchMedia(PHONE_Q).matches ? 'phone' : 'desk'));
+  function applyMode() {
+    W.mode = modeNow();
+    const cls = document.body.classList;
+    for (const m of ['desk', 'tablet', 'phone']) cls.toggle('wm-' + m, W.mode === m);
+    cls.toggle('wm-touch', W.mode !== 'desk');
+  }
+  // 换形态（转屏、拉宽窗口）：面板里的窗口留作普通窗口，按新形态重画。
+  function onModeChange() {
+    applyMode();
+    W.sheet = null;
+    commit(W.state, { animate: false });
+    emit('mode', W.mode);
+  }
+
+  // ---------------------------------------------------------------- 启动
+  async function start() {
+    applyMode();
+    W.mainMod = prefs.get('mainMod', 'alt');
+    setTheme(prefs.get('theme', 'auto'));
+    const info = await api('papers');
+    W.papers = info.papers;
+    const q = new URLSearchParams(location.search);
+    const wanted = q.get('paper');
+    const match = W.papers.find((p) => p.id === wanted || p.dir === wanted);
+    W.state = load();
+    W.view = window.WmView.mount($('#desk'), {
+      frameOf,
+      onFocus: (id) => { if (id !== focused() && !(W.sheet && W.sheet.id === id)) commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.focusWindow(ws, id)), { animate: false }); },
+      onRatio: (path, ratio) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.setRatio(ws, path, ratio)), { animate: false }),
+      onFloatRect: (id, rect) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.moveFloat(ws, id, rect)), { animate: false }),
+      onDock: (id, target, side) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.dockWindow(ws, id, target, side))),
+      onFloatAt: (id, rect) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.floatWindow(ws, id, rect))),
+      onMoveToWs: (id, n) => run({ action: 'movetows', arg: n }, id),
+      canMoveTo: (id, n) => C.canMoveTo(W.state, id, n),
+      isMainMod: (ev) => K.isMainMod(ev, W.mainMod),
+      onResized: (ids) => ids.forEach((id) => { const f = W.frames.get(id); if (f && f.inst && f.inst.resized) f.inst.resized(); }),
+      mode: () => W.mode,
+      tabletRatio: () => prefs.get('tabletRatio', 0.5),
+      onTabletRatio: (r) => { prefs.set('tabletRatio', r); W.view.render(W.state, { animate: false }); },
+      sheet: () => (W.sheet ? W.sheet.id : null),
+    });
+    bindBar();
+    bindLauncher();
+    bindMenu();
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', () => W.view.render(W.state, { animate: false }));
+    matchMedia(TABLET_Q).addEventListener('change', onModeChange);
+    matchMedia(PHONE_Q).addEventListener('change', onModeChange);
+    window.addEventListener('pagehide', persist);
+    if (!Object.keys(W.state.windows).length) W.state = C.emptyState();
+    commit(W.state, { animate: false });
+    const doc = q.get('doc') || (q.get('supp') === '1' ? 'supp' : null);  // supp=1 是早先链接的写法
+    if (match) openPaper(match.id, doc, decodeURIComponent(location.hash.slice(1)) || undefined);
+    else if (!Object.keys(W.state.windows).length) openPaper(info.default);
+  }
+
+  window.Tiling = Object.freeze({
+    app, docExt, env,
+    // 给测试与调试用：当前状态、执行动作、设置
+    get state() { return W.state; },
+    run: (action, arg, id) => run({ action, arg }, id),
+    get mode() { return W.mode; },
+    get sheet() { return W.sheet ? W.sheet.id : null; },
+    workspaces: () => WS_NUMBERS.map((n) => ({ n, pid: wsPaper(n), name: wsPaper(n) ? paperName(wsPaper(n)) : '', count: windowCount(n), current: n === W.state.active })),
+    open: (req, opts) => openWindow(req, opts),
+    setTheme, setMainMod,
+    get mainMod() { return W.mainMod; },
+    apps: () => [...APPS.values()],
+  });
+  document.addEventListener('DOMContentLoaded', () => start().catch((err) => toast('启动失败：' + err.message, true)));
+})();

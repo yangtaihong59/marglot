@@ -1,0 +1,95 @@
+// 应用“批注”（插件 rail）：当前工作区论文的全部批注总览，按文档分组、按正文顺序排，
+// 上方可按轮次与状态筛选（默认“本轮 + 待处理”，与文档窗口的批注显示默认一致）。点一条批注：
+// 在这个工作区里打开着该文档的窗口里跳到这条批注（没有则在旁边新开），临时显示被窗口筛选隐藏的卡片并闪一下引文。
+'use strict';
+(function () {
+  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
+  const ROUNDS = [['focus', '本轮 + 待处理'], ['cur', '仅本轮'], ['all', '全部轮次']];
+  const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+
+  window.Tiling.app('notes', {
+    label: '批注',
+    plugin: 'rail',
+    launchItems: () => [{ label: '批注', hint: '本论文全部批注', state: {}, single: true }],
+    create: (host) => notesWindow(host),
+  });
+
+  function notesWindow(host) {
+    const { env } = host;
+    const esc = env.esc;
+    const view = { round: host.state.round || 'focus', status: host.state.status || '' };
+    host.body.innerHTML = '<div class="app-pane notes-pane"><div class="nl-tools">' +
+      `<select class="nl-round" aria-label="轮次">${ROUNDS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` +
+      `<select class="nl-status" aria-label="状态"><option value="">全部状态</option>${Object.entries(STATUS_NAME).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` +
+      '<span class="nl-count muted"></span></div><div class="nl-list"></div></div>';
+    const list = host.body.querySelector('.nl-list');
+    let shownPid = null;
+    host.body.querySelector('.nl-round').value = view.round;
+    host.body.querySelector('.nl-status').value = view.status;
+
+    function shown(n, store) {
+      const cur = (store.currentRound() || {}).round;
+      const inRound = view.round === 'all' || (view.round === 'cur' ? n.round === cur : n.round === cur || n.status === 'open');
+      return inRound && (!view.status || n.status === view.status);
+    }
+
+    // 一个文档里的批注按正文顺序（该文档已载入时用它的行顺序，否则按段落编号）。
+    async function render() {
+      const pid = env.paper();
+      shownPid = pid;
+      if (!pid) { list.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
+      host.setTitle(`批注 · ${env.paperName(pid)}`);
+      const store = env.review(pid);
+      const [docs] = await Promise.all([env.docsOf(pid), store.loadNotes()]);
+      const kids = new Map();
+      for (const n of store.notes) if (n.parent_id) kids.set(n.parent_id, (kids.get(n.parent_id) || 0) + 1);
+      const roots = store.notes.filter((n) => !n.parent_id && shown(n, store));
+      let html = '';
+      for (const d of docs) {
+        const mine = roots.filter((n) => (n.doc || 'main') === d.id);
+        if (!mine.length) continue;
+        const order = await rowOrder(pid, d.id);
+        mine.sort((a, b) => (order.get(a.para_id) ?? 1e9) - (order.get(b.para_id) ?? 1e9) || a.id - b.id);
+        html += `<section class="nl-doc"><h4>${esc(d.name)}（${mine.length} 条）</h4>` + mine.map((n) => itemHtml(n, kids.get(n.id))).join('') + '</section>';
+      }
+      list.innerHTML = html || '<p class="muted">没有符合筛选的批注。</p>';
+      host.body.querySelector('.nl-count').textContent = `${roots.length} 条`;
+    }
+    async function rowOrder(pid, doc) {
+      const data = await env.loadDocument(pid, doc);
+      return new Map(data.rows.map((r, i) => [r.id || r.key, i]));
+    }
+    function itemHtml(n, replies) {
+      return `<button type="button" class="nl-item st-${n.status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
+        `<span class="nl-meta"><span class="chip st-${n.status}">${STATUS_NAME[n.status] || n.status}</span>` +
+        `<span class="nl-para">${esc(n.para_id)}</span><span class="muted">#${n.id} · 第 ${n.round} 轮${replies ? ` · 追问 ${replies}` : ''}</span></span>` +
+        (n.quote ? `<span class="nl-quote">“${esc(clip(n.quote, 60))}”</span>` : '') +
+        `<span class="nl-text">${esc(clip(n.text, 120))}</span></button>`;
+    }
+
+    // ---------------------------------------------------------------- 点条目：到文档窗口里显示这条批注
+    list.addEventListener('click', (ev) => {
+      const b = ev.target.closest('.nl-item');
+      if (!b) return;
+      const pid = env.paper();
+      env.showDoc(pid, b.dataset.doc, null);
+      env.whenDoc(pid, b.dataset.doc, (inst) => inst.win.part('notes').show(+b.dataset.id));
+    });
+    host.body.querySelector('.nl-tools').addEventListener('change', (ev) => {
+      if (ev.target.matches('.nl-round')) view.round = ev.target.value;
+      if (ev.target.matches('.nl-status')) view.status = ev.target.value;
+      host.save();
+      render();
+    });
+
+    const offs = [
+      env.on('review', (e) => { if (e.pid === env.paper() && e.kind === 'notes') render(); }),
+      env.on('focus', () => { if (env.paper() !== shownPid) render(); }),   // 换工作区 / 换论文
+    ];
+    render();
+    return {
+      serialize: () => ({ round: view.round, status: view.status }),
+      destroy: () => offs.forEach((off) => off()),
+    };
+  }
+})();

@@ -2,7 +2,7 @@
 
 - 命令行 ``init-docs``（默认只打印，``--write`` 落盘，已有文件需 ``--force``）；
 - HTTP ``GET /api/papers/{pid}/docs/declaration``：只返回文本，网页不写稿件目录；
-- 前端：文档面板的“生成/查看 paper-review.toml”按钮与对话框（static/init-docs.js）。
+- 前端：应用“文档管理”里的“生成/查看 paper-review.toml”（static/shell/apps/docs.js）。
 清单格式与解析仍在核心 ``marglot.config``（文档注册属于核心）。
 """
 
@@ -51,7 +51,6 @@ def routes(app, services) -> None:
 def _setup(ctx: PluginContext) -> None:
     ctx.add_command("init-docs", add_parser, run, order=60)
     ctx.add_routes(routes)
-    ctx.add_script("static/init-docs.js")
 
 
 INIT_DOCS = Plugin(

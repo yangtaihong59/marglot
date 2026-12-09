@@ -231,9 +231,17 @@ def test_equation_tags_from_labels_and_order():
     assert r.source_labels["eq:a"] == ("1", "equation")
 
 
+def test_equation_starred_row_break_drops_star():
+    """\\\\* 只禁止分页；交给 KaTeX 前去掉星号，否则下一行前会多出“*”。"""
+    r = renderer(aux_labels={})
+    html = to_html(r.render_block(r"\begin{align} a &= b \\* c &= d \\ * e &= f \end{align}", []).nodes)
+    assert "*" not in html.replace(r"\begin{align*}", "").replace(r"\end{align*}", "")
+    assert r"\tag{1}" in html and r"\tag{2}" in html and r"\tag{3}" in html
+
+
 def test_custom_tabular_env_alias():
     """自定义环境开始代码含 TABULAR_ENVS 时按目标表格环境渲染；其余自定义环境仍为未知环境。"""
-    from marglot.ext.latex.macros import parse_tabular_envs
+    from marglot.ext.latex.macros import parse_env_aliases
 
     preamble = (
         r"\newenvironment{boxtab}{\begin{lrbox}{\mybox}\begin{tabular}}%" "\n"
@@ -241,7 +249,7 @@ def test_custom_tabular_env_alias():
         r"\renewenvironment{widetab}{\begin{tabularx}}{\end{tabularx}}" "\n"
         r"\newenvironment{plainwrap}{\begin{minipage}{\linewidth}}{\end{minipage}}" "\n"
     )
-    aliases = parse_tabular_envs(preamble)
+    aliases = parse_env_aliases(preamble)
     assert aliases == {"boxtab": "tabular", "widetab": "tabularx"}
 
     # 带 @{} 与 p{0.2\linewidth}、>{\raggedright\arraybackslash}p{...} 列格式的自定义表格环境。
@@ -271,7 +279,7 @@ def test_custom_tabular_env_alias():
 
 def test_complex_macro_fallback():
     """含 TeX 原语的复杂宏不展开，降级渲染最后一个必选参数；表格浮动体内表后加 .tab-note，其余为普通段。"""
-    from marglot.ext.latex.macros import parse_definitions, parse_tabular_envs
+    from marglot.ext.latex.macros import parse_definitions, parse_env_aliases
 
     preamble = (
         r"\newenvironment{boxtab}{\begin{lrbox}{\b}\begin{tabular}}{\end{tabular}\end{lrbox}\usebox{\b}}" "\n"
@@ -280,7 +288,7 @@ def test_complex_macro_fallback():
         r"\newcommand{\savewrap}[2]{\savebox{\b}{#1}\usebox{\b}#2}" "\n"
     )
     macros = {m.name: m for m in parse_definitions(preamble, "preamble.tex")}
-    aliases = parse_tabular_envs(preamble)
+    aliases = parse_env_aliases(preamble)
     assert not macros["notebox"].safe and not macros["savewrap"].safe
 
     # 1) 表格浮动体内、表后：省略可选参数与带可选参数都应渲染为 .tab-note，不留源码。
@@ -333,6 +341,23 @@ def test_safe_macro_still_expands():
     assert "Info: <em>default</em>" in html
     assert "Warn: <em>custom</em>" in html
     assert not r.unknown
+
+
+def test_definition_inside_macro_body_is_not_top_level():
+    """中文稿 lang-zh.tex：\\emph 改为粗体，参考文献里再改回斜体的那句写在 \\bibliography 的新定义里。
+    里层定义（宏体是 \\textit{##1}）不能覆盖顶层定义，否则正文的 \\emph{…} 前面多出一个“#”。"""
+    from marglot.ext.latex.macros import parse_definitions
+
+    preamble = (
+        r"\renewcommand{\emph}[1]{\textbf{#1}}" "\n"
+        r"\AtBeginDocument{\let\zhbibliography\bibliography\renewcommand{\bibliography}[1]"
+        r"{\renewcommand{\emph}[1]{\textit{##1}}\def\inner{x}\zhbibliography{#1}}}" "\n"
+    )
+    defined = parse_definitions(preamble, "lang-zh.tex")
+    assert [(m.name, m.body) for m in defined if m.name in ("emph", "inner")] == [("emph", r"\textbf{#1}")]
+    r = renderer(macros={m.name: m for m in defined})
+    html = to_html(r.render_block(r"以 VB 为代表的\emph{模型驱动鲁棒滤波器}与\emph{多模型贝叶斯滤波器}", []).nodes)
+    assert "<strong>模型驱动鲁棒滤波器</strong>" in html and "#" not in html
 
 
 def test_subequations_is_transparent():

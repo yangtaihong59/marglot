@@ -102,7 +102,7 @@ def test_ui_reply_by_label_and_escape(demo_cfg, tmp_path, browser):
     """前端卡片：有 reply_by 显示“<reply_by> 回复”（且转义 HTML），旧回复（无 reply_by）只显示“回复”。"""
     pytest.importorskip("playwright.sync_api")
     from conftest import tbl
-    from test_ui_plugins import serve
+    from conftest import serve
 
     from marglot.server import create_app
 

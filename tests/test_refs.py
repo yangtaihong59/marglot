@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import html as htmlib
 import re
 
-import pytest
 
 from marglot.ext.latex.auxdata import (
     BibEntry,

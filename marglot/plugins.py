@@ -91,10 +91,10 @@ class Contributions:
     routes: list[Callable] = field(default_factory=list)       # (app, services) -> None
     commands: list[CliCommand] = field(default_factory=list)
     serve_args: list[Callable] = field(default_factory=list)   # (serve_parser) -> None
-    scripts: list[str] = field(default_factory=list)
-    styles: list[str] = field(default_factory=list)
-    early_scripts: list[str] = field(default_factory=list)  # 放在核心脚本（readscope.js、plugins.js）之前，如第三方库
-    early_styles: list[str] = field(default_factory=list)   # 放在 app.css 之前，使核心样式可以覆盖
+    scripts: list[str] = field(default_factory=list)        # 壳的脚本之后（可调用 Tiling.app / Tiling.docExt 登记应用与文档扩展）
+    styles: list[str] = field(default_factory=list)         # content.css 之后、shell.css 之前
+    early_scripts: list[str] = field(default_factory=list)  # 壳的脚本之前，如第三方库（KaTeX）
+    early_styles: list[str] = field(default_factory=list)   # tokens.css 之前，使核心样式可以覆盖
 
 
 class PluginContext:

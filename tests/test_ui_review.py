@@ -1,0 +1,380 @@
+"""浏览器端：批注全套、批注显示筛选、提交、段落筛选、窗口单键与同一文档多窗口同步（虚构的演示稿件，
+临时 state 目录）。"""
+
+from __future__ import annotations
+
+import json
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from test_ui_shell import launch, open_shell, ws_state  # noqa: E402
+
+W1 = ".win[data-id=w1]"
+W2 = ".win[data-id=w2]"
+
+
+def row(win: str, pid: str) -> str:
+    return f'{win} .doc-root > .row[data-pid="{pid}"]'
+
+
+def center(page, sel: str) -> None:
+    page.evaluate(f"document.querySelector('{sel}').scrollIntoView({{block: 'center'}})")
+
+
+def notes_api(url: str) -> list[dict]:
+    return json.loads(urllib.request.urlopen(url + "api/papers/example/annotations", timeout=30).read())["annotations"]
+
+
+def set_view(page, win: str, view: str) -> None:
+    page.click(f'{win} .win-tools [data-view="{view}"]')
+
+
+def open_panel(page, win: str = W1) -> str:
+    page.click(f"{win} .f-btn")
+    page.wait_for_selector(f"{win} .doc-panel")
+    return f"{win} .doc-panel"
+
+
+def test_note_form_enter_saves_and_ctrl_enter_edits(live, browser):
+    """批注表单只有文本框，Enter 保存、Shift+Enter 换行、Ctrl+Enter 编辑保存。"""
+    url, *_ = live
+    ctx, page, errors = open_shell(browser, url)
+    r = row(W1, "res-02")
+    center(page, r)
+    page.hover(f"{r} .row-head")
+    page.click(f"{r} .act-note")
+    form = f"{r} .note-editor"
+    assert page.locator(f"{form} input, {form} select").count() == 0 and page.locator(f"{form} textarea").count() == 1
+    page.type(f"{form} textarea", "第一行")
+    page.keyboard.press("Shift+Enter")
+    page.type(f"{form} textarea", "第二行")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f"{r} .note .note-text")
+    assert page.inner_text(f"{r} .note .note-text") == "第一行\n第二行"
+    note = next(n for n in notes_api(url) if n["para_id"] == "res-02")
+    assert note["lang"] == "auto" and note["category"] == "其他" and note["doc"] == "main"
+    page.click(f'{r} .note[data-id="{note["id"]}"] .act-edit')
+    page.fill(f"{form} textarea", "改过的批注")
+    page.keyboard.press("Control+Enter")
+    page.wait_for_selector(f"{r} .note .note-text >> text=改过的批注")
+    assert page.locator(f"{r} .note-editor").count() == 0
+    # 删除
+    page.once("dialog", lambda d: d.accept())
+    page.click(f'{r} .note[data-id="{note["id"]}"] .act-delete')
+    page.wait_for_selector(f'{r} .note[data-id="{note["id"]}"]', state="detached")
+    assert errors == []
+    ctx.close()
+
+
+def select_text(page, win: str) -> dict:
+    """在窗口里找第一个没有批注的正文段，选中中文首段里 6 个纯文字字符（同 test_ui 的选区用例）。"""
+    return page.evaluate("""(win) => {
+      const plain = n => !n.parentElement.closest('.math, .katex, .cite, a, .chip, .unk, .todo') && /^\\s*\\S{6}/.test(n.textContent);
+      for (const row of document.querySelectorAll(win + ' .doc-root > .row.block.kind-para')) {
+        if (row.hidden || row.querySelector('.note')) continue;
+        const p = row.querySelector('.cell.zh .content p');
+        if (!p) continue;
+        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT, {acceptNode: n => plain(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP});
+        const node = walker.nextNode();
+        if (!node) continue;
+        row.scrollIntoView({block: 'center'});
+        const start = node.textContent.search(/\\S/);
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 6);
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        return {pid: row.dataset.pid, text: range.toString()};
+      }
+      return null;
+    }""", win)
+
+
+def test_selection_note_live_mark_and_two_windows_sync(live, browser):
+    """选中文字 →“＋ 批注”→ 编辑时引文实时高亮，
+    Esc 取消后移除。同一文档两个窗口，一处新建 / 标已读，另一处同步刷新（段落 DOM id 重复也不串窗口）。"""
+    url, *_ = live
+    ctx, page, errors = open_shell(browser, url)
+    set_view(page, W1, "zh")
+    picked = select_text(page, W1)
+    assert picked
+    page.wait_for_selector("#sel-note:not([hidden])")
+    page.click("#sel-note")
+    live_mark = f'{row(W1, picked["pid"])} mark.qmark.live'
+    page.wait_for_selector(live_mark)
+    assert page.inner_text(f'{row(W1, picked["pid"])} .note-editor .ed-quote') == picked["text"]
+    page.keyboard.press("Escape")
+    assert page.locator("mark.qmark.live").count() == 0
+
+    # 再开一个同一文档的窗口：两窗里同一段的 DOM id 相同
+    launch(page, "正文")
+    page.wait_for_selector(f"{W2} .doc-root > .row")
+    assert page.locator(f'[id="{page.get_attribute(row(W1, picked["pid"]), "id")}"]').count() == 2
+    # 在 w1 选区新建批注并保存：w2 的同一段也出现卡片与高亮
+    select_text(page, W1)
+    page.wait_for_selector("#sel-note:not([hidden])")
+    page.click("#sel-note")
+    page.fill(f'{row(W1, picked["pid"])} .note-editor textarea', "两窗同步的批注")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f'{row(W2, picked["pid"])} .note:has-text("两窗同步的批注")')
+    assert page.locator(f'{row(W2, picked["pid"])} mark.qmark').count() >= 1
+    assert page.locator(f'{row(W1, picked["pid"])} .note:has-text("两窗同步的批注")').count() == 1
+    # 在 w2 标为已读：w1 同一段也变为已读
+    r2 = row(W2, picked["pid"])
+    center(page, r2)
+    page.hover(f"{r2} .row-head")
+    page.click(f"{r2} .act-read")
+    page.wait_for_selector(f'{row(W1, picked["pid"])}.is-read')
+    assert "取消已读" in page.inner_text(f'{row(W1, picked["pid"])} .act-read')
+    assert errors == []
+    ctx.close()
+
+
+def test_round_filter_history_reveal_and_persistence(live, browser):
+    """批注显示按轮次 / 状态筛选，被筛掉的留一行“历史批注 n”可展开；
+    点被隐藏批注的高亮时临时显示卡片，点卡片时高亮进入可见区；筛选记在本浏览器。"""
+    url, pid, old, new, _ = live
+    ctx, page, errors = open_shell(browser, url)
+    set_view(page, W1, "zh")
+    r = row(W1, pid)
+    center(page, r)
+    assert page.locator(f'{W1} .note[data-id="{new}"]').count() == 1
+    assert page.locator(f'{W1} .note[data-id="{old}"]').count() == 0
+    assert "历史批注 1" in page.inner_text(f"{r} .hist-count")
+    assert page.locator(f'{W1} mark.qmark.dim[data-note="{old}"]').count() >= 1
+    assert page.is_hidden("#pending-group"), "没有已提交的待处理批注时顶栏不显示"
+    page.click(f"{r} .hist-count")
+    assert page.locator(f'{W1} .note.folded[data-id="{old}"]').count() == 1
+    page.click(f"{r} .hist-count")
+    assert page.locator(f'{W1} .note[data-id="{old}"]').count() == 0
+    # 点被隐藏批注的高亮：临时显示、提示、卡片在窗口可见区内
+    page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
+    page.click(f'{W1} mark.qmark[data-note="{old}"]')
+    page.wait_for_selector(f'{W1} .note[data-id="{old}"]')
+    assert "已切换显示" in page.inner_text("#toast")
+    page.wait_for_timeout(700)
+    body = page.locator(f"{W1} .win-body").bounding_box()
+    box = page.locator(f'{W1} .note[data-id="{old}"]').bounding_box()
+    assert body["y"] <= box["y"] and box["y"] + box["height"] <= body["y"] + body["height"], (box, body)
+    # 反向：点卡片，高亮进入可见区
+    page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
+    page.locator(f'{W1} .note[data-id="{new}"] .note-text').click(force=True)
+    page.wait_for_timeout(900)
+    mark = page.locator(f'{W1} mark.qmark[data-note="{new}"]').first.bounding_box()
+    assert body["y"] <= mark["y"] <= body["y"] + body["height"], mark
+    # 面板：全部轮次后无折叠；选择记在 localStorage，重载后保持
+    panel = open_panel(page)
+    page.select_option(f"{panel} .nv-round", "all")
+    assert page.locator(f'{W1} .note[data-id="{old}"]').count() == 1
+    assert page.locator(f"{r} .hist-count:not([hidden])").count() == 0
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(f"{W1} .doc-root > .row")
+    panel = open_panel(page)
+    assert page.eval_on_selector(f"{panel} .nv-round", "el => el.value") == "all"
+    assert errors == []
+    ctx.close()
+
+
+def test_thread_followup_accept_and_note_diff(live, browser):
+    """对话串：改前 / 改后、再改（追问）、接受。"""
+    url, pid, old, new, store = live
+    ctx, page, errors = open_shell(browser, url)
+    set_view(page, W1, "zh")
+    panel = open_panel(page)
+    page.select_option(f"{panel} .nv-round", "all")
+    page.click(f"{W1} .f-btn")
+    card = f'{row(W1, pid)} .note[data-id="{old}"]'
+    center(page, card)
+    assert "措辞" in page.inner_text(card)
+    page.click(f"{card} .act-ndiff")
+    page.wait_for_selector(f"{card} .note-diff .nd-head, {card} .note-diff .muted", timeout=60000)
+    page.click(f"{card} .act-redo")
+    page.fill(f"{card} .followup-form textarea", "还是太长，再压一半")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f"{card} .note-child")
+    assert "还是太长" in page.inner_text(f"{card} .note-child")
+    assert store.get(old)["status"] == "open"
+    child = store.list(para_id=pid)[-1]
+    assert child["parent_id"] == old
+    store.reply(child["id"], "addressed", "已压缩")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(f"{W1} .doc-root > .row")
+    center(page, card)
+    page.wait_for_selector(f"{card} .act-accept")
+    page.click(f"{card} .act-accept")
+    page.wait_for_selector(f"{card}.st-closed")
+    assert store.get(old)["status"] == "closed" and "已接受" in page.inner_text(card)
+    assert errors == []
+    ctx.close()
+
+
+def test_tags_and_cross_paragraph_selection(live, browser):
+    """标签与跨段引文（离线草稿见 test_ui_apps）。"""
+    url, *_, store = live
+    ctx, page, errors = open_shell(browser, url)
+    set_view(page, W1, "zh")
+    pids = page.evaluate(f"""(() => {{ const rows = [...document.querySelectorAll('{W1} .doc-root > .row.kind-para:not([hidden])')];
+        for (let i = 0; i + 1 < rows.length; i++) if (rows[i].nextElementSibling === rows[i+1] && !rows[i].querySelector('.note') &&
+          rows[i].querySelector('.cell.zh .content') && rows[i+1].querySelector('.cell.zh .content')) return [rows[i].dataset.pid, rows[i+1].dataset.pid];
+        return null; }})()""")
+    a, b = pids
+    page.evaluate(f"""(() => {{ const x = document.querySelector('{row(W1, a)} .cell.zh .content');
+        const y = document.querySelector('{row(W1, b)} .cell.zh .content');
+        x.scrollIntoView({{block: 'center'}});
+        getSelection().setBaseAndExtent(x.firstChild || x, 0, y, y.childNodes.length);
+        document.dispatchEvent(new Event('selectionchange')); }})()""")
+    page.wait_for_selector("#sel-note:not([hidden])", timeout=3000)
+    page.click("#sel-note")
+    form = f"{row(W1, a)} .note-editor"
+    page.wait_for_selector(form)
+    assert "跨 2 段" in page.inner_text(f"{form} .ed-span")
+    page.click(f'{form} .tag-pick[data-tag="逻辑"]')
+    page.click(f'{form} .tag-pick[data-tag="数据核对"]')
+    page.fill(f"{form} textarea", "跨段批注")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f'{row(W1, a)} .note:has-text("跨段批注") .chip.span')
+    sent = [n for n in store.list() if n["text"] == "跨段批注"]
+    assert len(sent) == 1 and sent[0]["para_ids"] == [a, b] and set(sent[0]["tags"]) == {"逻辑", "数据核对"}
+    assert errors == []
+    ctx.close()
+
+
+def test_save_retries_with_same_request_id(live, browser):
+    """保存遇到网络失败时用同一个请求 ID 重试，服务端不重复建批注。"""
+    url, pid, *_ = live
+    ctx, page, errors = open_shell(browser, url)
+    seen = []
+
+    def handle(route):
+        req = route.request
+        if req.method == "POST" and req.url.endswith("/annotations"):
+            seen.append(req.post_data_json["client_request_id"])
+            if len(seen) == 1:
+                route.abort()
+                return
+        route.continue_()
+
+    page.route("**/api/papers/*/annotations", handle)
+    r = row(W1, pid)
+    center(page, r)
+    page.hover(f"{r} .row-head")
+    page.click(f"{r} .act-note")
+    page.fill(f"{r} textarea[name=text]", "重试测试批注")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f"{W1} .note:has-text('重试测试批注')")
+    assert len(seen) == 2 and seen[0] == seen[1]
+    page.wait_for_timeout(500)
+    assert page.locator(f"{W1} .note:has-text('重试测试批注')").count() == 1
+    ctx.close()
+
+
+def test_changed_filter_chips_and_clear(live, browser):
+    """段落筛选的小标签与“只看本轮改过的段落”。"""
+    url, *_ = live
+    ctx, page, errors = open_shell(browser, url)
+    total = page.locator(f"{W1} .doc-root > .row.block").count()
+    panel = open_panel(page)
+    page.select_option(f'{panel} [data-f="changed"]', "zh")
+    shown_zh = page.locator(f"{W1} .doc-root > .row.block:not([hidden])").count()
+    page.select_option(f'{panel} [data-f="changed"]', "any")
+    shown_any = page.locator(f"{W1} .doc-root > .row.block:not([hidden])").count()
+    assert shown_zh <= shown_any < total
+    page.check(f'{panel} [data-f="notes"]')
+    page.mouse.click(400, 600)  # 点面板外关闭
+    assert page.locator(f"{W1} .doc-panel").count() == 0
+    chips = page.locator(f"{W1} .doc-chips .chip-f").all_inner_texts()
+    assert chips[0].startswith("只看本轮改过的段落") and chips[1].startswith("有批注")
+    assert "显示" in page.inner_text(f"{W1} .doc-chips .f-summary")
+    assert page.get_attribute(f"{W1} .f-btn", "aria-pressed") == "true"
+    page.click(f'{W1} .doc-chips .chip-f[data-filter="changed"] button')
+    assert page.locator(f"{W1} .doc-chips .chip-f").count() == 1
+    panel = open_panel(page)
+    assert page.eval_on_selector(f'{panel} [data-f="changed"]', "el => el.value") == ""
+    page.click(f"{panel} .f-clear")
+    assert page.is_hidden(f"{W1} .doc-chips") and page.locator(f"{W1} .doc-root > .row.block[hidden]").count() == 0
+    assert errors == []
+    ctx.close()
+
+
+def test_submit_dialog_lists_round_and_jumps(live, browser):
+    """“提交批注 (n)”：对话框列出本轮批注，点一条跳过去。"""
+    url, pid, old, new, store = live
+    ctx, page, errors = open_shell(browser, url)
+    count = len([n for n in store.list() if n["round"] == store.rounds()[-1]["round"]])
+    assert page.inner_text("#submit-round") == f"提交批注 ({count})"
+    page.click("#submit-round")
+    page.wait_for_selector("#submit-dialog[open]")
+    assert f"（{count} 条）" in page.inner_text("#submit-title")
+    text = page.inner_text("#submit-list")
+    assert "本轮批注" in text and f"#{new}" in text and "待处理" in text and pid in text
+    page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
+    page.click(f'#submit-list .sl-jump[data-dom="p-{pid}"]')
+    assert page.evaluate("document.querySelector('#submit-dialog').open") is False
+    page.wait_for_selector(f"{row(W1, pid)}.flash")
+    body = page.locator(f"{W1} .win-body").bounding_box()
+    box = page.locator(row(W1, pid)).bounding_box()
+    assert body["y"] - 50 <= box["y"] <= body["y"] + body["height"]
+    assert errors == []
+    ctx.close()
+
+
+def test_window_keys_only_reach_focused_window(live, browser):
+    """j 没有待处理时提示；输入框里不触发快捷键；单键只发给焦点窗口，mainMod 组合不被当成单键。"""
+    url, pid, *_ = live
+    ctx, page, errors = open_shell(browser, url)
+    page.keyboard.press("j")
+    page.wait_for_timeout(200)
+    assert "没有待处理" in page.inner_text("#toast")
+    launch(page, "正文")
+    page.wait_for_selector(f"{W2} .doc-root > .row")
+    assert ws_state(page)["focus"] == "w2"
+    page.evaluate("document.querySelectorAll('.row.flash').forEach(e => e.classList.remove('flash'))")
+    page.keyboard.press("u")
+    page.wait_for_selector(f"{W2} .doc-root > .row.flash")
+    assert page.locator(f"{W1} .doc-root > .row.flash").count() == 0
+    # Alt+J 是窗口管理（焦点向下：这里没有下方窗口），不触发窗口单键 j
+    page.evaluate("document.querySelector('#toast').hidden = true")
+    page.keyboard.press("Alt+KeyJ")
+    page.wait_for_timeout(200)
+    assert page.is_hidden("#toast")
+    # 输入框里不拦截：在批注框里打 u、j 照常输入
+    r = row(W2, pid)
+    center(page, r)
+    page.hover(f"{r} .row-head")
+    page.click(f"{r} .act-note")
+    page.type(f"{r} .note-editor textarea", "ujkp")
+    assert page.input_value(f"{r} .note-editor textarea") == "ujkp"
+    page.keyboard.press("Escape")
+    # n：收起全部批注，段落旁显示“批注 n”，点它单独展开
+    page.click(f"{W2} .win-title")
+    page.keyboard.press("n")
+    assert page.evaluate("document.body.classList.contains('notes-collapsed')")
+    assert page.is_visible(f"{r} .note-count") and not page.is_visible(f"{r} .note")
+    page.click(f"{r} .note-count")
+    assert page.is_visible(f"{r} .note")
+    page.keyboard.press("n")
+    assert errors == []
+    ctx.close()
+
+
+def test_title_drag_clears_and_blocks_text_selection(rich_url, browser):
+    """拖标题栏时正文不出现选区：拖动开始时清掉已有选区，拖动期间不产生新选区。"""
+    ctx, page, errors = open_shell(browser, rich_url, paper="demo")
+    launch(page, "补充材料")
+    page.wait_for_selector(f"{W2} .doc-root > .row")
+    select_text(page, W1)
+    assert page.evaluate("getSelection().toString().length") > 0
+    page.wait_for_timeout(300)
+    head = page.locator(f"{W2} .win-title").bounding_box()
+    t = page.locator(W1).bounding_box()
+    page.mouse.move(head["x"] + 8, head["y"] + head["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(t["x"] + 60, t["y"] + 300, steps=12)
+    page.mouse.move(t["x"] + 300, t["y"] + 500, steps=12)
+    assert page.evaluate("getSelection().toString()") == ""
+    page.mouse.up()
+    assert page.evaluate("getSelection().toString()") == ""
+    assert errors == []
+    ctx.close()

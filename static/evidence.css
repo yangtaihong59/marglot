@@ -1,4 +1,4 @@
-/* 证据与双重核实：句内标记、徽标、证据抽屉、总览。按 static/DESIGN.md 第 10 节，只用 app.css 的 token。 */
+/* 证据与双重核实（插件 evidence-ui）：句内标记、徽标、应用“证据”的单条主张与总览。只用 tokens.css 的 token。 */
 
 /* 状态 → 颜色：已核实 green；有分歧、作者存疑 red；未核实、待作者确认 orange；失效、失锚 gray。 */
 .st-verified { --badge-c: var(--green); --badge-dot: var(--dot-green); }
@@ -26,21 +26,11 @@
 .row-head .badge.ev-badge { vertical-align: middle; }
 .badge.ev-st, .badge.ev-v { color: var(--badge-c); }
 
-/* ---- 顶栏入口（#bar-status 里的 .bar-chip）：有待处理时只给圆点着色 ---- */
+/* ---- 顶栏入口 #ev-chip（.bar-chip）：有待处理时只给圆点着色 ---- */
 .ev-chip.attn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot-orange); }
 .ev-chip[hidden] { display: none; }
 
-/* ---- 证据抽屉：桌面右侧浮起面板 ---- */
-.ev-drawer {
-  position: fixed; top: var(--frame-top); right: var(--card-gap); bottom: var(--frame-bottom); z-index: 60;
-  width: min(440px, calc(100vw - 2 * var(--s-2)));
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--surface); border-radius: var(--card-r); box-shadow: var(--shadow-2);
-  font-family: var(--ui); color: var(--text);
-  transition: transform var(--dur-2) var(--ease);
-}
-.ev-drawer[hidden] { display: none; }
-.ev-drawer .sheet-grab { display: none; }
+/* ---- 单条主张 ---- */
 .ev-head { position: relative; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-bottom: .5px solid var(--sep); }
 .ev-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); flex: 1; min-width: 0; font-size: var(--t-13); }
 .ev-title strong { font-size: var(--t-14); font-weight: 600; }
@@ -104,13 +94,6 @@
 
 @media (max-width: 900px),
        (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
-  .bar .ev-chip { display: none; }
-  .ev-drawer {
-    top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 88dvh;
-    border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-3);
-    padding-bottom: var(--safe-bottom);
-  }
-  .ev-drawer .sheet-grab { display: block; flex: none; height: 5px; width: 36px; margin: var(--s-2) auto 0; border-radius: 3px; background: var(--fill-3); }
   .ev-head { padding-top: var(--s-2); }
   .ev-overview { width: 100%; max-height: 90dvh; }
   .ev-scroll { max-height: calc(90dvh - 130px); }
@@ -130,13 +113,9 @@
   }
   .ev-tools .seg button { min-height: 32px; }
 }
-/* 平板：证据抽屉与总览不铺满，居中最宽 680 px（与批注编辑抽屉一致）；按钮 44 px */
+/* 平板：总览不铺满；按钮 44 px */
 @media (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
-  .ev-drawer { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); width: auto; }
   .ev-overview { width: min(860px, 100%); }
   .ev-head .ib, .ev-actions .btn, .ev-tools .seg button, .ev-tools select { min-height: 44px; min-width: 44px; }
   .ev-table tr[data-claim] { min-height: 52px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ev-drawer { transition: none; }
 }

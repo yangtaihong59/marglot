@@ -2,7 +2,7 @@
 
 钩子 ``doc.rows``（行变换）。配置沿用 config.toml 的 ``floats = "logical" | "source"`` 与 ``float_prefix_rule``
 （``[defaults]`` 或 ``[[papers]]``，经 ``PaperConfig.settings`` 读取）。关闭后各行按源码顺序；
-前端（static/floats.js）的“图表位置”切换与“PDF 中位于…”说明一并消失。
+前端（文档扩展 static/shell/ext/floats.js）的“图表位置”设置与“PDF 中位于…”说明一并消失。
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ def transform_rows(pipe, rows, item_of):
 
 def _setup(ctx: PluginContext) -> None:
     ctx.add_hook("doc.rows", transform_rows)
-    ctx.add_script("static/floats.js")
 
 
 FLOATS = Plugin(

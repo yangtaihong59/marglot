@@ -101,7 +101,7 @@ def test_public_default_set():
     for off in ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events"):
         assert off not in names
     for on in ("access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "diff-rounds", "floats",
-               "export-md", "reading-progress", "toc", "rail", "drafts", "mobile-dock", "diff-view", "shortcuts-help"):
+               "export-md", "reading-progress", "toc", "rail", "drafts", "diff-view"):
         assert on in names
 
 

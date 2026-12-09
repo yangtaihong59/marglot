@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import time
 import urllib.request
 import shutil
@@ -18,6 +19,11 @@ sys.path.insert(0, str(TOOL / "tests"))
 from demo_repo import build_demo  # noqa: E402
 from marglot import config as configmod  # noqa: E402
 from marglot.document import PaperState  # noqa: E402
+
+
+def page_plugins(html: str) -> list[str]:
+    """页面 meta marglot-plugins 里的插件清单（前端按它决定启用哪些应用与文档扩展）。"""
+    return re.search(r'<meta name="marglot-plugins" content="([^"]*)"', html)[1].split()
 
 
 def tbl(disable=(), **namespaces) -> dict:
@@ -104,7 +110,79 @@ def sync_tool(cfg):
     return module
 
 
-# ---- 浏览器端测试共用的夹具（原在 test_ui.py；放在这里，各测试文件不必 import 夹具名）
+# ---- 浏览器端测试共用的夹具与函数
+
+
+def serve(app):
+    """在本机随机端口起服务，返回 (server, thread, url)；用完置 server.should_exit 并 join。"""
+    import threading
+
+    import uvicorn
+
+    from marglot.server import server_config
+
+    server = uvicorn.Server(server_config(app, "127.0.0.1", 0))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started:
+            break
+        time.sleep(0.05)
+    return server, thread, f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}/"
+
+
+def wait_until(page, js: str, tries: int = 100) -> None:
+    """页面的 CSP 不允许 eval，wait_for_function 用不了：改为轮询 evaluate。"""
+    for _ in range(tries):
+        if page.evaluate(js):
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError(f"等不到：{js}")
+
+
+
+def single_doc_layout(ctx, pid: str) -> None:
+    """让浏览器 context 从只有一个正文窗口（w1）的布局开始，测窗口操作时窗口编号不受默认版面影响；
+    默认版面（左目录、右正文，test_ui_shell.py::test_default_layout_toc_left_doc_right）另测。已有布局记录时不覆盖。"""
+    state = {"version": 2, "active": 1, "nextId": 2, "windows": {"w1": {"app": "doc", "state": {"pid": pid, "doc": "main"}}},
+             "workspaces": {"1": {"tree": {"win": "w1"}, "floats": [], "focus": "w1", "fullscreen": None, "paper": pid}}}
+    ctx.add_init_script("try { if (!localStorage.getItem('paper-review:tiling')) "
+                        f"localStorage.setItem('paper-review:tiling', {json.dumps(json.dumps(state))}); }} catch {{}}")
+
+
+def setup_rich_demo(ms: Path) -> None:
+    """在 demo 稿件（tests/fixtures/demo-repo）上加补充材料、扩展结果（xr 跨文档引用）与一张被引用的图：
+    测引用开窗、跨文档引用与多文档窗口时用。全部内容为虚构。"""
+    from test_xr import setup_xr, write
+
+    setup_xr(ms)
+    for lang_dir, (see, cap) in ((ms, ("See Fig.", "A demo figure.")), (ms / "zh", ("见图", "示例图。"))):
+        intro = lang_dir / "sections" / "intro.tex"
+        fig = (f"%%¶ intro-fig\n{see}~\\ref{{fig:demo}}.\n%%¶ fig-01\n"
+               f"\\begin{{figure}}[!t]\n\\centering\n\\caption{{{cap}}}\n\\label{{fig:demo}}\n\\end{{figure}}\n")
+        write(intro, intro.read_text(encoding="utf-8").replace("%%¶ intro-04", fig + "%%¶ intro-04", 1))
+        aux = lang_dir / "build" / "main.aux"
+        write(aux, aux.read_text(encoding="utf-8") + "\\newlabel{fig:demo}{{1}{1}{Demo}{figure.1}{}}\n")
+    write(ms / "extended" / "extended_results.tex",
+          "\\documentclass{article}\n\\begin{document}\n\\input{extended/ch1}\n\\end{document}\n")
+    write(ms / "extended" / "ch1.tex", "\\section{Extra}\n\\label{sec-e}\nExtended results, all fictional.\n")
+    write(ms.parent / "paper-review.toml",
+          '[[docs]]\nid = "main"\nkind = "manuscript"\nroot = "manuscript-ieee"\nzh = "zh/main.tex"\nen = "main.tex"\n\n'
+          '[[docs]]\nid = "supp"\nkind = "supplement"\nroot = "manuscript-ieee"\nzh = "zh/supplementary.tex"\n'
+          'en = "supplementary.tex"\n\n[[docs]]\nid = "extended"\nname = "扩展结果"\nkind = "attachment"\n'
+          'root = "manuscript-ieee"\nen = "extended/extended_results.tex"\nbuild_dir = "../build/extended"\n')
+
+
+@pytest.fixture
+def rich_url(demo_cfg, tmp_path):
+    """demo 稿件加补充材料、扩展结果与图引用（setup_rich_demo）的服务，论文编号 demo。"""
+    from marglot.server import create_app
+
+    setup_rich_demo(demo_cfg.papers[0].manuscript)
+    server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl()))
+    yield url
+    server.should_exit = True
+    thread.join(timeout=10)
 
 
 def post_note(url: str, **fields) -> dict:
@@ -116,13 +194,9 @@ def post_note(url: str, **fields) -> dict:
 @pytest.fixture(scope="module")
 def live_url(cfg, tmp_path_factory):
     """浏览器端测试用的服务（演示稿件，上一轮已提交，另加一条本轮批注）。"""
-    import threading
-
-    import uvicorn
-
     from marglot import gitinfo
     from marglot.ext import diff_rounds
-    from marglot.server import create_app, server_config
+    from marglot.server import create_app
 
     app = create_app(cfg, "example", tmp_path_factory.mktemp("ui-state"))
     # 布局测试使用正常的已提交基准，避免“无已提交轮次”的提示条改变顶栏高度。
@@ -131,15 +205,7 @@ def live_url(cfg, tmp_path_factory):
     store = app.state.registry.store("example")
     store.create(para_id="front-01", text="上一轮 UI 测试批注")
     store.submit_round(commit=gitinfo.resolve(cfg.repo, tags[-2]), sync_tag=tags[-2])
-    server = uvicorn.Server(server_config(app, "127.0.0.1", 0))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    for _ in range(200):
-        if server.started:
-            break
-        time.sleep(0.05)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    url = f"http://127.0.0.1:{port}/"
+    server, thread, url = serve(app)
     post_note(url, para_id="intro-02", lang="zh", category="措辞", text="UI 测试批注")
     yield url
     server.should_exit = True
@@ -157,3 +223,57 @@ def browser():
             pytest.skip(f"chromium 不可用：{exc}")
         yield instance
         instance.close()
+
+
+def sentence_quotes(url: str, need: int, exclude: set[str]) -> tuple[str, list[str]]:
+    """找一个中文段落，取其中 need 个不含数学式与交叉引用、且在段内唯一的句子开头作为引文。"""
+    doc = json.loads(urllib.request.urlopen(url + "api/papers/example/document", timeout=60).read())
+    notes = json.loads(urllib.request.urlopen(url + "api/papers/example/annotations", timeout=60).read())["annotations"]
+    used = exclude | {n["para_id"] for n in notes}
+    for row in doc["rows"]:
+        if row.get("type") != "block" or row.get("kind") != "para" or not row.get("zh") or row["id"] in used:
+            continue
+        html = row["zh"]["html"]
+        plain = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", html))
+        quotes = []
+        for part in html.split("。"):
+            if 'class="math' in part or "<a " in part:
+                continue
+            text = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", part)).lstrip("，；：、（）")
+            if len(text) >= 12 and plain.count(text[:8]) == 1:
+                quotes.append(text[:8])
+        if len(quotes) >= need:
+            return row["id"], quotes[:need]
+    raise AssertionError("找不到含足够多独立句子的段落")
+
+
+@pytest.fixture(scope="module")
+def live(cfg, tmp_path_factory):
+    """演示稿件：一条上一轮已处理并提交的批注（旧轮）+ 一条本轮批注，同一段内两句引文。"""
+    from marglot import gitinfo
+    from marglot.ext import diff_rounds
+    from marglot.server import create_app
+
+    app = create_app(cfg, "example", tmp_path_factory.mktemp("tiling-review-state"))
+    store = app.state.registry.store("example")
+    tags = [tag for tag in diff_rounds.sync_tags_for(cfg.paper("example").manuscript) if gitinfo.resolve(cfg.repo, tag)]
+    server, thread, url = serve(app)
+    pid, quotes = sentence_quotes(url, 2, set())
+    old = store.create(para_id=pid, lang="zh", quote=quotes[0], text="旧轮次已处理批注", tags=["措辞"])
+    store.reply(old["id"], "addressed", "已改")
+    store.submit_round(commit=gitinfo.resolve(cfg.repo, tags[-2]), sync_tag=tags[-2])
+    new = store.create(para_id=pid, lang="zh", quote=quotes[1], text="本轮批注")
+    yield url, pid, old["id"], new["id"], store
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.fixture(scope="module")
+def core(browser):
+    """只载入 wm-core.js 与 wm-keys.js 的空白页（不需要服务）。"""
+    page = browser.new_page()
+    page.set_content("<!doctype html><html><body><input id='i'><div id='d' tabindex='0'></div></body></html>")
+    page.add_script_tag(path=str(TOOL / "static" / "shell" / "wm-core.js"))
+    page.add_script_tag(path=str(TOOL / "static" / "shell" / "wm-keys.js"))
+    yield page
+    page.close()

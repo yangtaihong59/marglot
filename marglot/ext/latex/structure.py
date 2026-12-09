@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 
 from ... import tools
 from ...providers import FileProvider, GitProvider, WorktreeProvider
-from .macros import parse_tabular_envs
+from .macros import UserEnv, parse_env_aliases, parse_user_envs
 from .texutil import (
     INPUT,
     LIST_ENVS,
@@ -81,6 +81,7 @@ class Heading:
     line: int
     block_id: str | None = None
     kind: str = "heading"
+    part: str = "main"
 
 
 @dataclass
@@ -108,6 +109,7 @@ class LangWalk:
     files: list[str]
     preamble: str
     warnings: list[dict]
+    supp_preamble: str = ""
 
     @property
     def blocks(self) -> list[Block]:
@@ -132,6 +134,7 @@ class Walker:
         self.warnings: list[dict] = []
         self.preamble_parts: list[str] = []
         self.env_aliases: dict[str, str] = {}
+        self.user_envs: dict[str, UserEnv] = {}
         self.pseudo_counter: dict[str, int] = {}
 
     # 路径解析：语言根（zh/）优先，其次稿件根（manuscript-ieee/），与 zh/latexmkrc 的 TEXINPUTS 一致。
@@ -212,7 +215,11 @@ class Walker:
                     preamble = "".join(lines[:idx])
                     self.preamble_parts.append(preamble)
                     for _, src in preamble_sources(self.provider, self.lang, preamble, lang_root=self.lang_root):
-                        self.env_aliases.update(parse_tabular_envs(src))
+                        users = parse_user_envs(src)
+                        for name in users:
+                            self.env_aliases.pop(name, None)
+                        self.env_aliases.update(parse_env_aliases(src))
+                        self.user_envs.update(users)
                     break
             else:
                 self.preamble_parts.append(text)
@@ -268,7 +275,7 @@ class Walker:
         for kind, value, offset in parts:
             line = start_line + offset
             if kind == "heading":
-                value.file, value.line = file, line
+                value.file, value.line, value.part = file, line, self.part
                 self.items.append(value)
                 if block is not None and not emitted_block and heading_only is None:
                     heading_only = value
@@ -343,7 +350,7 @@ class Walker:
                 i = match.end()
                 continue
             if match[1] is None:
-                if self.stack and self.stack[-1].name in LIST_ENVS:
+                if self.stack and self.env_aliases.get(self.stack[-1].name, self.stack[-1].name) in LIST_ENVS:
                     self.stack[-1].items += 1
                 i = match.end()
                 continue
@@ -357,7 +364,10 @@ class Walker:
                     i = found[1] if found else n
                     continue
                 try:
-                    _, end = read_env_args(content, match.end(), self.env_aliases.get(name, name))
+                    canonical = self.env_aliases.get(name, name)
+                    user = self.user_envs.get(name)
+                    signature = user.signature if user is not None and user.safe else None
+                    _, end = read_env_args(content, match.end(), canonical, signature)
                 except TexError:
                     end = match.end()
                 self.stack.append(EnvEntry(name, content[match.start() : end]))
@@ -514,7 +524,7 @@ def walk_language(
                 result.items.extend(supp_result.items)
                 result.files.extend(supp_result.files)
                 result.warnings.extend(supp_result.warnings)
-                result.preamble += "\n" + supp_result.preamble
+                result.supp_preamble = supp_result.preamble
     return result
 
 
@@ -525,21 +535,28 @@ def preamble_sources(provider: FileProvider, lang: str, preamble: str, depth: in
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
 
-    def visit(text: str, level: int) -> None:
-        for match in INPUT.finditer(uncomment(text)):
-            rel = walker.resolve(match[1])
-            if rel is None or rel in seen or level > 6:
+    def visit(text: str, rel: str, level: int) -> None:
+        text = uncomment(text)
+        pos = 0
+        depths = brace_depths(text)
+        for match in INPUT.finditer(text):
+            if depths[match.start()] != 0:
                 continue
-            seen.add(rel)
+            # 按 input 的位置分段，后面的 renewenvironment / renewcommand 才能覆盖导入定义。
+            found.append((rel, text[pos:match.start()]))
+            pos = match.end()
+            target = walker.resolve(match[1])
+            if target is None or target in seen or level > 6:
+                continue
+            seen.add(target)
             try:
-                body = provider.read(rel)
+                body = provider.read(target)
             except (OSError, FileNotFoundError, tools.CalledProcessError):
                 continue
-            found.append((rel, body))
-            visit(body, level + 1)
+            visit(body, target, level + 1)
+        found.append((rel, text[pos:]))
 
-    found.append(("<preamble>", preamble))
-    visit(preamble, depth)
+    visit(preamble, "<preamble>", depth)
     return found
 
 

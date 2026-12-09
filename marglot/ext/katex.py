@@ -1,7 +1,7 @@
 """内置插件 katex：浏览器端用 KaTeX 排数学公式（static/vendor/katex），宏表取自稿件导言区。
 
 - 后端：钩子 ``doc.finish`` 给 /document 响应加 ``katex_macros``（按语言；另加 \\devnum、\\todo 与修订宏）；
-- 前端：KaTeX 脚本与样式、``renderMath`` 钩子（static/katex.js）。关闭后公式以 TeX 源码显示。
+- 前端：KaTeX 脚本与样式（作为早期资源注入），文档扩展 static/shell/ext/katex.js 排版。关闭后公式以 TeX 源码显示。
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ def _setup(ctx: PluginContext) -> None:
     ctx.add_hook("doc.finish", lambda pipe, envs, payload: finish(pipe, envs, payload, to_katex))
     ctx.add_style("static/vendor/katex/katex.min.css", early=True)
     ctx.add_script("static/vendor/katex/katex.min.js", early=True)
-    ctx.add_script("static/katex.js")
 
 
 KATEX = Plugin(

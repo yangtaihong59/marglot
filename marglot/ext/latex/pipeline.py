@@ -19,7 +19,7 @@ from ...model import Item
 from ...providers import FileProvider, WorktreeProvider
 from . import diff as diffmod
 from .auxdata import AuxData, parse_aux, parse_bbl, parse_bib_titles
-from .macros import Macro, parse_definitions, parse_tabular_envs
+from .macros import Macro, UserEnv, parse_definitions, parse_env_aliases, parse_user_envs
 from .render import BibResolver, BlockRender, Node, RefResolver, Renderer, anchor_id, has_visible_content, to_html, visible_text
 from .structure import Block, Heading, LangWalk, preamble_sources, walk_language
 from .texutil import TexError, fingerprint, match_brace, toc_title_source, uncomment
@@ -40,8 +40,9 @@ class LangEnv:
     cite_style: str
     names: dict[str, str]
     externals: list[tuple[str, str]]
-    supp_macros: dict[str, Macro] = field(default_factory=dict)
+    supplement: LangEnv | None = None
     env_aliases: dict[str, str] = field(default_factory=dict)
+    user_envs: dict[str, UserEnv] = field(default_factory=dict)
 
     # 核心合同（marglot.model）：本次读到的源文件与遍历告警。
     @property
@@ -73,9 +74,19 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
         lang_root = doc.lang_root(lang)
         walk = walk_language(provider, lang, include_supplement=include_supp, main=PurePosixPath(doc.main(lang)).name,
                              lang_root=lang_root, stem_ids=doc.id != "main")
+    env = preamble_env(provider, lang, walk, lang_root)
+    if walk.supp_preamble:
+        supp_walk = LangWalk(lang, [], [], walk.supp_preamble, [])
+        env.supplement = preamble_env(provider, lang, supp_walk, lang_root)
+    return env
+
+
+def preamble_env(provider: FileProvider, lang: str, walk: LangWalk, lang_root: str | None) -> LangEnv:
+    """每个文档使用自己的导言区，避免补充材料的定义覆盖正文。"""
     sources = preamble_sources(provider, lang, walk.preamble, lang_root=lang_root)
     macros: dict[str, Macro] = {}
     env_aliases: dict[str, str] = {}
+    user_envs: dict[str, UserEnv] = {}
     tables: dict[tuple[str, str], str] = {}
     graphicspath: list[str] = []
     doc_class = "article"
@@ -87,7 +98,11 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
             if macro.name in macros and "providecommand" in plain and macro.source == rel:
                 continue
             macros[macro.name] = macro
-        env_aliases.update(parse_tabular_envs(plain))
+        users = parse_user_envs(plain)
+        for name in users:
+            env_aliases.pop(name, None)
+        env_aliases.update(parse_env_aliases(plain))
+        user_envs.update(users)
         tables.update(parse_tddefs(plain))
         gp = re.search(r"\\graphicspath\s*\{((?:\{[^{}]*\})+)\}", plain)
         if gp:
@@ -125,7 +140,7 @@ def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConf
         if macro and macro.safe and "\\" not in macro.body:
             names[key] = macro.body.strip()
     return LangEnv(lang, walk, macros, tables, graphicspath, doc_class, cite_style, names, externals,
-                   env_aliases=env_aliases)
+                   env_aliases=env_aliases, user_envs=user_envs)
 
 
 def empty_env(lang: str) -> LangEnv:
@@ -325,15 +340,14 @@ def render_language(env: LangEnv, aux: AuxData, bbl: dict, bib_titles: dict, ass
                     supp: tuple[AuxData, dict] | None = None) -> Rendered:
     main_renderer = Renderer(env.lang, env.macros, env.tables, RefResolver(aux.labels),
                              BibResolver(aux.cites, bbl, bib_titles, env.cite_style), assets, env.names, env.doc_class,
-                             env.env_aliases)
+                             env.env_aliases, env.user_envs)
     supp_renderer = None
     if supp is not None:
         supp_aux, supp_bbl = supp
-        supp_renderer = Renderer(env.lang, env.macros, env.tables, RefResolver(supp_aux.labels),
-                                 BibResolver(supp_aux.cites, supp_bbl, bib_titles, env.cite_style), assets,
-                                 {"figure": "Figure", "table": "Table"} if env.lang == "en" else env.names, "article",
-                                 env.env_aliases)
-        # 补充材料的 \thetable = S\arabic{table} 等定义在其导言区，已并入 env.macros。
+        supp_env = env.supplement or env
+        supp_renderer = Renderer(env.lang, supp_env.macros, supp_env.tables, RefResolver(supp_aux.labels),
+                                 BibResolver(supp_aux.cites, supp_bbl, bib_titles, supp_env.cite_style), assets,
+                                 supp_env.names, supp_env.doc_class, supp_env.env_aliases, supp_env.user_envs)
     toc_by_level: dict[str, list[tuple[str, str]]] = {}
     for level, number, title in aux.toc:
         toc_by_level.setdefault(level, []).append((number, title))
@@ -343,7 +357,7 @@ def render_language(env: LangEnv, aux: AuxData, bbl: dict, bib_titles: dict, ass
         toc_pos: Counter = Counter()
         title = ""
         for item in env.walk.items:
-            renderer = supp_renderer if (item.part if isinstance(item, Block) else "main") == "supp" and supp_renderer else main_renderer
+            renderer = supp_renderer if item.part == "supp" and supp_renderer else main_renderer
             if isinstance(item, Heading):
                 aux_number = None
                 if not item.starred and renderer is main_renderer:

@@ -33,11 +33,13 @@ STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 
 
 def index_html(plugins: PluginHost | None = None) -> str:
-    """index.html 里的 {{APP_TITLE}} 等占位符换成 branding 中的名字；{{PLUGIN_STYLES}} / {{PLUGIN_SCRIPTS}}
-    换成已启用插件的样式与脚本（按插件依赖顺序，位于 plugins.js 之后、app.js 之前）。"""
+    """static/index.html（平铺窗口壳，设计见 static/DESIGN.md）里的 {{APP_TITLE}} 等占位符换成 branding 中的名字，
+    插件占位符换成已启用插件的清单（壳据此开关应用与文档扩展）、样式与脚本：早期样式在 tokens.css 之前，
+    其余样式在 shell.css 之前；早期脚本（第三方库）在壳的脚本之前，其余脚本在壳的脚本之后（可调用 Tiling.app / Tiling.docExt）。"""
     text = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     for key, value in branding.html_placeholders().items():
         text = text.replace("{{" + key + "}}", value)
+
     def links(items):
         return "\n".join(f'<link rel="stylesheet" href="{s}">' for s in items)
 
@@ -51,6 +53,7 @@ def index_html(plugins: PluginHost | None = None) -> str:
     text = text.replace("{{PLUGIN_SCRIPTS}}", tags(host.scripts() if host else []))
     text = text.replace("{{PLUGIN_NAMES}}", " ".join(host.enabled) if host else "")
     return text
+
 
 class Registry:
     """每篇论文、每个文档的渲染缓存与每篇论文的批注库（惰性创建）。论文与文档清单每次请求重新读取。"""
@@ -139,6 +142,9 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         )
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif request.url.path.startswith("/static/"):
+            # 前端脚本与样式直接按文件名引用、不带版本号：每次用 ETag/Last-Modified 重新验证，未改返回 304
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     app.add_middleware(GZipMiddleware, minimum_size=2048)

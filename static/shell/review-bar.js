@@ -1,0 +1,159 @@
+// 顶栏的审阅部分：待处理批注（计数与 j / k 跳转按钮）、阅读进度环与未读跳转（u / p）、“提交批注 (n)”与提交对话框。
+// 进度与跳转跟随焦点文档窗口（焦点不在文档窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
+// “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有文档窗口也照常显示）。
+'use strict';
+(function () {
+  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
+  const env = window.Tiling.env;
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (s) => env.esc(s);
+  const pidOf = (row) => row.id || row.key;
+  const target = () => env.focusedDoc();   // { id, inst } 或 null
+  const info = () => { const t = target(); return t && t.inst ? t.inst.info() : null; };
+  const press = (code) => { const t = target(); if (t && t.inst) t.inst.keys[code](); };
+
+  // ---------------------------------------------------------------- 刷新
+  function update() {
+    const i = info();
+    const pid = env.paper();
+    const store = pid && env.review(pid);
+    updateProgress(i);
+    updatePending(i, store);
+    if (!store) { updateSubmit(null); return; }
+    store.loadNotes().then(() => { if (env.paper() === pid) updateSubmit(store); }, (err) => env.toast(err.message, true));
+  }
+
+  function updateProgress(i) {
+    const group = $('#unread-group');
+    const p = i && i.progress;
+    group.hidden = !p;
+    if (!p) return;
+    const pct = p.total ? (100 * p.read / p.total) : 0;
+    $('#progress-text').textContent = `${p.read}/${p.total}`;
+    $('#progress').title = `已读 ${p.read} 段，共 ${p.total} 段（不含当前视图下读不到的缺失段）`;
+    $('#progress-ring').setAttribute('stroke-dasharray', `${pct.toFixed(1)} 100`);
+    $('#progress-ring').style.opacity = p.read ? '' : '0';  // 0% 时圆头线帽会画出一个点
+    group.title = `未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`;
+  }
+
+  // 顶栏只说“还有几条已提交、等统筹处理”，并且只在有的时候出现。
+  function updatePending(i, store) {
+    const open = i && store ? store.notesOf(i.doc).filter((n) => n.status === 'open' && !store.editable(n)).length : 0;
+    $('#pending-group').hidden = open === 0;
+    $('#nv-chip').textContent = `待处理 ${open}`;
+    $('#nv-chip').title = `已提交且待统筹处理 ${open} 条；j / k 在焦点窗口里逐条跳转`;
+  }
+
+  function updateSubmit(store) {
+    const btn = $('#submit-round');
+    const cur = store && store.currentRound();
+    if (!cur) { btn.disabled = true; btn.innerHTML = '提交<span class="lbl-long">批注</span> (0)'; return; }
+    const count = store.notes.filter((n) => n.round === cur.round).length;
+    btn.innerHTML = `提交<span class="lbl-long">批注</span> (${count})`;
+    btn.disabled = count === 0;
+    const last = [...store.rounds].reverse().find((r) => r.submitted_at);
+    btn.title = `提交第 ${cur.round} 轮批注（${count} 条）` + (last ? `；第 ${last.round} 轮已于 ${env.fmtTime(last.submitted_at)} 提交` : '；提交后本轮锁定，交给统筹批量处理');
+  }
+
+  // ---------------------------------------------------------------- 提交对话框
+  const quoteHtml = (n) => (n.quote ? `<div class="sl-quote">“${esc(n.quote.length > 90 ? n.quote.slice(0, 90) + '…' : n.quote)}”</div>` : '');
+  const noteLine = (n) => `<div class="sl-note">${quoteHtml(n)}<div class="sl-text">${esc(n.text)}</div>` +
+    `<span class="sl-status st-${esc(n.status)}">#${n.id} · ${esc(STATUS_NAME[n.status] || n.status)}</span></div>`;
+
+  // 焦点窗口的文档：按文档顺序、按段落分组，带所在小节。
+  function roundNotesHtml(notes, rows, doc) {
+    const where = new Map();
+    let section = '';
+    rows.forEach((row, i) => {
+      if (row.type === 'heading') { const c = row.zh || row.en; section = c ? `${c.number || ''} ${c.text || ''}`.trim() : ''; }
+      where.set(pidOf(row), { index: i, label: row.unmarked ? '未编号' : pidOf(row), section, dom: window.DocRender.rowDomId(row, i) });
+    });
+    const groups = new Map();
+    for (const n of notes) {
+      const g = groups.get(n.para_id) || { at: where.get(n.para_id) || { index: 1e9, label: n.para_id, section: '', dom: 'p-' + n.para_id }, notes: [] };
+      g.notes.push(n);
+      groups.set(n.para_id, g);
+    }
+    return [...groups.values()].sort((a, b) => a.at.index - b.at.index).map((g) =>
+      `<div class="sl-group"><div class="sl-head"><a class="sl-jump" href="#${esc(g.at.dom)}" data-doc="${esc(doc)}" data-dom="${esc(g.at.dom)}" title="跳到该段落">${esc(g.at.label)}</a>` +
+      (g.at.section ? `<span class="sl-sec">${esc(g.at.section)}</span>` : '') + `<span class="sl-n">${g.notes.length} 条</span></div>` +
+      g.notes.map(noteLine).join('') + '</div>').join('');
+  }
+
+  // 本轮全部批注：焦点窗口的文档在前（按段落分组），其他文档按文档清单顺序，各自列出。
+  async function submitListHtml(i, all) {
+    const docs = await env.docsOf(i.pid);
+    const names = new Map(docs.map((d) => [d.id, d.name]));
+    const withNotes = [...new Set(all.map((n) => n.doc || 'main'))];
+    const here = all.filter((n) => (n.doc || 'main') === i.doc);
+    if (withNotes.length === 1 && withNotes[0] === i.doc) return roundNotesHtml(here, i.rows, i.doc);
+    const order = [...new Set([i.doc, ...docs.map((d) => d.id), ...withNotes])];
+    return order.map((did) => {
+      const notes = all.filter((n) => (n.doc || 'main') === did);
+      if (!notes.length) return '';
+      const body = did === i.doc ? roundNotesHtml(here, i.rows, did) : notes.map((n) =>
+        `<div class="sl-group"><div class="sl-head"><a class="sl-jump" href="#p-${esc(n.para_id)}" data-doc="${esc(did)}" data-dom="p-${esc(n.para_id)}">${esc(n.para_id)}</a></div>${noteLine(n)}</div>`).join('');
+      return `<div class="sl-doc"><h4>${esc(names.get(did) || did)}（${notes.length} 条）</h4>${body}</div>`;
+    }).join('');
+  }
+
+  async function submitRound() {
+    const btn = $('#submit-round');
+    const i = info() || { pid: env.paper(), doc: null, rows: [] };  // 工作区里没有文档窗口时只按文档列出
+    if (btn.disabled) return;
+    const store = env.review(i.pid);
+    const cur = store.currentRound();
+    const all = store.notes.filter((n) => n.round === cur.round);
+    const dialog = $('#submit-dialog');
+    $('#submit-title').textContent = `提交第 ${cur.round} 轮批注（${all.length} 条）`;
+    const open = all.filter((n) => (n.doc || 'main') === i.doc && n.status === 'open').length;
+    $('#submit-desc').textContent = `提交后本轮批注锁定（不再能编辑或删除），统筹据此批量修改；其中待处理 ${open} 条。之后新加的批注进入第 ${cur.round + 1} 轮。`;
+    const list = $('#submit-list');
+    list.innerHTML = await submitListHtml(i, all);
+    list.scrollTop = 0;
+    $('#submit-note').value = '';
+    dialog.returnValue = '';
+    dialog.dataset.pid = i.pid;
+    dialog.showModal();
+    $('#submit-title').focus();  // 不让引文列表抢到焦点
+  }
+
+  async function onSubmitClose() {
+    const dialog = $('#submit-dialog');
+    if (dialog.returnValue !== 'ok') return;
+    const btn = $('#submit-round');
+    btn.disabled = true;  // 提交中禁用，防止重复点击
+    try {
+      const store = env.review(dialog.dataset.pid);
+      const res = await env.api(`papers/${store.pid}/rounds/submit`, { method: 'POST', body: { note: $('#submit-note').value } });
+      await store.refreshNotes();
+      env.toast(`第 ${res.submitted.round} 轮已提交（${res.submitted.count} 条）；新批注进入第 ${res.current.round} 轮`);
+    } catch (err) { env.toast(err.message, true); }
+    update();
+  }
+
+  // 清单里的段落链接：关掉对话框，在显示该文档的窗口里跳过去（没有就在旁边新开）。
+  function onListClick(ev) {
+    const a = ev.target.closest('.sl-jump');
+    if (!a) return;
+    ev.preventDefault();
+    const dialog = $('#submit-dialog');
+    dialog.returnValue = 'cancel';
+    dialog.close();
+    env.showDoc(dialog.dataset.pid, a.dataset.doc, a.dataset.dom);
+  }
+
+  // ---------------------------------------------------------------- 绑定
+  env.on('focus', update);
+  env.on('progress', (id) => { const t = target(); if (t && t.id === id) update(); });
+  env.on('review', update);
+  document.addEventListener('DOMContentLoaded', () => {
+    $('#submit-round').addEventListener('click', submitRound);
+    $('#submit-dialog').addEventListener('close', onSubmitClose);
+    $('#submit-list').addEventListener('click', onListClick);
+    $('#pending-prev').addEventListener('click', () => press('KeyK'));
+    $('#pending-next').addEventListener('click', () => press('KeyJ'));
+    $('#unread-prev').addEventListener('click', () => press('KeyP'));
+    $('#unread-next').addEventListener('click', () => press('KeyU'));
+  });
+})();

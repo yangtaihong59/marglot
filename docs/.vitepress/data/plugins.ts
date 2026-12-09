@@ -1,4 +1,4 @@
-// 内置插件清单（25 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
+// 内置插件清单（23 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
 // 插件增删或默认值变化时只改这里（按 marglot/builtin.py 的 BUILTIN 顺序排列）。
 
 /** required：必须启用，关闭则拒绝启动；on：默认启用；public-off：公开版默认关闭，需要在 [plugins] enable 里点名 */
@@ -27,7 +27,7 @@ export const pluginGroups: PluginGroup[] = [
   { id: 'doc', title: '文档', wiring: '文档流水线钩子：源 → 资源 → 渲染 → 同步 → 基准 → 组装 → 收尾' },
   { id: 'rounds', title: '对照与轮次', wiring: '后端 `doc.sync`、`doc.base`，界面由对应的前端插件提供；同步脚本随包分发，路径可配' },
   { id: 'assist', title: '审阅辅助', wiring: '路由、命令行子命令、事件 `round.submitted`；外部命令只经 `run_tool` 白名单' },
-  { id: 'ui', title: '界面', wiring: '前端 `Marglot.plugin()` 注册，界面插进 `<template data-slot>` 插槽' },
+  { id: 'ui', title: '界面', wiring: '前端用 `Tiling.app()` 注册应用、`Tiling.docExt()` 注册文档扩展，按页面的插件清单启用' },
 ]
 
 export const plugins: PluginInfo[] = [
@@ -98,7 +98,7 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'init-docs', group: 'assist', default: 'on',
-    summary: '命令 `init-docs`、声明文件接口与“生成/查看 paper-review.toml”对话框。',
+    summary: '命令 `init-docs`、声明文件接口与文档管理里的“生成/查看 paper-review.toml”。',
     hooks: ['命令行', '路由', '前端'],
   },
   {
@@ -108,7 +108,7 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'evidence-ui', group: 'assist', default: 'public-off', requires: ['evidence'],
-    summary: '证据徽标、抽屉、总览、筛选与 `e`/`E` 跳转。',
+    summary: '应用“证据”（总览与单条主张、作者确认）与正文里的证据徽标、句内标记、筛选、`e`/`Shift+E` 跳转。',
     hooks: ['前端'],
   },
   {
@@ -118,43 +118,33 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'diff-view', group: 'rounds', default: 'on', requires: ['diff-rounds'],
-    summary: '改动对比界面：本轮修改徽标、段落“对比”、对比基准下拉、“只看本轮改过的段落”筛选、批注“改前 / 改后”。',
-    hooks: ['前端', 'para-head', 'pbar'],
+    summary: '改动对比界面：本轮修改徽标、段落“对比”、窗口的对比基准、“只看本轮改过的段落”筛选、批注“改前 / 改后”。',
+    hooks: ['前端'],
   },
   {
     name: 'sync-badges', group: 'rounds', default: 'public-off', requires: ['zh-en-sync'],
-    summary: '同步徽标：逐段同步状态、缺段折叠条的状态、“已同步”标记开关与信息栏的同步点。',
-    hooks: ['前端', 'para-head'],
+    summary: '同步徽标：逐段同步状态、缺段折叠条的状态、“已同步”标记开关与文档管理里的同步点。',
+    hooks: ['前端'],
   },
   {
     name: 'reading-progress', group: 'ui', default: 'on',
-    summary: '逐段已读、阅读进度环、未读跳转 `u`/`p`、“标为已读”。',
+    summary: '逐段已读、顶栏阅读进度、未读跳转 `u`/`p`、“标为已读”、读后有改动的对比。',
     hooks: ['前端'],
   },
   {
     name: 'toc', group: 'ui', default: 'on',
-    summary: '目录、节号、各节计数与当前节高亮；关闭后目录栏收起。',
+    summary: '应用“目录”：跟随焦点文档窗口，节号、各节未读数与“改 n / 注 n”、当前节高亮。',
     hooks: ['前端'],
   },
   {
     name: 'rail', group: 'ui', default: 'on',
-    summary: '批注侧栏：卡片贴着引文排布；关闭后批注总在段落下方。',
+    summary: '应用“批注”：本论文全部批注按文档分组，点一条跳到该段。',
     hooks: ['前端'],
   },
   {
     name: 'drafts', group: 'ui', default: 'on',
     summary: '离线草稿与“待发送”，恢复网络后用原请求 ID 补发。',
     hooks: ['前端', 'offline'],
-  },
-  {
-    name: 'mobile-dock', group: 'ui', default: 'on',
-    summary: '手机底部工具栏。',
-    hooks: ['前端'],
-  },
-  {
-    name: 'shortcuts-help', group: 'ui', default: 'on',
-    summary: '快捷键说明：设置里的“快捷键”一节与 `?` 键，条目由核心与各插件声明；关闭后快捷键照常可用。',
-    hooks: ['前端', 'settings-section', 'settings-head'],
   },
 ]
 

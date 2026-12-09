@@ -171,3 +171,9 @@ def test_legacy_entry_forwards_with_notice():
                          timeout=60)
     assert run.returncode == 0 and "marglot" in run.stdout
     assert "已改名为 Marglot · 朱批" in run.stderr and "python -m marglot" in run.stderr
+
+
+def test_static_assets_revalidate_every_load(client):
+    r = client.get("/static/shell/shell.js")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-cache"

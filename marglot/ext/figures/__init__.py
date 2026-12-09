@@ -1,4 +1,4 @@
-"""内置插件 figures：正文图片登记；PDF 图在浏览器里用 pdf.js 按显示宽度与像素密度渲染（矢量清晰，前端 static/figures.js）。
+"""内置插件 figures：正文图片登记；PDF 图在浏览器里用 pdf.js 按显示宽度与像素密度渲染（矢量清晰，前端是文档扩展 static/shell/ext/figures.js）。
 
 - 钩子 ``doc.assets``：渲染前按稿件的 \\graphicspath 配好图片登记表（存在 ``PaperState.ext["figures"]``，跨构建保留），
   渲染器据此给 \\includegraphics 生成 <img>；
@@ -75,7 +75,6 @@ def _setup(ctx: PluginContext) -> None:
     ctx.add_hook("doc.rebuilt", rebuilt)
     ctx.add_routes(routes)
     ctx.add_style("static/figures.css")
-    ctx.add_script("static/figures.js")
 
 
 FIGURES = Plugin(

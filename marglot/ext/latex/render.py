@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from .macros import Macro, parse_definitions, parse_tabular_envs
+from .macros import Macro, UserEnv, parse_definitions, parse_env_aliases, parse_user_envs
 from .texutil import (
     FLOAT_ENVS,
     LIST_ENVS,
@@ -389,10 +389,12 @@ class Renderer:
         names: dict[str, str],
         doc_class: str = "IEEEtran",
         env_aliases: dict[str, str] | None = None,
+        user_envs: dict[str, UserEnv] | None = None,
     ):
         self.lang = lang
         self.macros = dict(macros)
         self.env_aliases: dict[str, str] = dict(env_aliases or {})
+        self.user_envs: dict[str, UserEnv] = dict(user_envs or {})
         self.tables = tables
         self.refs = refs
         self.bib = bib
@@ -419,6 +421,7 @@ class Renderer:
         self.float_stack: list[FloatCtx] = []
         self.block: BlockRender | None = None
         self.pending_ctx: tuple[int, int] | None = None
+        self.env_depth = 0
 
     def format_counter(self, kind: str, n: int) -> str:
         custom = self.expand_counter(kind, n)
@@ -858,6 +861,10 @@ class Parser:
         if handler is not None:
             handler(out, name, star, start)
             return
+        # 用户计数器默认使用十进制；显式重定义仍按普通宏展开。
+        if name.startswith("the") and name[3:] in self.r.counters and name not in self.r.macros:
+            self.emit(out, str(self.r.counters[name[3:]]))
+            return
         macro = self.r.macros.get(name)
         if macro is not None and macro.safe and self.expansions < 400:
             self.expand_macro(out, macro, start)
@@ -1137,7 +1144,31 @@ class Parser:
     def c_stepcounter(self, out, name, star, start):
         self.r.counters[self.take().strip()] += 1
 
-    c_refstepcounter = c_stepcounter
+    def c_refstepcounter(self, out, name, star, start):
+        counter = self.take().strip()
+        self.r.counters[counter] += 1
+        self.r.current_target = (counter, self.r.format_counter(counter, self.r.counters[counter]))
+
+    def c_addtocounter(self, out, name, star, start):
+        counter = self.take().strip()
+        value = self.take().strip()
+        if value.lstrip("-").isdigit():
+            self.r.counters[counter] += int(value)
+
+    def c_newcounter(self, out, name, star, start):
+        self.r.counters[self.take().strip()] = 0
+        self.take_optional()
+
+    def c_arabic(self, out, name, star, start):
+        value = self.r.counters[self.take().strip()]
+        text = {"arabic": str, "roman": lambda n: roman(n).lower(), "Roman": roman,
+                "alph": lambda n: alpha(n).lower(), "Alph": alpha}[name](value)
+        self.emit(out, text)
+
+    c_roman = c_arabic
+    c_Roman = c_arabic
+    c_alph = c_arabic
+    c_Alph = c_arabic
 
     def c_newcommand(self, out, name, star, start):
         # 块内定义：登记后供后文使用，不渲染。
@@ -1162,7 +1193,7 @@ class Parser:
     c_DeclareRobustCommand = c_newcommand
 
     def c_newenvironment(self, out, name, star, start):
-        # 块内环境定义：登记表格环境别名供后文使用，不渲染。
+        # 块内环境定义：登记展开代码及别名供后文使用，不渲染。
         snippet_start = start
         try:
             end = match_brace(self.src, skip_ws(self.src, self.pos))
@@ -1172,7 +1203,12 @@ class Parser:
             end = match_brace(self.src, skip_ws(self.src, end))
         except TexError:
             return
-        self.r.env_aliases.update(parse_tabular_envs(self.src[snippet_start:end]))
+        snippet = self.src[snippet_start:end]
+        users = parse_user_envs(snippet)
+        for name in users:
+            self.r.env_aliases.pop(name, None)
+        self.r.env_aliases.update(parse_env_aliases(snippet))
+        self.r.user_envs.update(users)
         self.pos = end
 
     c_renewenvironment = c_newenvironment
@@ -1525,8 +1561,12 @@ class Parser:
         virtual = ctx is not None
         parts, items = ctx if ctx else (0, 0)
         canonical = self.r.env_aliases.get(env, env)
+        user = self.r.user_envs.get(env)
+        # 旧式表格别名把列格式留在使用处，继续沿用目标表格的签名。
+        legacy_table = user is not None and not user.safe and canonical in TABULAR_ENVS
+        signature = user.signature if user is not None and not legacy_table else None
         try:
-            args, body_start = read_env_args(self.src, self.pos, canonical)
+            args, body_start = read_env_args(self.src, self.pos, canonical, signature)
         except TexError:
             args, body_start = [], self.pos
         if env in VERBATIM_ENVS:
@@ -1542,14 +1582,23 @@ class Parser:
         else:
             body, after, closed = self.src[body_start:], len(self.src), False
         self.pos = after
-        self.environment(out, env, args, body, closed, virtual, parts, items)
+        self.environment(out, env, args, body, closed, virtual, parts, items, self.src[start:body_start])
 
     def c_end(self, out, name, star, start):
         env = self.take().strip()
         self.r.warnings.append({"code": "render_unbalanced_end", "lang": self.r.lang, "env": env})
 
-    def environment(self, out, env, args, body, closed, virtual, parts, items) -> None:
+    def environment(self, out, env, args, body, closed, virtual, parts, items, begin_src) -> None:
         r = self.r
+        user = r.user_envs.get(env)
+        if user is not None:
+            # 与宏展开一样有界处理，循环定义降级为可见源码。
+            if user.safe and r.env_depth < 40 and len(args) == user.nargs:
+                self.user_env(out, user, args, body, closed, virtual, parts, items)
+                return
+            if user.safe or r.env_aliases.get(env) not in TABULAR_ENVS:
+                self.unknown_env(out, env, body, closed, begin_src)
+                return
         if env in MATH_ENVS:
             numbered = not env.endswith("*") and env not in ("displaymath", "math")
             if env == "math":
@@ -1563,8 +1612,9 @@ class Parser:
         if r.env_aliases.get(env, env) in TABULAR_ENVS:
             self.tabular_env(out, env, args, body, closed, virtual, parts)
             return
-        if env in LIST_ENVS or env == "tablenotes":
-            self.list_env(out, env, args, body, closed, virtual, items)
+        canonical = r.env_aliases.get(env, env)
+        if env in LIST_ENVS or (user is None and canonical in LIST_ENVS) or env == "tablenotes":
+            self.list_env(out, canonical if canonical != "list" else "itemize", args, body, closed, virtual, items)
             return
         if env == "abstract":
             r.flag("abstract")
@@ -1593,17 +1643,45 @@ class Parser:
             out.block(Node("div", {"class": f"env env-{env}"}, inner))
             return
         if env in ("theorem", "lemma", "proposition", "corollary", "definition", "remark", "assumption", "example",
-                   "proof", "problem"):
-            label = {"proof": "Proof"}.get(env, env.capitalize())
-            out.block(Node("div", {"class": "env env-theorem"}, [Node("span", {"class": "env-label"}, [label + ". "])]
+                   "proof", "IEEEproof", "problem"):
+            label = "Proof" if env == "IEEEproof" else env.capitalize()
+            if env == "IEEEproof" and "IEEEproofname" in r.macros:
+                label = r"\IEEEproofname"
+            if env == "IEEEproof" and args and args[0] is not None:
+                label = args[0]
+            out.block(Node("div", {"class": "env env-theorem"}, [Node("span", {"class": "env-label"}, r.inline(label + ". "))]
                            + r.flow(body)))
             return
-        # 未知环境：保留边界为可见源码，正文照常渲染。
-        r.unknown_envs[env] += 1
-        inner = r.flow(body)
+        self.unknown_env(out, env, body, closed, begin_src)
+
+    def unknown_env(self, out, env, body, closed, begin_src) -> None:
+        # 未知或无法安全展开的环境：保留边界及实参，正文照常渲染。
+        self.r.unknown_envs[env] += 1
+        inner = self.r.flow(body)
         out.block(Node("div", {"class": "unk-env", "title": f"未识别的环境 {env}"},
-                       [Node("code", {"class": "unk-name"}, [f"\\begin{{{env}}}"])] + inner
+                       [Node("code", {"class": "unk-name"}, [begin_src])] + inner
                        + ([Node("code", {"class": "unk-name"}, [f"\\end{{{env}}}"])] if closed else [])))
+
+    def user_env(self, out, user: UserEnv, args, body, closed, virtual, parts, items) -> None:
+        """按定义展开环境；命令与计数器交给普通解析流程，保持正文执行顺序。"""
+        r = self.r
+        begin, end = user.expand(args)
+        if virtual and parts > 0:
+            # 续块只重开内部环境，不重复标题、计数器和前导文字。
+            opening = re.search(r"\\begin\s*\{", begin)
+            begin = begin[opening.start():] if opening else ""
+        if virtual:
+            begin = re.sub(r"(?=\\begin\s*\{)",
+                           lambda m: f"\\{INTERNAL_CTX}{{{parts}}}{{{items}}}", begin, count=1)
+        r.env_depth += 1
+        saved_target = r.current_target
+        try:
+            inner = r.flow(begin + " " + body + " " + (end if closed else ""))
+        finally:
+            r.env_depth -= 1
+            r.current_target = saved_target
+        if has_visible_content(inner):
+            out.block(Node("div", {"class": f"env env-user env-{user.name}"}, inner))
 
     def float_env(self, out, env, body, closed, virtual, parts) -> None:
         r = self.r
@@ -1711,6 +1789,8 @@ def clean_math(tex: str) -> str:
     tex = re.sub(r"\\intertext\s*\{([^{}]*)\}", r"\\text{\1}\\\\", tex)
     tex = re.sub(r"\\label\s*\{[^{}]*\}", "", tex)
     tex = re.sub(r"\\ensuremath\s*\{", "{", tex)
+    # \\* 只禁止在此处分页；KaTeX 不认星号形式，会把星号当乘号显示。
+    tex = re.sub(r"\\\\\s*\*", r"\\\\", tex)
     return tex.strip()
 
 

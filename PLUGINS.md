@@ -1,10 +1,10 @@
 # Marglot 插件作者指南
 
-Marglot 的核心只管论文与文档注册、段落模型与中英对齐、批注存储合同、HTTP 与事件总线、插件加载。其余功能，包括 LaTeX 解析、KaTeX、diff、同步、导出、构建、页数、证据、目录、批注侧栏、阅读进度、快捷键说明和草稿，都是插件。内置插件与第三方插件用的是同一套接口。
+Marglot 的核心只管论文与文档注册、段落模型与中英对齐、批注存储合同、HTTP 与事件总线、插件加载。其余功能，包括 LaTeX 解析、KaTeX、diff、同步、导出、构建、页数、证据、目录、批注总览、阅读进度和草稿，都是插件。内置插件与第三方插件用的是同一套接口。
 
 **命令行与 MCP 皆可**：网页能做的事，命令行和 MCP 都能做。插件用 `ctx.add_command` 登记的命令行子命令自动也是 MCP 工具（`python -m marglot mcp`），插件作者不用写任何 MCP 代码。
 
-核心不按名字认插件：后端核心模块与前端 `app.js`、`plugins.js` 只经钩子、插槽、事件与服务调用插件；唯一按名字列出插件的是组合根 `marglot/builtin.py`。内置插件的实现在 `marglot/ext/<插件>/`。`tests/test_boundaries.py` 检查：核心不导入 `marglot.ext`、插件之间不互相导入、插件不导入核心的私有符号、核心文件里不出现插件名（例外逐条写明原因）。
+核心不按名字认插件：后端核心模块与前端壳的公共脚本只经钩子、事件与服务调用插件；唯一按名字列出插件的是组合根 `marglot/builtin.py`。内置插件的实现在 `marglot/ext/<插件>/`。`tests/test_boundaries.py` 检查：核心不导入 `marglot.ext`、插件之间不互相导入、插件不导入核心的私有符号、核心文件里不出现插件名（例外逐条写明原因）。
 
 ## 1. 最小插件
 
@@ -58,7 +58,7 @@ greeting = "你好"
 | `ctx.options` | 宿主运行参数：`create_app(..., **options)` 的关键字参数，命令行 `serve` 上插件登记的参数也原样放在这里 |
 | `ctx.add_command(name, add_parser, run, order=70, mcp=True)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int`。它自动也是 MCP 工具：参数定义转成工具的输入格式，调用即运行该命令、返回标准输出；输出 JSON 最便于代理使用。只有长驻、交互式的命令才传 `mcp=False` |
 | `ctx.add_serve_args(fn)` | 给 `serve` 加参数 |
-| `ctx.add_script(path, early=False)` / `ctx.add_style(path, early=False)` | 前端资源，只允许 `static/**.js/.css`；`early=True` 放在核心脚本与样式之前（第三方库） |
+| `ctx.add_script(path, early=False)` / `ctx.add_style(path, early=False)` | 前端资源，只允许 `static/**.js/.css`。脚本放在壳的脚本之后、样式放在正文样式与壳样式之间；`early=True` 放在最前（第三方库，如 KaTeX） |
 | `ctx.add_hook(name, fn)` | 核心钩子，见下表 |
 | `ctx.on(event, fn)` | 订阅事件：核心事件 `round.submitted`，或已启用插件命名空间下的 `<插件>.<事件>`。处理器出错只记入 `/api/plugins` 的 `errors`，不影响请求 |
 | `ctx.provide(key, value)` / `ctx.service(plugin, key)` | 插件间服务。取用前必须在 `requires` 里声明对方 |
@@ -96,32 +96,44 @@ greeting = "你好"
 
 ## 5. 前端插件
 
-无构建步骤，全局注册：
+页面是平铺窗口壳（设计见 `static/DESIGN.md`），无构建步骤。服务端把已启用的插件名写进 `<meta name="marglot-plugins">`，
+插件的脚本（`ctx.add_script`）放在壳的全部脚本之后加载，在里面注册两种东西：
 
 ```js
-window.Marglot.plugin('hello', (ctx) => ({
-  load({ pid, docId }) {},              // 文档载入（可返回 Promise）
-  decorateRow(el, row) {},              // 每段渲染后
-  rowBadges: (row) => '<span class="badge">…</span>',   // 段头徽标（插槽 para-head）
-  rowActions: (row) => '<button class="btn ghost act-x">…</button>',
-  rowClicks: { '.act-x': (rowEl, target, ev) => {} },
-  filters: [{ key, label, options, test(row, v), chip(v), order, reset(all) }],
-  hotkeys: { x: () => {} },             // 不能覆盖核心键
-  keyHelp: [{ order: 75, keys: '<kbd>x</kbd>', text: '说明' }],
-  slots: { 'filters-foot': '<button id="x">…</button>', pbar: { html: '…', order: 40 } },
-  mount() {},                           // 插槽插入后
-  provides: { mycap: { … } },           // 按能力名提供服务：别的插件 ctx.service('mycap')
-  api: {},                              // 别的插件经 ctx.plugin(name) 取（须声明 requires）
-}), { requires: [] });
+// 应用：开在窗口里，出现在启动器；plugin 未启用时不注册
+window.Tiling.app('hello', {
+  label: '你好',
+  plugin: 'hello',
+  launchItems: (env) => [{ label: '你好', hint: '示例', state: {}, single: true }],
+  create(host) {                         // 每个窗口一次；host.body 是内容容器，host.env 是共享服务
+    host.body.innerHTML = '<div class="app-pane">…</div>';
+    return { serialize: () => ({}), keys: { KeyX: () => {} } };
+  },
+});
+
+// 文档扩展：名字即插件名，插件未启用时不加载。无状态的直接给钩子，各文档窗口共用：
+window.Tiling.docExt('hello', {
+  rowBadges: (row, view) => '<span class="badge">…</span>',   // 段头徽标；另有 rowPrefix、rowActions、foldMarks、math
+});
+// 需要窗口状态时写成部件：attach(win) 每个文档窗口调用一次，返回的对象就是这个窗口里的扩展
+window.Tiling.docExt('hello-x', {
+  attach(win) {
+    return {
+      rowActions: (row) => '<button class="btn ghost act-x" type="button">…</button>',
+      clicks: { '.act-x': (el, ev) => {} },
+      filters: [{ key: 'x', order: 60, control: '…', chip: '…', test: (row) => true }],
+      keys: { KeyX: () => {} },          // 窗口单键：焦点窗口、无修饰键、不在输入框里
+    };
+  },
+});
 ```
 
-完整的钩子清单在 `static/plugins.js` 开头：载入与渲染（`load`、`docLoaded`、`decorateRow`、`docRendered`、`rendered`、`rowOrder`、`rowsReordered`）、段头与段落（`rowBadges`、`rowActions`、`rowPrefix`、`foldMarks`、`rowClicks`、`noteActions`、`noteClicks`、`pbar`）、版式（`applyUi`、`layout`、`relayout`、`viewChanged`、`breakpoint`、`sheetsClose`、`sheetOpen`、`scrolled`、`filtered`、`countsChanged`、`cardsChanged`、`focusChanged`、`pin`、`hover`）、信息栏与文档面板（`header`、`metaLines`、`docItem`、`docsFoot`、`actions`）、单一提供者（`math`、`offline`）。同一钩子按插件顺序（服务端的依赖顺序）调用；插件里出错只记入错误表，不影响核心与别的插件。
+应用接口（`host`、`serialize / open / resized / focused / keys / destroy`）、文档扩展与窗口部件的全部钩子
+（`rowBadges / rowPrefix / rowActions / headingActions / foldMarks`、`clicks`、`keys`、`filters`、`panel`、生命周期、`provides`）
+与共享服务 `env`（`api`、`prefs`、`review(pid)`、`on / emit`、`focusedDoc`、`showDoc`、`showApp`、`toast`、`tooltip` 等）见
+`static/DESIGN.md` 第 4 节。同一钩子按插件顺序（服务端的依赖顺序）调用。
 
-`ctx` 提供核心服务：`api`、`esc`、`toast`、`$`、`S`、`UI`、`prefs`、`setFilter`、`applyFilters`、`applyUi`、`relayout`、`setActive`、`marksFor`、`openSettings`、`closeSettings`、`selectPara`、`reorderRows`、`renderMath`、`setBase`、`countsChanged`、`keyHelp()`、`attachSheetDrag`、`mountDrawer` 等，以及 `on`/`emit`、`service(name)`。
-
-插槽（`<template data-slot="…">`，同一插槽按 `order` 排，默认 50）：`bar-status`、`bar-drafts`（顶栏胶囊）、`para-head`（段头徽标与操作区，经 `rowBadges` / `rowActions`）、`pbar`（手机段落操作条）、`settings-head`（设置标题栏）、`settings-view`（设置 → 视图）、`filters`、`filters-foot`、`jump-actions`、`settings-section`（设置末尾的整节）、`keys`（快捷键说明末尾，旧写法）、`dialogs`、`drawer`（抽屉挂载点，`ctx.mountDrawer(el)`）。插槽内容里也可以有插槽。
-
-插件状态存在 localStorage 时，键名用 `paper-review:plugin:<名字>:<键>`。纯后端插件对应的界面，在 `index.html` 里标 `data-plugin="<名字>"`，插件未启用时核心会把它隐藏；也可以用 `Marglot.enabled(name)` 判断。
+插件状态存在 localStorage 时，键名用 `paper-review:plugin:<名字>:<键>`（`env.prefs` 已带 `paper-review:` 前缀）。
 
 ## 6. 数据与安全约定
 

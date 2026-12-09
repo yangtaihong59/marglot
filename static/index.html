@@ -4,138 +4,86 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f7f7f8">
-<meta name="format-detection" content="telephone=no">
 <meta name="application-name" content="{{APP_NAME}}" data-short="{{APP_SHORT}}">
 <meta name="marglot-plugins" content="{{PLUGIN_NAMES}}">
 <title>{{APP_TITLE}}</title>
 {{PLUGIN_EARLY_STYLES}}
-<link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/tokens.css">
+<link rel="stylesheet" href="static/content.css">
 {{PLUGIN_STYLES}}
+<link rel="stylesheet" href="static/shell.css">
 {{PLUGIN_EARLY_SCRIPTS}}
+<script defer src="static/shell/wm-core.js"></script>
+<script defer src="static/shell/wm-keys.js"></script>
+<script defer src="static/shell/wm-view.js"></script>
+<script defer src="static/shell/shell.js"></script>
+<script defer src="static/shell/review.js"></script>
+<script defer src="static/shell/quote.js"></script>
+<script defer src="static/shell/doc-render.js"></script>
+<script defer src="static/shell/zoom.js"></script>
 <script defer src="static/readscope.js"></script>
-<script defer src="static/plugins.js"></script>
+<script defer src="static/shell/ext/katex.js"></script>
+<script defer src="static/shell/ext/figures.js"></script>
+<script defer src="static/shell/ext/floats.js"></script>
+<script defer src="static/shell/ext/diff-view.js"></script>
+<script defer src="static/shell/ext/sync-badges.js"></script>
+<script defer src="static/shell/ext/reading-progress.js"></script>
+<script defer src="static/shell/apps/doc-notes.js"></script>
+<script defer src="static/shell/apps/doc-filter.js"></script>
+<script defer src="static/shell/apps/doc.js"></script>
+<script defer src="static/shell/apps/help.js"></script>
+<script defer src="static/shell/apps/settings.js"></script>
+<script defer src="static/shell/apps/toc.js"></script>
+<script defer src="static/shell/apps/notes-list.js"></script>
+<script defer src="static/shell/apps/pdf.js"></script>
+<script defer src="static/shell/apps/evidence.js"></script>
+<script defer src="static/shell/apps/docs.js"></script>
+<script defer src="static/shell/review-bar.js"></script>
+<script defer src="static/shell/drafts.js"></script>
+<script defer src="static/shell/poll.js"></script>
+<script defer src="static/shell/touch.js"></script>
 {{PLUGIN_SCRIPTS}}
-<script defer src="static/app.js"></script>
 </head>
-<body class="view-dual">
-<header id="top">
-  <div class="bar" id="bar">
-    <div class="bar-id">
-      <span class="picker" id="work-picker">
-        <button id="short-name" class="brand" type="button" title="回到开头"></button>
-        <select id="work-select" class="bar-select picker-native" aria-label="切换工作（论文）" title="切换工作（论文）"></select>
-        <svg class="chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </span>
-      <span class="crumb" id="doc-crumb" aria-hidden="true" hidden>/</span>
-      <span class="picker" id="doc-picker" hidden>
-        <span id="doc-name" class="picker-label"></span>
-        <select id="doc-select" class="bar-select picker-native" aria-label="文档" title="切换文档" hidden></select>
-        <svg class="chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </span>
-    </div>
-    <span id="filter-chips" class="chips" aria-label="当前筛选"></span>
-    <span class="spacer"></span>
-    <div class="bar-status" id="bar-status">
-      <template data-slot="bar-status"></template>
-      <template data-slot="bar-drafts"></template>
-      <span class="unread-jump pending-jump" id="pending-group" role="group" aria-label="待处理批注" hidden><span class="jump-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span><button id="nv-chip" class="nv-chip" type="button" hidden aria-label="批注总览与筛选"></button><button id="pending-prev" class="ib" type="button" title="上一条待处理批注（k）" aria-label="上一条待处理批注（k）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="pending-next" class="ib" type="button" title="下一条待处理批注（j）" aria-label="下一条待处理批注（j）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
-    </div>
-    <span class="slot" data-slot="unread-group" hidden></span>
-    <span class="unread-jump" id="unread-group" data-plugin="reading-progress" role="group" aria-label="阅读进度与未读跳转">
-      <span class="progress" id="progress" title="已读段落 / 全部段落"><svg class="ring" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle class="ring-track" cx="10" cy="10" r="7.5"/><circle class="ring-fill" id="progress-ring" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100"/></svg><span class="progress-line"><span id="progress-fill"></span></span><span id="progress-text">–</span></span><button id="unread-prev" class="ib" type="button" title="上一段未读（p）" aria-label="上一段未读（p）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="unread-next" class="ib" type="button" title="下一段未读（u）" aria-label="下一段未读（u）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
-    <span class="slot" data-slot="view-toggle" hidden></span>
-    <div class="seg" id="view-toggle" role="group" aria-label="视图：中 / 双 / 英"><button type="button" data-view="zh">中</button><button type="button" data-view="dual">双</button><button type="button" data-view="en">英</button></div>
-    <button id="rail-toggle" class="ib" type="button" data-plugin="rail" aria-pressed="false" title="批注侧栏（s）" aria-label="批注侧栏（s）"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12.25 3.75v12.5" stroke="currentColor" stroke-width="1.5"/><path d="M14 7h1.5M14 9.5h1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
-    <button id="submit-round" class="primary" type="button" disabled>提交批注 (0)</button>
-    <span class="slot" data-slot="settings-btn" hidden></span>
-    <button id="settings-btn" class="ib" type="button" aria-expanded="false" aria-controls="settings-panel" title="设置（b）" aria-label="设置（b）"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8.6 2.75h2.8l.45 2.05 1.5.87 2-.64 1.4 2.42-1.55 1.42v1.74l1.55 1.42-1.4 2.42-2-.64-1.5.87-.45 2.05H8.6l-.45-2.05-1.5-.87-2 .64-1.4-2.42 1.55-1.42V9.29L3.25 7.87l1.4-2.42 2 .64 1.5-.87.45-2.05Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
-  </div>
-  <div id="banner" hidden></div>
+<body>
+<header id="wbar">
+  <nav id="ws-list" aria-label="工作区"></nav>
+  <span class="picker" id="paper-picker" title="当前工作区的论文（换论文只影响这个工作区）">
+    <span id="paper-name" class="picker-label"></span>
+    <select id="paper-select" class="picker-native" aria-label="当前工作区的论文"></select>
+    <svg class="chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <span class="spacer"></span>
+  <button id="draft-chip" class="nv-chip draft-chip bar-chip" type="button" hidden></button>
+  <button id="ev-chip" class="bar-chip ev-chip" type="button" hidden></button>
+  <span id="pages-chip" class="pages-chip bar-chip" hidden></span>
+  <span class="unread-jump pending-jump" id="pending-group" role="group" aria-label="待处理批注（跟随焦点文档窗口）" hidden><span class="jump-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span><span id="nv-chip" class="nv-chip"></span><button id="pending-prev" class="ib" type="button" title="上一条待处理批注（k）" aria-label="上一条待处理批注（k）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="pending-next" class="ib" type="button" title="下一条待处理批注（j）" aria-label="下一条待处理批注（j）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+  <span class="unread-jump" id="unread-group" role="group" aria-label="阅读进度与未读跳转（跟随焦点文档窗口）" hidden><span class="progress" id="progress" title="已读段落 / 全部段落"><svg class="ring" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle class="ring-track" cx="10" cy="10" r="7.5"/><circle class="ring-fill" id="progress-ring" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100"/></svg><span id="progress-text">–</span></span><button id="unread-prev" class="ib" type="button" title="上一段未读（p）" aria-label="上一段未读（p）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="unread-next" class="ib" type="button" title="下一段未读（u）" aria-label="下一段未读（u）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+  <button id="submit-round" class="primary" type="button" disabled>提交<span class="lbl-long">批注</span> (0)</button>
+  <button id="launch-btn" class="ib" type="button" title="打开应用（mainMod+Enter）" aria-label="打开应用"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  <button id="help-btn" class="ib" type="button" title="快捷键（?）" aria-label="快捷键"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.3 6.3a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1.1v.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="11.4" r=".8" fill="currentColor"/></svg></button>
+  <button id="settings-btn" class="ib" type="button" title="设置" aria-label="设置"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8.6 2.75h2.8l.45 2.05 1.5.87 2-.64 1.4 2.42-1.55 1.42v1.74l1.55 1.42-1.4 2.42-2-.64-1.5.87-.45 2.05H8.6l-.45-2.05-1.5-.87-2 .64-1.4-2.42 1.55-1.42V9.29L3.25 7.87l1.4-2.42 2 .64 1.5-.87.45-2.05Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
 </header>
-<nav id="dock" aria-label="工具栏" data-plugin="mobile-dock"></nav>
-<div id="pbar" role="toolbar" aria-label="段落操作" hidden>
-  <button id="pbar-note" type="button"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M4 4.5h12a1.25 1.25 0 0 1 1.25 1.25v7.5A1.25 1.25 0 0 1 16 14.5H9.5L6 17.25V14.5H4a1.25 1.25 0 0 1-1.25-1.25v-7.5A1.25 1.25 0 0 1 4 4.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 7.25v4.5M7.75 9.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>批注</span></button>
-  <template data-slot="pbar"></template>
-  <button id="pbar-peek" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M3.5 5.25h7M7 3.5v1.75M9 5.25c-.5 3.25-2.5 5.75-5.25 7M5.5 8.25c1 1.75 2.5 3 4.25 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m10.5 16.5 3-7.25 3 7.25M11.5 14.25h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pbar-label">英文</span></button>
-</div>
-<div id="settings-panel" class="settings sheet" role="dialog" aria-label="设置" hidden>
-  <div class="set-head sheet-grab"><strong>设置</strong><template data-slot="settings-head"></template><button id="settings-close" class="ib" type="button" aria-label="关闭设置" data-sheet-close><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
-  <section data-section="view"><h4>视图</h4>
-    <div class="group">
-      <div class="set-row"><span class="set-label">语言</span><div class="seg" id="view-toggle-2" role="group" aria-label="语言视图"><button type="button" data-view="zh">中文</button><button type="button" data-view="dual">双栏</button><button type="button" data-view="en">英文</button></div></div>
-      <div class="set-row"><span class="set-label">字号</span><div class="seg" id="size-toggle" role="group" aria-label="字号"><button type="button" data-size="s">小</button><button type="button" data-size="m">中</button><button type="button" data-size="l">大</button></div></div>
-      <div class="set-row desk-only"><span class="set-label">版心</span><div class="seg" id="width-toggle" role="group" aria-label="版心宽度"><button type="button" data-width="s">窄</button><button type="button" data-width="m">标准</button><button type="button" data-width="l">宽</button></div></div>
-      <div class="set-row"><span class="set-label">字体</span><div class="seg" id="font-toggle" role="group" aria-label="字体"><button type="button" data-font="serif">衬线</button><button type="button" data-font="sans">无衬线</button></div></div>
-      <template data-slot="settings-view"></template>
-      <div class="set-row"><span class="set-label">主题</span><div class="seg" id="theme-toggle" role="group" aria-label="主题"><button type="button" data-theme="auto">自动</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div>
-      <div class="set-row desk-only" data-plugin="toc"><span class="set-label">目录</span><div class="seg" id="toc-seg" role="group" aria-label="目录"><button type="button" data-toc="show">显示</button><button type="button" data-toc="hide">收起</button></div></div>
-    </div>
-    <div class="group">
-      <label class="check set-row"><span>段落编号</span><input type="checkbox" id="s-ids" checked></label>
-      <label class="check set-row" data-plugin="sync-badges"><span>“已同步”标记</span><input type="checkbox" id="s-synced"></label>
-      <label class="check set-row" data-plugin="reading-progress"><span>突出未读段</span><input type="checkbox" id="s-hlunread" checked></label>
-      <label class="check set-row" data-plugin="reading-progress"><span>标已读后跳到下一段未读</span><input type="checkbox" id="s-autonext"></label>
-      <label class="check set-row"><span>滚动时自动隐藏工具栏</span><input type="checkbox" class="opt-autohide" id="s-autohide"></label>
-      <label class="check set-row touch-only"><span>左右滑动切换中 / 双 / 英</span><input type="checkbox" id="s-swipe" checked></label>
-      <label class="check set-row desk-only" data-plugin="toc"><span>目录图例</span><input type="checkbox" id="s-legend"></label>
-    </div>
-    <div class="set-row act-row"><span class="set-label">跳转</span><div class="btn-row" id="act-group" role="group" aria-label="快捷操作"><button type="button" class="btn" id="act-bar" title="隐藏 / 显示顶栏（h）">顶栏</button><button type="button" class="btn" id="act-unread-prev" data-plugin="reading-progress" title="上一段未读（p）">未读 ↑</button><button type="button" class="btn" id="act-unread-next" data-plugin="reading-progress" title="下一段未读（u）">未读 ↓</button><button type="button" class="btn" id="act-pend-prev" title="上一条待处理批注（k）">批注 ↑</button><button type="button" class="btn" id="act-pend-next" title="下一条待处理批注（j）">批注 ↓</button><template data-slot="jump-actions"></template></div></div>
-  </section>
-  <section data-section="notes"><h4>批注</h4>
-    <div class="group">
-      <div class="set-row desk-only" data-plugin="rail"><span class="set-label">位置</span><div class="seg" id="notes-layout" role="group" aria-label="批注位置"><button type="button" data-layout="below">段下</button><button type="button" data-layout="side">侧栏</button></div></div>
-      <div class="set-row"><span class="set-label">显示</span><div class="seg" id="notes-fold" role="group" aria-label="批注显示"><button type="button" data-fold="open">展开</button><button type="button" data-fold="fold">收起</button></div></div>
-      <div class="set-row"><span class="set-label">轮次</span><select id="nv-round" aria-label="批注轮次"></select></div>
-      <div class="set-row"><span class="set-label">状态</span><select id="nv-status" aria-label="批注状态"><option value="">全部</option><option value="open">待处理</option><option value="addressed">已处理</option><option value="declined">不采纳</option><option value="closed">已接受</option></select></div>
-    </div>
-    <p class="set-note">默认只显示“本轮 + 待处理”；其余历史批注在段落旁折叠为“历史批注 n”，点正文里的高亮会临时显示它。<button id="nv-reset" class="link" type="button">恢复默认</button></p>
-  </section>
-  <section data-section="filters"><h4>对比与筛选</h4>
-    <div class="group">
-      <div class="set-row" data-plugin="diff-view"><span class="set-label">对比基准</span><select id="base-select" aria-label="对比基准"></select></div>
-      <label class="check set-row" data-plugin="diff-view"><span>改动段落显示对比</span><input type="checkbox" id="f-diff"></label>
-    </div>
-    <div class="group">
-      <label class="check set-row" data-plugin="diff-view"><span>只看本轮改过的段落</span><input type="checkbox" id="f-changed"></label>
-      <div class="set-row sub" data-plugin="diff-view"><span class="set-label">改动在</span><select id="f-changed-side" aria-label="哪一侧有改动"><option value="">中英任一侧</option><option value="zh">仅中文改动</option><option value="en">仅英文改动</option></select></div>
-      <label class="check set-row"><span>有批注</span><input type="checkbox" id="f-notes"></label>
-      <label class="check set-row" data-plugin="reading-progress"><span>未读</span><input type="checkbox" id="f-unread"></label>
-      <template data-slot="filters"></template>
-      <div class="set-row"><span class="set-label">批注状态</span><select id="f-status" aria-label="状态"><option value="">全部</option><option value="open">待处理</option><option value="addressed">已处理</option><option value="declined">不采纳</option><option value="closed">已接受</option></select></div>
-    </div>
-    <div class="set-foot"><span id="filter-count" class="muted"></span><template data-slot="filters-foot"></template><button id="f-clear" class="link" type="button">清除筛选</button></div>
-  </section>
-  <section data-section="info"><h4>信息</h4>
-    <div class="group">
-      <div class="set-row"><span class="set-label">论文</span><select id="paper-select" aria-label="论文"></select></div>
-    </div>
-    <div class="set-sub">文档与构建</div>
-    <div id="docs-panel" class="docs-panel"></div>
-    <div class="meta" id="meta-info"></div>
-    <div class="set-foot"><button id="rebuild" class="link" type="button" title="稿件或构建更新后重新解析">重新解析稿件</button></div>
-  </section>
-  <template data-slot="settings-section"></template>
-</div>
+<main id="desk"></main>
+<nav id="mbar" aria-label="窗口与工作区">
+  <button id="m-wins" class="mb" type="button" aria-label="窗口与工作区"><svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3.5v13M10 10h7" stroke="currentColor" stroke-width="1.5"/></svg><span class="mb-ws"></span></button>
+  <button id="m-toc" class="mb" type="button" aria-label="目录" hidden><svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M7 5.5h9M7 10h9M7 14.5h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="4" cy="5.5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="14.5" r="1" fill="currentColor"/></svg></button>
+  <span class="mb-slot" data-for="unread-group"></span>
+  <button id="m-launch" class="mb" type="button" aria-label="打开应用"><svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+</nav>
+<div id="m-sheet" class="m-sheet" role="dialog" aria-label="窗口与工作区" hidden></div>
 <div id="sheet-scrim" hidden></div>
-<button id="bar-handle" class="side-handle bar-handle" type="button" aria-label="显示顶栏（h）" title="显示顶栏（h）"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="handle-text">顶栏</span></button>
-<span class="slot" data-slot="toc-handle" hidden></span>
-<button id="toc-handle" class="side-handle" type="button" data-plugin="toc" aria-label="目录（t）" title="目录（t）"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5.5h9M7 10h9M7 14.5h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="4" cy="5.5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="14.5" r="1" fill="currentColor"/></svg><span class="handle-text">目录</span></button>
-<div id="layout">
-  <nav id="toc" class="sheet" aria-label="目录" data-plugin="toc"></nav>
-  <div id="toc-scrim" hidden></div>
-  <main id="doc"><div class="loading">正在解析稿件…</div></main>
+<div id="pbar" role="toolbar" aria-label="段落操作" hidden></div>
+<div id="launcher" hidden>
+  <div class="launcher-box" role="dialog" aria-label="应用启动器">
+    <input id="launcher-input" type="text" placeholder="打开…（Enter 平铺，Shift+Enter 浮动）" autocomplete="off" spellcheck="false">
+    <ul id="launcher-list" role="listbox"></ul>
+  </div>
 </div>
-<div class="splitter" id="split-toc" data-plugin="toc" data-var="--toc-w-user" data-dir="1" data-min="180" data-max="440" data-squeeze role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整目录宽度（拖动或 ← →，双击恢复）" title="拖动调整宽度，双击恢复"></div>
-<div class="splitter" id="split-rail" data-plugin="rail" data-var="--rail-w" data-dir="-1" data-min="220" data-max="520" data-needs="notes-side" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整批注侧栏宽度（拖动或 ← →，双击恢复）" title="拖动调整宽度，双击恢复"></div>
-<div class="splitter" id="split-panel" data-dir="-1" data-min="320" data-max="1200" data-squeeze role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整右侧面板宽度（拖动或 ← →，双击恢复）" title="拖动调整宽度，双击恢复"></div>
-<div class="card-head" id="rail-head" data-plugin="rail"><span>批注</span><button class="ib card-close" type="button" data-for="rail-toggle" title="关闭批注侧栏（s）" aria-label="关闭批注侧栏（s）"><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button></div>
+<div id="win-menu" role="menu" aria-label="窗口操作" hidden></div>
 <div id="tooltip" role="tooltip" hidden></div>
 <button id="sel-note" class="btn primary small" type="button" hidden>＋ 批注</button>
-<div id="toast" role="status" hidden></div>
-<dialog id="submit-dialog" class="sheet">
-  <form method="dialog" id="submit-form">
-    <div class="dlg-grab sheet-grab" aria-hidden="true"></div>
+<dialog id="submit-dialog">
+  <form method="dialog">
     <h3 id="submit-title" tabindex="-1">提交本轮批注</h3>
     <p id="submit-desc" class="muted"></p>
     <div id="submit-list" class="submit-list" tabindex="0" aria-label="本轮批注"></div>
@@ -143,12 +91,11 @@
       <textarea id="submit-note" rows="3" placeholder="例如：先处理数字类批注；图 3 的意见优先"></textarea>
     </label>
     <div class="dialog-actions">
-      <button value="cancel" class="btn ghost" type="submit" data-sheet-close>取消</button>
+      <button value="cancel" class="btn ghost" type="submit">取消</button>
       <button value="ok" class="btn primary" type="submit" id="submit-confirm">提交</button>
     </div>
   </form>
 </dialog>
-<template data-slot="dialogs"></template>
-<template data-slot="drawer"></template>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

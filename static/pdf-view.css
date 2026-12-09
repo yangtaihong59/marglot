@@ -1,83 +1,102 @@
-/* PDF 阅读器（插件 pdf-view；pdf.js 的页面、文字层、链接层样式在 vendor/pdfjs/pdf_viewer.css）。按 static/DESIGN.md，
-   只用 app.css 的 token：桌面右侧停靠面板，手机与平板底部抽屉。页面是白纸，深色主题下也保持白底。 */
-#pdf-chip[aria-expanded="true"] { color: var(--accent); }
+/* 应用“PDF”的阅读器（插件 pdf-view；pdf.js 的页面、文字层、链接层样式在 vendor/pdfjs/pdf_viewer.css）。
+   控件全在窗口标题栏（.win-tools）一行里；窗口内只有目录侧栏、页面、按需出现的搜索条与“更多”菜单。
+   只用 tokens.css 的 token；窗口外框由壳给出（shell.css）。页面是白纸，深色主题下也保持白底。 */
 
-.pdf-drawer {
-  position: fixed; top: var(--frame-top); right: var(--card-gap); bottom: var(--frame-bottom); z-index: 60;
-  width: min(900px, 60vw, calc(100vw - 2 * var(--s-2)));
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--surface); border-radius: var(--card-r); box-shadow: var(--shadow-2);
-  font-family: var(--ui); color: var(--text);
-  transition: transform var(--dur-2) var(--ease);
+/* ---------------------------------------------------------------- 标题栏控件 */
+.win-tools .pdf-file { min-width: 5em; }
+.win-tools .pdf-file .picker-label { max-width: 11em; }
+.win-tools .pdf-zoom .picker-label { font-size: var(--t-12); color: var(--muted); }
+.win-tools .pdf-zoom { flex: none; }
+.pdf-pageno { display: inline-flex; align-items: center; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pdf-pageno input {
+  width: 2.6em; height: 20px; padding: 0 2px; margin-right: 2px; border: 0; border-radius: var(--r-xs);
+  background: var(--fill-2); color: var(--text); font: inherit; text-align: center;
 }
-.pdf-drawer[hidden] { display: none; }
-.pdf-drawer .sheet-grab { display: none; }
-.pdf-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-1) var(--s-4); flex-wrap: wrap; }
-.pdf-title { font-size: var(--t-14); font-weight: 600; margin-right: var(--s-1); }
-.pdf-head .seg[hidden] { display: none; }
-.pdf-head .seg button { min-height: 24px; padding: 0 var(--s-2); }
-#pdf-sync[aria-pressed="true"]:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
-#pdf-sync:disabled { opacity: .4; cursor: not-allowed; }
+.win-tools .pdf-outline-btn, .win-tools .pdf-find-btn, .win-tools .pdf-sync, .win-tools .pdf-more { flex: none; width: 22px; min-width: 22px; height: 22px; padding: 0; }
+.win-tools .ib[aria-pressed="true"]:not(:disabled), .win-tools .pdf-more[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
+.win-tools .pdf-sync:disabled { opacity: .4; cursor: not-allowed; }
 
-/* 工具条：目录、页码、缩放、搜索 */
-.pdf-tools { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-3) var(--s-2) var(--s-3); flex-wrap: wrap; font-size: var(--t-13); }
-#pdf-outline-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
-.pdf-pageno { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pdf-pageno input { width: 3.2em; height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: var(--fill-2); color: var(--text); text-align: center; font: inherit; }
-#pdf-zoom { height: 26px; font-size: var(--t-13); }
-.pdf-find { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; min-width: 0; }
-.pdf-find input { width: 11em; min-width: 6em; height: 26px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: var(--fill-2); color: var(--text); font: inherit; }
-#pdf-find-n { min-width: 3.2em; text-align: right; font-size: var(--t-12); font-variant-numeric: tabular-nums; }
-.pdf-find .ib { width: 26px; min-width: 26px; height: 26px; }
-
-.pdf-meta {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3);
-  padding: 0 var(--s-4) var(--s-2); border-bottom: .5px solid var(--sep);
-  font-size: var(--t-12); color: var(--muted); font-variant-numeric: tabular-nums;
+/* ---------------------------------------------------------------- 阅读区：目录侧栏 + 页面（pdf.js 要求滚动容器绝对定位） */
+.win-body:has(> .pdf-app) { position: relative; overflow: hidden; }
+.pdf-app { position: absolute; inset: 0; display: flex; font-family: var(--ui); color: var(--text); }
+.pdf-main { position: relative; flex: 1; min-width: 0; }
+.pdf-scroll {
+  position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;   /* 双指缩放由阅读器处理，不缩放整页 */
+  background: var(--fill-1); outline: none;
 }
-.pdf-meta:empty { display: none; }
-.pdf-meta .link { font-size: var(--t-12); margin-left: auto; }
-
-/* 正文区：pdf.js 要求滚动容器绝对定位 */
-.pdf-body { position: relative; flex: 1; min-height: 0; }
-.pdf-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: var(--fill-1); outline: none; }
 .pdf-scroll .pdfViewer { padding: var(--s-2) 0 var(--s-6); }
 .pdf-scroll .pdfViewer .page { margin: var(--s-2) auto; border: 0; box-shadow: 0 0 0 .5px var(--sep-strong), 0 1px 3px rgb(0 0 0 / .08); border-radius: 2px; background: #fff; }
+.pdf-status { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-6); pointer-events: none; font-size: var(--t-13); text-align: center; }
+.pdf-status[hidden] { display: none; }
+
 .pdf-outline {
-  position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: min(300px, 80%); overflow: auto; overscroll-behavior: contain;
-  padding: var(--s-2) var(--s-2) var(--s-6); background: var(--surface); box-shadow: var(--shadow-2); font-size: var(--t-13);
+  flex: none; width: 240px; overflow: auto; overscroll-behavior: contain;
+  padding: var(--s-2) var(--s-2) var(--s-6); box-shadow: inset -.5px 0 0 var(--sep); font-size: var(--t-13);
 }
+.pdf-outline[hidden] { display: none; }
 .pdf-outline ul { list-style: none; margin: 0; padding: 0 0 0 var(--s-3); }
 .pdf-outline > ul { padding-left: 0; }
 .pdf-outline a { display: block; padding: 4px var(--s-2); border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; line-height: 1.35; }
 .pdf-outline a:hover { background: var(--fill-2); color: var(--text); }
 .pdf-outline .muted { margin: var(--s-3); }
 
-/* 按句定位的高亮：PDF 上（页面坐标）与段落视图里（覆盖层，不改正文） */
-.pdf-hit { position: absolute; z-index: 3; pointer-events: none; border-radius: 2px; background: rgb(255 196 0 / .38); mix-blend-mode: multiply; animation: pdf-hit 2.6s var(--ease) forwards; }
-.pdf-hit-doc { position: absolute; z-index: 1; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); animation: pdf-hit 2.6s var(--ease) forwards; }
-@keyframes pdf-hit { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+/* 搜索条：浮在页面右上角，Esc 收起 */
+.pdf-findbar {
+  position: absolute; z-index: 6; top: var(--s-2); right: var(--s-3); display: flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); font-size: var(--t-12);
+}
+.pdf-findbar[hidden] { display: none; }
+.pdf-findbar input { width: 13em; height: 24px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: var(--fill-2); color: var(--text); font: var(--t-13)/1 var(--ui); }
+.pdf-findbar .ib { width: 24px; min-width: 24px; height: 24px; padding: 0; }
+.pdf-find-n { min-width: 3.2em; padding: 0 2px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-@media (max-width: 900px),
-       (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
-  .pdf-drawer {
-    top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: 92dvh;
-    border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-3);
-    padding-bottom: var(--safe-bottom);
-  }
-  .pdf-drawer .sheet-grab { display: block; flex: none; height: 5px; width: 36px; margin: var(--s-2) auto 0; border-radius: 3px; background: var(--fill-3); }
-  .pdf-head .seg button { min-height: 32px; font-size: var(--t-14); }
-  .pdf-head .ib, .pdf-tools .ib { width: 40px; min-width: 40px; height: 40px; }
-  .pdf-pageno input, #pdf-zoom, .pdf-find input { height: 36px; font-size: 16px; }
-  .pdf-find { margin-left: 0; flex: 1 1 100%; }
-  .pdf-find input { flex: 1; width: auto; }
+/* “更多”菜单：文件信息、重新读取、打开原 PDF */
+.pdf-menu {
+  position: absolute; z-index: 20; top: 4px; right: var(--s-2); min-width: 220px; padding: var(--s-1);
+  border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-2); font: var(--t-13)/1.3 var(--ui);
 }
-/* 平板：顶栏留着 PDF 胶囊（44 px 点按目标）；抽屉铺满宽度，页面尽量大 */
-@media (hover: none) and (pointer: coarse) and (min-width: 600px) and (max-width: 1500px) and (min-device-width: 600px) and (min-device-height: 600px) {
-  #bar-status > #pdf-chip { display: inline-flex !important; }
-  .pdf-head .seg button, .pdf-head .ib, .pdf-tools .ib { min-height: 44px; min-width: 44px; }
-  .pdf-find { flex: 1 1 auto; margin-left: auto; }
+.pdf-menu[hidden] { display: none; }
+.pdf-menu-info { padding: 6px var(--s-3) var(--s-2); margin-bottom: var(--s-1); color: var(--muted); font-size: var(--t-12); font-variant-numeric: tabular-nums; box-shadow: inset 0 -.5px 0 var(--sep); }
+.pdf-menu [role=menuitem] { display: block; width: 100%; padding: 6px var(--s-3); border: 0; border-radius: var(--r-sm); background: none; color: var(--text); text-align: left; text-decoration: none; font: inherit; cursor: pointer; }
+.pdf-menu [role=menuitem]:hover { background: var(--accent-soft); }
+
+/* 按句定位的高亮：PDF 上（页面坐标）与段落视图里（覆盖层，不改正文）。强调色淡底，淡入后停一会儿淡出（1.8 s，与 pdf.js 的
+   FLASH_MS 一致）；句子是一行行的淡底，对不上句子时整段只是一圈细描边。深色下 --soft 自动加重；PDF 页面始终白底，用固定的浅蓝。 */
+.pdf-hit { position: absolute; z-index: 3; pointer-events: none; border-radius: 2px; background: rgb(0 113 227 / .2); mix-blend-mode: multiply; animation: pdf-hit 1.8s var(--ease) forwards; }
+.pdf-hit-doc {
+  --hit: color-mix(in srgb, var(--accent) calc(var(--soft) * 1.5), transparent);
+  position: absolute; z-index: 1; pointer-events: none; border-radius: 3px; background: var(--hit); box-shadow: 0 0 0 2px var(--hit);
+  animation: pdf-hit 1.8s var(--ease) forwards;
 }
-@media (prefers-reduced-motion: reduce) {
-  .pdf-drawer { transition: none; }
+.pdf-hit-doc.whole { background: none; box-shadow: none; border-radius: var(--r-md); outline: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; }
+@keyframes pdf-hit { 0% { opacity: 0; } 8%, 62% { opacity: 1; } 100% { opacity: 0; } }
+/* 触屏上长按 PDF 是按句定位：不弹系统菜单、不选字 */
+body.wm-touch .pdf-scroll .textLayer { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* ---------------------------------------------------------------- 窄窗口：按优先级收起（文档下拉与页码始终保留） */
+@container win (max-width: 560px) {
+  .win-head:has(.pdf-file) .win-title { display: none; }
+  .pdf-outline { position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: min(280px, 85%); background: var(--surface); box-shadow: var(--shadow-2); }
+  .pdf-findbar { left: var(--s-2); right: var(--s-2); }
+  .pdf-findbar input { flex: 1; width: auto; min-width: 0; }
 }
+@container win (max-width: 440px) {
+  .win-tools .picker.pdf-zoom { display: none; }   /* 仍可 + / - 键、Ctrl + 滚轮、双指缩放 */
+}
+@container win (max-width: 340px) {
+  .win-tools .pdf-sync { display: none; }
+}
+
+/* ---------------------------------------------------------------- 触屏（手机、平板）：点按尺寸；输入框 16 px（iOS 不放大页面） */
+body.wm-touch .win-tools .pdf-outline-btn, body.wm-touch .win-tools .pdf-find-btn,
+body.wm-touch .win-tools .pdf-sync, body.wm-touch .win-tools .pdf-more { width: 34px; min-width: 34px; height: 34px; }
+body.wm-touch .pdf-pageno input { width: 2.4em; height: 30px; font-size: 16px; }
+body.wm-touch .pdf-findbar input { height: 34px; font-size: 16px; }
+body.wm-touch .pdf-findbar .ib { width: 36px; min-width: 36px; height: 36px; }
+body.wm-touch .pdf-outline a { padding: 10px var(--s-2); }
+body.wm-touch .pdf-menu [role=menuitem] { min-height: 44px; display: flex; align-items: center; }
+body.wm-phone .win-head:has(.pdf-file) .win-title { display: none; }   /* 论文名在顶栏，标题栏全给控件 */
+/* 手机底部面板：顶端还有“在新窗口打开”与收起，只留文档、页码与同步（其余在新窗口里用） */
+body.wm-phone .win.sheet .win-tools .pdf-outline-btn, body.wm-phone .win.sheet .win-tools .pdf-find-btn,
+body.wm-phone .win.sheet .win-tools .pdf-more { display: none; }

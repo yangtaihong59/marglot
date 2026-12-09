@@ -16,6 +16,7 @@ ENV_SIGNATURES: dict[str, str] = {
     "tabular": "om",
     "tabular*": "mom",
     "tabularx": "mm",
+    "list": "mm",
     "tabulary": "mm",
     "longtable": "om",
     "array": "om",
@@ -36,7 +37,9 @@ ENV_SIGNATURES: dict[str, str] = {
 }
 
 TABULAR_ENVS = {"tabular", "tabular*", "tabularx", "tabulary", "longtable", "array"}
-LIST_ENVS = {"itemize", "enumerate", "description"}
+LIST_ENVS = {"itemize", "enumerate", "description", "list"}
+# 可被 \newenvironment 包装成别名的环境：表格类与列表类。
+ALIASABLE_ENVS = TABULAR_ENVS | LIST_ENVS
 FLOAT_ENVS = {"figure", "figure*", "table", "table*", "wrapfigure", "SCfigure"}
 MATH_ENVS = {
     "equation",
@@ -183,9 +186,10 @@ def read_arg(src: str, i: int) -> tuple[str, int]:
     return src[j], j + 1
 
 
-def read_env_args(src: str, i: int, name: str) -> tuple[list[str | None], int]:
-    """按签名读取 \\begin{name} 之后的参数，返回 (参数列表, 结束位置)。"""
-    signature = ENV_SIGNATURES.get(name, "o")
+def read_env_args(src: str, i: int, name: str, signature: str | None = None) -> tuple[list[str | None], int]:
+    """按签名读取 \\begin{name} 之后的参数，返回 (参数列表, 结束位置)。signature 缺省时查 ENV_SIGNATURES。"""
+    if signature is None:
+        signature = ENV_SIGNATURES.get(name, "o")
     args: list[str | None] = []
     j = i
     for kind in signature:
