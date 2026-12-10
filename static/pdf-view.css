@@ -12,7 +12,7 @@
   width: 2.6em; height: 20px; padding: 0 2px; margin-right: 2px; border: 0; border-radius: var(--r-xs);
   background: var(--fill-2); color: var(--text); font: inherit; text-align: center;
 }
-.win-tools .pdf-outline-btn, .win-tools .pdf-find-btn, .win-tools .pdf-sync, .win-tools .pdf-more { flex: none; width: 22px; min-width: 22px; height: 22px; padding: 0; }
+.win-tools .pdf-outline-btn, .win-tools .pdf-find-btn, .win-tools .pdf-sync, .win-tools .pdf-dl, .win-tools .pdf-more { flex: none; width: 22px; min-width: 22px; height: 22px; padding: 0; }
 .win-tools .ib[aria-pressed="true"]:not(:disabled), .win-tools .pdf-more[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
 .win-tools .pdf-sync:disabled { opacity: .4; cursor: not-allowed; }
 
@@ -27,6 +27,9 @@
 }
 .pdf-scroll .pdfViewer { padding: var(--s-2) 0 var(--s-6); }
 .pdf-scroll .pdfViewer .page { margin: var(--s-2) auto; border: 0; box-shadow: 0 0 0 .5px var(--sep-strong), 0 1px 3px rgb(0 0 0 / .08); border-radius: 2px; background: #fff; }
+/* 拖窗间分隔条期间：屏外的页不参与绘制，文字层（透明，只供选字）先拿掉，松手后恢复 */
+body:is(.drag-h, .drag-v) .pdf-scroll .pdfViewer .page { content-visibility: auto; }
+body:is(.drag-h, .drag-v) .pdf-scroll .textLayer { display: none; }
 .pdf-status { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-6); pointer-events: none; font-size: var(--t-13); text-align: center; }
 .pdf-status[hidden] { display: none; }
 
@@ -61,16 +64,8 @@
 .pdf-menu [role=menuitem] { display: block; width: 100%; padding: 6px var(--s-3); border: 0; border-radius: var(--r-sm); background: none; color: var(--text); text-align: left; text-decoration: none; font: inherit; cursor: pointer; }
 .pdf-menu [role=menuitem]:hover { background: var(--accent-soft); }
 
-/* 按句定位的高亮：PDF 上（页面坐标）与段落视图里（覆盖层，不改正文）。强调色淡底，淡入后停一会儿淡出（1.8 s，与 pdf.js 的
-   FLASH_MS 一致）；句子是一行行的淡底，对不上句子时整段只是一圈细描边。深色下 --soft 自动加重；PDF 页面始终白底，用固定的浅蓝。 */
-.pdf-hit { position: absolute; z-index: 3; pointer-events: none; border-radius: 2px; background: rgb(0 113 227 / .2); mix-blend-mode: multiply; animation: pdf-hit 1.8s var(--ease) forwards; }
-.pdf-hit-doc {
-  --hit: color-mix(in srgb, var(--accent) calc(var(--soft) * 1.5), transparent);
-  position: absolute; z-index: 1; pointer-events: none; border-radius: 3px; background: var(--hit); box-shadow: 0 0 0 2px var(--hit);
-  animation: pdf-hit 1.8s var(--ease) forwards;
-}
-.pdf-hit-doc.whole { background: none; box-shadow: none; border-radius: var(--r-md); outline: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; }
-@keyframes pdf-hit { 0% { opacity: 0; } 8%, 62% { opacity: 1; } 100% { opacity: 0; } }
+/* 按句定位在 PDF 上的高亮（页面坐标）：PDF 页面始终白底，用固定的浅蓝乘色叠加；动画 hit-fade 与文档一侧的高亮共用（content.css）。 */
+.pdf-hit { position: absolute; z-index: 3; pointer-events: none; border-radius: 2px; background: rgb(0 113 227 / .2); mix-blend-mode: multiply; animation: hit-fade 1.8s var(--ease) forwards; }
 /* 触屏上长按 PDF 是按句定位：不弹系统菜单、不选字 */
 body.wm-touch .pdf-scroll .textLayer { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
@@ -90,7 +85,7 @@ body.wm-touch .pdf-scroll .textLayer { -webkit-touch-callout: none; -webkit-user
 
 /* ---------------------------------------------------------------- 触屏（手机、平板）：点按尺寸；输入框 16 px（iOS 不放大页面） */
 body.wm-touch .win-tools .pdf-outline-btn, body.wm-touch .win-tools .pdf-find-btn,
-body.wm-touch .win-tools .pdf-sync, body.wm-touch .win-tools .pdf-more { width: 34px; min-width: 34px; height: 34px; }
+body.wm-touch .win-tools .pdf-sync, body.wm-touch .win-tools .pdf-dl, body.wm-touch .win-tools .pdf-more { width: 34px; min-width: 34px; height: 34px; }
 body.wm-touch .pdf-pageno input { width: 2.4em; height: 30px; font-size: 16px; }
 body.wm-touch .pdf-findbar input { height: 34px; font-size: 16px; }
 body.wm-touch .pdf-findbar .ib { width: 36px; min-width: 36px; height: 36px; }

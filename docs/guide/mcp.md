@@ -1,6 +1,6 @@
 # 命令行与 MCP
 
-Marglot 的一条设计原则：**网页能做的事，命令行和 MCP 都能做**。读批注、写批注、追问与接受、提交一轮、导出、回复、重建，既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
+Marglot 的一条设计原则：**网页能做的事，命令行和 MCP 都能做**。读批注、写批注、追问与接受、提交一轮、导出、回复、重建、标已读，以及遥控已打开的页面（开窗、跳到某一句并高亮、切工作区），既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
 
 MCP 工具不逐个手写。`python -m marglot mcp` 启动时遍历命令行的命令注册表（核心命令加上已启用插件登记的命令），把每个命令的参数定义转成 MCP 工具的输入格式；调用工具就是运行对应的命令行命令，返回它的标准输出。所以插件只要登记命令行子命令，就同时有了 MCP 工具，不用写任何 MCP 代码。
 
@@ -61,6 +61,13 @@ env = { PYTHONPATH = "/path/to/marglot" }
 | `reply` | `reply` | 写回处理状态、回复与署名（单条或批量文件） |
 | `rebuild` | `rebuild` | 重新解析（`json: true` 返回统计与同步检查） |
 | `dedupe`、`init-docs` | `dedupe`、`init_docs` | 重复批注、生成文档清单 |
+| `reads list` / `reads mark` / `reads unmark` | `reads_list` / `reads_mark` / `reads_unmark` | 已读：列出、标为已读（可多个 `--para`，记下段落内容与读时稿件版本，与网页相同）、取消已读 |
+| `ui clients` | `ui_clients` | 已连接的页面：编号、最近活跃时间、当前工作区与论文、形态（见下文“遥控页面”） |
+| `ui layout` | `ui_layout` | 页面当前的布局：工作区、窗口树、各窗口的应用与论文 / 文档 / 视图、焦点、可开的应用 |
+| `ui open --app …` | `ui_open` | 开窗（与启动器相同） |
+| `ui goto --paper P --para ID` | `ui_goto` | 跳到段落或其中一句，高亮中英对应句（`pdf: true` 时 PDF 也跳过去） |
+| `ui workspace N` | `ui_workspace` | 切工作区，可绑定论文 |
+| `ui focus` / `ui close` / `ui view` | `ui_focus` / `ui_close` / `ui_view` | 聚焦、关闭窗口；文档窗口的中 / 双 / 英视图 |
 | `plugins` | `plugins` | 插件、启用状态与外部命令声明（同 `GET /api/plugins`） |
 | 插件命令（如 `evidence`） | 同名工具 | 插件启用时自动出现 |
 
@@ -71,6 +78,31 @@ env = { PYTHONPATH = "/path/to/marglot" }
 - 位置参数与必填选项是必填属性；`choices` 成为 `enum`；开关成为布尔值；默认值照抄。
 - 返回命令的标准输出；退出码非零时 `isError` 为真，标准错误附在后面。
 - `serve` 与 `mcp` 这类长驻命令不暴露。配置里没启用的插件，它的命令也不暴露。
+
+## 遥控页面 {#ui}
+
+窗口、工作区、跳转与高亮只存在浏览器里。`ui` 命令经运行中的服务把指令推给已打开的页面（服务端到页面用 SSE），页面执行完应答，命令打印结果 JSON。
+服务要先在跑（`marglot serve`；`ui` 命令按各论文状态目录里的 `server.json` 找到它，`--state-dir` 要与服务一致），页面要开着。
+
+```bash
+python -m marglot ui clients                       # 已连接的页面，最近活跃的在前
+python -m marglot ui layout                        # 默认发给最近活跃的页面；--client p3k9x2 指定
+python -m marglot ui open --app pdf                # 在焦点窗口旁开 PDF
+python -m marglot ui open --app doc --paper my-paper --doc supp --lang en
+python -m marglot ui goto --paper my-paper --para intro-03 --quote "本文提出" --pdf
+python -m marglot ui goto --paper my-paper --para intro-03 --sentence 2 --lang en
+python -m marglot ui workspace 2 --paper other     # 切到工作区 2 并绑定论文（空工作区开左目录、右正文）
+python -m marglot ui view --window w1 both         # 中英双栏
+python -m marglot ui focus --window w3
+python -m marglot ui close --window w3
+```
+
+`ui goto` 返回两边高亮的文字（`{"highlight": {"zh": "…", "en": "…"}}`，对不上句子的一侧为 `null`，只描整段），代理可以据此确认跳对了地方。
+经 MCP 调用时参数名同上（`ui_goto` 的 `paper`、`para`、`quote`、`pdf`……）。
+
+- 不给 `client` 时发给最近活跃（键盘、鼠标、切回标签页）的页面；没有页面连接时报“没有已连接的页面”。
+- 默认等页面 5 秒（`--timeout` 可改），超时报错；页面执行失败（没有这个段落、不是文档窗口）时退出码 2，带页面给的原因。
+- 指令只有上表这几种，页面只按白名单执行、不执行任意代码；接口与别的写接口一样只接受本机（见[安全与访问](./security)）。
 
 ## 安全
 

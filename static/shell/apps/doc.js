@@ -297,16 +297,21 @@
     });
     host.tools.querySelector('.seg').addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-view]');
-      if (!b || b.dataset.view === st.view) return;
+      if (b) setView(b.dataset.view);
+    });
+    // 换视图（标题栏按钮、遥控 ui view）：保持阅读位置；单语文档不换。
+    function setView(view) {
+      const mono = data && data.document && data.document.monolingual;
+      if (view === st.view || (mono && view !== mono)) return;
       saveAnchor();
-      st.view = b.dataset.view;
+      st.view = view;
       env.prefs.set('view', st.view);  // 新开的窗口沿用最近一次选的视图
       applyView();
       each('viewChanged');
       restoreAnchor();
       host.save();
       env.emit('doc', { id: host.id, kind: 'view' });
-    });
+    }
 
     // 重新载入（重新解析之后、点了“稿件已更新”提示条）与改了行顺序的设置：保持阅读位置重画。
     const offs = [
@@ -322,6 +327,7 @@
         if (data) jump(id); else target = id;
       },
       resized: () => restoreAnchor(),
+      setView,
       win,
       showBanner,
       keys: Object.assign({}, ...parts.map((p) => p.keys || {})),

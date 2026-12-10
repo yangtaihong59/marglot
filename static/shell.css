@@ -188,23 +188,28 @@ body.drag-v { cursor: row-resize; }
 .win.dragging { opacity: .75; }
 .win.drop-target { outline: 2px dashed var(--accent); outline-offset: -6px; }
 
-/* 分隔条：窗间缝本身，命中区域向两侧各扩 3 px */
+/* 分隔条：元素正好是窗间缝，命中区域由 ::before 向两侧各扩 3 px，细线 ::after 居中于缝 */
 .split { position: absolute; z-index: 5; }
-.split.h { cursor: col-resize; margin: 0 -3px; padding: 0 3px; }
-.split.v { cursor: row-resize; margin: -3px 0; padding: 3px 0; }
-.split::after { content: ""; position: absolute; inset: 35% 3px; border-radius: 2px; background: transparent; transition: background var(--dur-1) var(--ease); }
-.split.v::after { inset: 3px 35%; }
+.split.h { cursor: col-resize; }
+.split.v { cursor: row-resize; }
+.split::before { content: ""; position: absolute; inset: 0 -3px; }
+.split.v::before { inset: -3px 0; }
+.split::after { content: ""; position: absolute; top: 35%; bottom: 35%; left: 50%; width: 2px; transform: translateX(-50%); border-radius: 2px; background: transparent; transition: background var(--dur-1) var(--ease); }
+.split.v::after { top: 50%; bottom: auto; left: 35%; right: 35%; width: auto; height: 2px; transform: translateY(-50%); }
 .split:hover::after, body.wm-dragging .split::after { background: var(--sep-strong); }
 /* 平板两格之间的缝：触摸命中区放宽到约 26 px，拖动时不让浏览器滚动 */
 body.wm-tablet .split { touch-action: none; }
-body.wm-tablet .split.h { margin: 0 -10px; padding: 0 10px; }
-body.wm-tablet .split.v { margin: -10px 0; padding: 10px 0; }
+body.wm-tablet .split.h::before { inset: 0 -9px; }
+body.wm-tablet .split.v::before { inset: -9px 0; }
 
 /* ============================================================ 文档应用 */
 .doc-root { padding: var(--s-3) clamp(12px, 4cqw, 32px) 50vh; }
 .doc-root.view-zh { --row-max: var(--measure-zh); }
 .doc-root.view-en { --row-max: var(--measure-en); }
 .doc-root .loading, .doc-root .doc-error { padding: var(--s-6) 0; color: var(--muted); text-align: center; }
+/* 拖窗间分隔条期间只重排看得见的行：屏外的行沿用上次排好的高度（contain-intrinsic-size 的 auto 记住），松手后整篇重排一次 */
+.doc-root > .row { contain-intrinsic-size: auto 200px; }
+body.drag-h .doc-root > .row, body.drag-v .doc-root > .row { content-visibility: auto; }
 /* 窄窗口里双栏改为中英上下堆叠 */
 @container (max-width: 720px) {
   .view-dual .cells, .view-dual .heading-cells { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); }

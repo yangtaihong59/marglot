@@ -8,7 +8,7 @@
 //     主动的一方加锁，跟随方被程序滚动期间的滚动事件不回传；
 //   - 按句定位（⌘ / Ctrl + 单击，⌥ / Alt + 单击同样可用；触屏上长按 PDF）：
 //     单击文档窗口里的一句 → 阅读器跳到该句并高亮（没有 PDF 窗口时在旁边新开）；
-//     单击 PDF 文字 → 文档窗口滚到对应段落，高亮那一句和另一种语言里对应的那一句（按句长对齐，见 alignSentence）。
+//     单击 PDF 文字 → 文档窗口滚到对应段落，高亮那一句和另一种语言里对应的那一句（按句长对齐，见 sentence.js 的 alignSentence）。
 //     PDF→文档找的是焦点文档窗口；它显示的不是这份 PDF 的文档时，用本工作区里开着该文档的窗口，没有就新开。
 //     比对不上时退回段落级并说明。
 // 文档窗口里的 f 键打开（或聚焦）PDF 窗口。
@@ -17,6 +17,7 @@
   const PDFJS = new URL('../../vendor/pdfjs/', document.currentScript.src).href;
   const LANG_NAME = { zh: '中文', en: '英文' };
   const ICON = {
+    download: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2.5v8M4.75 7.5 8 10.75 11.25 7.5M3 13.25h10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     sync: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6.5 3.5v13M6.5 16.5 4 14M6.5 16.5 9 14M13.5 16.5v-13M13.5 3.5 11 6M13.5 3.5 16 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     toc: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M7 5.5h9M7 10h9M7 14.5h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="4" cy="5.5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="14.5" r="1" fill="currentColor"/></svg>',
     up: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -30,185 +31,15 @@
   const MIN_SCALE = 0.25;
   const MAX_SCALE = 6;
   const DRIVE_MS = 1500;  // 程序滚动最长按这么久算（目标位置到不了时，例如滚到底）
-  const FLASH_MS = 1800;  // 按句定位的高亮停留多久（与 pdf-view.css 的 pdf-hit 动画一致）
   const HOLD_MS = 500;    // 触屏长按多久算按句定位
-  const SETTLE_MS = 350;  // 窗口动画（wm-view 的 ANIM_MS 300 ms）结束之后
   // 按句定位的单击：⌘ / Ctrl + 单击，⌥ / Alt + 单击也算；带 Shift 的留给窗口管理（Ctrl+Shift 的 mainMod）。
   const jumpClick = (ev) => (ev.metaKey || ev.ctrlKey || ev.altKey) && !ev.shiftKey;
 
-  // ---------------------------------------------------------------- 文字：段落的扁平文本、归一化与分句
-  // 段落的扁平文本（公式整体为 $tex$，与批注引文的取法一致），记下每段文字对应的 DOM 节点。
-  function flatten(root) {
-    const parts = [];
-    let text = '';
-    const walk = (node) => {
-      for (const child of Array.from(node.childNodes)) {
-        if (child.nodeType === Node.TEXT_NODE) {
-          parts.push({ node: child, start: text.length, end: text.length + child.data.length });
-          text += child.data;
-        } else if (child.nodeType === Node.ELEMENT_NODE) {
-          if (child.classList.contains('math')) {
-            const tex = `$${child.dataset.tex || ''}$`;
-            parts.push({ math: child, start: text.length, end: text.length + tex.length });
-            text += tex;
-          } else if (!child.classList.contains('anchor') && !child.classList.contains('diff-legend')) {
-            walk(child);
-          }
-        }
-      }
-    };
-    walk(root);
-    return { text, parts };
-  }
-  // 比对用的归一化：去空白、连字符断行、引号与破折号统一、小写；map[i] 是归一化后第 i 个字符在原文中的位置。
-  function norm(text) {
-    let out = '';
-    const map = [];
-    for (let i = 0; i < text.length; i += 1) {
-      let ch = text[i];
-      if (/\s/.test(ch) || ch === '­') continue;
-      if (ch === '-' && i + 1 < text.length && /\s/.test(text[i + 1])) continue;
-      if ('“”„"'.includes(ch)) ch = '"';
-      else if ('‘’\''.includes(ch)) ch = "'";
-      else if ('–—'.includes(ch)) ch = '-';
-      else if (ch === 'ﬁ') { out += 'fi'; map.push(i, i); continue; } else if (ch === 'ﬂ') { out += 'fl'; map.push(i, i); continue; }
-      out += ch.toLowerCase();
-      map.push(i);
-    }
-    return { out, map };
-  }
-  // 句子：在 。！？；或 .!?; 后接空白处断开；公式（$…$）内不断。
-  function sentences(text) {
-    const out = [];
-    let start = 0;
-    let inMath = false;
-    for (let i = 0; i < text.length; i += 1) {
-      const ch = text[i];
-      if (ch === '$') { inMath = !inMath; continue; }
-      if (inMath) continue;
-      const cjk = '。！？；'.includes(ch);
-      const west = '.!?;'.includes(ch) && (i + 1 >= text.length || /\s/.test(text[i + 1])) &&
-        !/(?:\b(?:e\.g|i\.e|et al|Fig|Figs|Eq|Eqs|Sec|Ref|Refs|vs|cf|No)\.)$/.test(text.slice(Math.max(0, i - 6), i + 1));
-      if (cjk || west) { out.push({ start, end: i + 1 }); start = i + 1; }
-    }
-    if (text.slice(start).trim()) out.push({ start, end: text.length });
-    return out;
-  }
+  // 文字的展平、归一化、分句、中英对应句与文档窗口里的高亮在 sentence.js（遥控的 goto 也用）。
+  const S = window.Sentence;
+  const { norm, caretAt, sentenceAt, pairMarks, flashDoc } = S;
   // 一句里可用于比对的纯文字片段（去掉公式），按出现顺序。
   const textRuns = (s) => s.split(/\$[^$]*\$/).map((x) => norm(x).out).filter((x) => x.length >= 2);
-
-  function caretAt(x, y) {
-    if (document.caretPositionFromPoint) {
-      const c = document.caretPositionFromPoint(x, y);
-      return c ? { node: c.offsetNode, offset: c.offset } : null;
-    }
-    const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
-    return r ? { node: r.startContainer, offset: r.startOffset } : null;
-  }
-  // 段落格子里，点击位置所在的句子：{ flat, s: { start, end }, text }。
-  function sentenceAt(cell, x, y) {
-    const flat = flatten(cell);
-    const caret = caretAt(x, y);
-    let index = 0;
-    if (caret) {
-      const part = flat.parts.find((p) => p.node === caret.node || (p.math && p.math.contains(caret.node)));
-      if (part) index = part.math ? part.start : part.start + Math.min(caret.offset, part.end - part.start);
-    }
-    const all = sentences(flat.text);
-    const s = all.find((it) => index >= it.start && index < it.end) || all[0];
-    return s ? { flat, s, text: flat.text.slice(s.start, s.end) } : null;
-  }
-
-  // ---------------------------------------------------------------- 文档窗口里的高亮：这一句与另一种语言里的对应句
-  const cellOf = (row, lang) => row.querySelector(`.cell[data-lang="${lang}"]`) || row.querySelector(`.heading-cells > [data-lang="${lang}"]`);
-  // 同一段两种语言的句子对齐（Gale–Church 式）：按句长（去空白的字符数）做单调对齐，每组是 1–1、1–2 或 2–1 句；
-  // 一组的代价是它的句长比偏离全段句长比的程度（取对数），非 1–1 的组另加罚分。返回 a 的第 i 句所在组在 b 中的句号范围 [j0, j1)；
-  // 两边分不成这样的组、或这一组的句长比偏离全段一倍以上时返回 null（对不上，不硬配）。
-  const MOVES = [[1, 1, 0], [1, 2, 0.4], [2, 1, 0.4]];
-  function alignSentence(a, b, i) {
-    const total = (xs) => xs.reduce((x, y) => x + y, 0);
-    const ratio = total(a) / Math.max(1, total(b));
-    const sum = (xs, from, n) => total(xs.slice(from, from + n));
-    const dev = (sa, sb) => Math.abs(Math.log(Math.max(1, sa) / Math.max(1, sb) / ratio));
-    // cost[p][q]：a 的前 p 句与 b 的前 q 句对齐的最小代价；from[p][q]：最后一组的 [da, db]
-    const cost = a.map(() => []).concat([[]]);
-    const from = a.map(() => []).concat([[]]);
-    cost[0][0] = 0;
-    for (let p = 0; p <= a.length; p += 1) {
-      for (let q = 0; q <= b.length; q += 1) {
-        for (const [da, db, extra] of MOVES) {
-          if (p < da || q < db || cost[p - da][q - db] === undefined) continue;
-          const c = cost[p - da][q - db] + dev(sum(a, p - da, da), sum(b, q - db, db)) + extra;
-          if (cost[p][q] === undefined || c < cost[p][q]) { cost[p][q] = c; from[p][q] = [da, db]; }
-        }
-      }
-    }
-    if (cost[a.length][b.length] === undefined) return null;
-    for (let p = a.length, q = b.length; p > 0;) {
-      const [da, db] = from[p][q];
-      if (i >= p - da && i < p) return dev(sum(a, p - da, da), sum(b, q - db, db)) <= Math.LN2 ? [q - db, q] : null;
-      p -= da;
-      q -= db;
-    }
-    return null;
-  }
-  // 要高亮的几处：hit（lang 一侧找到的句子，没有为 null）与另一种语言里对应的句子（按句对齐，可能是相邻两句）；
-  // 对不上（或 hit 为空）时那一侧只标整段。
-  function pairMarks(row, lang, hit) {
-    const other = lang === 'zh' ? 'en' : 'zh';
-    const mine = cellOf(row, lang);
-    const theirs = cellOf(row, other);
-    const marks = [hit ? { flat: hit.flat, ...hit.s } : { el: mine || row }];
-    if (!theirs) return marks;
-    const flat = flatten(theirs);
-    const a = hit ? sentences(hit.flat.text) : [];
-    const b = sentences(flat.text);
-    const lengths = (text, list) => list.map((it) => text.slice(it.start, it.end).replace(/\s+/g, '').length);
-    const i = a.findIndex((it) => it.start === (hit && hit.s.start));
-    const span = i >= 0 && b.length ? alignSentence(lengths(hit.flat.text, a), lengths(flat.text, b), i) : null;
-    marks.push(span ? { flat, start: b[span[0]].start, end: b[span[1] - 1].end } : { el: theirs });
-    return marks;
-  }
-  // 扁平文本一段在屏幕上的矩形（每行一块）；看不见的格子（单语视图里的另一种语言）没有矩形。
-  function rangeRects({ flat, start, end }) {
-    const startPart = flat.parts.find((p) => start >= p.start && start < p.end);
-    const endPart = flat.parts.find((p) => end > p.start && end <= p.end);
-    if (!startPart || !endPart) return [];
-    const range = document.createRange();
-    if (startPart.math) range.setStartBefore(startPart.math); else range.setStart(startPart.node, start - startPart.start);
-    if (endPart.math) range.setEndAfter(endPart.math); else range.setEnd(endPart.node, end - endPart.start);
-    // 同一行里公式、链接等各自给出的矩形会叠在一起（叠处颜色加深）：按行并成一块。
-    const lines = [];
-    for (const r of range.getClientRects()) {
-      if (r.width <= 0.5 || r.height <= 0.5) continue;
-      const line = lines.find((l) => r.top < l.bottom && r.bottom > l.top && Math.abs((r.top + r.bottom) - (l.top + l.bottom)) < l.bottom - l.top);
-      if (!line) { lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }); continue; }
-      line.left = Math.min(line.left, r.left);
-      line.right = Math.max(line.right, r.right);
-      line.top = Math.min(line.top, r.top);
-      line.bottom = Math.max(line.bottom, r.bottom);
-    }
-    return lines.map((l) => ({ ...l, width: l.right - l.left, height: l.bottom - l.top }));
-  }
-  // 短暂高亮段落 row 里的这几处，约 1.8 s 后淡出；返回画出的矩形（按 marks 的顺序）。句子是一行行的淡底，整段是一圈细描边。
-  // 覆盖层挂在段落上（.row 是定位容器），不改正文 DOM；跳过去后上方的公式、插图才排版好、高度变了，覆盖层也跟着段落走。
-  function flashDoc(root, row, marks) {
-    root.querySelectorAll('.pdf-hit-doc').forEach((n) => n.remove());
-    const base = row.getBoundingClientRect();
-    const drawn = [];
-    for (const m of marks) {
-      const rects = m.el ? [m.el.getBoundingClientRect()].filter((r) => r.height > 0.5) : rangeRects(m);
-      for (const r of rects) {
-        const d = document.createElement('div');
-        d.className = m.el ? 'pdf-hit-doc whole' : 'pdf-hit-doc';
-        d.style.cssText = `left:${r.left - base.left}px;top:${r.top - base.top}px;width:${r.width}px;height:${r.height}px`;
-        row.appendChild(d);
-        drawn.push(r);
-      }
-    }
-    setTimeout(() => root.querySelectorAll('.pdf-hit-doc').forEach((n) => n.remove()), FLASH_MS);
-    return drawn;
-  }
 
   // pdf.js 全页面只载入一次；每个 PDF 窗口各自建阅读器。
   let libLoad = null;
@@ -235,6 +66,8 @@
   window.Tiling.docExt('pdf-view', {
     attach(win) {
       const { env } = win;
+      // PDF 窗口跳到这一段的这一句（没有 PDF 窗口时在旁边新开）：target = { para, lang, text }。遥控的 goto --pdf 经 win.part('pdfLocate') 用它。
+      const locate = (target) => env.showApp('pdf', {}, { ...target, doc: win.doc }, win.id);
       // 捕获阶段处理：按句定位的单击不再交给批注、引用等其他点击处理；链接照常（⌘ / Ctrl + 单击链接是新标签页打开）。
       win.root.addEventListener('click', (ev) => {
         if (!jumpClick(ev) || ev.target.closest('a')) return;
@@ -246,9 +79,9 @@
         const s = sentenceAt(cell, ev.clientX, ev.clientY);
         window.getSelection().removeAllRanges();
         flashDoc(win.root, row, pairMarks(row, cell.dataset.lang, s));
-        env.showApp('pdf', {}, { para: row.dataset.pid, doc: win.doc, lang: cell.dataset.lang, text: s ? s.text : '' }, win.id);
+        locate({ para: row.dataset.pid, lang: cell.dataset.lang, text: s ? s.text : '' });
       }, true);
-      return { keys: { KeyF: () => env.showApp('pdf', {}, undefined, win.id) } };
+      return { keys: { KeyF: () => env.showApp('pdf', {}, undefined, win.id) }, provides: { pdfLocate: locate } };
     },
   });
 
@@ -271,7 +104,7 @@
       '<span class="pdf-pageno"><input class="pdf-page" type="text" inputmode="numeric" aria-label="页码（g）" value="–"><span class="pdf-npages">/–</span></span>' +
       '<span class="spacer"></span>' +
       `<span class="picker pdf-zoom"><span class="picker-label"></span><select class="picker-native" aria-label="缩放">${ZOOMS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></span>` +
-      btn('pdf-find-btn', ICON.search, '搜索（⌘ / Ctrl + F）') + btn('pdf-sync', ICON.sync, '同步滚动') +
+      btn('pdf-find-btn', ICON.search, '搜索（⌘ / Ctrl + F）') + btn('pdf-sync', ICON.sync, '同步滚动') + btn('pdf-dl', ICON.download, '下载 PDF') +
       btn('pdf-more', ICON.more, '更多').replace('<button', '<button aria-haspopup="menu" aria-expanded="false"');
     host.body.innerHTML = '<div class="pdf-app"><nav class="pdf-outline" aria-label="PDF 目录" hidden></nav>' +
       '<div class="pdf-main"><div class="pdf-scroll" tabindex="0"><div class="pdfViewer"></div></div>' +
@@ -458,6 +291,14 @@
         (f ? `<a role="menuitem" href="${esc(rawUrl(f))}" target="_blank" rel="noopener">在新标签页打开原 PDF</a>` : '');
     }
     moreBtn.addEventListener('click', () => toggleMenu(menu.hidden));
+    // 下载当前显示的 PDF，文件名取论文、文档与语言
+    $('.pdf-dl').addEventListener('click', () => {
+      const f = current();
+      if (!f) return;
+      const a = document.createElement('a');
+      a.href = rawUrl(f) + '&download=1';
+      a.click();
+    });
     menu.addEventListener('click', (ev) => {
       const item = ev.target.closest('[role=menuitem]');
       if (!item) return;
@@ -494,7 +335,22 @@
     scroll.addEventListener('pointerup', cancelHold);
     scroll.addEventListener('pointercancel', cancelHold);
     scroll.addEventListener('contextmenu', (ev) => { if (hold || Date.now() - heldAt < 1000) ev.preventDefault(); });
-    const resizeObs = new ResizeObserver(() => { if (V && V.pdf && scroll.clientWidth && isNaN(parseFloat(P.zoom))) V.viewer.currentScaleValue = P.zoom; });
+    // 按宽度缩放（page-width 等）时窗口变宽窄要重排页面；拖窗间分隔条期间只把已排好的页面按宽度比例缩放显示
+    // （以窗口顶部中点为原点，阅读处不跳），松手后壳通知 resized 时再按新宽度重排一次。
+    let fitWidth = 0;
+    function fit() {
+      if (!(V && V.pdf && scroll.clientWidth && isNaN(parseFloat(P.zoom)))) return;
+      const pages = $('.pdfViewer');
+      if (document.body.matches('.drag-h, .drag-v') && fitWidth) {
+        pages.style.transformOrigin = `50% ${scroll.scrollTop}px`;
+        pages.style.transform = `scale(${scroll.clientWidth / fitWidth})`;
+        return;
+      }
+      pages.style.transform = '';
+      fitWidth = scroll.clientWidth;
+      V.viewer.currentScaleValue = P.zoom;
+    }
+    const resizeObs = new ResizeObserver(fit);
     resizeObs.observe(scroll);
 
     // ---------------------------------------------------------------- 单键（焦点窗口、非输入框）：翻页、缩放、跳页
@@ -524,7 +380,7 @@
       const find = new mod.PDFFindController({ eventBus, linkService: link });
       const viewer = new mod.PDFViewer({ container: scroll, viewer: $('.pdfViewer'), eventBus, linkService: link, findController: find, textLayerMode: 1 });
       link.setViewer(viewer);
-      eventBus.on('pagesinit', () => { viewer.currentScaleValue = P.zoom; pageInput.value = String(viewer.currentPageNumber); setStatus(''); });
+      eventBus.on('pagesinit', () => { fitWidth = scroll.clientWidth; viewer.currentScaleValue = P.zoom; pageInput.value = String(viewer.currentPageNumber); setStatus(''); });
       eventBus.on('pagechanging', ({ pageNumber }) => { pageInput.value = String(pageNumber); P.page = pageNumber; host.save(); });
       eventBus.on('scalechanging', ({ scale, presetValue }) => {
         if (!presetValue) P.zoom = String(scale);
@@ -793,7 +649,7 @@
         d.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
         pv.div.appendChild(d);
       }
-      setTimeout(() => pv.div.querySelectorAll('.pdf-hit').forEach((n) => n.remove()), FLASH_MS);
+      setTimeout(() => pv.div.querySelectorAll('.pdf-hit').forEach((n) => n.remove()), S.FLASH_MS);
     }
     // 段落里的一句 → PDF：先换到该文档与语言的 PDF，在该段所在的页里比对句子的首尾文字片段，高亮其间的文字块；比对不上时高亮整段范围。
     async function locateInPdf({ para, doc, lang, text }) {
@@ -847,17 +703,6 @@
     // PDF 上一点 → 文档窗口：先在这一页上的各段里比对点击处的文字（浮动体、表注的位置 SyncTeX 常记在别的段名下），
     // 比对上就是那一段那一句；比对不上时按 SyncTeX 的分栏带找段，高亮整段。
     // 单语视图里 PDF 这种语言的格子是隐藏的，照样比对（文字在），高亮落在看得见的对应句上。
-    function matchSentence(el, lang, snippet) {
-      const cell = cellOf(el, lang);
-      if (!cell || snippet.length < 2) return null;
-      const flat = flatten(cell);
-      const n = norm(flat.text);
-      const at = n.out.indexOf(snippet);
-      if (at < 0) return null;
-      const index = n.map[at];
-      const s = sentences(flat.text).find((it) => index >= it.start && index < it.end);
-      return s ? { flat, s } : null;
-    }
     function locateInDoc(win, page, y, x, snippet) {
       const lang = current().lang;
       let el = null;
@@ -874,7 +719,7 @@
           for (const [pid, pos] of Object.entries(P.map)) {
             if (pos[0] > page + 1 || pos[2] < page - 1) continue;
             const row = rowOf(win, pid);
-            const m = row && matchSentence(row, lang, needle);
+            const m = row && S.match(row, lang, needle);
             const d = m ? dist(pos) : Infinity;
             if (d < best) { best = d; el = row; found = m; }
           }
@@ -884,25 +729,11 @@
       if (!el) {
         const hit = paraAt(page, y, x);
         el = hit && rowOf(win, hit.pid);
-        if (el) found = matchSentence(el, lang, snippet);
+        if (el) found = S.match(el, lang, snippet);
       }
       if (!el) { env.toast('这里在文档窗口里找不到对应的段落'); return; }
-      // 先画高亮（覆盖层随正文滚动），再一次滚动，让两种语言的高亮都在窗口中部（双栏上下堆叠时两句可能相隔较远；
-      // 放不下时以点中的那一句为准）。远于两屏直接跳过去：平滑滚动要一秒多，到了高亮已经淡出。
-      const row = win.reveal(el);
-      win.renderMath(row);   // 公式平时进入视口附近才排版，排版会改行宽、换行：先排好再量
-      const rects = flashDoc(win.root, row, pairMarks(row, lang, found));
-      if (!rects.length) rects.push(row.getBoundingClientRect());
-      const box = win.scroller;
-      let top = Math.min(...rects.map((r) => r.top));
-      let bottom = Math.max(...rects.map((r) => r.bottom));
-      if (bottom - top > box.clientHeight - 40) [top, bottom] = [rects[0].top, rects[0].bottom];
-      const mid = box.scrollTop + (top + bottom) / 2 - box.getBoundingClientRect().top;
-      const target = Math.round(Math.min(box.scrollHeight - box.clientHeight, Math.max(0, mid - box.clientHeight / 2)));
-      if (Math.abs(target - box.scrollTop) > 2) {
-        drive('doc', target);
-        box.scrollTo({ top: target, behavior: Math.abs(target - box.scrollTop) > 2 * box.clientHeight ? 'auto' : 'smooth' });
-      }
+      const { target } = S.highlight(win, el, lang, found);
+      if (target !== null) { drive('doc', target); S.scrollTo(win.scroller, target); }
       if (!found) env.toast('没能精确到句子，已定位到这一段');
     }
     // 显示这篇文档的文档窗口，载入好后调用 fn(win)：焦点文档窗口就是它时直接用（手机上 PDF 盖在上面，先把文档窗口换到前面）；
@@ -912,7 +743,7 @@
       const d = followed();
       if (d && d.info().doc === doc && env.mode() !== 'phone') { fn(d.win); return; }
       env.showDoc(P.pid, doc);
-      setTimeout(() => env.whenDoc(P.pid, doc, (inst) => fn(inst.win)), SETTLE_MS);
+      setTimeout(() => env.whenDoc(P.pid, doc, (inst) => fn(inst.win)), S.SETTLE_MS);
     }
     // 点击处的文字：从点中的那个词起，连上文字层里后面几块，取归一化后的前 30 个字符。
     function snippetAt(target, cx, cy) {
@@ -954,6 +785,7 @@
     const ready = refresh();
     return {
       serialize: () => ({ lang: P.lang, doc: P.doc, zoom: P.zoom, page: P.page }),
+      resized: fit,
       // 文档窗口里 ⌘ / Ctrl + 单击一句：{ para, doc, lang, text }
       open: (target) => ready.then(() => locateInPdf(target)),
       keys,

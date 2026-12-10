@@ -121,8 +121,18 @@ python -m marglot note list     --paper my-paper [--status open] [--round all|cu
 python -m marglot note add      --paper my-paper --para intro-01 --text "…" [--quote "…"]
 python -m marglot note followup --paper my-paper --id 3 --text "…"     # 追问；note accept 接受处理
 python -m marglot round submit  --paper my-paper [--note "…"]          # 与网页“提交”相同
+python -m marglot reads list|mark|unmark --paper my-paper [--doc main] [--para ID …]  # 已读（与网页“标为已读”同一份记录）
+python -m marglot ui clients                                            # 遥控已打开的页面，见下
+python -m marglot ui layout [--client ID]
+python -m marglot ui open --app doc|pdf|toc|notes|evidence|… [--paper P] [--doc D] [--lang zh|en] [--workspace N]
+python -m marglot ui goto --paper P [--doc D] --para ID [--sentence N | --quote "…"] [--lang zh|en] [--pdf]
+python -m marglot ui workspace N [--paper P]
+python -m marglot ui focus|close --window w3
+python -m marglot ui view --window w3 zh|both|en
 python -m marglot mcp --config config.local.toml                        # stdio MCP 服务
 ```
+
+**界面遥控**（`ui`）：窗口、工作区、跳转与高亮只存在浏览器里，`ui` 命令经运行中的服务（各论文状态目录里的 `server.json`）把指令推给已打开的页面，页面执行完应答，命令打印 JSON（默认等 5 秒，`--timeout` 可改）。不给 `--client` 时发给最近活跃（键盘、鼠标、切回标签页）的页面；没有页面连接时报错。指令只有上面这几种（白名单），页面不执行任意代码。`ui layout` 返回工作区、窗口树、各窗口的应用与论文 / 文档 / 视图、焦点和可用应用名；`ui open` 与启动器相同（在焦点窗口处 dwindle 切开，文档以外的应用每个工作区一个）；`ui goto` 跳到段落（或其中第 N 句、含某段文字的那一句）并把这一句与另一种语言里的对应句一起短暂高亮，返回两边高亮的文字，`--pdf` 时 PDF 窗口也跳过去；`ui workspace N --paper P` 切工作区并绑定论文，空工作区按首次打开的版面开窗。这些命令也都是 MCP 工具（`ui_clients`、`ui_layout`、`ui_open`、`ui_goto`、`ui_workspace`、`ui_focus`、`ui_close`、`ui_view`、`reads_list`、`reads_mark`、`reads_unmark`）。设计见 `static/DESIGN.md` §10。
 
 对比基准默认取已有同步点或 HEAD。配置 `default_base = "last-round"` 时，基准是**最近一轮提交批注时页面上的稿件**：依次取该轮记录的工作区快照、提交时的 HEAD、同步 tag；“和上一轮对比”因此只标出这一轮之后的改动。`page_limit` 设置英文正文页数上限（默认 12）。
 
@@ -131,7 +141,7 @@ python -m marglot mcp --config config.local.toml                        # stdio 
 - **平铺窗口阅读台**：页面像 Hyprland 的平铺窗口管理器。正文、补充材料、PDF、目录、批注、证据、文档管理、设置都是“应用”，从启动器（`mainMod+Enter` 或顶栏“+”）打开；新窗口把焦点窗口一分为二（dwindle），可拖分隔条、拖标题栏停靠或交换、浮动、全屏。工作区 1–9 各绑定一篇论文，顶栏的论文选择器作用于当前工作区。首次打开时左边是“目录”、右边是正文，焦点在正文；布局记在浏览器里，刷新后原样恢复。
 - **文档窗口**：标题栏里切换文档与中 / 双 / 英视图（每个窗口各自记）；漏斗按钮打开本窗口的面板：批注显示（轮次、状态）、对比基准、改动段落显示对比与段落筛选（本轮修改 / 有批注 / 未读 / 证据……）。同一文档可开在多个窗口，批注与已读在各窗口间同步。点交叉引用在旁边开窗显示目标，Shift+点击浮动打开。
 - **配套应用跟随焦点**：目录、PDF、证据跟随本工作区最近获得焦点的文档窗口；顶栏的阅读进度、待处理跳转与页数也一样。
-- **PDF 阅读器**（`pdf-view`）：启动器里的“PDF”或文档窗口里按 `f` 打开已登记文档中 / 英文的构建产物 PDF（本地 pdf.js：选中复制、搜索、缩放、目录与链接，控件在标题栏一行）；编译加 `-synctex=1` 时文档窗口与 PDF 同步滚动，⌘/Ctrl + 单击按句互相定位：PDF 上点一句，文档窗口里英文这一句与中文对应句同时高亮。PDF 插图在页面里按显示宽度矢量渲染。
+- **PDF 阅读器**（`pdf-view`）：启动器里的“PDF”或文档窗口里按 `f` 打开已登记文档中 / 英文的构建产物 PDF（本地 pdf.js：选中复制、搜索、缩放、目录与链接，控件在标题栏一行，另有下载按钮，按原文件名保存当前 PDF）；编译加 `-synctex=1` 时文档窗口与 PDF 同步滚动，⌘/Ctrl + 单击按句互相定位：PDF 上点一句，文档窗口里英文这一句与中文对应句同时高亮。PDF 插图在页面里按显示宽度矢量渲染。
 - **跨文档引用**：xr / xr-hyper 的 `\externaldocument` 按编译目录读外部文档的 `.aux`，同一论文里已登记文档的标签可点过去；子目录里的附件文档也可登记。
 - **对照与对比**：中英逐段并排，相对对比基准标出“本轮修改”（中文逐字、英文逐词），只在一种语言里删掉的段也标“本轮删除”；可只看中文、英文或本轮改过的段落。目录只用一种语言的标题，双栏下另一语言作副标题。
 - **图表的逻辑位置**：图表按段落逻辑排版，不跟随为 PDF 版面而放的源码位置（LaTeX 与 PDF 不受影响）。优先级：中文编号行 `%%¶ fig-03 after=meth-15` 显式锚点；段号前缀错位的浮动体移到第一个同前缀且引用它的段落之后；先于首次 `\ref` 出现的浮动体移到该段之后。被移动的图表注明 PDF 中的原位置；设置里可切回“LaTeX 源码”，`config.toml` 中 `floats = "source"` 关闭此功能。
@@ -199,7 +209,7 @@ disable = ["drafts"]                      # 关掉默认开启的插件
 
 ## 数据与安全
 
-批注、已读状态、缓存、导出与编译日志保存在 `<论文>/paper-session/review/`；请将 `paper-session/` 加入自己论文仓库的 `.gitignore`。网页只读取稿件；写入只发生在该目录，以及作者确认证据时追加的 `<论文>/evidence/attestations.jsonl`。声明了 `build` 并点“编译并解析”（或 `rebuild --compile`）时会运行声明的编译命令，请只对自己信任的稿件仓库启用。提交一轮时会在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存当时的工作区快照（不碰 `.git/index`，不随普通 push 推送）。服务仅接受回环监听和回环 Host（及 `PAPER_REVIEW_ALLOWED_HOSTS` 显式放行的主机名），写请求需要专用请求头；它不是面向公网的多用户服务，不要直接暴露到公网。
+批注、已读状态、缓存、导出与编译日志保存在 `<论文>/paper-session/review/`；请将 `paper-session/` 加入自己论文仓库的 `.gitignore`。网页只读取稿件；写入只发生在该目录，以及作者确认证据时追加的 `<论文>/evidence/attestations.jsonl`。声明了 `build` 并点“编译并解析”（或 `rebuild --compile`）时会运行声明的编译命令，请只对自己信任的稿件仓库启用。提交一轮时会在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存当时的工作区快照（不碰 `.git/index`，不随普通 push 推送）。服务仅接受回环监听和回环 Host（及 `PAPER_REVIEW_ALLOWED_HOSTS` 显式放行的主机名），写请求需要专用请求头；界面遥控（`/api/ui/…`）受同样的检查，下发给页面的只能是白名单指令（`layout`、`open`、`goto`、`workspace`、`focus`、`close`、`view`），参数都是数据，页面不执行任意代码；它不是面向公网的多用户服务，不要直接暴露到公网。
 
 ## 测试
 

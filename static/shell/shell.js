@@ -60,7 +60,8 @@
 
   // 壳内事件：'focus'（焦点窗口变了，参数为窗口编号）、'review'（批注 / 已读变了，见 review.js）、'progress'（阅读进度变了）、
   // 'doc'（文档窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
-  // 'reload'（{ pid, doc }：该文档要重新载入，如重新解析之后、点了更新提示条）、'evidence'（{ pid }：证据数据变了）。
+  // 'reload'（{ pid, doc }：该文档要重新载入，如重新解析之后、点了更新提示条）、'evidence'（{ pid }：证据数据变了）、
+  // 'wm'（布局变了）、'mode'（形态变了）、'ready'（壳启动完毕，遥控据此连接）。
   const listeners = new Map();
   function on(name, fn) {
     if (!listeners.has(name)) listeners.set(name, new Set());
@@ -220,13 +221,14 @@
   }
 
   // 配套应用（证据等）在当前工作区只开一个：已开着就把焦点给它并在里面打开目标，否则在 from 旁边新开。
-  // 手机上从窗口里发起时（from）显示在底部面板里。
+  // 手机上从窗口里发起时（from）显示在底部面板里。返回窗口编号。
   function showApp(appName, state, target, from) {
     const id = C.allIds(curWs()).find((x) => W.state.windows[x].app === appName);
-    if (!id) { openWindow({ app: appName, state, target }, { from, beside: true }); return; }
+    if (!id) return openWindow({ app: appName, state, target }, { from, beside: true });
     if (W.mode === 'phone' && from && id !== focused()) showSheet(id, false);
     else focusId(id);
     if (target !== undefined) env.instance(id).open(target);
+    return id;
   }
   const focusId = (id) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.focusWindow(ws, id)), { animate: false });
 
@@ -269,18 +271,31 @@
   // 新占的工作区：声明了 startLeft（所占宽度比例）的应用（目录）默认开在文档左侧，焦点留在文档（§6）。
   function openPaper(pid, doc, target) {
     const n = WS_NUMBERS.find((k) => wsPaper(k) === pid);
-    if (!n) {
-      const id = openWindow({ app: 'doc', state: { pid, doc: doc || 'main' }, target });
-      const side = [...APPS.values()].find((spec) => spec.startLeft);
-      if (id && side && C.allIds(curWs()).length === 1) {
-        const res = C.openWindow(W.state, side.name, {}, { area: W.view.area(), gap: W.view.gap });
-        commit(C.updateWorkspace(res.state, res.state.active, (ws) =>
-          C.focusWindow({ ...ws, tree: { split: 'h', ratio: side.startLeft, a: { win: res.id }, b: { win: id } } }, id)), { animate: false });
-      }
-      return;
-    }
+    if (!n) { firstLayout(pid, doc, target); return; }
     commit(C.switchWorkspace(W.state, n));
     if (doc || target) showDoc(pid, doc || 'main', target);
+  }
+  // 首次打开的版面：开文档（openWindow 按论文找工作区），左侧是声明了 startLeft 的应用，焦点在文档。
+  function firstLayout(pid, doc, target) {
+    const id = openWindow({ app: 'doc', state: { pid, doc: doc || 'main' }, target });
+    const side = [...APPS.values()].find((spec) => spec.startLeft);
+    if (id && side && C.allIds(curWs()).length === 1) {
+      const res = C.openWindow(W.state, side.name, {}, { area: W.view.area(), gap: W.view.gap });
+      commit(C.updateWorkspace(res.state, res.state.active, (ws) =>
+        C.focusWindow({ ...ws, tree: { split: 'h', ratio: side.startLeft, a: { win: res.id }, b: { win: id } } }, id)), { animate: false });
+    }
+  }
+
+  // 切到工作区 n（遥控用，不弹启动器）：n 为空时取论文的工作区（已绑定的，没有则第一个空的）。给了论文时绑定；
+  // 工作区放着别的论文的窗口时报错。layout 为真且工作区还空着时按首次打开的版面开文档。
+  function showWorkspace(n, pid, layout = false) {
+    n = n || workspaceFor(pid);
+    if (!n) throw new Error(`没有空的工作区可放 ${paperName(pid)}`);
+    if (pid && wsPaper(n) && wsPaper(n) !== pid && windowCount(n)) throw new Error(`工作区 ${n} 放的是 ${paperName(wsPaper(n))}`);
+    const next = C.switchWorkspace(W.state, n);
+    commit(pid ? C.setPaper(next, n, pid) : next);
+    if (layout && pid && !windowCount(n)) firstLayout(pid);
+    return n;
   }
 
   // 顶栏论文选择器：换当前工作区的论文。空工作区弹启动器选文档；有文档窗口时原位改开新论文的同名文档（没有则正文）。
@@ -650,6 +665,7 @@
     const doc = q.get('doc') || (q.get('supp') === '1' ? 'supp' : null);  // supp=1 是早先链接的写法
     if (match) openPaper(match.id, doc, decodeURIComponent(location.hash.slice(1)) || undefined);
     else if (!Object.keys(W.state.windows).length) openPaper(info.default);
+    emit('ready');
   }
 
   window.Tiling = Object.freeze({
@@ -661,6 +677,7 @@
     get sheet() { return W.sheet ? W.sheet.id : null; },
     workspaces: () => WS_NUMBERS.map((n) => ({ n, pid: wsPaper(n), name: wsPaper(n) ? paperName(wsPaper(n)) : '', count: windowCount(n), current: n === W.state.active })),
     open: (req, opts) => openWindow(req, opts),
+    showWorkspace,
     setTheme, setMainMod,
     get mainMod() { return W.mainMod; },
     apps: () => [...APPS.values()],

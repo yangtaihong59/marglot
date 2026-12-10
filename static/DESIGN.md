@@ -1,6 +1,6 @@
 # Marglot · 朱批 前端设计
 
-> 本文件是 `static/` 下界面的设计约定：平铺窗口壳（第 0–8 节）与视觉 token（第 9 节）。页面是原生 JS / CSS，无框架、无构建步骤。
+> 本文件是 `static/` 下界面的设计约定：平铺窗口壳（第 0–8 节）、视觉 token（第 9 节）与界面遥控（第 10 节）。页面是原生 JS / CSS，无框架、无构建步骤。
 > 工具名不写死在页面里：`<title>` 等由服务端按 `marglot/branding.py` 填入 `index.html` 的占位符（第 8 节）。
 
 ## 0. 目标与原则
@@ -37,11 +37,13 @@ static/
     doc-render.js        文档行 → HTML（按窗口实例取数据）
     review.js            每篇论文一份的批注、轮次与逐文档已读（window.Review），变化时发壳内事件 'review'
     quote.js             引文定位与高亮（window.Quote）
+    sentence.js          按句定位与高亮（window.Sentence）：分句、中英对应句对齐、文档窗口里的句子高亮（PDF 按句定位与遥控 goto 共用，§4.4）
     review-bar.js        顶栏的审阅部分：待处理 j / k、阅读进度与 u / p、“提交批注 (n)”与提交对话框
     drafts.js            离线草稿（插件 drafts）：网络失败的新批注暂存本浏览器，顶栏“待发送 n 条”，恢复后用原请求 ID 补发
     touch.js             触屏（手机、平板，§7）：底部栏、窗口与工作区面板、段落操作条、面板下拉关闭、键盘跟随、左右滑切视图、手机顶栏收起
     zoom.js              图 / 表全屏查看（window.Zoom）：桌面点击关闭；触屏双指缩放、单指拖动、双击放大
     poll.js              20 s 轮询：按打开着的文档窗口查 /version（变了在窗口顶部出“重新载入”提示条），按各工作区论文查批注
+    remote.js            界面遥控（§10）：SSE 收服务端推来的白名单指令、执行、应答；报告最近活跃、工作区与形态
     apps/doc.js          应用“文档”（正文 / 补充 / 扩展 / 任意登记文档）
     apps/doc-notes.js    文档窗口部件：段下批注卡片、编辑器、选区 → 批注、批注显示筛选
     apps/doc-filter.js   文档窗口部件：标题栏漏斗面板（各部件的选项与段落筛选）与窗口顶部的标签条
@@ -253,7 +255,7 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 | toc、rail、pdf-view、evidence-ui | 应用“目录”“批注”“PDF”“证据”（`apps/*.js`；PDF 与证据另带文档扩展：按句定位、`f`；主张标记、证据筛选、`e` / Shift+E、顶栏“证据 n”） |
 | builds、pages、init-docs | 应用“文档管理”里的构建、页数、清单声明；顶栏页数胶囊 |
 | drafts | 壳级服务 `drafts.js`（离线暂存、顶栏“待发送”） |
-| 不属于插件 | 文档窗口（渲染、视图、引用开窗、文献提示、图表全屏、阅读位置）、批注部件 `doc-notes.js`、筛选 `doc-filter.js`、提交（`review-bar.js`）、轮询（`poll.js`）、设置、快捷键帮助、触屏（`touch.js`） |
+| 不属于插件 | 文档窗口（渲染、视图、引用开窗、文献提示、图表全屏、阅读位置）、批注部件 `doc-notes.js`、筛选 `doc-filter.js`、提交（`review-bar.js`）、轮询（`poll.js`）、遥控（`remote.js`、`sentence.js`）、设置、快捷键帮助、触屏（`touch.js`） |
 
 第三方插件的前端脚本由后端 `ctx.add_script` 登记，服务端放在壳的脚本之后（§8），在里面调用 `Tiling.app` / `Tiling.docExt` 注册（见 `PLUGINS.md`）。
 
@@ -301,7 +303,7 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
   落在哪一句就是哪一句；比对不上时按 SyncTeX 的分栏带找段，只标整段。分句（`sentences()`）：`。！？；` 与后接空白的 `.!?;` 处断开，
   公式内与 e.g.、Fig. 等常见缩写不断。SyncTeX 只到行（且行号落在段内哪句不可靠），只用来找段与限定比对范围。
   文档 → PDF 反方向同理：在该段所在页附近比对句子的首尾文字片段，高亮其间的文字块。触屏上文档一侧用段落操作条的“PDF 定位”（段落级）。
-- **对应句**：后端没有句子级对齐，前端现算（`alignSentence`，Gale–Church 式）：同一段两种语言各自分句，按句长（去空白的字符数）
+- **对应句**：后端没有句子级对齐，前端现算（`sentence.js` 的 `alignSentence`，Gale–Church 式）：同一段两种语言各自分句，按句长（去空白的字符数）
   做单调对齐，每组 1–1、1–2 或 2–1 句，代价是组内句长比偏离全段句长比的对数，非 1–1 另加 0.4。译文常把一句拆成两句或用分号并句，
   只按句序对应时实测一篇约 70 段的稿件，近半数段句数不同；对齐后 391 句里 383 句对得上，句数相同的段 95% 与按句序一致。
   点中的句子所在组在另一侧是一句就标一句、是两句就标两句；分不成这样的组或这一组句长比偏离全段一倍以上时，另一侧只标整段（不硬配）。
@@ -365,7 +367,7 @@ body
   - 浮动窗：跟手移动。
   - 拖到顶栏工作区编号上松手：移到该工作区（编号高亮提示）；别的论文的工作区编号显示“不可放”，松手不移动（§2.3）。
 - **浮动窗缩放**：拖四边与四角（8 个命中区）。
-- **分隔条**：拖动改 `ratio`（实时，不加动画）；双击恢复 0.5。
+- **分隔条**：拖动时每帧按最新比例重排窗口（不加动画、不保存，屏外的正文行与 PDF 页不参与重排，PDF 先按宽度比例缩放显示），松手才改 `ratio` 并保存一次、通知变过尺寸的窗口；双击恢复 0.5。
 - **顶栏工作区栏**：1–9 点击切换，右上角小数字为该工作区窗口数；“+”打开启动器；启动器是可点选的面板（点条目平铺打开，
   Shift+点击浮动打开），键盘只是附加。
 - mainMod+左键在窗口任意处等同拖标题栏；mainMod+右键拖动缩放浮动窗（此时屏蔽右键菜单）。
@@ -538,3 +540,38 @@ body
 - 动效短而轻：`--dur-1` 150 ms（悬停、颜色）、`--dur-2` 200 ms（弹层、顶栏与底部栏收起）、`--dur-3` 250 ms（底部面板、提示）；
   缓动 `--ease: cubic-bezier(.2, .8, .2, 1)`。窗口动画另用 `--wm-ease` / `--wm-dur`（§5.2）。
 - `prefers-reduced-motion: reduce` 时关闭全部过渡与动画。
+
+## 10. 遥控（`remote.js`，服务端 `marglot/remote.py`）
+
+窗口、工作区、跳转与高亮只存在浏览器里。遥控让命令行 `marglot ui …`（因而 MCP 工具 `ui_*`）也能做界面上最常用的几件事：
+AI 代理改完一处稿件，可以把用户已打开的页面跳到那一句并高亮中英两侧，或开一个 PDF 窗口对照。
+
+**通道**：服务端 → 页面用 SSE（`GET /api/ui/events?client=<编号>&mode=<形态>`），浏览器断线自动重连（服务重启后页面自己连回来）；
+页面 → 服务端用普通写接口（带 `X-Paper-Review` 头）。不用轮询：指令要秒级送达，而 20 s 的稿件轮询（`poll.js`）只管“有没有更新”。
+
+```
+marglot ui goto …  ──POST /api/ui/command {client?, action, args, timeout}──▶  服务（marglot/remote.py）
+                                                                                │ SSE data: {id, action, args}
+                                                                                ▼
+                    ◀──── {client, result} 或 404 / 422 / 504 ────   页面（remote.js）执行 ──POST /api/ui/ack {id, ok, result | error}
+```
+
+- **页面编号**：每次载入新生成（`p` + 6 位），壳启动完（壳内事件 `ready`）才连接。连接存在即“已连接”，断开即撤销登记；同一编号重连时新连接顶替旧的。
+- **最近活跃**：键盘、鼠标、滚轮、可见性变化时报告 `active`，切工作区、换形态时只报告状态（`POST /api/ui/clients/<编号>`，最多每秒一次）；
+  服务端以收到报告的时刻记最近活跃（不用页面的时钟，不同设备的时钟不必一致）。`ui clients` 按最近活跃排序列出编号、最近活跃时间、当前工作区与论文、形态、是否可见。
+- **路由**：不给 `--client` 时发给最近活跃的页面；没有页面连接时 404“没有已连接的页面”；给了不存在的编号时 404 并列出已连接的。
+- **应答**：页面执行完回 `ack`；服务端等 `timeout`（默认 5 秒）秒，超时 504（晚到的应答丢弃）；页面执行失败（没有这个段落、窗口不是文档窗口……）时 422，带页面给的原因。
+- **白名单**：服务端只接受 `ACTIONS` 里的指令（其余 400），页面也只按同一张表执行（`Object.hasOwn(ACTIONS, action)`），参数都是数据，不执行任意代码。
+
+| 指令 | 页面做什么 | 返回 |
+|---|---|---|
+| `layout` | — | `client`、`mode`、`active`、`focus`、`apps`（可开的应用名）、`workspaces: [{ n, paper, focus, fullscreen, tree, windows: [{ id, app, floating, …应用状态 }] }]`（文档窗口的状态为 `pid、doc、view、base、anchor`） |
+| `open { app, paper?, doc?, lang?, workspace? }` | 与启动器相同：在焦点窗口处 dwindle 切开（`Tiling.open`）。文档窗口可以开多个（`lang` 为单语视图）；别的应用每个工作区一个，已开着就聚焦（`env.showApp`，PDF 的 `lang` / `doc` 是它的语言与文档）。给了 `workspace`，或论文不是当前工作区的论文时，先切到该工作区（不弹启动器） | `window`、`workspace` |
+| `goto { paper, doc, para, sentence? \| quote?, lang?, pdf? }` | `env.showDoc` 找到或开出文档窗口，载入并等窗口动画结束后，找段落里的那一句（`sentence` 为 `lang` 一侧从 1 数的第 N 句；`quote` 为含这段文字的那一句，不给 `lang` 时先中文后英文；都不给时整段），与 PDF 按句定位相同地高亮这一句与对应句并滚到窗口中部（`Sentence.highlight`）；`pdf` 时经文档窗口部件提供的 `pdfLocate` 让 PDF 窗口也跳过去 | `window`、`para`、`highlight: { zh, en }`（两边高亮的文字，整段为 null） |
+| `workspace { n, paper? }` | 切到工作区 n，给了论文时绑定；工作区还空着时按首次打开的版面（左目录、右正文）开窗；放着别的论文的窗口时报错 | `workspace`、`paper` |
+| `focus { window }` | 聚焦窗口，在别的工作区时先切过去 | `window`、`workspace` |
+| `close { window }` | 关窗 | `closed` |
+| `view { window, view }` | 文档窗口的视图 `zh` / `both` / `en`（同标题栏“中 / 双 / 英”，保持阅读位置；单语文档不换） | `window`、`view` |
+
+只做这几种：窗口的停靠、浮动、调比例等留给键盘和鼠标。壳为遥控只加了很少的接口：`Tiling.showWorkspace(n, pid, layout)`、`env.showApp` 返回窗口编号、
+文档窗口实例的 `setView`；文档窗口里的句子高亮由 `sentence.js` 提供，PDF 阅读器与遥控共用。

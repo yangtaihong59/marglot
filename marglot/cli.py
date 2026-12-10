@@ -1,4 +1,4 @@
-"""命令行：serve / export / reply / rebuild / dedupe / init-docs / list / note / round / plugins / mcp。
+"""命令行：serve / export / reply / rebuild / dedupe / init-docs / list / note / round / reads / ui / plugins / mcp。
 
 用法（在 tools/paper-review/ 下，或用 ./review 包装脚本在任意目录）：
   python -m marglot serve   --paper my-paper --port 8790
@@ -11,6 +11,8 @@
   python -m marglot list [--json]                             # 论文与各自的文档
   python -m marglot note <list|show|add|edit|delete|accept|followup> --paper …  # 批注（JSON 输出）
   python -m marglot round <list|submit> --paper …             # 轮次（submit 与网页“提交”相同）
+  python -m marglot reads <list|mark|unmark> --paper …        # 已读（与网页“标为已读”同一份记录）
+  python -m marglot ui <clients|layout|open|goto|workspace|focus|close|view> …  # 遥控已打开的页面（JSON 输出）
   python -m marglot plugins                                   # 插件与启用状态（JSON）
   python -m marglot mcp                                       # MCP 服务（stdio）：以上命令都是 MCP 工具
   python -m marglot evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
@@ -33,6 +35,7 @@ from . import tools
 from .notes_cli import add_note, add_round, run_note, run_round
 from .plugins import CliCommand, PluginError, PluginHost, available_plugins
 from .store import StoreError
+from .ui_cli import add_reads, add_ui, run_reads, run_ui
 
 
 def builtin_plugins() -> tuple:
@@ -95,6 +98,7 @@ def add_mcp(sub, add_common) -> None:
 CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("rebuild", add_rebuild, None, "", 40),
                  CliCommand("note", add_note, None, "", 80), CliCommand("round", add_round, None, "", 85),
+                 CliCommand("reads", add_reads, None, "", 86), CliCommand("ui", add_ui, None, "", 88),
                  CliCommand("list", add_list, None, "", 90), CliCommand("plugins", add_plugins, None, "", 92),
                  CliCommand("mcp", add_mcp, None, "", 95, mcp=False))
 
@@ -195,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "rebuild" and args.compile and host.hook("doc.compile") is None:
             owner = "、".join(parse_host.hook_owners("doc.compile")) or "提供钩子 doc.compile 的插件"
             raise PluginError(f"--compile 需要插件 {owner}（钩子 doc.compile），它在 config.toml 的 [plugins] 中未启用")
+        if args.command == "ui":
+            return run_ui(cfg, args)
         if args.command == "rebuild" and args.all_papers:
             return rebuild_all(cfg, args, host)
         if args.command in ("serve",) and not args.paper:
@@ -213,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_note(cfg, paper, args)
         if args.command == "round":
             return run_round(cfg, paper, args, host)
+        if args.command == "reads":
+            return run_reads(cfg, paper, args)
         if plugin_cmd is not None:
             return host.commands()[args.command].run(cfg, paper, args)
     except (KeyError, ValueError, StoreError, FileNotFoundError, OSError) as exc:

@@ -1,0 +1,159 @@
+"""核心命令 ui 与 reads：界面上的操作与已读，在命令行（因而也在 MCP）里同样能做。
+
+  python -m marglot ui clients                                   # 已连接的页面（最近活跃的在前）
+  python -m marglot ui layout   [--client ID]                    # 页面当前的工作区、窗口、各窗口的论文 / 文档 / 视图、焦点
+  python -m marglot ui open     --app doc [--paper P] [--doc D] [--lang zh|en] [--workspace N]
+  python -m marglot ui goto     --paper P [--doc D] --para ID [--sentence N | --quote "…"] [--lang zh|en] [--pdf]
+  python -m marglot ui workspace N [--paper P]
+  python -m marglot ui focus    --window w3
+  python -m marglot ui close    --window w3
+  python -m marglot ui view     --window w3 zh|both|en
+  python -m marglot reads list   --paper P [--doc D]
+  python -m marglot reads mark   --paper P [--doc D] --para ID [--para ID …]
+  python -m marglot reads unmark --paper P [--doc D] --para ID [--para ID …]
+
+ui 指令经运行中的服务（各论文状态目录里的 server.json）推给页面，页面执行完应答（默认等 5 秒）；
+不给 --client 时发给最近活跃的页面。输出一律是 JSON。设计见 static/DESIGN.md §10。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from . import gitinfo
+from . import store as storemod
+from .document import build_doc, manuscript_prefix
+
+
+# ---------------------------------------------------------------- ui
+def _leaf(actions, name: str, help_text: str, add_common) -> argparse.ArgumentParser:
+    p = actions.add_parser(name, help=help_text)
+    add_common(p)
+    p.add_argument("--client", default=None, help="页面编号（ui clients 列出；默认最近活跃的页面）")
+    p.add_argument("--timeout", type=float, default=5.0, help="等页面应答的秒数（默认 5）")
+    return p
+
+
+def add_ui(sub, add_common) -> None:
+    ui = sub.add_parser("ui", help="遥控已打开的页面：列出页面、读布局、开窗、跳到段落或句子、切工作区、聚焦 / 关闭窗口、切视图",
+                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    actions = ui.add_subparsers(dest="action", required=True)
+    add_common(actions.add_parser("clients", help="已连接的页面：编号、最近活跃时间、当前工作区、设备形态"))
+    _leaf(actions, "layout", "读取页面当前的布局（工作区、窗口、应用、各窗口的论文 / 文档 / 视图、焦点）", add_common)
+    p = _leaf(actions, "open", "打开窗口（与启动器相同：在焦点窗口处 dwindle 切分）", add_common)
+    p.add_argument("--app", required=True, help="应用名，如 doc、pdf（可用的见 ui layout 输出的 apps）")
+    p.add_argument("--paper", default=None, help="论文（默认当前工作区的论文）")
+    p.add_argument("--doc", default=None, help="文档 id（文档窗口默认 main）")
+    p.add_argument("--lang", default=None, choices=("zh", "en"), help="语言：文档窗口的单语视图、PDF 的语言")
+    p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="先切到工作区 N")
+    p = _leaf(actions, "goto", "跳到段落或句子，高亮这一句与另一种语言里的对应句", add_common)
+    p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
+    p.add_argument("--doc", default="main", help="文档 id（默认 main）")
+    p.add_argument("--para", required=True, help="段落编号")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--sentence", type=int, default=None, help="段内第 N 句（从 1 数，按 --lang 一侧分句，默认中文）")
+    which.add_argument("--quote", default=None, help="句中的一段文字（不给 --lang 时先找中文、再找英文）")
+    p.add_argument("--lang", default=None, choices=("zh", "en"), help="--sentence / --quote 按哪种语言")
+    p.add_argument("--pdf", action="store_true", help="PDF 窗口也跳到这一句（没有 PDF 窗口时在旁边新开）")
+    p = _leaf(actions, "workspace", "切换工作区，给了论文时绑定（空工作区按首次打开的版面开文档）", add_common)
+    p.add_argument("n", type=int, choices=range(1, 10), help="工作区 1–9")
+    p.add_argument("--paper", default=None, help="绑定的论文")
+    for name, text in (("focus", "聚焦窗口（在别的工作区时先切过去）"), ("close", "关闭窗口")):
+        _leaf(actions, name, text, add_common).add_argument("--window", required=True, help="窗口编号，如 w3（ui layout 列出）")
+    p = _leaf(actions, "view", "文档窗口的视图：中文、中英双栏、英文", add_common)
+    p.add_argument("--window", required=True, help="窗口编号")
+    p.add_argument("view", choices=("zh", "both", "en"))
+
+
+def server_url(cfg, state_dir: Path | None) -> str:
+    """运行中的服务的地址（serve 在每篇论文的状态目录里写 server.json）。"""
+    for paper in cfg.papers:
+        try:
+            info = json.loads((paper.state_dir(state_dir) / "server.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        host = info.get("host", "127.0.0.1")
+        return f"http://{f'[{host}]' if ':' in host else host}:{info['port']}/"
+    raise FileNotFoundError("没有运行中的服务（先 marglot serve；--state-dir 要与服务一致）")
+
+
+def call(base: str, path: str, body: dict | None = None, timeout: float = 30) -> dict:
+    """请求服务的 /api/…；HTTP 错误换成 ValueError（带服务端给的说明），连不上换成 OSError。"""
+    data = None if body is None else json.dumps(body).encode()
+    headers = {} if body is None else {"X-Paper-Review": "1", "Content-Type": "application/json"}
+    request = urllib.request.Request(base + "api/" + path, data=data, headers=headers, method="GET" if body is None else "POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read()).get("detail")
+        except ValueError:
+            detail = None
+        raise ValueError(detail or f"服务返回 {exc.code}") from None
+    except urllib.error.URLError as exc:
+        raise OSError(f"连不上服务 {base}：{exc.reason}") from None
+
+
+def ui_args(cfg, args) -> dict:
+    """命令行参数 → 指令参数（论文换成编号；没给的不传）。"""
+    keys = {"open": ("app", "paper", "doc", "lang", "workspace"),
+            "goto": ("paper", "doc", "para", "sentence", "quote", "lang", "pdf"),
+            "workspace": ("n", "paper"), "focus": ("window",), "close": ("window",), "view": ("window", "view")}
+    out = {k: getattr(args, k) for k in keys.get(args.action, ()) if getattr(args, k) not in (None, False)}
+    if "paper" in out:
+        out["paper"] = cfg.paper(out["paper"]).id
+    return out
+
+
+def run_ui(cfg, args) -> int:
+    base = server_url(cfg, args.state_dir)
+    if args.action == "clients":
+        out = call(base, "ui/clients")
+    else:
+        out = call(base, "ui/command", {"client": args.client, "action": args.action, "args": ui_args(cfg, args),
+                                        "timeout": args.timeout}, timeout=args.timeout + 10)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------- reads
+def add_reads(sub, add_common) -> None:
+    reads = sub.add_parser("reads", help="已读：列出、标为已读、取消已读（与网页上的“标为已读”同一份记录）")
+    actions = reads.add_subparsers(dest="action", required=True)
+    for name, text in (("list", "列出已读的段落（JSON）"), ("mark", "标为已读（记下当前段落内容与稿件版本）"),
+                       ("unmark", "取消已读")):
+        p = actions.add_parser(name, help=text)
+        add_common(p)
+        p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
+        p.add_argument("--doc", default="main", help="文档 id（默认 main）")
+        if name != "list":
+            p.add_argument("--para", dest="paras", action="append", required=True, help="段落编号（可重复）")
+
+
+def run_reads(cfg, paper, args) -> int:
+    store = storemod.open_store(paper, args.state_dir)
+    did = paper.doc(args.doc).id
+    if args.action == "mark":
+        # 与网页相同：记下段落两种语言的内容摘要（读后有改动据此判断）与读时的稿件版本。
+        _, built = build_doc(cfg, paper, args.state_dir, doc=did)
+        rows = {r.get("id") or r.get("key"): r for r in built.doc["rows"]}
+        missing = [p for p in args.paras if p not in rows]
+        if missing:
+            raise KeyError(f"{paper.name}/{did} 里没有段落：{', '.join(missing)}")
+        commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo), f"refs/paper-review/{paper.name}/reads")
+        for pid in args.paras:
+            row = rows[pid]
+            store.set_read(pid, True, (row.get("zh") or {}).get("sha"), (row.get("en") or {}).get("sha"), doc=did,
+                           commit_sha=commit)
+    elif args.action == "unmark":
+        for pid in args.paras:
+            store.set_read(pid, False, doc=did)
+    reads = store.reads(did)
+    print(json.dumps({"paper": paper.id, "doc": did, "count": len(reads), "reads": reads}, ensure_ascii=False, indent=2))
+    return 0
+

@@ -161,9 +161,9 @@ def test_sync_scroll_and_sentence_locate(demo_url, browser):
     page.keyboard.down("Alt")
     page.mouse.click(*pos)
     page.keyboard.up("Alt")
-    wait_until(page, f"document.querySelectorAll('{W1} .pdf-hit-doc').length > 0")
+    wait_until(page, f"document.querySelectorAll('{W1} .sent-hit').length > 0")
     page.wait_for_timeout(600)
-    inside = page.evaluate(f"""(() => {{ const h = document.querySelector('{W1} .pdf-hit-doc').getBoundingClientRect();
+    inside = page.evaluate(f"""(() => {{ const h = document.querySelector('{W1} .sent-hit').getBoundingClientRect();
       const r = document.querySelector('{row('fill-08')}').getBoundingClientRect(); return h.top >= r.top - 2 && h.bottom <= r.bottom + 2; }})()""")
     assert inside, "高亮落在 fill-08 段里"
     # 关掉同步：文档窗口滚动时 PDF 不动
@@ -285,7 +285,7 @@ COVERS = """([win, pid, lang, needle]) => {
   range.setStart(node, at);
   range.setEnd(node, at + needle.length);
   const r = range.getBoundingClientRect();
-  return [...document.querySelectorAll(`${win} .pdf-hit-doc`)].some((h) => {
+  return [...document.querySelectorAll(`${win} .sent-hit`)].some((h) => {
     const b = h.getBoundingClientRect();
     return b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom;
   });
@@ -325,21 +325,21 @@ def test_sentence_jump_highlights_both_languages(demo_url, browser):
     pos = page.evaluate(WORD_AT, [PDF, 2, "08"])
     page.mouse.click(*pos)
     page.wait_for_timeout(500)
-    assert page.evaluate(f"document.querySelectorAll('{W1} .pdf-hit-doc').length") == 0, "普通单击不定位"
+    assert page.evaluate(f"document.querySelectorAll('{W1} .sent-hit').length") == 0, "普通单击不定位"
     ctrl_click(page, *pos)
-    wait_until(page, f"document.querySelectorAll('{W1} .pdf-hit-doc').length > 0")
+    wait_until(page, f"document.querySelectorAll('{W1} .sent-hit').length > 0")
     page.wait_for_timeout(700)
     covers = lambda lang, needle: page.evaluate(COVERS, [W1, "fill-08", lang, needle])  # noqa: E731
     assert covers("en", "Sentence 2 of") and covers("zh", "第08段第2句")
     assert not covers("en", "Sentence 1 of") and not covers("zh", "第08段第1句") and not covers("zh", "第08段第3句")
-    assert not page.evaluate(f"document.querySelector('{W1} .pdf-hit-doc.whole')"), "句数相同：按句序对应，不退回整段"
+    assert not page.evaluate(f"document.querySelector('{W1} .sent-hit.whole')"), "句数相同：按句序对应，不退回整段"
     page.wait_for_timeout(1400)
-    assert page.evaluate(f"document.querySelectorAll('{W1} .pdf-hit-doc').length") == 0, "约 1.8 s 后淡出移除"
+    assert page.evaluate(f"document.querySelectorAll('{W1} .sent-hit').length") == 0, "约 1.8 s 后淡出移除"
     # 句数不同的段（中文把英文的前两句并成一句）：按句长对齐，英文第 2 句对到中文并起来的那一句
     page.evaluate(WORD_AT, [PDF, 0, "09"])   # 先滚到可见处
     page.wait_for_timeout(600)
     ctrl_click(page, *page.evaluate(WORD_AT, [PDF, 0, "09"]))
-    wait_until(page, f"document.querySelectorAll('{W1} .pdf-hit-doc').length > 0")
+    wait_until(page, f"document.querySelectorAll('{W1} .sent-hit').length > 0")
     page.wait_for_timeout(700)
     covers = lambda lang, needle: page.evaluate(COVERS, [W1, "fill-09", lang, needle])  # noqa: E731
     assert covers("en", "Sentence 0 of") and not covers("en", "Paragraph 09 opens")
@@ -365,7 +365,7 @@ def test_sentence_jump_highlights_both_languages(demo_url, browser):
     pos = page.evaluate(WORD_AT, [PDF, 3, "10"])
     ctrl_click(page, *pos)
     doc = ".win:has(.doc-root)"
-    wait_until(page, f"document.querySelectorAll('{doc} .pdf-hit-doc').length > 0")
+    wait_until(page, f"document.querySelectorAll('{doc} .sent-hit').length > 0")
     win = f".win[data-id={page.get_attribute(doc, 'data-id')}]"
     page.wait_for_timeout(700)
     assert page.evaluate(COVERS, [win, "fill-10", "en", "Sentence 3 of"])
@@ -399,10 +399,23 @@ def test_long_press_on_pdf_locates_on_touch(demo_url, browser):
                         page.wait_for_timeout(ms), cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}))
     press(120)
     page.wait_for_timeout(700)
-    assert page.evaluate(f"document.querySelectorAll('{W1} .pdf-hit-doc').length") == 0, "轻点不定位"
+    assert page.evaluate(f"document.querySelectorAll('{W1} .sent-hit').length") == 0, "轻点不定位"
     press(800)
-    wait_until(page, f"document.querySelectorAll('{W1} .pdf-hit-doc').length > 0")
+    wait_until(page, f"document.querySelectorAll('{W1} .sent-hit').length > 0")
     page.wait_for_timeout(700)
     assert page.evaluate(COVERS, [W1, "fill-06", "en", "Sentence 1 of"]) and page.evaluate(COVERS, [W1, "fill-06", "zh", "第06段第1句"])
     assert not errors, errors
+    ctx.close()
+
+
+def test_download_button_saves_current_pdf(demo_url, browser):
+    """标题栏的下载按钮把当前显示的 PDF 存为“论文-文档-语言.pdf”。"""
+    ctx, page, errors = open_demo(browser, demo_url)
+    open_reader(page)
+    with page.expect_download() as info:
+        page.click(f"{PDF} .pdf-dl")
+    dl = info.value
+    assert dl.suggested_filename == "demo-main-en.pdf"
+    assert open(dl.path(), "rb").read(5) == b"%PDF-"
+    assert not errors
     ctx.close()

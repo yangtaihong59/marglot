@@ -432,6 +432,15 @@ body.legend-hidden .legend-show { display: inline-block; }
 .row.kind-float-part { padding-top: 2px; }
 .row.flash { animation: flash 1.6s var(--ease); }
 @keyframes flash { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
+/* 按句定位的高亮（sentence.js：PDF 阅读器的按句定位、遥控的 goto）：段落上的覆盖层，不改正文。强调色淡底，淡入后停一会儿淡出
+   （1.8 s，与 sentence.js 的 FLASH_MS 一致）；句子是一行行的淡底，对不上句子时整段只是一圈细描边。深色下 --soft 自动加重。 */
+.sent-hit {
+  --hit: color-mix(in srgb, var(--accent) calc(var(--soft) * 1.5), transparent);
+  position: absolute; z-index: 1; pointer-events: none; border-radius: 3px; background: var(--hit); box-shadow: 0 0 0 2px var(--hit);
+  animation: hit-fade 1.8s var(--ease) forwards;
+}
+.sent-hit.whole { background: none; box-shadow: none; border-radius: var(--r-md); outline: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; }
+@keyframes hit-fade { 0% { opacity: 0; } 8%, 62% { opacity: 1; } 100% { opacity: 0; } }
 .row-head {
   position: relative;
   display: flex;

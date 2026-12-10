@@ -230,6 +230,28 @@ def test_default_layout_toc_left_doc_right(browser, live_url):
     ctx.close()
 
 
+def test_split_drag_previews_then_saves_once(browser, live_url):
+    """拖窗间分隔条：拖动中窗口跟手变宽，但布局状态不变、不写存储；松手才定下比例并保存一次。"""
+    ctx, page, errors = open_shell(browser, live_url, single=False)
+    page.wait_for_selector(".win[data-id=w2] .toc a")
+    page.evaluate("""(() => { window.__saves = 0; const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { if (k === 'paper-review:tiling') window.__saves += 1; return set.call(this, k, v); }; })()""")
+    sp = page.locator('.ws:not(.off) > .split[data-path=""]').bounding_box()
+    toc0 = page.locator(".win[data-id=w2]").bounding_box()["width"]
+    page.mouse.move(sp["x"] + sp["width"] / 2, 500)
+    page.mouse.down()
+    page.mouse.move(sp["x"] + 200, 500, steps=10)
+    page.wait_for_timeout(100)
+    assert page.locator(".win[data-id=w2]").bounding_box()["width"] > toc0 + 150
+    assert ws_state(page)["tree"]["ratio"] == 0.28 and page.evaluate("window.__saves") == 0
+    page.mouse.up()
+    ratio = ws_state(page)["tree"]["ratio"]
+    assert ratio > 0.36 and page.evaluate("window.__saves") == 1
+    assert page.evaluate("JSON.parse(localStorage.getItem('paper-review:tiling')).workspaces['1'].tree.ratio") == ratio
+    assert errors == []
+    ctx.close()
+
+
 def test_compressed_cite_group_tooltip_lists_all(browser, live_url):
     """悬停压缩后的引用组（如 [17–19]）显示组内全部文献，不只是被悬停的那一个。"""
     ctx, page, errors = open_shell(browser, live_url)
@@ -299,6 +321,11 @@ def test_mouse_paths(browser, rich_url):
 
     # 分隔条拖动与双击
     sp = page.locator('.ws:not(.off) > .split[data-path=""]').bounding_box()
+    # 分隔条正好覆盖窗间缝，细线居中于缝
+    line = page.evaluate("""() => { const el = document.querySelector('.ws:not(.off) > .split[data-path=""]');
+      const r = el.getBoundingClientRect(), a = getComputedStyle(el, '::after');
+      return r.left + parseFloat(a.left) - parseFloat(a.width) / 2; }""")
+    assert abs(line + 1 - (sp["x"] + sp["width"] / 2)) < 0.6
     page.mouse.move(sp["x"] + sp["width"] / 2, 500)
     page.mouse.down()
     page.mouse.move(1100, 500, steps=5)

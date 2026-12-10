@@ -21,6 +21,7 @@
     const recent = new Map();   // 工作区 → 窗口按最近获得焦点排序（平板取前两个并排显示）
     let shownWs = null;
     let state = null;
+    let liveTablet = null;       // 拖平板分隔条期间的比例（松手才交给 onTabletRatio）
 
     // ---------------------------------------------------------------- 几何
     // 手机不留间隙（单窗占满）；桌面与平板四周留 GAP_OUT。
@@ -78,7 +79,7 @@
       if (pair.length === 2) {
         // 两格的比例是平板版面自己的（不入布局树），拖中间的缝调整，双击恢复一半
         const side = a.w >= a.h;
-        const first = Math.round(((side ? a.w : a.h) - GAP_IN) * handlers.tabletRatio());
+        const first = Math.round(((side ? a.w : a.h) - GAP_IN) * (liveTablet ?? handlers.tabletRatio()));
         rects.set(pair[0], side ? { ...a, w: first } : { ...a, h: first });
         rects.set(pair[1], side ? { ...a, x: a.x + first + GAP_IN, w: a.w - first - GAP_IN } : { ...a, y: a.y + first + GAP_IN, h: a.h - first - GAP_IN });
         const rect = side ? { ...a, x: a.x + first, w: GAP_IN } : { ...a, y: a.y + first, h: GAP_IN };
@@ -129,6 +130,7 @@
       drawSplitters(layer, plan.splitters);
       showWorkspace(n, anim);
       if (changed.length) setTimeout(() => handlers.onResized(changed), anim ? ANIM_MS : 0);
+      return changed;
     }
 
     // 重新播放一个只播一次的动画类。
@@ -213,16 +215,33 @@
       }
     }
     // 拖分隔条：监听挂在 window 上（每次重画都会重建分隔条元素）。
+    // 拖动中每帧只按最新比例重画本工作区（不改壳的布局状态、不保存）；松手时交给 setRatio 一次，再通知拖动中变过尺寸的窗口。
     function dragSplit(ev, el, s) {
       const box = desk.getBoundingClientRect();
       const cls = s.split === 'h' ? 'drag-h' : 'drag-v';
+      const resized = new Set();
+      let ratio = null;
+      let frame = 0;
+      const preview = () => {
+        frame = 0;
+        if (s.tablet) liveTablet = Math.min(0.75, Math.max(0.25, ratio));
+        const next = s.tablet ? state : C.updateWorkspace(state, state.active, (ws) => C.setRatio(ws, s.path, ratio));
+        for (const id of render(next, { animate: false })) resized.add(id);
+      };
       document.body.classList.add(cls);
       track(ev, (dx, dy, e) => {
         const r = s.area;
-        const ratio = s.split === 'h' ? (e.clientX - box.left - r.x - GAP_IN / 2) / (r.w - GAP_IN)
+        ratio = s.split === 'h' ? (e.clientX - box.left - r.x - GAP_IN / 2) / (r.w - GAP_IN)
           : (e.clientY - box.top - r.y - GAP_IN / 2) / (r.h - GAP_IN);
+        if (!frame) frame = requestAnimationFrame(preview);
+      }, () => {
+        cancelAnimationFrame(frame);
+        document.body.classList.remove(cls);
+        liveTablet = null;
+        if (ratio === null) return;
         setRatio(s, ratio);
-      }, () => document.body.classList.remove(cls));
+        if (resized.size) handlers.onResized([...resized]);
+      });
     }
     function setRatio(s, ratio) {
       if (!s.tablet) { handlers.onRatio(s.path, ratio); return; }

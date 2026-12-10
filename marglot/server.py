@@ -6,7 +6,7 @@
 - 论文只来自 config.toml 白名单；不接受任意文件路径；
 - 稿件源文件、构建产物、Git 只读；核心只写批注库与 paper-session/review/；插件的写入范围见各自的 capabilities。
 
-核心只挂核心路由（论文、文档、批注、已读、轮次、插件清单）；其余路由、守卫、存储都由插件经钩子提供，
+核心只挂核心路由（论文、文档、批注、已读、轮次、插件清单、界面遥控 /api/ui/…，见 remote.py）；其余路由、守卫、存储都由插件经钩子提供，
 核心不按名字认插件。
 """
 
@@ -22,7 +22,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import branding, config, gitinfo, tools
+from . import branding, config, gitinfo, remote, tools
 from . import rounds as roundsmod
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
@@ -179,6 +179,8 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
                 "orphans": orphans}
 
     host.mount(app, {"registry": registry, "get_built": get_built, "cfg": cfg})
+    app.state.remote = remote.Remote()
+    remote.mount(app, app.state.remote, json_body)
 
     @app.get("/")
     def index() -> Response:

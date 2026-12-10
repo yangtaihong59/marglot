@@ -123,7 +123,8 @@ def test_boundary_checker_catches_violations():
 NAMES = sorted({p.name for p in BUILTIN}, key=len, reverse=True)
 # 前端壳的公共脚本（应用与文档扩展在 static/shell/apps、static/shell/ext 与 drafts.js，各自属于一个插件）
 FRONT_CORE = [TOOL / "static" / "shell" / f"{name}.js" for name in (
-    "wm-core", "wm-keys", "wm-view", "shell", "review", "quote", "doc-render", "zoom", "review-bar", "poll", "touch")]
+    "wm-core", "wm-keys", "wm-view", "shell", "review", "quote", "sentence", "doc-render", "zoom", "review-bar", "poll", "remote",
+    "touch")]
 # 窗口管理器里 floats 是浮动窗口层的字段名（DESIGN.md §2），与插件 floats（浮动体位置）无关
 FRONT_WORDS = {"static/shell/wm-core.js": {"floats"}, "static/shell/wm-view.js": {"floats"}}
 # (文件, 行内必须包含的片段, 原因)。每一条都是插件名作为普通词或冻结的外部格式出现，而不是核心在识别插件。
