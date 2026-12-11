@@ -61,7 +61,7 @@ sections:
 
 **层级**：节平铺成一个列表，按 `level` 嵌套：父节是前面最近的更高层节。`\subsubsection` 也是节（没有 `\label` 时 ref 为标题文字）。节的 `answers` 与 `summary` 由子节继承。
 
-**主场与引用**：一个观点只设一个主场（段的 `home`），别处用 `cites` 引用它的 key（段或句都可写）。YAML 里只写 key；`show` 与网页把 key 显示成“主场 res-06：<该段 claim 前 20 字>”，网页上悬停看完整 claim 与所在节。
+**主场与引用**：一个观点只设一个主场（段的 `home`），别处用 `cites` 引用它的 key（段或句都可写）。YAML 里只写 key；`show` 与网页把 key 显示成“主场 res-06：&lt;该段 claim 前 20 字&gt;”，网页上悬停看完整 claim 与所在节。
 
 **承接字段（全部选填）**：节的 `takes` / `gives` / `takes_from` / `branch`，段的 `from` / `link` / `supports`，句的 `link`。它们只帮作者和 AI 把“这一层怎么接上一层”想清楚、写出来，不是模板：不要求每段都有框架句，不禁止并列或展开，没填不报任何问题。
 
@@ -173,7 +173,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | info | `list_only` | 疑点：≥4 句的句子级段落，已填的句间 rel 只有展开 / 并列，没有因此、因为、对比、让步、递进——可能只有罗列、没有推理 |
 | info | `unframed_parallel` | 疑点：连续 ≥3 项并列（首项后接 rel=并列），首项及其前没有框架或主张句——可能缺一句点明这些并列项是什么 |
 | warn | `part_unsupported` | 全文或节写了 `parts`，某部分没有任何段或直接子节的 `supports` 指向它：答案的这一部分可能没有展开 |
-| warn | `summary_missing` | 总结性顶层块（摘要/前置、引言、结论各自，含其子节）的段 / 句 answers 合起来没覆盖全文某个问题：“<块> 未总结 Qn”（块内一个 answers 都没标时不查） |
+| warn | `summary_missing` | 总结性顶层块（摘要/前置、引言、结论各自，含其子节）的段 / 句 answers 合起来没覆盖全文某个问题：“&lt;块&gt; 未总结 Qn”（块内一个 answers 都没标时不查） |
 | warn | `point_missing` | 段写了 `points` 与句子，某要点没有句子的 `point` 指向它：要点没写进正文 |
 | warn | `unknown_point` | 句的 `point` 不是本段 `points` 的序号或文字 |
 | info | `orphan_para` | 疑点：节写了 `parts`，段的 `supports` 为空或不在其中：这段可能没挂到本节结论上（孤段）；路标、元信息、图表段豁免 |
@@ -231,5 +231,5 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
   - 盲读：最近一次盲读对照，按全文 → 节间 → 段间 → 段内，读者与骨架两边原文并排；点段跳到正文；
   - `parts` / `points`、承接字段属于标注，结构页签“显示标注”时以小字显示在节问答下与段 claim 下；待写段（planned）带虚线“待写”标记、claim 变淡；
   - 引用显示为“→主场 res-06：…”，悬停看完整 claim 与所在节；超过两个时折叠为“引用 N 个主场”，悬停列出。
-- 文档扩展：正文段头显示该段 role 小徽标，悬停看 claim 与问题；有 error / warn 的段徽标为红 / 橙。段头下另有一行淡色小字“骨架 · <claim>”（页边对照；超长省略，悬停展开），点它打开骨架应用、在结构页签里展开该段所在节并闪烁该段；文档窗口漏斗面板“骨架”一节可关掉（本浏览器记住，所有文档窗口共用）。它经文档扩展的 `rowPrefix` 钩子实现：段旁的右侧栏归批注旁注所有、扩展点不提供左侧页边，所以放在段头下而非侧栏；PDF 应用（页面图像）不显示。
+- 文档扩展：正文段头显示该段 role 小徽标，悬停看 claim 与问题；有 error / warn 的段徽标为红 / 橙。段头下另有一行淡色小字“骨架 · &lt;claim&gt;”（页边对照；超长省略，悬停展开），点它打开骨架应用、在结构页签里展开该段所在节并闪烁该段；文档窗口漏斗面板“骨架”一节可关掉（本浏览器记住，所有文档窗口共用）。它经文档扩展的 `rowPrefix` 钩子实现：段旁的右侧栏归批注旁注所有、扩展点不提供左侧页边，所以放在段头下而非侧栏；PDF 应用（页面图像）不显示。
 - 改了骨架文件后，在文档窗口点更新提示条或重新载入即可刷新。
