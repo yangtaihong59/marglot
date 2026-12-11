@@ -198,7 +198,7 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         default = default_paper if default_paper in ids else (found[0].id if found else None)
         return {
             "default": default,
-            "papers": [{"id": p.id, "dir": p.name, "name": p.display_name, "source": p.source} for p in found],
+            "papers": [{"id": p.id, "dir": p.name, "name": p.display_name, "short": p.label, "source": p.source} for p in found],
         }
 
     @app.get("/api/papers/{pid}/docs")
@@ -254,6 +254,18 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
         if not result["ok"]:
             raise HTTPException(422, result["error"])
         return result
+
+    @app.post("/api/papers/{pid}/render-rules")
+    async def render_rule(pid: str, request: Request) -> dict:
+        """页面上点未识别标记选的处理方式：写入这篇论文 paper-review.toml 的 [render]，再重新解析它的全部文档。"""
+        paper = registry.paper(pid)
+        payload = await json_body(request)
+        try:
+            config.set_render_rule(paper, str(payload.get("name", "")), str(payload.get("kind", "")))
+        except (config.ConfigError, ValueError) as exc:
+            raise HTTPException(400, f"无法写入 {config.DECLARATION}：{exc}") from None
+        results = [rebuild_one(pid, d.id, None, False, False) for d in paper.docs()[0]]
+        return {"results": results, "ok": all(r["ok"] for r in results)}
 
     @app.post("/api/rebuild-all")
     def rebuild_all(compile: int = 0) -> dict:

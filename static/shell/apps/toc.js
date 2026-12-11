@@ -109,6 +109,7 @@
       const rows = src.data.rows;
       host.setTitle(src.id ? '目录' : '目录（正文）');
       host.body.querySelector('.toc-src').textContent = env.paperName(src.pid);
+      nav.classList.toggle('has-chapters', entries.some((e) => e.level === 'chapter'));  // 书籍类：节以下各缩进一级
       nav.innerHTML = entries.map((e, k) => {
         const target = e.index < 0 ? R().rowDomId(rows[0], 0) : R().rowDomId(rows[e.index], e.index);
         const sub = dual && e.partner ? `<span class="tsub" data-lang="${OTHER[lang]}">${titleHtml(e.partner.title)}</span>` : '';

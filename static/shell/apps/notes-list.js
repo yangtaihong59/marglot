@@ -24,12 +24,21 @@
       '<span class="nl-count muted"></span></div><div class="nl-list"></div></div>';
     const list = host.body.querySelector('.nl-list');
     let shownPid = null;
-    host.body.querySelector('.nl-round').value = view.round;
-    host.body.querySelector('.nl-status').value = view.status;
+    // 轮次号（遥控 ui open --round 28）不在固定选项里：临时补一个“第 N 轮”选项。
+    function syncTools() {
+      const sel = host.body.querySelector('.nl-round');
+      if (/^\d+$/.test(view.round) && !sel.querySelector(`option[value="${view.round}"]`)) {
+        sel.insertAdjacentHTML('beforeend', `<option value="${view.round}">第 ${view.round} 轮</option>`);
+      }
+      sel.value = view.round;
+      host.body.querySelector('.nl-status').value = view.status;
+    }
+    syncTools();
 
     function shown(n, store) {
       const cur = (store.currentRound() || {}).round;
-      const inRound = view.round === 'all' || (view.round === 'cur' ? n.round === cur : n.round === cur || n.status === 'open');
+      const inRound = view.round === 'all' || (/^\d+$/.test(view.round) ? n.round === +view.round
+        : view.round === 'cur' ? n.round === cur : n.round === cur || n.status === 'open');
       return inRound && (!view.status || n.status === view.status);
     }
 
@@ -88,6 +97,14 @@
     ];
     render();
     return {
+      open: (filter) => {
+        if (!filter) return;
+        if (filter.round !== undefined) view.round = String(filter.round);
+        if (filter.status !== undefined) view.status = filter.status;
+        syncTools();
+        host.save();
+        render();
+      },
       serialize: () => ({ round: view.round, status: view.status }),
       destroy: () => offs.forEach((off) => off()),
     };

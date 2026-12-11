@@ -20,6 +20,7 @@ from ...providers import FileProvider, WorktreeProvider
 from . import diff as diffmod
 from .auxdata import AuxData, parse_aux, parse_bbl, parse_bib_titles
 from .macros import Macro, UserEnv, parse_definitions, parse_env_aliases, parse_user_envs
+from .rules import RenderRules, user_rules
 from .render import BibResolver, BlockRender, Node, RefResolver, Renderer, anchor_id, has_visible_content, to_html, visible_text
 from .structure import Block, Heading, LangWalk, preamble_sources, walk_language
 from .texutil import TexError, fingerprint, match_brace, toc_title_source, uncomment
@@ -66,14 +67,16 @@ def parse_tddefs(text: str) -> dict[tuple[str, str], str]:
     return rows
 
 
-def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConfig | None = None) -> LangEnv:
+def lang_env(provider: FileProvider, lang: str, include_supp: bool, doc: DocConfig | None = None,
+             rules: RenderRules | None = None) -> LangEnv:
+    """rules：论文 [render] 的用户指定（遍历时与类文件的自动归类合并，结果在 walk.rules）。"""
     if doc is None:
-        walk = walk_language(provider, lang, include_supplement=include_supp)
+        walk = walk_language(provider, lang, include_supplement=include_supp, rules=rules)
         lang_root = None
     else:
         lang_root = doc.lang_root(lang)
         walk = walk_language(provider, lang, include_supplement=include_supp, main=PurePosixPath(doc.main(lang)).name,
-                             lang_root=lang_root, stem_ids=doc.id != "main")
+                             lang_root=lang_root, stem_ids=doc.id != "main", rules=rules)
     env = preamble_env(provider, lang, walk, lang_root)
     if walk.supp_preamble:
         supp_walk = LangWalk(lang, [], [], walk.supp_preamble, [])
@@ -340,17 +343,19 @@ def render_language(env: LangEnv, aux: AuxData, bbl: dict, bib_titles: dict, ass
                     supp: tuple[AuxData, dict] | None = None) -> Rendered:
     main_renderer = Renderer(env.lang, env.macros, env.tables, RefResolver(aux.labels),
                              BibResolver(aux.cites, bbl, bib_titles, env.cite_style), assets, env.names, env.doc_class,
-                             env.env_aliases, env.user_envs)
+                             env.env_aliases, env.user_envs, env.walk.rules)
     supp_renderer = None
     if supp is not None:
         supp_aux, supp_bbl = supp
         supp_env = env.supplement or env
         supp_renderer = Renderer(env.lang, supp_env.macros, supp_env.tables, RefResolver(supp_aux.labels),
                                  BibResolver(supp_aux.cites, supp_bbl, bib_titles, supp_env.cite_style), assets,
-                                 supp_env.names, supp_env.doc_class, supp_env.env_aliases, supp_env.user_envs)
+                                 supp_env.names, supp_env.doc_class, supp_env.env_aliases, supp_env.user_envs,
+                                 env.walk.rules)
     toc_by_level: dict[str, list[tuple[str, str]]] = {}
     for level, number, title in aux.toc:
-        toc_by_level.setdefault(level, []).append((number, title))
+        if number:  # 不编号的目录行（\\addcontentsline 加的摘要、致谢等）不参与按序对号
+            toc_by_level.setdefault(level, []).append((number, title))
 
     def run() -> tuple[list[Item], str]:
         out = []
@@ -413,7 +418,7 @@ def source(pipe, provider: FileProvider | None, lang: str) -> LangEnv:
     """钩子 doc.source：provider 为 None 时给该语言的空环境（文档没有这种语言）。"""
     if provider is None:
         return empty_env(lang)
-    return lang_env(provider, lang, pipe.include_supp, pipe.doc)
+    return lang_env(provider, lang, pipe.include_supp, pipe.doc, user_rules(pipe.paper.render_settings()))
 
 
 def bib_titles_for(pipe) -> dict:

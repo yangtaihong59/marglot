@@ -270,3 +270,35 @@ def test_single_language_doc_notes_and_submit_by_doc(browser, site):
     assert page.eval_on_selector_all("#paper-select option", "os => os.map((o) => o.value)")[-3:] == [A, B, "2030-c"]
     assert errors == []
     ctx.close()
+
+
+def test_drag_workspace_number_reorders(browser, site):
+    """拖动工作区编号调整顺序：内容（论文、窗口）随编号挪动，窗口不重开；简称显示在编号旁。"""
+    url, _ = site
+    ctx, page, errors = open_paper(browser, url, A)
+    page.click('#ws-list [data-ws="2"]')
+    page.wait_for_selector("#launcher:not([hidden]) li")
+    page.click(f'#launcher-list li:has-text("{B}")')
+    page.wait_for_selector(".win[data-id=w2] .doc-root > .row")
+    assert workspaces(page) == {"1": A, "2": B}
+    page.evaluate("document.querySelector('.win[data-id=w2]').dataset.probe = 'kept'")
+    d2 = page.locator('#ws-list [data-ws="2"]').bounding_box()
+    d1 = page.locator('#ws-list [data-ws="1"]').bounding_box()
+    page.mouse.move(d2["x"] + d2["width"] / 2, d2["y"] + d2["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(d1["x"] + 4, d1["y"] + d1["height"] / 2, steps=6)
+    assert "ws-drag-to" in page.get_attribute('#ws-list [data-ws="1"]', "class")
+    page.mouse.up()
+    wait_until(page, "Tiling.state.active === 1")
+    assert workspaces(page) == {"1": B, "2": A}
+    assert page.text_content('#ws-list [data-ws="1"] .ws-paper') == B
+    # 窗口元素原样保留（没有重建），并在编号 1 的图层里可见
+    assert page.evaluate("document.querySelector('.win[data-id=w2]').dataset.probe") == "kept"
+    assert page.evaluate("document.querySelector('.win[data-id=w2]').closest('.ws').dataset.ws") == "1"
+    assert page.is_visible(".win[data-id=w2] .doc-root")
+    # 拖完不触发切换；单击照常切换
+    page.click('#ws-list [data-ws="2"]')
+    wait_until(page, "Tiling.state.active === 2")
+    assert page.is_visible(".win[data-id=w1] .doc-root")
+    assert errors == []
+    ctx.close()

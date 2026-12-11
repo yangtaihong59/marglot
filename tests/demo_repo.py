@@ -162,7 +162,7 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.check_output([*GIT, "-C", str(repo), *args], text=True).strip()
 
 
-PLUGINS_ALL_ON = '["zh-en-sync", "sync-badges", "builds", "evidence", "evidence-ui", "round-events"]'
+PLUGINS_ALL_ON = '["zh-en-sync", "sync-badges", "builds", "evidence", "evidence-ui", "round-events", "block-edit"]'
 
 
 def build_demo(tmp: Path) -> Path:

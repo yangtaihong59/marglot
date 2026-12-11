@@ -100,7 +100,7 @@ class DocConfig:
 
 
 # config.toml 里核心自己解释的论文键；其余键（[defaults] 与 [[papers]] 合并，论文覆盖默认）进 PaperConfig.settings。
-CORE_PAPER_KEYS = {"id", "dir", "manuscript", "build_dir", "title", "name", "default_base", "page_limit"}
+CORE_PAPER_KEYS = {"id", "dir", "manuscript", "build_dir", "title", "name", "short", "default_base", "page_limit"}
 
 
 @dataclass
@@ -114,6 +114,7 @@ class PaperConfig:
     page_limit: int = 12  # 正文页数上限（以英文稿计）
     source: str = "config"  # config / discovered
     display_name: str = ""  # config.toml 的 name：界面显示的论文名
+    short: str = ""  # config.toml 的 short：工作区编号旁的简称（缺省用 id）
     # 插件读取的旧键（[defaults] 与 [[papers]] 中核心不解释的键，论文覆盖默认；值保持 TOML 原样）。
     settings: dict = field(default_factory=dict)
 
@@ -121,11 +122,23 @@ class PaperConfig:
     def name(self) -> str:
         return self.dir.name
 
+    @property
+    def label(self) -> str:
+        """对外的论文简称：界面工作区旁的简称与下载文件名都用它（config.toml 的 short，缺省用 id）。"""
+        return self.short or self.id
+
     def state_dir(self, override: Path | None = None) -> Path:
         """批注库与缓存的位置：默认 <论文>/paper-session/review/（被 */paper-session/ 忽略）。"""
         if override is not None:
             return override / self.id
         return self.dir / "paper-session" / "review"
+
+    def render_settings(self) -> dict:
+        """paper-review.toml 的 [render] 表：未识别宏与环境的处理方式（见 docs/guide/render-rules.md）。"""
+        try:
+            return tomllib.loads((self.dir / DECLARATION).read_text(encoding="utf-8")).get("render", {})
+        except (OSError, tomllib.TOMLDecodeError):
+            return {}
 
     # -- 文档 ------------------------------------------------------------------
     def docs(self) -> tuple[list[DocConfig], dict]:
@@ -137,7 +150,8 @@ class PaperConfig:
                 docs = load_declaration(self, path)
                 if docs:
                     return docs, info
-                info["errors"].append(f"{DECLARATION} 中没有 [[docs]]，改用自动猜测")
+                if not self.render_settings():  # 只有 [render] 的声明文件只给渲染规则，文档清单照常猜测
+                    info["errors"].append(f"{DECLARATION} 中没有 [[docs]]，改用自动猜测")
             except (ConfigError, tomllib.TOMLDecodeError, OSError) as exc:
                 info["errors"].append(f"{DECLARATION} 无法读取：{exc}；改用自动猜测")
             info["declared"] = False
@@ -309,6 +323,129 @@ def declaration_toml(paper: PaperConfig) -> str:
     return "\n".join(lines)
 
 
+RENDER_KINDS = ("wrap", "heading", "drop", "text", "box")
+RENDER_NAME = re.compile(r"[A-Za-z@][A-Za-z@*]{0,59}")
+TABLE_HEADER = re.compile(r"^\s*\[")
+
+
+def set_render_rule(paper: PaperConfig, name: str, kind: str) -> None:
+    """把宏 / 环境名记进论文 paper-review.toml 的 [render] 里 kind 这一行的数组，并从其他处理方式中去掉。
+
+    只改动涉及的几行（多行数组只增删相应元素行；[render.heading] / [render.expand] 子表里的同名行删去），文件其余内容与注释不变；
+    没有 [render] 时在文件末尾追加。写入前用 tomllib 检查结果。"""
+    if kind not in RENDER_KINDS:
+        raise ConfigError(f"处理方式须为 {'/'.join(RENDER_KINDS)}")
+    if not RENDER_NAME.fullmatch(name):
+        raise ConfigError(f"名字不合法：{name!r}")
+    path = paper.dir / DECLARATION
+    lines = (path.read_text(encoding="utf-8") if path.is_file() else "").splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    key = name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else f'"{name}"'
+    # 已有 [render.heading] 子表时“当作标题”写进子表（[render] 里不能再有 heading 键）。
+    to_sub = kind == "heading" and any(re.match(r"\s*\[render\.heading\]", line) for line in lines)
+    out: list[str] = []
+    table = None
+    placed = False
+
+    def add_key() -> None:  # 加在 [render] 已有内容之后、表末空行之前
+        at = len(out)
+        while at and not out[at - 1].strip():
+            at -= 1
+        out.insert(at, f'{kind} = ["{name}"]\n')
+
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if TABLE_HEADER.match(line):
+            if table == "render" and not placed and not to_sub:
+                add_key()
+                placed = True
+            table = line.strip().split("]")[0].lstrip("[").strip()
+            out.append(line)
+            if table == "render.heading" and to_sub:
+                out.append(f"{key} = {{}}\n")
+                placed = True
+            continue
+        if table == "render":
+            m = re.match(r"^(\s*)(" + "|".join(RENDER_KINDS) + r")\s*=\s*(\[.*)$", line.rstrip("\n"))
+            if m:
+                block = [line]  # 多行数组：读到方括号闭合为止
+                while not array_closed(block) and i < len(lines):
+                    block.append(lines[i])
+                    i += 1
+                add = m[2] == kind and not to_sub
+                out += edit_array(block, m[2], name, add)
+                placed = placed or add
+                continue
+        elif table in ("render.heading", "render.expand") and re.match(
+                rf'\s*(?:"{re.escape(name)}"|{re.escape(name)})\s*=', line):
+            continue
+        out.append(line)
+    if table == "render" and not placed:
+        add_key()
+        placed = True
+    if not placed:
+        out.append(("\n" if out else "") + "# 未识别的宏与环境怎样显示（名字不带反斜杠），见 Marglot 文档“渲染规则”。\n"
+                   f'[render]\n{kind} = ["{name}"]\n')
+    new = "".join(out)
+    tomllib.loads(new)  # 结果须仍是合法 TOML
+    tmp = path.with_name(f".{DECLARATION}.tmp")
+    tmp.write_text(new, encoding="utf-8")
+    tmp.replace(path)
+
+
+def array_closed(block: list[str]) -> bool:
+    try:
+        tomllib.loads("v = " + "".join(block).split("=", 1)[1])
+        return True
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def edit_array(block: list[str], kind: str, name: str, add: bool) -> list[str]:
+    """[render] 里 kind 这一项数组：去掉 name，add 时追加到末尾。单行数组整行重写（保留行尾注释）；
+    多行数组只改涉及的行，其余元素、缩进与注释不变。"""
+    values = [v for v in tomllib.loads("v = " + "".join(block).split("=", 1)[1])["v"] if v != name]
+    if add:
+        values.append(name)
+    if len(block) == 1:
+        m = re.match(r"^(\s*)(\S+\s*=\s*)(\[.*\])\s*(#.*)?$", block[0].rstrip("\n"))
+        if not values and not m[4]:
+            return []
+        array = "[" + ", ".join(f'"{v}"' for v in values) + "]"
+        return [f"{m[1]}{kind} = {array}" + (f"  {m[4]}" if m[4] else "") + "\n"]
+    element = re.compile(r"""(["'])""" + re.escape(name) + r"""\1\s*,?[ \t]*""")
+    head, bracket, rest = block[0].partition("[")
+    lines = [head + bracket + element.sub("", rest.partition("#")[0]) + "".join(rest.partition("#")[1:])]
+    for line in block[1:]:
+        code, sep, comment = line.partition("#")
+        new = element.sub("", code)
+        if new != code and not new.strip() and not comment:
+            continue  # 这一行只有这个元素：整行去掉
+        lines.append(new + sep + comment)
+    if add:
+        last = lines[-1]
+        if last.lstrip().startswith("]"):
+            prev = lines[-2] if len(lines) > 1 else ""
+            indent = re.match(r"\s*", prev)[0] if len(lines) > 2 else "    "
+            code, sep, comment = prev.rstrip("\n").partition("#")
+            if len(lines) > 2 and code.strip() and not code.rstrip().endswith((",", "[")):
+                lines[-2] = code.rstrip() + "," + (" " + sep + comment if sep else "") + "\n"
+            lines.insert(len(lines) - 1, f'{indent}"{name}",\n')
+        else:
+            at = last.rindex("]")
+            lines[-1] = last[:at].rstrip() + f', "{name}"' + last[at:]
+    try:
+        if tomllib.loads("v = " + "".join(lines).split("=", 1)[1])["v"] == values:
+            return lines
+    except tomllib.TOMLDecodeError:
+        pass
+    indent = re.match(r"\s*", block[0])[0]  # 改不出来（如注释里有 #）：重写成单行
+    return [f"{indent}{kind} = [" + ", ".join(f'"{v}"' for v in values) + "]\n"]
+
+
 @dataclass
 class Config:
     repo: Path
@@ -415,6 +552,7 @@ def load(path: Path | None = None, repo: Path | None = None) -> Config:
                 build_dir=item.get("build_dir", "build"),
                 title=item.get("title", ""),
                 display_name=str(item.get("name", "")).strip(),
+                short=str(item.get("short", "")).strip(),
                 default_base=item.get("default_base") or None,
                 page_limit=int(item.get("page_limit", 12)),
                 settings={**defaults, **{k: v for k, v in item.items() if k not in CORE_PAPER_KEYS}},

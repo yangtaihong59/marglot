@@ -1,0 +1,871 @@
+"""插件 skeleton：中文切句、段指纹、extract / check / show 与 HTTP 接口（用临时小稿件）。"""
+
+from __future__ import annotations
+
+import json
+import textwrap
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from marglot import config as configmod
+from marglot.cli import main
+from marglot.ext.skeleton import blind, reading
+from marglot.ext.skeleton import skeleton as sk
+from marglot.ext.skeleton.source import Para, Section, fingerprint, parse, split_sentences
+from marglot.server import create_app
+
+MAIN = r"""\documentclass{article}
+\begin{document}
+%%¶ abs-00
+\title{题目}
+\begin{abstract}
+%%¶ abs-01
+摘要第一句。摘要第二句。
+\end{abstract}
+
+\input{sections/intro}
+\input{macros}
+\end{document}
+"""
+INTRO = r"""\section{引言}
+\label{sec:intro}
+
+%%¶ intro-01
+滤波器很重要。它的代价是 $O(n^3)$。
+
+%%¶ intro-02
+% 这行注释不计。
+我们提出新方法；它更快！见\ref{sec:intro}。
+\label{eq:x}
+
+\subsection{贡献}
+%%¶ intro-03
+贡献一。
+
+%%¶ fig-01
+\begin{figure}[!t]
+\caption{图。说明。}
+\end{figure}
+
+\section{结果}
+\label{sec:res}
+%%¶ res-01
+\subsection{细节}
+\label{sec:res-detail}
+结果一。
+
+%%¶ res-02
+\subsubsection{小节}
+小节结果。
+"""
+
+
+def write_paper(root):
+    zh = root / "2026-x" / "manuscript-ieee" / "zh"
+    (zh / "sections").mkdir(parents=True)
+    (zh / "main.tex").write_text(MAIN, encoding="utf-8")
+    (zh / "sections" / "intro.tex").write_text(INTRO, encoding="utf-8")
+    (zh / "macros.tex").write_text(r"\newcommand{\x}{x}" + "\n", encoding="utf-8")
+    config = root / "config.toml"
+    config.write_text(f'repo = "{root}"\n[[papers]]\nid = "x"\ndir = "2026-x"\nmanuscript = "manuscript-ieee"\n',
+                      encoding="utf-8")
+    return config, zh.parent
+
+
+@pytest.fixture
+def paper(tmp_path):
+    return write_paper(tmp_path)
+
+
+def run(capsys, *argv) -> tuple[int, str]:
+    code = main(list(argv))
+    return code, capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------- 切句与指纹
+
+def test_split_sentences_basic():
+    assert split_sentences("甲。乙！丙？丁；戊") == ["甲。", "乙！", "丙？", "丁；", "戊"]
+
+
+def test_split_sentences_closers_and_protected_spans():
+    text = "他说“好。”然后$a。b$继续\\cite{x。y}，取 3.5 m，如 e.g. 例子。\\textbf{局限。}本文完。"
+    assert split_sentences(text) == ["他说“好。”", "然后$a。b$继续\\cite{x。y}，取 3.5 m，如 e.g. 例子。", "\\textbf{局限。}本文完。"]
+
+
+def test_split_sentences_skips_comments_labels_and_display_math():
+    body = "% 注释。不算\n第一句\\label{eq:a}。\n\\begin{equation}x。y\\end{equation}第二句。（括号）\n"
+    assert split_sentences(body) == ["第一句。", "\\begin{equation}x。y\\end{equation}第二句。", "（括号）"]
+
+
+def test_fingerprint_ignores_whitespace_and_comments():
+    assert fingerprint("  甲  乙\n% 注释\n丙 ") == fingerprint("甲 乙 丙")
+    assert fingerprint("甲") != fingerprint("乙")
+    assert len(fingerprint("甲")) == 8
+
+
+# ---------------------------------------------------------------------------- 节与段
+
+def test_parse_sections_and_paragraphs(paper):
+    _, ms = paper
+    secs = parse(ms / "zh" / "main.tex")
+    assert [(s.ref, s.level, [p.id for p in s.paras]) for s in secs] == [
+        ("front", 0, ["abs-00", "abs-01"]), ("sec:intro", 1, ["intro-01", "intro-02"]), ("贡献", 2, ["intro-03", "fig-01"]),
+        ("sec:res", 1, []), ("sec:res-detail", 2, ["res-01"]), ("小节", 3, ["res-02"])]  # 编号行在节标题前：段归入该节
+    p2 = secs[1].paras[1]
+    assert p2.file == "sections/intro.tex" and p2.sentences() == ["我们提出新方法；", "它更快！", "见\\ref{sec:intro}。"]
+    assert secs[4].paras[0].sentences() == ["结果一。"]
+    assert secs[5].paras[0].sentences() == ["小节结果。"] and "\\end{document}" not in secs[5].paras[0].body  # 无 label 的标题后一行不丢
+    assert [p.is_float for p in secs[2].paras] == [False, True]
+    assert secs[0].paras[1].sentences() == ["摘要第一句。", "摘要第二句。"]  # \end{abstract} 等环境行不成句
+
+
+def test_split_sentences_strips_environment_lines():
+    body = "甲。\n\\begin{itemize}[nosep]\n\\item 乙。\n\\end{itemize}\n\\begin{equation}\nx。\n\\end{equation}\n丙。"
+    assert split_sentences(body) == ["甲。", "\\item 乙。", "\\begin{equation} x。 \\end{equation} 丙。"]
+
+
+# ---------------------------------------------------------------------------- 命令行
+
+def test_extract_full_and_section(paper, capsys):
+    config, _ = paper
+    code, out = run(capsys, "skeleton", "extract", "--config", str(config), "--paper", "x")
+    data = yaml.safe_load(out)
+    assert code == 0 and data["schema"] == sk.SCHEMA and data["doc"] == "main"
+    assert [(s["ref"], s["level"]) for s in data["sections"]] == [
+        ("front", "section"), ("sec:intro", "section"), ("贡献", "subsection"), ("sec:res", "section"),
+        ("sec:res-detail", "subsection"), ("小节", "subsubsection")]
+    assert [p["id"] for p in data["sections"][2]["paras"]] == ["intro-03"]  # 图表块不出
+    assert "sentences" not in data["sections"][1]["paras"][0]
+    code, out = run(capsys, "skeleton", "extract", "--config", str(config), "--paper", "x", "--section", "sec:intro", "--sentences")
+    data = yaml.safe_load(out)
+    (sec,) = data["sections"]
+    sents = sec["paras"][1]["sentences"]
+    assert [s["hint"] for s in sents] == ["我们提出新方法；", "它更快！", "见\\ref{sec:intro}。"]
+    assert "rel" not in sents[0] and sents[1]["rel"] == ""
+
+
+def filled(ms) -> dict:
+    secs = parse(ms / "zh" / "main.tex")
+    sha = {p.id: p.sha for s in secs for p in s.paras}
+    return {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "新方法更快", "questions": {"Q1": "计算量", "Q2": "泛化"},
+        "sections": [
+            {"ref": "front", "title": "前置", "level": "section", "summary": True, "question": "全文讲什么", "answer": "更快",
+             "paras": [{"id": "abs-00", "zh": sha["abs-00"], "role": "元信息"},   # 元信息不要求 claim
+                       {"id": "abs-01", "zh": sha["abs-01"], "role": "总结", "claim": "摘要", "cites": ["r1"]}]},
+            {"ref": "sec:intro", "title": "引言", "level": "section", "question": "为什么", "answer": "因为慢",
+             "paras": [
+                 {"id": "intro-01", "zh": sha["intro-01"], "role": "动机", "claim": "代价高", "home": "cost"},
+                 {"id": "intro-02", "zh": sha["intro-02"], "role": "方法", "claim": "新方法", "cites": ["cost"],
+                  "sentences": [{"role": "主张", "gist": "提出"},
+                                {"role": "证据", "rel": "因此", "gist": "更快", "answers": ["Q1"], "cites": ["r1"]},
+                                {"role": "过渡", "rel": "展开", "gist": "见引言"}]},
+             ]},
+            {"ref": "贡献", "title": "贡献", "level": "subsection", "question": "贡献", "answer": "一条",
+             "paras": [{"id": "intro-03", "zh": sha["intro-03"], "role": "路标", "claim": "贡献一",
+                        "sentences": [{"role": "过渡", "gist": "贡献一"}]}]},   # 路标段不要求主张句
+            {"ref": "sec:res", "title": "结果", "level": "section", "paras": []},   # 只含子节：不要求 question
+            {"ref": "sec:res-detail", "title": "细节", "level": "subsection", "answers": ["Q1"], "question": "细节", "answer": "一条",
+             "paras": [{"id": "res-01", "zh": sha["res-01"], "role": "结果", "claim": "结果一很快", "home": "r1",
+                        "answers": ["Q1"]}]},   # 入口节首段标 answers：不报 question_lead
+            {"ref": "小节", "title": "小节", "level": "subsubsection", "question": "小节", "answer": "一条",
+             "paras": [{"id": "res-02", "zh": sha["res-02"], "role": "结果", "claim": "小节结果", "home": "r2",
+                        "answers": ["Q1", "Q2"], "cites": ["r1"]}]},
+        ],
+    }
+
+
+def codes(skel, ms) -> set[tuple[str, str]]:
+    return {(i["level"], i["code"]) for i in sk.check(skel, parse(ms / "zh" / "main.tex"))}
+
+
+def test_check_clean(paper):
+    _, ms = paper
+    assert sk.check(filled(ms), parse(ms / "zh" / "main.tex")) == []
+
+
+def test_check_figure_block_optional(paper):
+    _, ms = paper
+    skel = filled(ms)
+    sha = {p.id: p.sha for s in parse(ms / "zh" / "main.tex") for p in s.paras}
+    skel["sections"][2]["paras"].append({"id": "fig-01", "zh": sha["fig-01"], "role": "图表"})  # 写了也不要求 claim
+    assert codes(skel, ms) == set()
+    skel["sections"][3]["paras"] = [{"id": "fig-01", "zh": sha["fig-01"], "role": "图表"}]  # 只有图表块的节也不要求 question
+    skel["sections"][2]["paras"].pop()
+    assert codes(skel, ms) == set()
+    skel["sections"][3]["paras"][0]["role"] = "结果"   # 不标“图表”就照常要求 claim
+    assert codes(skel, ms) == {("error", "missing_claim"), ("warn", "missing_question")}
+
+
+def test_check_reports_each_problem(paper):
+    _, ms = paper
+    skel = filled(ms)
+    intro = skel["sections"][1]
+    intro["question"] = ""
+    intro["level"] = "chapter"     # 未知 level
+    intro["answers"] = ["Q7"]      # 节服务的问题不存在
+    p1, p2 = intro["paras"]
+    p1.update(role="随便", claim="", zh="00000000")
+    s = p2["sentences"]
+    s[0]["role"] = "证据"           # 没有主张句
+    s[1]["rel"] = "于是"            # 未知 rel
+    s[1]["answers"] = ["Q9"]
+    del s[1]["cites"]
+    del s[2]["rel"]                 # 非首句缺 rel
+    s.append({"role": "怪", "rel": "展开", "gist": "多出一句"})   # 未知 role + 句数不一致
+    p2["home"] = "cost"             # 主场重复
+    s[0]["cites"] = ["nowhere"]     # 句子级悬空引用
+    skel["sections"][2]["paras"] = [{"id": "gone-01", "zh": "x", "role": "总结", "claim": "不存在"}]
+    assert codes(skel, ms) == {
+        ("warn", "missing_question"), ("error", "unknown_role"), ("error", "missing_claim"), ("warn", "stale"),
+        ("warn", "no_claim_sentence"), ("error", "unknown_rel"), ("error", "unknown_question"), ("warn", "missing_rel"),
+        ("warn", "sentence_count"), ("error", "duplicate_home"), ("error", "dangling_cite"), ("error", "unknown_para"),
+        ("error", "unknown_level"), ("info", "uncovered"), ("info", "list_only"),  # 4 句只有展开（于是不算推理）
+    }   # 引言改服务 Q7 但没写 takes_from 问题编号：不是“这一问”的入口节，不报 question_lead
+    status = sk.para_status(sk.check(skel, parse(ms / "zh" / "main.tex")))
+    assert status["intro-01"]["status"] == "error" and status["intro-03"]["status"] == "info"
+
+
+def test_check_summary_only(paper):
+    _, ms = paper
+    skel = filled(ms)
+    skel["sections"][0]["paras"][1]["home"] = "fast"           # 主场在总结性节（front）
+
+    def only_summary():
+        return [i for i in sk.check(skel, parse(ms / "zh" / "main.tex")) if i["code"] == "summary_only"]
+
+    assert only_summary() == [{"level": "warn", "code": "summary_only", "para": "abs-01", "home": "fast",
+                               "message": "主张 “fast” 只在摘要/引言/结论出现，正文没有对应段"}]
+    skel["sections"][1]["summary"] = True
+    skel["sections"][1]["paras"][1]["cites"] = ["cost", "fast"]   # 只在另一个总结性节引用：仍报（cost 也变成只在引言）
+    assert {i["home"] for i in only_summary()} == {"fast", "cost"}
+    skel["sections"][4]["paras"][0]["cites"] = ["fast"]           # 正文节引用：不报
+    assert {i["home"] for i in only_summary()} == {"cost"}
+
+
+def test_check_question_mismatch(paper):
+    _, ms = paper
+    skel = filled(ms)
+    sent = skel["sections"][1]["paras"][1]["sentences"][1]
+    sent["answers"] = ["Q2"]       # 引 r1（主场所在节服务 Q1）却标 Q2
+    (it,) = [i for i in sk.check(skel, parse(ms / "zh" / "main.tex")) if i["code"] == "question_mismatch"]
+    assert it["para"] == "intro-02" and it["sentence"] == 2 and it["home"] == "r1"
+    assert it["message"] == "问题归属不一致：第 2 句标 Q2，所引主场 res-01：结果一很快（结果 › 细节）所在节服务 Q1"
+    sent["answers"] = ["Q1", "Q2"]  # 有交集：不报
+    assert ("warn", "question_mismatch") not in codes(skel, ms)
+    sent["cites"] = ["r2"]          # r2 的主场在子节，继承祖先节的 Q1；段自身标的 Q2 不算节的问题
+    sent["answers"] = ["Q2"]
+    assert ("warn", "question_mismatch") in codes(skel, ms)
+    skel["sections"][4]["answers"] = []   # 主场所在节没有标问题：不比较
+    assert ("warn", "question_mismatch") not in codes(skel, ms)
+
+
+def test_check_hints(paper):
+    """承接字段选填；疑点提示都是 info，没填不报。"""
+    _, ms = paper
+    skel = filled(ms)
+    p2 = skel["sections"][1]["paras"][1]
+
+    def hints() -> dict[str, list]:
+        out: dict[str, list] = {}
+        for i in sk.check(skel, parse(ms / "zh" / "main.tex")):
+            if i["code"] in ("list_only", "unframed_parallel", "takes_gives"):
+                assert i["level"] == "info"
+                out.setdefault(i["code"], []).append((i.get("sentence"), i["message"]))
+        return out
+
+    assert hints() == {}
+    p2["sentences"] = [{"role": "证据", "gist": "a"}, {"role": "证据", "rel": "并列", "gist": "b"},
+                       {"role": "证据", "rel": "并列", "gist": "c"}]
+    assert hints() == {"unframed_parallel": [(1, "第 1–3 句并列 3 项，前面没有框架或主张句：可能缺一句点明这些并列项是什么")]}
+    p2["sentences"].insert(0, {"role": "框架", "gist": "三件事"})    # 前面有框架句：不提示并列；4 句只有展开/并列：提示罗列
+    p2["sentences"][1]["rel"] = "展开"
+    assert hints() == {"list_only": [(None, "这段可能只有罗列、没有推理：4 句的句间关系只有展开/并列，没有因此、因为、对比、让步、递进")]}
+    p2["sentences"][3]["rel"] = "递进"
+    assert hints() == {}
+    p2.update({"from": "转折", "link": "代价高", "supports": "因为慢"})   # 段承接字段：只查 from 的词表
+    assert codes(skel, ms) == {("warn", "no_claim_sentence"), ("warn", "sentence_count")}
+    p2["from"] = "顺便"
+    assert ("error", "unknown_rel") in codes(skel, ms)
+    del p2["from"]
+
+    skel["sections"][5]["takes"] = "结果一"   # 小节是“细节”的第一个子节、细节是“结果”的第一个子节：没有上一节可比
+    skel["sections"][4]["takes"] = "结果一"
+    assert hints() == {}
+    skel["sections"][3]["takes"] = "为什么慢"  # “结果”的上一节是“引言”（“贡献”是引言的子节）
+    assert hints() == {"takes_gives": [(None, "本节写了接过“为什么慢”，来源 引言 没写 gives：可能承接没交代，请对照两者")]}
+    skel["sections"][1]["gives"] = "慢的原因"
+    assert hints() == {"takes_gives": [(None, "承接可能对不上：本节接过“为什么慢”，来源交出：引言“慢的原因”，请对照两者文字")]}
+    skel["sections"][1]["gives"] = "讲清为什么慢"  # 互相包含：不提示
+    assert hints() == {}
+
+
+def test_home_list(paper):
+    _, ms = paper
+    skel = filled(ms)
+    skel["sections"][1]["paras"][0]["home"] = ["cost", "slow"]   # 一段多个主张
+    skel["sections"][4]["paras"][0]["cites"] = ["slow"]
+    assert codes(skel, ms) == set()
+    v = sk.views(skel)
+    assert v["labels"]["slow"] == "主场 intro-01：代价高"
+    assert "⌂cost,slow" in sk.show(skel)
+    skel["sections"][4]["paras"][0]["home"] = ["r1", "slow"]
+    assert ("error", "duplicate_home") in codes(skel, ms)
+
+
+def test_show_links(paper):
+    _, ms = paper
+    skel = filled(ms)
+    intro = skel["sections"][1]
+    intro.update(takes="摘要的主旨", gives="代价")
+    intro["paras"][1].update({"from": "递进", "link": "代价", "supports": "因为慢"})
+    intro["paras"][1]["sentences"][1]["link"] = "提出"
+    out = sk.show(skel)
+    assert "- 答：因为慢\n- 接：摘要的主旨\n- 交：代价\n" in out
+    assert "（intro-02） →主场 intro-01：代价高 〈承上：递进；接：代价；支撑：因为慢〉" in out
+    assert "- [证据|因此] 更快 (Q1) →主场 res-01：结果一很快 〈接：提出〉" in out
+
+
+def test_views(paper):
+    _, ms = paper
+    v = sk.views(filled(ms))
+    assert v["labels"] == {"cost": "主场 intro-01：代价高", "r1": "主场 res-01：结果一很快", "r2": "主场 res-02：小节结果"}
+    claims = {c["key"]: c for c in v["claims"]}
+    assert [(r["para"], r["sentence"]) for r in claims["r1"]["refs"]] == [("abs-01", None), ("intro-02", 2), ("res-02", None)]
+    assert claims["r2"]["homes"][0]["path"] == "结果 › 细节 › 小节" and claims["r2"]["refs"] == []
+    q1, q2 = v["by_question"]
+    assert [s["ref"] for s in q1["sections"]] == ["sec:res-detail"] and q1["sections"][0]["para"] == "res-01"
+    assert [r["para"] for r in q1["homes"]] == ["res-01", "res-02"]       # 继承节的 Q1
+    assert [(r["para"], r["sentence"]) for r in q1["refs"]] == [("intro-02", 2)]
+    assert [r["para"] for r in q2["homes"]] == ["res-02"] and q2["refs"] == [] and q2["sections"] == []
+
+
+def test_check_and_show_commands(paper, capsys):
+    config, ms = paper
+    code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x")
+    assert code == 2  # 没有骨架文件
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(filled(ms), allow_unicode=True), encoding="utf-8")
+    code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
+    assert code == 0 and json.loads(out)["issues"] == []
+    code, out = run(capsys, "skeleton", "show", "--config", str(config), "--paper", "x")
+    assert code == 0
+    assert textwrap.dedent("""\
+        # 引言（sec:intro）
+        - 问：为什么
+        - 答：因为慢
+          - [动机] 代价高（intro-01） ⌂cost
+          - [方法] 新方法（intro-02） →主场 intro-01：代价高
+            - [主张] 提出
+            - [证据|因此] 更快 (Q1) →主场 res-01：结果一很快
+        """) in out
+    assert "# 前置（front）〔总结性〕\n" in out and "  - [元信息] —（abs-00）" in out
+    assert "# 结果（sec:res）\n\n## 细节（sec:res-detail）〔Q1〕\n- 问：细节" in out   # 只含子节的父节不写空问答
+    assert "### 小节\n- 问：小节" in out                                                 # 无 label：不重复 ref
+    code, out = run(capsys, "skeleton", "show", "--config", str(config), "--paper", "x", "--by-question")
+    assert code == 0 and textwrap.dedent("""\
+        # Q1 计算量
+        节：细节（sec:res-detail）
+        主场：
+        - res-01 [结果] 结果一很快（细节）⌂r1
+        - res-02 [结果] 小节结果（小节）⌂r2
+        引用处：
+        - intro-02 句2 [证据] 更快（引言） →主场 res-01：结果一很快
+        """) in out
+    code, out = run(capsys, "skeleton", "show", "--config", str(config), "--paper", "x", "--claims")
+    assert code == 0 and textwrap.dedent("""\
+        ## r1
+        - 主场 res-01（结果 › 细节）：结果一很快 (Q1)
+        - 引用 abs-01（前置）：摘要
+        - 引用 intro-02 句2（引言）：更快 (Q1)
+        - 引用 res-02（小节）：小节结果 (Q1,Q2)
+        """) in out
+    skel = filled(ms)
+    skel["sections"][1]["paras"][0]["claim"] = ""
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x")
+    assert code == 1 and "[error] intro-01 段缺 claim" in out
+
+
+# ---------------------------------------------------------------------------- HTTP
+
+def test_http_route(paper, tmp_path):
+    config, ms = paper
+    app = create_app(configmod.load(config), "x", tmp_path / "state")
+    with TestClient(app, base_url="http://127.0.0.1:8790") as c:
+        res = c.get("/api/papers/x/skeleton?doc=main").json()
+        assert res == {"skeleton": None, "file": "skeleton.yaml", "paras": {}, "issues": [], "views": None}
+        skel = filled(ms)
+        skel["sections"][1]["paras"][0]["zh"] = "deadbeef"
+        (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+        res = c.get("/api/papers/x/skeleton").json()
+        assert res["skeleton"]["thesis"] == "新方法更快"
+        assert res["paras"]["intro-01"]["status"] == "warn" and res["paras"]["intro-01"]["issues"][0]["code"] == "stale"
+        assert [i["code"] for i in res["issues"]] == ["stale"]
+        assert res["views"]["labels"]["r1"] == "主场 res-01：结果一很快" and len(res["views"]["by_question"]) == 2
+        assert [i["scope"] for i in res["views"]["issues"]] == ["段"] and res["views"]["reading"]["sections"] and res["views"]["map"]["columns"]
+        assert 'static/shell/apps/skeleton.js' in c.get("/").text
+
+
+# ---------------------------------------------------------------------------- 盲读对照
+
+def test_plain_text():
+    assert blind.plain(r"如\citep[见][]{a,b}所述，图~\ref{fig:x}与式\eqref{e}中 $a_{1}\label{q}$ 用 \textbf{加粗}\%。") == \
+        "如[文献]所述，图 [编号]与式[编号]中 $a_{1}$ 用 加粗%。"
+    assert blind.plain("\\item 甲 \\begin{equation}x\\label{e}\\nonumber\\end{equation}") == "· 甲 \\begin{equation}x\\end{equation}"
+
+
+def test_blind_pack_and_compare(paper, capsys, tmp_path):
+    config, ms = paper
+    code, out = run(capsys, "skeleton", "blind-pack", "--config", str(config), "--paper", "x")
+    assert code == 0 and "## 作答说明" in out
+    assert "[intro-02] 〔1〕我们提出新方法； 〔2〕它更快！ 〔3〕见[编号]。" in out
+    assert "### §1 引言\n" in out and "#### §1.1 贡献\n" in out and "##### §2.1.1 小节\n" in out and "fig-01" not in out
+    template = json.loads(out.split("```json\n")[1].split("```")[0])
+    assert [s["sec"] for s in template["sections"]] == ["0", "1", "1.1", "2", "2.1", "2.1.1"]
+    assert template["paras"][0] == {"id": "abs-00", "gist": "", "from": "", "breaks": [], "loose": ""}
+    skel = filled(ms)
+    skel["sections"][1]["paras"][1]["sentences"][1]["link"] = "新方法"
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    code, out = run(capsys, "skeleton", "blind-pack", "--config", str(config), "--paper", "x", "--section", "sec:res")
+    assert "§2 结果" in out and "§2.1.1 小节" in out and "引言" not in out and "新方法更快" not in out  # 不含骨架内容
+
+    reader = {"thesis": "新方法更快", "sections": [{"sec": "2", "takes": "方法", "gives": ""}, {"sec": "1", "takes": "", "gives": ""}],
+              "paras": [{"id": "intro-01", "gist": "代价高昂", "from": "", "breaks": [], "loose": ""},
+                        {"id": "intro-02", "gist": "代价高", "from": "因此", "breaks": [{"sentence": 2, "why": "跳了"}],
+                         "loose": "各讲各的"}]}
+    path = tmp_path / "reader.json"
+    path.write_text(json.dumps(reader, ensure_ascii=False), encoding="utf-8")
+    state = tmp_path / "state"
+    code, out = run(capsys, "skeleton", "blind-compare", "--config", str(config), "--paper", "x", "--reader", str(path),
+                    "--state-dir", str(state))
+    assert code == 0
+    assert out.index("## 全文") < out.index("## 节间") < out.index("## 段间") < out.index("读不出衔接") < out.index("读着散")
+    assert "- 读者：新方法更快\n- 骨架 thesis：新方法更快\n- 重叠：1.0" in out
+    assert "### §2 结果\n- 读者：接过“方法”；交出“—”" in out and "§1 引言" not in out   # 读者没填的节不列
+    assert out.index("| intro-02 | 0.0 |") < out.index("| intro-01 | 0.8 |")   # 重叠升序，越靠前越可能不同
+    assert "### intro-02 第 1→2 句（引言）\n- 读者：跳了\n- 前句：我们提出新方法；\n- 后句：它更快！\n- 骨架 rel：因此；骨架 link：新方法" in out
+    assert "- **intro-02**（引言）读者：各讲各的；骨架 claim：新方法；句间 rel：因此、展开" in out
+    saved = json.loads((state / "x" / "skeleton" / "blind-main.json").read_text(encoding="utf-8"))
+    assert [(p["id"], p["reader_from"]) for p in saved["paras"]] == [("intro-02", "因此"), ("intro-01", "")]
+
+    app = create_app(configmod.load(config), "x", state)
+    with TestClient(app, base_url="http://127.0.0.1:8790") as c:
+        assert c.get("/api/papers/x/skeleton/blind?doc=main").json()["report"] == saved
+    app = create_app(configmod.load(config), "x", tmp_path / "empty")
+    with TestClient(app, base_url="http://127.0.0.1:8790") as c:
+        assert c.get("/api/papers/x/skeleton/blind").json() == {"report": None}
+
+
+def test_blind_pack_blocks_and_merge(paper, capsys, tmp_path, monkeypatch):
+    config, _ = paper
+    out = tmp_path / "blocks"
+    code, listing = run(capsys, "skeleton", "blind-pack", "--config", str(config), "--paper", "x", "--out", str(out))
+    names = [line.split()[0] for line in listing.splitlines()]
+    assert code == 0 and names == ["01-0.md", "02-1.md", "03-1.1.md", "04-2.1.md", "05-2.1.1.md"]  # 无段的父节不成块
+    text = (out / "05-2.1.1.md").read_text(encoding="utf-8")
+    assert "位置：§2 结果 › §2.1 细节 › §2.1.1 小节\n上文末句：结果一。\n" in text and "[res-02] 〔1〕小节结果。" in text
+    assert "新方法更快" not in text   # 不含骨架内容
+    monkeypatch.setattr(blind, "LIMIT", 10)          # 超长按段拆块：首块答 takes、末块答 gives
+    from marglot.ext.skeleton.source import parse as parse_src
+    blocks = blind.pack_blocks(parse_src(paper[1] / "zh" / "main.tex"), "main", "sec:intro")
+    assert [b for b, _ in blocks] == ["1@1", "1@2", "1.1"]
+    tmpl = [json.loads(t.split("```json\n")[1].split("```")[0]) for _, t in blocks]
+    assert tmpl[0]["sections"] == [{"sec": "1", "title": "引言", "takes": ""}] and tmpl[1]["sections"] == [{"sec": "1", "title": "引言", "gives": ""}]
+    assert "上文末句：它的代价是 $O(n^3)$。" in blocks[1][1]
+    merged = blind.merge([{"thesis": "甲", "sections": [{"sec": "1", "takes": "a", "gives": ""}], "paras": [{"id": "p1"}]},
+                          {"sections": [{"sec": "1", "gives": "b"}], "paras": [{"id": "p2"}]}])
+    assert merged == {"thesis": "甲", "sections": [{"sec": "1", "takes": "a", "gives": "b"}], "paras": [{"id": "p1"}, {"id": "p2"}]}
+
+
+def test_zoom(paper, capsys):
+    config, ms = paper
+    skel = filled(ms)
+    skel["sections"][1].update(gives="代价")
+    skel["sections"][3].update(takes="慢的原因", answer="很快")
+    skel["sections"][1]["paras"][1].update({"from": "递进"})
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    z = lambda *a: run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", *a)[1]  # noqa: E731
+    out = z("--level", "0")
+    assert out.startswith("# 全文\n主旨：新方法更快\n- Q1 计算量\n- Q2 泛化\n## 前置\n")
+    assert "## 引言\n- 问：为什么\n- 答：因为慢\n- 交：代价\n## 结果\n- 答：很快\n- 接：慢的原因\n" in out and "贡献" not in out
+    listing = z("--level", "1")
+    assert listing.startswith("level 1：6 块（编号 字数）\nfront ") and "\nsec:res-detail " in listing
+    assert z("--level", "1", "--block", "sec:intro") == textwrap.dedent("""\
+        面包屑：主旨：新方法更快
+        # 引言（sec:intro）
+        - 问：为什么
+        - 答：因为慢
+        - 交：代价
+        - 接自 前置：—
+        - [动机] 代价高（intro-01） ⌂cost
+        - [方法] 新方法（intro-02） 〈承上：递进〉
+        - 子节 贡献：一条
+        - 下一节 结果 接过：慢的原因
+        """)
+    assert z("--level", "2", "--block", "res-02") == textwrap.dedent("""\
+        面包屑：主旨：新方法更快 → 问题：Q1 计算量 → 结果：很快 → 细节：一条 → 小节：一条
+        # res-02（小节）
+        - [结果] 小节结果（res-02） ⌂r2
+        - 上一段 res-01：结果一很快
+        """)
+    out = z("--level", "3", "--block", "intro-02")
+    assert out.endswith("- [方法] 新方法（intro-02） 〈承上：递进〉\n〔1〕我们提出新方法；\n    骨架：[主张] 提出\n"
+                        "〔2〕它更快！\n    骨架：[证据|因此] 更快\n〔3〕见[编号]。\n    骨架：[过渡|展开] 见引言\n")
+    assert out.startswith("面包屑：主旨：新方法更快 → 引言：因为慢\n")
+    code, _ = run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "2", "--block", "nope")
+    assert code != 0
+
+
+# ---------------------------------------------------------------------------- 第四轮：支撑链、总结覆盖、要点、先骨后文
+
+def found(skel, ms, *wanted) -> list[tuple]:
+    """只看指定代码的问题：[(level, code, para, sentence, message)]。"""
+    return [(i["level"], i["code"], i.get("para"), i.get("sentence"), i["message"])
+            for i in sk.check(skel, parse(ms / "zh" / "main.tex")) if i["code"] in wanted]
+
+
+def test_check_support_chain(paper):
+    _, ms = paper
+    skel = filled(ms)
+    chain = ("part_unsupported", "orphan_para")
+    intro, res = skel["sections"][1], skel["sections"][3]
+    intro["parts"] = ["慢", "快"]
+    assert found(skel, ms, *chain) == [
+        ("warn", "part_unsupported", None, None, "节 引言 答案的“慢”这一部分可能没有展开：没有段或子节的 supports 指向它"),
+        ("warn", "part_unsupported", None, None, "节 引言 答案的“快”这一部分可能没有展开：没有段或子节的 supports 指向它"),
+        ("info", "orphan_para", "intro-01", None, "这段可能没挂到本节结论上（孤段）：supports 不在本节 parts（慢、快）里"),
+        ("info", "orphan_para", "intro-02", None, "这段可能没挂到本节结论上（孤段）：supports 不在本节 parts（慢、快）里")]
+    intro["paras"][0]["supports"] = "慢"
+    intro["paras"][1]["supports"] = ["快", "别的"]
+    assert found(skel, ms, *chain) == []
+    intro["paras"][1]["supports"] = "快了"           # 不在 parts 里：孤段，且“快”没人支撑
+    assert [x[1] for x in found(skel, ms, *chain)] == ["part_unsupported", "orphan_para"]
+    intro["paras"][1]["supports"] = "快"
+
+    res["parts"] = ["结果一", "小节"]                  # 子节 supports 挂父节 parts；孙节不算直接支撑
+    skel["sections"][4]["supports"] = "结果一"
+    skel["sections"][5]["supports"] = "小节"
+    assert found(skel, ms, *chain) == [
+        ("warn", "part_unsupported", None, None, "节 结果 答案的“小节”这一部分可能没有展开：没有段或子节的 supports 指向它")]
+    del res["parts"]
+
+    skel["parts"] = ["为什么", "结果"]                 # 全文 parts 由顶层节的 supports 支撑
+    intro["supports"] = "为什么"
+    assert [x[4] for x in found(skel, ms, *chain)] == ["全文主旨的“结果”这一部分可能没有展开：没有段或子节的 supports 指向它"]
+    res["supports"] = "结果"
+    assert found(skel, ms, *chain) == []
+
+    skel["sections"][0]["parts"] = ["更快"]            # 元信息 / 路标 / 图表段豁免
+    assert [x[2] for x in found(skel, ms, *chain)] == [None, "abs-01"]
+
+
+def test_check_summary_coverage(paper):
+    _, ms = paper
+    skel = filled(ms)
+    front, intro = skel["sections"][0], skel["sections"][1]
+    assert found(skel, ms, "summary_missing") == []    # 块内一个 answers 都没标：不查
+    front["paras"][1]["answers"] = ["Q1"]
+    intro["summary"] = True                            # 引言块含子节“贡献”；各块分别统计
+    assert found(skel, ms, "summary_missing") == [
+        ("warn", "summary_missing", None, None, "前置 未总结 Q2（泛化）：块内没有段或句的 answers 含 Q2"),
+        ("warn", "summary_missing", None, None, "引言 未总结 Q2（泛化）：块内没有段或句的 answers 含 Q2")]
+    skel["sections"][2]["paras"][0]["sentences"][0]["answers"] = ["Q2"]
+    assert [x[4][:2] for x in found(skel, ms, "summary_missing")] == ["前置"]
+    front["paras"][1]["answers"] = ["Q1", "Q2"]
+    assert found(skel, ms, "summary_missing") == []
+
+    skel["questions"]["Q3"] = "可解释"                # 收束句：主张 / 小结句同时回答 ≥2 个问题而漏了其余
+    sents = intro["paras"][1]["sentences"]
+    sents[0]["answers"] = ["Q1", "Q2"]
+    sents[1]["answers"] = ["Q1", "Q2"]                 # 证据句不算收束句
+    assert found(skel, ms, "summary_roundup") == [
+        ("info", "summary_roundup", "intro-02", 1, "第 1 句像收束句（回答 Q1、Q2），但没提 Q3 可解释")]
+    intro["summary"] = False                           # 非总结性节不查
+    assert found(skel, ms, "summary_roundup") == []
+
+
+def test_check_points(paper, monkeypatch):
+    _, ms = paper
+    skel = filled(ms)
+    point_codes = ("extra_sentence", "long_point", "wordy", "point_missing", "unknown_point")
+    p2 = skel["sections"][1]["paras"][1]
+    sents = p2["sentences"]
+    p2["points"] = ["提出", "更快"]
+    sents[0]["point"], sents[1]["point"] = 1, "更快"   # 序号或文字；过渡句不要求对应要点
+    assert found(skel, ms, *point_codes) == []
+    sents[2]["role"] = "证据"
+    assert found(skel, ms, *point_codes) == [("info", "extra_sentence", "intro-02", 3, "第 3 句可能不对应任何要点（可删候选）")]
+    sents[2]["role"] = "过渡"
+    del sents[1]["point"]
+    assert [x[:2] for x in found(skel, ms, *point_codes)] == [("warn", "point_missing"), ("info", "extra_sentence")]
+    sents[1]["point"] = 5
+    assert [x[1] for x in found(skel, ms, *point_codes)] == ["unknown_point", "point_missing"]
+    sents[1]["point"] = 2
+    sents.append({"role": "证据", "rel": "展开", "gist": "再说一遍", "point": 1})
+    sents.append({"role": "证据", "rel": "展开", "gist": "又说一遍", "point": "提出"})
+    sents.append({"role": "证据", "rel": "展开", "gist": "还说一遍", "point": 1})
+    assert found(skel, ms, *point_codes) == [
+        ("info", "long_point", "intro-02", 1, "要点 1“提出”由 4 句（第 1、4、5、6 句）服务：这个要点可能写长了")]
+    del sents[3:]
+    monkeypatch.setattr(sk, "WORDY_CHARS", 5)          # 字数 / 要点数超过阈值；段级（无句）也查
+    skel["sections"][1]["paras"][0]["points"] = ["代价"]
+    assert [x[1:3] for x in found(skel, ms, *point_codes)] == [("wordy", "intro-01"), ("wordy", "intro-02")]
+    assert found(skel, ms, "wordy")[0][4] == "这段可能写长了：正文 21 字、1 个要点，平均每个要点 21 字（超过 5）"
+
+
+def test_planned_para(paper, capsys):
+    config, ms = paper
+    skel = filled(ms)
+    intro = skel["sections"][1]
+    intro["paras"].append({"id": "intro-new", "role": "方法", "claim": "待写的段", "planned": True, "points": ["一", "二"]})
+    assert sk.check(skel, parse(ms / "zh" / "main.tex")) == []   # 无指纹、正文没有：不报
+    assert "- [方法] 待写的段（intro-new） ｛要点：1 一 · 2 二｝ 〔待写〕" in sk.show(skel)
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    _, out = run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "3", "--block", "intro-new")
+    assert out.endswith("（intro-new） ｛要点：1 一 · 2 二｝ 〔待写〕\n（待写，尚无正文）\n")
+    intro["paras"][0]["planned"] = True                          # 正文已经写了：提示去掉 planned
+    assert found(skel, ms, "planned_written", "stale") == [
+        ("info", "planned_written", "intro-01", None, "正文已有此段：可去掉 planned 并补上指纹 zh")]
+
+
+def test_show_and_zoom_outline(paper, capsys):
+    config, ms = paper
+    skel = filled(ms)
+    skel["parts"] = ["为什么", "结果"]
+    intro = skel["sections"][1]
+    intro.update(parts=["慢", "快"], supports="为什么")
+    intro["paras"][1].update(points=["提出", "更快"], supports="快")
+    intro["paras"][1]["sentences"][0]["point"] = 1
+    out = sk.show(skel)
+    assert out.startswith("主旨：新方法更快 ｛分：为什么 · 结果｝\n")
+    assert "- 答：因为慢\n- ｛分：慢 · 快｝ 〈支撑：为什么〉\n" in out
+    assert "〈支撑：快〉 ｛要点：1 提出 · 2 更快｝\n    - [主张] 提出 〈要点：1〉\n" in out
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    _, out = run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "0")
+    assert out.startswith("# 全文\n主旨：新方法更快 ｛分：为什么 · 结果｝\n")
+    assert "## 引言\n- 问：为什么\n- 答：因为慢\n- ｛分：慢 · 快｝ 〈支撑：为什么〉\n" in out
+    # 自身无问答、只有子节的顶层节：列子节的问答（孙节不列）
+    assert "## 结果\n### 细节\n- 问：细节\n- 答：一条\n" in out and "### 小节" not in out
+
+
+def test_plain_link_macros():
+    assert blind.plain(r"代码见 \codeurl。另见\resultsurl、\url{http://a} 与 \href{http://x}{这里}，\nolinkurl{a@b}。") == \
+        "代码见 〔代码链接〕。另见〔链接〕、〔链接〕 与 这里，a@b。"
+
+
+# ---------------------------------------------------------------------------- 读稿、论证地图、问题排序（reading.py）
+
+VIEW_SKEL = {
+    "schema": sk.SCHEMA, "thesis": "主旨", "questions": {"Q1": "代价", "Q2": "泛化"},
+    "sections": [
+        {"ref": "sec:intro", "title": "引言", "level": "section", "answer": "引言答",
+         "paras": [{"id": "i1", "role": "动机", "claim": "旧方法慢"}, {"id": "i2", "role": "方法", "claim": "本文更快。"},
+                   {"id": "i3", "role": "路标", "claim": "全文组织"}, {"id": "i4", "role": "分析", "claim": "原因在结构", "from": "因为"}]},
+        {"ref": "sec:res", "title": "结果", "level": "section", "gives": "结果数字"},
+        {"ref": "sec:q1", "title": "代价", "level": "subsection", "answers": ["Q1"], "answer": "更便宜",
+         "paras": [{"id": "r1", "role": "路标", "claim": "本节依次看"}]},
+        {"ref": "sec:q1a", "title": "细节", "level": "subsubsection", "answer": "细节答", "paras": []},
+        {"ref": "sec:q2", "title": "泛化", "level": "subsection", "answers": ["Q2"], "answer": "能泛化", "takes": "代价结论"},
+        {"ref": "sec:end", "title": "结论", "level": "section", "answer": "收束"},
+    ],
+}
+
+
+def test_reading_joins_claims():
+    r = reading.reading(VIEW_SKEL)
+    assert r["lead"] == "主旨。全文回答两个问题：代价、泛化。"
+    intro = r["sections"][0]
+    # 动机→方法 加“为此”，路标段不进正文，from=因为 用“这是因为”；句末补句号、已有句号不重复
+    assert "".join(x["text"] for x in intro["parts"]) == "旧方法慢。为此，本文更快。这是因为原因在结构。"
+    assert [x["para"] for x in intro["parts"]] == ["i1", "i2", "i4"]
+    q1 = next(s for s in r["sections"] if s["ref"] == "sec:q1")
+    assert q1["depth"] == 1 and q1["parts"] == [{"para": "r1", "text": "更便宜。"}]  # 只有路标段时用本节 answer
+
+
+def test_argument_map_columns():
+    m = reading.argument_map(VIEW_SKEL)
+    cols = {c["q"]: [x["title"] for x in c["cards"]] for c in m["columns"]}
+    assert list(cols) == ["共用", "Q1", "Q2"]
+    assert cols == {"共用": ["引言", "结论"], "Q1": ["代价"], "Q2": ["泛化"]}  # “结果”无 answer、无子节名，不画
+    q1 = m["columns"][1]["cards"][0]
+    assert q1["subs"] == ["细节"] and q1["para"] == "r1"
+    assert m["links"] == [{"source": "sec:q1", "target": "sec:q2", "text": "代价结论"}]
+
+
+
+# ---------------------------------------------------------------------------- 第六轮：辐射、依赖链、旁支
+
+FLOW_SKEL = {
+    "schema": sk.SCHEMA, "thesis": "主旨", "parts": ["快", "稳"], "questions": {"Q1": "代价", "Q2": "泛化"},
+    "sections": [
+        {"ref": "sec:intro", "title": "引言", "level": "section", "summary": True, "answer": "三问", "gives": "三问与框架"},
+        {"ref": "sec:related", "title": "相关工作", "level": "section", "branch": True, "answer": "定位", "takes": "无关"},
+        {"ref": "sec:method", "title": "方法", "level": "section", "answer": "做法", "takes": "框架", "gives": "三档模型"},
+        {"ref": "sec:setup", "title": "设置", "level": "section", "answer": "设置", "takes_from": ["sec:intro", "sec:method"],
+         "takes": "三档模型"},
+        {"ref": "sec:res", "title": "结果", "level": "section"},
+        {"ref": "sec:q1", "title": "代价", "level": "subsection", "answers": ["Q1"], "answer": "便宜", "takes_from": "Q1",
+         "takes": "代价问题", "paras": [{"id": "a", "role": "路标", "claim": "本节回答代价"}]},
+        {"ref": "sec:q2", "title": "泛化", "level": "subsection", "answers": ["Q2"], "answer": "能泛化", "takes_from": "Q2",
+         "takes": "稳不稳", "paras": [{"id": "b", "role": "结果", "claim": "数字"}]},
+        {"ref": "sec:q2a", "title": "细节", "level": "subsubsection", "answer": "细节", "takes_from": "稳", "takes": "稳"},
+        {"ref": "sec:q3", "title": "其他", "level": "subsection", "answers": ["Q1", "Q2"], "answer": "都有", "takes_from": "Q9"},
+    ],
+}
+
+
+def flow_hints(skel) -> list[tuple]:
+    return [(i["level"], i["code"], i.get("section"), i["message"]) for i in sk.check(skel, [])
+            if i["code"] in ("takes_gives", "question_lead", "unknown_source")]
+
+
+def test_takes_from_branch_and_question_lead():
+    import copy
+    assert flow_hints(FLOW_SKEL) == [
+        ("error", "unknown_source", "sec:q3", "节 sec:q3 的 takes_from “Q9”不是节 ref、问题编号或全文 parts"),
+        # 方法默认接引言（跳过旁支“相关工作”，旁支自身的 takes 不比对）；设置接更早的引言与方法；sec:q1 接问题 Q1 的文字
+        ("info", "question_lead", "sec:q2", "节 泛化 是回答 Q2 的入口节，这一节可能缺一句点明它回答哪个问题的开头"),
+        ("info", "takes_gives", "sec:q2", "承接可能对不上：本节接过“稳不稳”，来源交出：Q2“泛化”，请对照两者文字"),
+    ]   # sec:q1 首段是路标、sec:q2a 与 sec:q3 的 takes_from 不含所答问题：不报；sec:q2a 接全文 parts“稳”
+    skel = copy.deepcopy(FLOW_SKEL)
+    skel["sections"][1]["branch"] = False   # 不再是旁支：方法默认接相关工作（没写 gives）
+    skel["sections"][6]["paras"][0]["answers"] = ["Q2"]   # 首段标 answers：不报 question_lead
+    got = flow_hints(skel)
+    assert ("info", "takes_gives", "sec:method", "本节写了接过“框架”，来源 相关工作 没写 gives：可能承接没交代，请对照两者") in got
+    assert ("info", "takes_gives", "sec:related", "承接可能对不上：本节接过“无关”，来源交出：引言“三问与框架”，请对照两者文字") in got
+    assert not [x for x in got if x[1] == "question_lead" and x[2] == "sec:q2"]
+
+
+def test_argument_map_branch_and_takes_from():
+    m = reading.argument_map(FLOW_SKEL)
+    shared = {c["ref"]: c["branch"] for c in m["columns"][0]["cards"]}
+    assert shared == {"sec:intro": False, "sec:related": True, "sec:method": False, "sec:setup": False}
+    assert m["links"] == [{"source": "sec:intro", "target": "sec:method", "text": "框架"},
+                          {"source": "sec:intro", "target": "sec:setup", "text": "三档模型"},
+                          {"source": "sec:method", "target": "sec:setup", "text": "三档模型"}]   # 问题 / parts 来源不画
+
+def test_ordered_issues():
+    issues = [sk.issue("info", "x", "句", para="i2", sentence=2), sk.issue("warn", "x", "段2", para="i2"),
+              sk.issue("error", "x", "段1", para="i1"), sk.issue("warn", "x", "节", section="sec:q1"),
+              sk.issue("info", "uncovered", "未写入", para="extra"), sk.issue("error", "schema", "全文")]
+    docs = [Section(ref="sec:intro", title="引言", level=1, paras=[Para(id=i, file="", line=0, body="") for i in ("i1", "extra", "i2")])]
+    out = reading.ordered_issues(VIEW_SKEL, issues, docs)
+    assert [i["message"] for i in out] == ["全文", "节", "段1", "未写入", "段2", "句"]
+    assert [i["scope"] for i in out] == ["全文", "节", "段", "段", "段", "句"]
+    assert out[1]["where"] == "代价" and out[3]["where"] == "引言"
+
+
+# ---------------------------------------------------------------------------- 英文稿：句数差提示与英文盲读
+
+MAIN_EN = r"""\documentclass{article}
+\begin{document}
+%%¶ abs-00 zh=0
+\title{Title}
+\begin{abstract}
+%%¶ abs-01 zh=0
+The abstract has one sentence. Code: \codeurl.
+\end{abstract}
+
+\input{sections/intro}
+\end{document}
+"""
+INTRO_EN = r"""\section{Introduction}
+\label{sec:intro}
+
+%%¶ intro-01 zh=0
+Filters matter. Their cost is $O(n^3)$.
+
+%%¶ intro-02 zh=0
+We propose a new method, and it is faster. See Section~\ref{sec:intro}.
+
+\subsection{Contributions}
+%%¶ intro-03 zh=0
+Contribution one.
+
+\section{Results}
+\label{sec:res}
+%%¶ res-01 zh=0
+\subsection{Details}
+\label{sec:res-detail}
+Result one.
+
+%%¶ res-02 zh=0
+\subsubsection{Subsection}
+Subsection result.
+"""
+
+
+def write_en(ms):
+    (ms / "sections").mkdir()
+    (ms / "main.tex").write_text(MAIN_EN, encoding="utf-8")
+    (ms / "sections" / "intro.tex").write_text(INTRO_EN, encoding="utf-8")
+
+
+def test_split_sentences_english():
+    text = r"See Fig.~\ref{a} and Eq. (1), e.g. a 0.5 m step; it fails. Why? \textbf{Not. here} $a. b$ ends! Last"
+    assert split_sentences(text, "en") == [r"See Fig.~\ref{a} and Eq. (1), e.g. a 0.5 m step;", "it fails.", "Why?",
+                                           r"\textbf{Not. here} $a. b$ ends!", "Last"]
+    assert split_sentences("Smith et al. show it. Done.", "en") == ["Smith et al. show it.", "Done."]
+
+
+def test_check_en_sentence_drop(paper, capsys):
+    config, ms = paper
+    skel = filled(ms)
+    skel["sections"][1]["paras"][1]["sentences"][1].update(link="新方法", point=1)
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
+    assert json.loads(out)["issues"] == []   # 没有英文稿：不比
+    write_en(ms)
+    code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
+    issues = json.loads(out)["issues"]
+    # intro-02：中文 3 句、英文 2 句（≤80%）提示；abs-01 中文 2 句、英文 2 句与 intro-01 不提示
+    assert [(i["level"], i["code"], i["para"]) for i in issues] == [("info", "en_sentence_drop", "intro-02")]
+    assert issues[0]["message"] == ("英文 2 句、中文 3 句：英文可能合并或删去了句子，核对衔接是否还在；"
+                                    "骨架标了承接 / 要点的句：第 2 句（link “新方法”；要点 1）")
+    assert code == 0                         # 只是 info
+
+
+def test_check_en_skips_lists():
+    zh = [Section("s", "节", 1, [Para("p", "a.tex", 1, "\\begin{itemize}\n\\item 预测。甲。\n\\item 更新。乙。\n\\end{itemize}")])]
+    en = [Section("s", "S", 1, [Para("p", "a.tex", 1, "\\begin{itemize}\n\\item Prediction: a.\n\\item Update: b.\n\\end{itemize}", "en")])]
+    issues: list = []
+    sk._check_en({"sections": []}, zh, en, issues)
+    assert issues == []
+
+
+def test_blind_pack_and_compare_en(paper, capsys, tmp_path):
+    config, ms = paper
+    write_en(ms)
+    code, out = run(capsys, "skeleton", "blind-pack", "--config", str(config), "--paper", "x", "--lang", "en")
+    assert code == 0 and out.startswith("# 盲读阅读包（main，英文稿）") and "作答仍一律用中文写" in out
+    assert "[intro-02] 〔1〕We propose a new method, and it is faster. 〔2〕See Section [编号]." in out
+    assert "Code: 〔代码链接〕." in out and "### §1 Introduction\n" in out   # 宏与中文同样处理
+    blocks = tmp_path / "blocks"
+    code, _ = run(capsys, "skeleton", "blind-pack", "--config", str(config), "--paper", "x", "--lang", "en", "--out", str(blocks))
+    assert "英文稿" in (blocks / "02-1.md").read_text(encoding="utf-8")
+
+    skel = filled(ms)
+    skel["sections"][1]["paras"][1]["sentences"][1]["link"] = "新方法"
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    reader = {"thesis": "新方法更快", "sections": [{"sec": "1", "takes": "", "gives": "方法"}],
+              "paras": [{"id": "intro-02", "gist": "提出新方法", "from": "因此", "breaks": [{"sentence": 2, "why": "跳了"}],
+                         "loose": ""}]}
+    path = tmp_path / "reader.json"
+    path.write_text(json.dumps(reader, ensure_ascii=False), encoding="utf-8")
+    state = tmp_path / "state"
+    code, out = run(capsys, "skeleton", "blind-compare", "--config", str(config), "--paper", "x", "--lang", "en",
+                    "--reader", str(path), "--state-dir", str(state))
+    assert code == 0 and out.startswith("# 盲读对照（main，英文稿）")
+    assert "| intro-02 |" in out and "新方法 | 因此 / " in out          # 读者中文要点与中文骨架 claim 按段编号并排
+    # 断裂句给英文原句；英文 2 句、骨架 3 句，句号对不上，不附骨架的 rel / link
+    assert ("### intro-02 第 1→2 句（引言）\n- 读者：跳了\n- 前句：We propose a new method, and it is faster.\n"
+            "- 后句：See Section [编号].\n\n") in out
+    saved = json.loads((state / "x" / "skeleton" / "blind-main-en.json").read_text(encoding="utf-8"))
+    assert saved["lang"] == "en" and not (state / "x" / "skeleton" / "blind-main.json").exists()
+    app = create_app(configmod.load(config), "x", state)
+    with TestClient(app, base_url="http://127.0.0.1:8790") as c:
+        assert c.get("/api/papers/x/skeleton/blind?doc=main&lang=en").json()["report"] == saved
+        assert c.get("/api/papers/x/skeleton/blind?doc=main").json() == {"report": None}

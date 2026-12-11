@@ -257,7 +257,7 @@ def _group_end(rows: list[dict], target: int, item) -> int:
 def recompute_sections(rows: list[dict]) -> None:
     section_index = -1
     for index, row in enumerate(rows):
-        if row["type"] == "heading" and row.get("level") in ("part", "section", "subsection", "subsubsection"):
+        if row["type"] == "heading" and row.get("level") in ("part", "chapter", "section", "subsection", "subsubsection"):
             section_index = index
         elif row["type"] == "block":
             row["section"] = section_index

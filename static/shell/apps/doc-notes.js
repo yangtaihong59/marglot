@@ -4,6 +4,10 @@
 // 一个窗口改了批注，同一论文的其他窗口随事件 'review' 一起重画。
 'use strict';
 (function () {
+  const K = window.WmKeys;
+  K.registerApp('KeyJ', '下一条已提交的待处理批注');
+  K.registerApp('KeyK', '上一条已提交的待处理批注');
+  K.registerApp('KeyN', '收起 / 展开全部批注');
   const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
   const TAGS = ['措辞', '逻辑', '数据核对', '删减', '引用'];
   const NV_ROUNDS = { focus: '本轮 + 待处理', cur: '仅本轮', all: '全部轮次' };
@@ -27,6 +31,7 @@
   function setCollapsed(on) {
     document.body.classList.toggle('notes-collapsed', on);
     window.Tiling.env.prefs.set('notesCollapsed', on);
+    window.Tiling.env.emit('notesCollapsed', on);
   }
 
   window.DocNotes = function DocNotes(win) {
@@ -73,6 +78,8 @@
     const findNote = (id) => docNotes.find((n) => n.id === +id);
     const rowElOfNote = (n) => win.rowElOf(n.para_id);
     const noteEl = (id) => root.querySelector(`.note[data-id="${id}"]`);
+    // 告诉其他部件（如旁注 doc-rail.js）：批注卡变了（notesChanged）、焦点变了（noteFocus(id, sticky)）。
+    const tell = (hook, ...args) => { for (const p of win.parts()) if (p[hook]) p[hook](...args); };
 
     // ---------------------------------------------------------------- 卡片
     function replyHtml(note) {
@@ -102,7 +109,7 @@
       const more = win.parts().map((p) => (p.noteActions ? p.noteActions(note) : '')).join('');
       return `<div class="note-actions">${extras}<span class="grow"></span>${judge}${more}</div>`;
     }
-    function noteHtml(note, row) {
+    function noteHtml(note, row, hist = false) {
       const tools = editable(note)
         ? '<span class="note-tools"><button class="link act-edit" type="button">编辑</button><button class="link danger act-delete" type="button">删除</button></span>'
         : `<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">${LOCK_SVG}已提交</span>`;
@@ -112,16 +119,12 @@
         (note.quote ? '<span class="chip stale quote-missing" title="引文在当前段落中找不到（段落可能已改）">引文未在段中</span>' : '');
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
-      return `<article class="note st-${note.status}" data-id="${note.id}">` +
+      return `<article class="note st-${note.status}${hist ? ' hist' : ''}" data-id="${note.id}">` +
         `<div class="note-meta"><span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span>` +
-        `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id} · 第 ${note.round} 轮 · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
+        (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
+        `<span class="when" title=""${esc(fmtTime(note.created_at))}">#${note.id} · 第 ${note.round} 轮 · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
         (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
         `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note, extras)}</article>`;
-    }
-    function foldedHtml(note) {
-      return `<article class="note folded st-${note.status}" data-id="${note.id}" title="点击展开这条批注">` +
-        `<span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span> ` +
-        `<span class="fold-meta">#${note.id} · 第 ${note.round} 轮</span> <span class="fold-text">${esc(firstLine(note.text))}</span></article>`;
     }
 
     // 一段的批注区：可见的卡片 +（展开历史时）折叠的历史卡片；编辑框保留；计数徽标；引文高亮。
@@ -134,7 +137,7 @@
       const shown = list.filter(noteVisible);
       const hidden = list.filter((n) => !noteVisible(n));
       const histOpen = NV.hist.has(pid);
-      box.innerHTML = shown.map((n) => noteHtml(n, row)).join('') + (histOpen ? hidden.map(foldedHtml).join('') : '');
+      box.innerHTML = shown.map((n) => noteHtml(n, row)).join('') + (histOpen ? hidden.map((n) => noteHtml(n, row, true)).join('') : '');
       if (editor) {
         box.appendChild(editor);
         const art = editor.dataset.noteId && box.querySelector(`.note[data-id="${editor.dataset.noteId}"]`);
@@ -154,6 +157,7 @@
       badge.textContent = `批注 ${shown.length}`;
       badge.title = `${list.length} 条批注（待处理 ${list.filter((n) => n.status === 'open').length}）；点击展开或收起本段批注`;
       applyMarks(el, list);
+      tell('notesChanged');
     }
 
     function rerenderAll() {
@@ -223,10 +227,12 @@
       root.querySelectorAll('.note.active, mark.qmark.active, .math.qmark-math.active').forEach((x) => x.classList.remove('active'));
       root.querySelectorAll('.row.linked').forEach((r) => r.classList.remove('linked'));
       const art = id != null && noteEl(id);
-      if (!art) return;
-      art.classList.add('active');
-      marksFor(id).forEach((m) => m.classList.add('active'));
-      art.closest('.row').classList.add('linked');
+      if (art) {
+        art.classList.add('active');
+        marksFor(id).forEach((m) => m.classList.add('active'));
+        art.closest('.row').classList.add('linked');
+      }
+      tell('noteFocus', art ? id : null, sticky);
     }
     // 把元素滚到窗口中部（不在可见区内才滚）。
     function ensureVisible(el) {
@@ -241,8 +247,7 @@
     }
     // 点一条批注：粘住，滚到引文（不在视野内时），闪一下段落与引文。
     function focusNote(id) {
-      let art = noteEl(id);
-      if (art && art.classList.contains('folded')) { NV.reveal.add(+id); renderNotes(art.closest('.row')); art = noteEl(id); }
+      const art = noteEl(id);
       const row = art && art.closest('.doc-root > .row');
       if (!row) return;
       setActive(+id, { sticky: true });
@@ -306,6 +311,7 @@
       const rowEl = box.closest('.row');
       rowEl.classList.remove('has-editor');
       markLive(rowEl, null, '');
+      tell('notesChanged');
     }
 
     function editorHtml(el, note, captured, paras) {
@@ -357,6 +363,7 @@
       });
       form.addEventListener('submit', (ev) => { ev.preventDefault(); saveNote(el, form, note); });
       if (!note && captured) markLive(el, lang || 'auto', captured);
+      tell('notesChanged');
       // 触屏上编辑框是贴底的面板（shell.css），不滚动：滚动会把整页（顶栏）推出屏幕。
       const touch = env.mode() !== 'desk';
       text.focus({ preventScroll: touch });
@@ -456,10 +463,12 @@
     function onClick(ev, t, rowEl) {
       if (!rowEl) return false;
       if (t.closest('.act-note')) { openEditor(rowEl, selectionFor(rowEl)); return true; }
-      if (t.closest('.note-count')) { rowEl.classList.toggle('notes-open'); return true; }
+      if (t.closest('.note-count')) { rowEl.classList.toggle('notes-open'); tell('notesChanged'); return true; }
       if (t.closest('.hist-count')) {
         const pid = rowEl.dataset.pid;
         if (NV.hist.has(pid)) NV.hist.delete(pid); else NV.hist.add(pid);
+        // 全部收起时，展开历史同时展开本段（历史卡片与普通卡片一样受收起管理）
+        if (NV.hist.has(pid) && document.body.classList.contains('notes-collapsed')) rowEl.classList.add('notes-open');
         renderNotes(rowEl);
         return true;
       }
@@ -582,6 +591,14 @@
     }
 
     // 同一论文的批注变了（本窗口或其他窗口的操作）：重画。
+    // 按 n（全部收起 / 展开）时，单段展开、展开的历史与临时显示一并复位，所有批注同一口径
+    const offCollapse = env.on('notesCollapsed', () => {
+      if (!win.data) return;
+      NV.hist.clear();
+      NV.reveal.clear();
+      for (const el of win.rowEls()) el.classList.remove('notes-open');
+      rerenderAll();
+    });
     const off = env.on('review', (e) => { if (e.pid === win.pid && e.kind === 'notes' && win.data) rerenderAll(); });
 
     const countHtml = '<button class="badge note-count" type="button" hidden></button><button class="badge hist-count" type="button" hidden></button>';
@@ -592,6 +609,7 @@
       provides: {
         notes: {
           visible: noteVisible,
+          marksFor,
           show(id) {
             const n = findNote(id);
             const el = n && rowElOfNote(n);
@@ -619,7 +637,7 @@
           env.toast(on ? '批注已全部收起；点段落旁的“批注 n”可单独展开' : '批注已全部展开');
         },
       },
-      destroy() { off(); SELECTION.unregister(root); },
+      destroy() { off(); offCollapse(); SELECTION.unregister(root); },
     };
   };
 

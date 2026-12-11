@@ -352,7 +352,7 @@ def rebuild_one(cfg, paper, did: str, args, host: PluginHost) -> int:
           f"仅中文 {len(stats['zh_only'])}，仅英文 {len(stats['en_only'])}")
     for lang in ("zh", "en"):
         r = stats["render"][lang]
-        print(f"  [{lang}] 未识别宏 {r['unknown_macros']} {r['unknown_macro_names'] or ''}；未解析引用 {len(r['unresolved_refs'])}；"
+        print(f"  [{lang}] 未识别宏 {r['unknown_macros']} {r['unknown_macro_names'] or ''}；未识别环境 {r['unknown_envs'] or 0}；未解析引用 {len(r['unresolved_refs'])}；"
               f"未解析引文 {len(r['unresolved_cites'])}；按源码推算的标签 {len(r['refs_from_source'])}；"
               f"编号与源码不一致 {len(r['ref_mismatch'])}；表格降级为源码 {r['table_fallbacks']}")
     print(f"  对比基准 {base['ref']}（{base['short']}）：本轮修改 {stats['changed']} 处，删除 {stats['deleted']} 段"

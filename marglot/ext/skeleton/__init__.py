@@ -1,0 +1,133 @@
+"""内置插件 skeleton：论文的论证骨架（全文 → 节 → 段 → 句），存于稿件目录的 skeleton.yaml（只对中文主稿）。
+
+- 命令行（也是 MCP 工具）：``skeleton extract | check | show | zoom | blind-pack | blind-compare``；
+- HTTP：``GET /api/papers/{pid}/skeleton?doc=main``，``GET /api/papers/{pid}/skeleton/blind?doc=main[&lang=en]``（最近一次盲读对照）；
+- 前端：应用“骨架”、段头的段作用徽标与段首的骨架主张（页边对照）（static/shell/apps/skeleton.js、static/skeleton.css）。
+
+对稿件只读；骨架文件由人或 AI 编辑，网页只读。格式见 docs/skeleton.md。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ...plugins import Plugin, PluginContext
+from . import blind, reading, zoom
+from . import skeleton as sk
+
+
+def blind_file(state_dir, doc_id: str, lang: str = "zh"):
+    """最近一次盲读对照的数据：<state_dir>/skeleton/blind-<doc>.json，英文稿为 blind-<doc>-en.json（在 paper-session 下，不入库）。"""
+    return state_dir / "skeleton" / f"blind-{doc_id}{'-en' if lang == 'en' else ''}.json"
+
+
+def payload(doc, filename: str) -> dict:
+    """接口与 check --json 共用：骨架、逐段状态、全部问题与视图数据（读稿、论证地图、排好序的问题、按问题、主张索引）。
+    没有骨架文件时 skeleton 为 null。"""
+    path = sk.skeleton_path(doc, filename)
+    skel = sk.load(path)
+    if skel is None:
+        return {"skeleton": None, "file": path.name, "paras": {}, "issues": [], "views": None}
+    sections = sk.parse_doc(doc)
+    issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if doc.en else None)
+    views = {**sk.views(skel), "reading": reading.reading(skel), "map": reading.argument_map(skel),
+             "issues": reading.ordered_issues(skel, issues, sections)}
+    return {"skeleton": skel, "file": path.name, "paras": sk.para_status(issues), "issues": issues, "views": views}
+
+
+def add_parser(sub, add_common) -> None:
+    p = sub.add_parser("skeleton", help="论证骨架：extract 生成空骨架、check 检查、show 打印大纲 / 按问题 / 主张索引、"
+                                        "zoom 按层级逐块看、blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架")
+    add_common(p)
+    p.add_argument("action", choices=("extract", "check", "show", "zoom", "blind-pack", "blind-compare"))
+    p.add_argument("--paper", required=True)
+    p.add_argument("--doc", default="main")
+    p.add_argument("--section", default=None,
+                   help="extract / blind-pack：只要这一节（节的 \\label，无 label 时为标题文字；blind-pack 含其子节）")
+    p.add_argument("--level", type=int, choices=(0, 1, 2, 3), default=0,
+                   help="zoom：0 全文、1 一节、2 一段、3 一段原文（逐句核对）")
+    p.add_argument("--block", default=None, help="zoom：块编号（节 ref 或段编号）；不给时列出该层全部块与字数")
+    p.add_argument("--out", default=None, help="blind-pack：分块导出到这个目录（每块一个文件，便于每块单独派读者）")
+    p.add_argument("--reader", action="append", default=None,
+                   help="blind-compare：读者按阅读包模板写的 reader.json；分块派读时可给多次，作答合并后对照")
+    p.add_argument("--lang", choices=("zh", "en"), default="zh",
+                   help="blind-pack / blind-compare：读哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
+    p.add_argument("--sentences", action="store_true", help="extract：每段切句，每句给原文前 20 字作提示")
+    p.add_argument("--json", action="store_true", help="check：输出 JSON")
+    view = p.add_mutually_exclusive_group()
+    view.add_argument("--by-question", action="store_const", const="question", dest="view",
+                      help="show：每个问题下的节、主场段与引用处")
+    view.add_argument("--claims", action="store_const", const="claims", dest="view",
+                      help="show：主张索引（每个主场 key 的主场段与全部引用处）")
+
+
+def setup(ctx: PluginContext) -> None:
+    filename = ctx.config.get("file", "skeleton.yaml")
+
+    def run(cfg, paper, args) -> int:
+        doc = paper.doc(args.doc)
+        if args.action == "extract":
+            print(sk.extract(sk.parse_doc(doc), doc.id, args.section, args.sentences), end="")
+            return 0
+        if args.action == "blind-pack" and args.out:
+            out = Path(args.out)
+            out.mkdir(parents=True, exist_ok=True)
+            for k, (bid, text) in enumerate(blind.pack_blocks(sk.parse_doc(doc, args.lang), doc.id, args.section, args.lang), 1):
+                name = f"{k:02d}-{bid.replace('@', '-')}.md"
+                (out / name).write_text(text, encoding="utf-8")
+                print(f"{name} {len(text)}")
+            return 0
+        if args.action == "blind-pack":
+            print(blind.pack(sk.parse_doc(doc, args.lang), doc.id, args.section, args.lang), end="")
+            return 0
+        path = sk.skeleton_path(doc, filename)
+        if not path.is_file():
+            raise FileNotFoundError(f"没有骨架文件 {path}；先用 skeleton extract 生成")
+        if args.action == "blind-compare":
+            if not args.reader:
+                raise ValueError("blind-compare 需要 --reader reader.json")
+            reader = blind.merge([json.loads(Path(f).read_text(encoding="utf-8")) for f in args.reader])
+            res = blind.compare(sk.load(path), sk.parse_doc(doc, args.lang), reader, args.lang)
+            out = blind_file(paper.state_dir(args.state_dir), doc.id, args.lang)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+            print(blind.report(res), end="")
+            return 0
+        if args.action == "zoom":
+            print(zoom.zoom(sk.load(path), sk.parse_doc(doc), args.level, args.block), end="")
+            return 0
+        if args.action == "show":
+            print(sk.show(sk.load(path), args.view or "tree"), end="")
+            return 0
+        res = payload(doc, filename)
+        if args.json:
+            print(json.dumps({"file": str(path), "issues": res["issues"]}, ensure_ascii=False, indent=1))
+        else:
+            counts = {lv: sum(i["level"] == lv for i in res["issues"]) for lv in sk.LEVELS}
+            print(f"{path}：error {counts['error']}，warn {counts['warn']}，info {counts['info']}")
+            for i in res["issues"]:
+                where = "/".join(str(i[k]) for k in ("section", "para", "sentence", "home") if k in i)
+                print(f"  [{i['level']}] {where} {i['message']}")
+        return 1 if any(i["level"] == "error" for i in res["issues"]) else 0
+
+    def routes(app, services) -> None:
+        registry = services["registry"]
+
+        @app.get("/api/papers/{pid}/skeleton")
+        def skeleton(pid: str, doc: str | None = None) -> dict:
+            return payload(registry.doc(pid, doc), filename)
+
+        @app.get("/api/papers/{pid}/skeleton/blind")
+        def skeleton_blind(pid: str, doc: str | None = None, lang: str = "zh") -> dict:
+            path = blind_file(registry.state_dir(pid), registry.doc(pid, doc).id, lang)
+            return {"report": json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None}
+
+    ctx.add_command("skeleton", add_parser, run)
+    ctx.add_routes(routes)
+    ctx.add_script("static/shell/apps/skeleton.js")
+    ctx.add_style("static/skeleton.css")
+
+
+SKELETON = Plugin(name="skeleton", version="1", summary="论证骨架：全文 → 节 → 段 → 句的主张与关系（命令行、接口、应用“骨架”与段头徽标）",
+                  setup=setup)

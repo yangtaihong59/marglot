@@ -1,4 +1,4 @@
-// 内置插件清单（23 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
+// 内置插件清单（26 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
 // 插件增删或默认值变化时只改这里（按 marglot/builtin.py 的 BUILTIN 顺序排列）。
 
 /** required：必须启用，关闭则拒绝启动；on：默认启用；public-off：公开版默认关闭，需要在 [plugins] enable 里点名 */
@@ -128,7 +128,7 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'reading-progress', group: 'ui', default: 'on',
-    summary: '逐段已读、顶栏阅读进度、未读跳转 `u`/`p`、“标为已读”、读后有改动的对比。',
+    summary: '逐段已读、顶栏阅读进度、未读跳转 `u`/`p`、“标为已读”、读后有改动的对比与汇总（顶栏“N 段读后有改动”、逐段跳转 `i`、重新标为已读）。',
     hooks: ['前端'],
   },
   {
@@ -145,6 +145,11 @@ export const plugins: PluginInfo[] = [
     name: 'drafts', group: 'ui', default: 'on',
     summary: '离线草稿与“待发送”，恢复网络后用原请求 ID 补发。',
     hooks: ['前端', 'offline'],
+  },
+  {
+    name: 'block-edit', group: 'assist', default: 'public-off', requires: ['source-latex', 'render-latex'],
+    summary: '按块编辑源码：正文块、导言块与共享文件在页面里原位编辑，正文块即时预览，乐观锁写回 `.tex`（不提交 Git）。',
+    hooks: ['路由 /api/papers/{pid}/blocks…', '前端'],
   },
 ]
 

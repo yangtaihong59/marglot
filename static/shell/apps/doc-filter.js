@@ -3,7 +3,7 @@
 // 面板里的其他选项（批注显示、对比基准、改动段落显示对比……）由各部分的 panel() 给出。
 'use strict';
 (function () {
-  const LEVEL = { part: 0, section: 1, subsection: 2, subsubsection: 3 };
+  const LEVEL = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };
   const FUNNEL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4l-2.6 1.2V8.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
 
   // 每个标题管到下一个同级或更高级标题之前。

@@ -1,0 +1,47 @@
+/* 按块编辑（插件 block-edit，static/shell/ext/block-edit.js）：段内源码编辑器、预览、冲突说明与文档顶部的导言 */
+.row.has-bedit .row-actions { opacity: 1; }
+.bedit { margin: var(--s-2) 0 var(--s-3); padding: var(--s-2); border: 1px solid var(--sep-strong); border-radius: var(--r-md); background: var(--surface); font: var(--t-12)/1.5 var(--ui); }
+.bedit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); }
+.bedit-gap { flex: 1; }
+.bedit-where { font: var(--t-11)/18px var(--mono); color: var(--faint); }
+.bedit-note { margin-bottom: var(--s-2); color: var(--orange); }
+.bedit-cm { border: 1px solid var(--sep-strong); border-radius: var(--r-sm); overflow: hidden; }
+.bedit-cm .cm-editor { max-height: 60vh; font-size: 13px; }
+.bedit-cm .cm-scroller { font-family: var(--mono); }
+.bedit-cm .cm-editor.cm-focused { outline: none; }
+.bedit-preview { margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px dashed var(--sep-strong); font: inherit; }
+.bedit-plabel { color: var(--faint); margin-bottom: var(--s-1); }
+.bedit-status:empty { display: none; }
+.bedit-status { margin-top: var(--s-2); }
+.bedit .warn { color: var(--red); }
+.bedit-conflict { margin-top: var(--s-2); }
+.bd-head { margin: var(--s-2) 0 var(--s-1); color: var(--muted); font-weight: 600; }
+pre.bd { margin: 0; max-height: 30vh; overflow: auto; padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); background: var(--fill-1); font: var(--t-11)/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
+.bd-add { color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.bd-del { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); text-decoration: line-through; }
+.bd-same { color: var(--muted); }
+.bd-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
+
+.preamble-box { margin: 0 0 var(--s-4); border: 1px solid var(--sep-strong); border-radius: var(--r-md); font: var(--t-12)/1.5 var(--ui); }
+.preamble-box > summary { cursor: pointer; padding: var(--s-2) var(--s-3); color: var(--muted); font-weight: 600; }
+.preamble-box .pre-body { padding: 0 var(--s-3) var(--s-3); }
+.pre-langs { margin-bottom: var(--s-2); }
+.pre-unit { margin-top: var(--s-2); }
+.pre-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); color: var(--faint); }
+.pre-head code { font: var(--t-11)/18px var(--mono); }
+.pre-head .pre-edit { margin-left: auto; }
+pre.pre-src { margin: var(--s-1) 0 0; max-height: 12em; overflow: auto; padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); background: var(--fill-2); font: var(--t-11)/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
+.pre-unit.editing pre.pre-src { display: none; }
+
+/* 手机：编辑器占满宽度，按钮加大便于点按 */
+@media (max-width: 900px) {
+  .bedit { margin-left: calc(-1 * var(--s-2)); margin-right: calc(-1 * var(--s-2)); padding: var(--s-2) var(--s-1); }
+  .bedit .btn, .preamble-box .btn { height: 36px; padding: 0 var(--s-4); font-size: var(--t-13); }
+  .bedit-tabs button { min-height: 34px; }
+  .bedit-where { order: 9; flex-basis: 100%; }
+  .bedit-cm .cm-editor { max-height: 50vh; font-size: 14px; }
+}
+.bd-mod { color: var(--muted); }
+.bd-mod del { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+.bd-mod ins { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); text-decoration: none; }
+.bedit[data-orphan]::before { content: "原来的块已不在当前文档（" attr(data-orphan) "），草稿保留在这里"; display: block; flex-basis: 100%; font-size: 12px; color: var(--warn, #b45309); }

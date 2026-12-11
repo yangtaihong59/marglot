@@ -301,6 +301,25 @@
     return next;
   }
 
+  // 调整工作区顺序：把工作区 from 整个（窗口、论文、布局）挪到编号 to，中间的依次让位；编号 1..count 本身不变。
+  // 当前工作区跟着内容走。
+  // order[k-1] = 挪动后编号 k 原来的编号。
+  function workspaceOrder(from, to, count = 9) {
+    const order = Array.from({ length: count }, (_, i) => i + 1);
+    order.splice(to - 1, 0, ...order.splice(from - 1, 1));
+    return order;
+  }
+  function moveWorkspace(state, from, to, count = 9) {
+    if (from === to) return state;
+    const next = clone(state);
+    const order = workspaceOrder(from, to, count);
+    const old = next.workspaces;
+    next.workspaces = {};
+    order.forEach((src, i) => { if (old[src]) next.workspaces[i + 1] = old[src]; });
+    next.active = order.indexOf(state.active) + 1 || state.active;
+    return next;
+  }
+
   // 改某个工作区（便于渲染层写 state = update(state, n, ws => …)）。
   function updateWorkspace(state, n, fn) {
     const next = clone(state);
@@ -312,7 +331,7 @@
     VERSION, emptyState, emptyWorkspace, serialize, deserialize,
     tiledIds, allIds, isFloating, workspaceOf, pathOf,
     layout, rectsOf, insertTiled, removeWindow, swapWindows, setRatio, toggleSplit,
-    focusWindow, neighbor, toggleFloat, toggleFullscreen, moveFloat, dockWindow, floatWindow,
+    focusWindow, neighbor, moveWorkspace, workspaceOrder, toggleFloat, toggleFullscreen, moveFloat, dockWindow, floatWindow,
     openWindow, closeWindow, switchWorkspace, moveToWorkspace, updateWorkspace,
     paperOfWindow, paperOf, canMoveTo, setPaper,
   });

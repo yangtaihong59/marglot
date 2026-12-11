@@ -3,9 +3,10 @@
 // 窗口状态：{ pid, doc, view, base, anchor: { id, offset } }（base 为对比基准，空为默认；anchor 为窗口顶部那一段与滚过它的像素）。
 //
 // 一个文档窗口由几部分组成：文档扩展（katex、figures……；带 attach 的扩展每个窗口一份，如已读、改动对比）、
-// 批注（DocNotes）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
+// 批注（DocNotes）、旁注（DocRail）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
 //   rowBadges / rowActions / headingActions / rowPrefix / foldMarks（渲染段头）、clicks（选择器 → 处理函数）、
-//   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / panel（筛选面板）、afterFilter、load、rendered、destroy、provides。
+//   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / panel（筛选面板）、afterFilter、load、rendered、viewChanged、
+//   resized（窗口尺寸变了，拖分隔条松手后）、destroy、provides；批注部件另发 notesChanged / noteFocus。
 // 段落 DOM id 在同一文档的多个窗口里会重复，所以一律在本窗口的 root 内查找，不用 document.getElementById。
 'use strict';
 (function () {
@@ -36,9 +37,10 @@
     let target = null;     // 载入完成后要跳到的锚点
     let mathIo = null;
 
-    scroller.innerHTML = '<div class="doc-banner" role="status" hidden></div><div class="doc-chips" hidden></div><div class="doc-root"><div class="loading">正在载入…</div></div>';
+    scroller.innerHTML = '<div class="doc-banner" role="status" hidden></div><div class="doc-issues" role="status" hidden></div><div class="doc-chips" hidden></div><div class="doc-root"><div class="loading">正在载入…</div></div>';
     const root = scroller.querySelector('.doc-root');
     const banner = scroller.querySelector('.doc-banner');
+    const issuesBar = scroller.querySelector('.doc-issues');
     host.tools.innerHTML = '<span class="picker doc-picker"><span class="picker-label"></span><select class="picker-native" aria-label="切换文档"></select></span>' +
       `<div class="seg" role="group" aria-label="视图：中 / 双 / 英">${VIEWS.map(([v, t]) => `<button type="button" data-view="${v}">${t}</button>`).join('')}</div>`;
     const viewCtx = () => ({ pid: st.pid, doc: st.doc, data, view: st.view, root, scroller });
@@ -70,7 +72,7 @@
     const notes = window.DocNotes(win);
     // 最后一个部件只负责告诉配套应用（目录等）筛选结果变了。
     const notify = { afterFilter: () => env.emit('doc', { id: host.id, kind: 'filter' }) };
-    const parts = [...env.exts.map((x) => (x.attach ? x.attach(win) : x)), notes, notify];
+    const parts = [...env.exts.map((x) => (x.attach ? x.attach(win) : x)), notes, window.DocRail(win), notify];
     const filter = window.DocFilter(win, parts);
     const provided = Object.assign({}, ...parts.map((p) => p.provides || {}));
     const each = (hook, ...args) => { for (const p of parts) if (p[hook]) p[hook](...args); };
@@ -85,6 +87,7 @@
         fillPicker(docs);
         render();
         showBanner(data.header.base.note || '');
+        showIssues();
       } catch (err) {
         root.innerHTML = `<div class="doc-error">载入失败：${env.esc(err.message)}</div>`;
       }
@@ -102,6 +105,78 @@
       banner.hidden = !text;
       banner.innerHTML = text ? `<span>${env.esc(text)}</span>` + (action ? `<button class="btn small" type="button">${env.esc(action)}</button>` : '') : '';
       if (action) banner.querySelector('button').addEventListener('click', fn, { once: true });
+    }
+
+    // 解析问题：渲染器没认出的环境 / 宏、降级为源码的表格（两种语言合计）。有就常驻一条提示，“定位”依次跳到正文里的淡色标记处。
+    function parseIssues() {
+      const render = (data.stats && data.stats.render) || {};
+      const count = new Map();
+      const bump = (k, n) => count.set(k, (count.get(k) || 0) + n);
+      for (const s of Object.values(render)) {
+        for (const [name, n] of Object.entries(s.unknown_envs || {})) bump(`\\begin{${name}}`, n);
+        for (const [name, n] of Object.entries(s.unknown_macro_names || {})) bump(name, n);
+        if (s.table_fallbacks) bump('降级为源码的表格', s.table_fallbacks);
+      }
+      return [...count].sort((a, b) => b[1] - a[1]);
+    }
+    let issueAt = -1;
+    function showIssues() {
+      const list = parseIssues();
+      issuesBar.hidden = !list.length;
+      if (!list.length) { issuesBar.innerHTML = ''; return; }
+      const names = list.slice(0, 6).map(([k, n]) => `<code>${env.esc(k)}</code> ×${n}`).join('、') + (list.length > 6 ? ` 等 ${list.length} 种` : '');
+      issuesBar.innerHTML = `<span>有 LaTeX 没认出（只显示了文字，点正文里的淡色标记可指定处理方式）：${names}</span>` +
+        '<button class="btn small issue-next" type="button" title="依次跳到正文里的未识别标记">定位</button>';
+      issuesBar.title = list.map(([k, n]) => `${k} ×${n}`).join('\n');
+    }
+    issuesBar.addEventListener('click', (ev) => {
+      if (!ev.target.closest('.issue-next')) return;
+      const spots = [...root.querySelectorAll('.cell .unk-mark, .cell code.unk-name, .table-source')];
+      if (!spots.length) { env.toast('当前视图里没有（可能在另一种语言或被筛选隐藏的段落里）'); return; }
+      issueAt = (issueAt + 1) % spots.length;
+      const el = spots[issueAt];
+      const row = el.closest('.row');
+      if (row) win.reveal(row);
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      win.flash(el, 'pulse');
+      env.toast(`第 ${issueAt + 1} / ${spots.length} 处`);
+    });
+
+    // 未识别标记的处理方式菜单：选好后写入这篇论文 paper-review.toml 的 [render]，服务端重新解析，这篇论文的文档窗口重载。
+    const RULES = [['wrap', '透明包装（只显示内容）'], ['heading', '当作标题'], ['drop', '忽略'], ['text', '只保留文字'], ['box', '带标签的框']];
+    let unkMenu = null;
+    const awayFromMenu = (ev) => { if (unkMenu && !unkMenu.contains(ev.target)) closeUnkMenu(); };
+    function closeUnkMenu() {
+      if (unkMenu) unkMenu.remove();
+      unkMenu = null;
+      document.removeEventListener('pointerdown', awayFromMenu, true);
+    }
+    function openUnkMenu(mark) {
+      closeUnkMenu();
+      const name = mark.dataset.unk;
+      const what = mark.dataset.unkKind === 'env' ? `环境 ${name}` : `宏 \\${name}`;
+      unkMenu = document.createElement('div');
+      unkMenu.className = 'unk-menu';
+      unkMenu.setAttribute('role', 'menu');
+      unkMenu.innerHTML = `<div class="unk-menu-head">${env.esc(what)}：怎样显示（写入 paper-review.toml）</div>` +
+        RULES.map(([kind, text]) => `<button type="button" role="menuitem" data-rule="${kind}">${text}</button>`).join('');
+      document.body.appendChild(unkMenu);
+      const r = mark.getBoundingClientRect();
+      unkMenu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - unkMenu.offsetWidth - 8))}px`;
+      unkMenu.style.top = `${r.bottom + 4 + unkMenu.offsetHeight > window.innerHeight ? Math.max(8, r.top - unkMenu.offsetHeight - 4) : r.bottom + 4}px`;
+      document.addEventListener('pointerdown', awayFromMenu, true);
+      unkMenu.addEventListener('click', async (ev) => {
+        const b = ev.target.closest('button[data-rule]');
+        if (!b) return;
+        closeUnkMenu();
+        try {
+          await env.api(`papers/${encodeURIComponent(st.pid)}/render-rules`, { method: 'POST', body: { name, kind: b.dataset.rule } });
+          env.toast(`已写入 paper-review.toml：${name} → ${b.textContent}`);
+          env.reloadDoc(st.pid);
+        } catch (err) {
+          env.toast(`写入失败：${err.message}`, true);
+        }
+      });
     }
 
     function render() {
@@ -239,6 +314,8 @@
       const rowEl = t.closest('.doc-root > .row');
       const fold = t.closest('.fold-toggle');
       if (fold) { toggleRun(fold.closest('.fold-bar').dataset.run, fold.getAttribute('aria-expanded') !== 'true'); return; }
+      const mark = t.closest('.unk-mark');
+      if (mark) { openUnkMenu(mark); return; }
       for (const p of parts) {
         for (const [sel, fn] of Object.entries(p.clicks || {})) if (rowEl && t.closest(sel)) { fn(rowEl, t, ev); return; }
       }
@@ -326,7 +403,7 @@
         host.setSub('→ ' + id.replace(/^L-(zh|en)-/, ''));
         if (data) jump(id); else target = id;
       },
-      resized: () => restoreAnchor(),
+      resized: () => { each('resized'); restoreAnchor(); },
       setView,
       win,
       showBanner,
@@ -334,7 +411,7 @@
       // 顶栏用：本窗口的论文、文档、行与阅读进度（没有已读扩展或未载入时为 null）。
       info: () => ({ pid: st.pid, doc: st.doc, base: st.base, data, rows: data ? data.rows : [],
         progress: provided.reading && data ? provided.reading.progress() : null }),
-      destroy() { if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
+      destroy() { closeUnkMenu(); if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
     };
   }
 })();

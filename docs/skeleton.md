@@ -1,0 +1,235 @@
+# 论证骨架（插件 `skeleton`）
+
+把论文“全文 → 节 → 段 → 句”的论证骨架显式写成一个 YAML 文件：作者在网页应用“骨架”里看，AI 改稿前先读骨架、改完再对照。插件对稿件只读，骨架文件由人或 AI 编辑，网页只读。
+
+## 文件与位置
+
+- 默认 `<稿件目录>/skeleton.yaml`（即正文中文主稿 `zh/main.tex` 所在文档的根目录，如 `manuscript-ieee/skeleton.yaml`）；`main` 以外的文档加后缀，如 `skeleton-supp.yaml`。
+- 文件名可在 `config.toml` 里改：`[plugins.skeleton] file = "skeleton.yaml"`。
+- 只对中文主稿写。段落编号取自中文源里的 `%%¶ <id>` 编号行，与 Marglot 网页上的段落编号一致。
+- schema：`marglot.skeleton.v1`。
+
+## 格式
+
+```yaml
+schema: marglot.skeleton.v1
+doc: main
+thesis: 一句话主旨
+parts: [速度, 精度]   # 可选（支撑链）：把 thesis 拆成几部分，由顶层节的 supports 挂上
+questions: {Q1: 有多快, Q2: 在哪些条件下成立}
+sections:
+- ref: sec:intro            # 节的 \label；没有 label 时为标题文字；第一个节标题之前的段（摘要等）在 ref: front
+  title: 引言               # 显示用（extract 写入）
+  level: section            # section / subsection / subsubsection（extract 写入；front 为 section）
+  summary: true             # 可选：总结性节（摘要/前置、引言、结论）
+  answers: [Q1]             # 可选：本节服务全文的哪些问题（子节继承）
+  question: 这节回答什么    # 只含子节、自身无段落的父节可省略 question / answer
+  answer: 一句话结论
+  takes: 接过什么           # 可选（承接）
+  gives: 交出什么           # 可选（承接）
+  takes_from: Q1            # 可选（承接）：接自哪里——节 ref、问题编号或全文 parts 之一，可写列表；不写时为上一个非旁支节
+  branch: true              # 可选：旁支节（如相关工作），不参与节间接力，下一节的默认来源跳过它
+  parts: [因为慢, 因为不稳] # 可选（支撑链）：把 answer 拆成几部分，由本节段或子节的 supports 挂上
+  supports: 速度            # 可选（支撑链）：本节挂到父节（顶层节为全文）parts 的哪一部分
+  paras:
+  - id: intro-01            # 段落编号
+    zh: 1a2b3c4d            # 中文段指纹
+    role: 动机              # 段作用（词表见下）
+    claim: 一句话主张
+    home: cost              # 可选：本段是这个主张的主场；一段多个主张时写列表 [cost, speed]
+    cites: [scale]          # 可选：引用别处主场的 key
+    answers: [Q1]           # 可选：本段回答全文的哪个问题
+    from: 递进              # 可选（承接）：与上一段的关系（rel 词表加“转折”）
+    link: 代价              # 可选（承接）：接住上一段的什么
+    supports: 因为慢        # 可选（承接 / 支撑链）：支撑本节 answer 的哪一部分；取值为本节 parts 之一即挂上（可写列表）
+    points: [代价高, 来源]   # 可选（要点）：本段要写的几个要点
+    planned: true           # 可选：骨架里先写、尚无正文的段（无指纹，不比对正文）
+    sentences:              # 可选：有它就是句子级段落
+    - role: 主张
+      gist: 短概括
+      answers: [Q1]         # 可选：本句回答全文的哪个问题
+      cites: [coverage]     # 可选：本句引用的主场 key
+    - role: 证据
+      rel: 因此             # 与上一句的关系；首句可省
+      link: 提出            # 可选（承接）：这句接住前文的哪个具体东西
+      point: 1              # 可选（要点）：本句服务本段 points 的哪一个（序号从 1 起，或要点文字）
+      gist: …
+      hint: 原文前 20 字    # extract --sentences 写入的提示，check 不读
+```
+
+粒度由文件决定：段下有 `sentences` 即句子级，否则只到段。
+
+**层级**：节平铺成一个列表，按 `level` 嵌套：父节是前面最近的更高层节。`\subsubsection` 也是节（没有 `\label` 时 ref 为标题文字）。节的 `answers` 与 `summary` 由子节继承。
+
+**主场与引用**：一个观点只设一个主场（段的 `home`），别处用 `cites` 引用它的 key（段或句都可写）。YAML 里只写 key；`show` 与网页把 key 显示成“主场 res-06：<该段 claim 前 20 字>”，网页上悬停看完整 claim 与所在节。
+
+**承接字段（全部选填）**：节的 `takes` / `gives` / `takes_from` / `branch`，段的 `from` / `link` / `supports`，句的 `link`。它们只帮作者和 AI 把“这一层怎么接上一层”想清楚、写出来，不是模板：不要求每段都有框架句，不禁止并列或展开，没填不报任何问题。
+
+**三种节间结构**：多数论文是三种结构混合，`takes_from` 与 `branch` 用来如实写出它们，不要求每节都接紧邻的上一节。
+
+| 结构 | 典型 | 骨架写法 |
+|---|---|---|
+| 辐射 | 引言提出问题与地图，后面各节回到引言回答其中一问（如结果各小节开头点明回答哪个问题） | 回答某问的节写 `takes_from: Q2`（或 `takes_from: sec:intro`），`takes` 写它接过的那一问；节首段标 `answers` 或作路标 / 引入段 |
+| 依赖链 | 方法 → 实验设置 → 结果：后面直接使用前面定义的东西，定义一次、后面引用，不重新介绍 | 默认来源（上一个非旁支节）即可；用到更早节的东西时 `takes_from` 写那一节（可列多个） |
+| 旁支 | 相关工作：只给定位，不向后交东西，可以被越过 | `branch: true`；它的下一节默认接它前面的节 |
+
+`takes_gives` 只把本节 `takes` 与来源交出的文字对照：来源是节时取它的 `gives`，是问题时取问题文字，是全文 parts 时取该部分；任一来源对上即不提示。
+
+**支撑链与要点（全部选填）**：上层每部分有下层支撑、下层不悬空。全文与节用 `parts` 把 thesis / answer 拆成几部分；段与子节的 `supports` 取所在节（顶层节取全文）的 `parts` 之一即挂上。段用 `points` 列出要写的要点，句用 `point` 指向它服务的要点。它们帮作者先把骨架想清楚、再照骨架成文，并让 `check` 用确定性规则找出没展开的部分、悬空的段与多余的句子；不是模板，没填不报。
+
+**先骨后文**：段写 `planned: true` 即可先在骨架里写出尚未成文的段（编号自取，不写 `zh`），`check` 不比对正文、不报过期；`show` / `zoom` 标“〔待写〕”，网页以虚线“待写”标记显示。与用户确认骨架后再成文；正文写好后去掉 `planned`、补上指纹（`check` 会提示）。
+
+**图表块与元信息**：以 `figure` / `table` 环境开头的编号块不是论证段落：`extract` 不写出，`check` 不报它未覆盖；若写进骨架，段 role 可用“图表”。标题、作者、关键词等段用“元信息”。这两种 role 不要求 claim。只有直接含论证段的节要求 question，只含子节的父节不要求。
+
+**段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。正文改了而骨架没跟上时，`check` 报“骨架过期”。
+
+## 词表
+
+段 `role`：
+
+| 值 | 含义 |
+|---|---|
+| 引入 | 引出话题、交代背景 |
+| 动机 | 说明问题为什么重要、现有方法缺什么 |
+| 方法 | 讲本文做法 |
+| 设定 | 实验或问题的设置、约定、数据 |
+| 结果 | 报告结果（数字、比较） |
+| 分析 | 解释结果的原因、机制 |
+| 总结 | 收束一节或全文 |
+| 路标 | 告诉读者接下来讲什么（如引言末段的组织说明）；句子级时不要求“主张”句 |
+| 定义 | 给出术语或符号的定义 |
+| 图表 | 图表块（figure / table 环境），不要求 claim |
+| 元信息 | 标题、作者、关键词等非论证段，不要求 claim |
+
+句 `role`：
+
+| 值 | 含义 |
+|---|---|
+| 主张 | 本段要读者接受的观点（每个句子级段落至少一句） |
+| 证据 | 支撑主张的数字、结果、文献 |
+| 解释 | 说明原因或机制 |
+| 举例 | 具体例子 |
+| 限定 | 条件、范围、局限 |
+| 过渡 | 承上启下 |
+| 框架 | 交代视角、对象或讨论范围 |
+| 定义 | 给出术语或符号的定义 |
+| 小结 | 收束本段 |
+
+句 `rel`（与上一句的关系）：展开、因此、因为、对比、并列、让步、递进。
+
+段 `from`（与上一段的关系）：上面的 rel 加“转折”。
+
+## 命令（也是 MCP 工具）
+
+```bash
+# 生成空骨架（节结构、段编号与指纹）；--section 只出一节，--sentences 每段切句并给原文前 20 字作提示
+python -m marglot skeleton extract --paper my-paper [--doc main] [--section sec:conclusion] [--sentences] > my-paper/manuscript/skeleton.yaml
+# 检查；有 error 时退出码为 1，没有骨架文件时为 2
+python -m marglot skeleton check --paper my-paper [--doc main] [--json]
+# 结构：节按层级用 # / ## / ### 标题 → 段 [role] claim → 句 [role|rel] gist；〔Q1〕为节服务的问题，〔总结性〕为总结性节
+python -m marglot skeleton show --paper my-paper [--doc main]
+# 按问题：每个 Q 下服务它的节、主场（段自身或所在节标了 Q 的主场段）、引用处（其余自身标了 Q 的段 / 句）
+python -m marglot skeleton show --paper my-paper --by-question
+# 主张索引：每个 home key 的主场段（编号、所在节、claim）与全部引用处（段 / 句编号与所在节）
+python -m marglot skeleton show --paper my-paper --claims
+# 金字塔逐级审读：--level 0 全文、1 一节、2 一段、3 一段原文；不给 --block 时列出该层全部块的编号与字数
+python -m marglot skeleton zoom --paper my-paper --level 1 [--block sec:q2]
+# 盲读对照：导出只含正文的阅读包（节、段、句编号，纯文本，不含任何骨架内容，附作答说明与 JSON 模板）
+python -m marglot skeleton blind-pack --paper my-paper [--section sec:method] > pack.md
+# 分块导出（每节一块、超长按段拆，每块一个文件，便于每块单独派读者）；打印文件名与字数
+python -m marglot skeleton blind-pack --paper my-paper --out paper-session/blind/pack
+# 读者（没看过骨架的人或代理）按模板写 reader.json 后对照；打印 Markdown 报告，并存到 paper-session/review/skeleton/blind-<doc>.json 供网页“盲读”页签显示
+python -m marglot skeleton blind-compare --paper my-paper --reader reader.json [--reader reader-2.json …]
+# 里程碑英文盲读：阅读包取英文稿（同样的段编号），对照仍用中文骨架；结果存 blind-<doc>-en.json
+python -m marglot skeleton blind-pack --paper my-paper --lang en --section sec:results > pack-en.md
+python -m marglot skeleton blind-compare --paper my-paper --lang en --reader reader-en.json
+```
+
+`PYTHONPATH` 若带有无关路径，用 `env -u PYTHONPATH python -m marglot …`。
+
+英文稿切句（`check` 的句数差提示、`--lang en` 盲读）：按 `.!?;` 后接空白或段末切，`e.g.`、`i.e.`、`et al.`、`Fig.`、`Eq.`、`Sec.`、`Ref.`、`vs.`、`cf.`、`No.` 等缩写不切，规则与网页按句定位（`ui goto --sentence --lang en`）相同，数学、花括号、注释与环境行的处理同中文。
+
+中文切句：按“。！？；”及其后的右引号、右括号切；不在 `$…$`、`\(…\)`、`\[…\]`、公式环境与任何花括号（命令参数，如 `\ref{…}`、`\cite{…}`、`\textbf{…}`）内切；英文句点不作句末，小数点与英文缩写不会被切开；`%` 注释、`\label` 与只有 `\begin{…}` / `\end{…}` 的环境行（公式环境除外，如 `\end{abstract}`）不计。
+
+## 检查项
+
+| 等级 | 代码 | 含义 |
+|---|---|---|
+| error | `schema` | schema 不是 `marglot.skeleton.v1` |
+| error | `unknown_role` / `unknown_rel` / `unknown_level` | 段或句的 role、句的 rel、节的 level 不在词表内 |
+| error | `missing_claim` | 段缺 claim（图表、元信息除外） |
+| error | `unknown_para` | 骨架里的段在正文中不存在 |
+| error | `duplicate_home` | 同一 home key 出现两次（观点只设一个主场） |
+| error | `dangling_cite` | 段或句 cites 的 key 没有对应的 home |
+| error | `unknown_question` | 节、段或句的 answers 引用了 questions 里没有的编号 |
+| warn | `summary_only` | 主张的主场在总结性节（含其子节），而非总结性节里没有任何段或句引用它：主张只在摘要/引言/结论出现，正文没有对应段 |
+| warn | `question_mismatch` | 段或句标了 answers 且引用某 key，而该 key 主场所在节（含祖先节）的 answers 与之毫无交集：问题归属不一致（主场所在节未标问题时不比较） |
+| warn | `no_claim_sentence` | 句子级段落没有“主张”句（路标段除外） |
+| warn | `sentence_count` | 骨架的句数与正文切出的句数不一致 |
+| warn | `missing_rel` | 非首句缺 rel |
+| warn | `stale` | 骨架过期：段指纹与正文不一致 |
+| warn | `missing_question` | 直接含段落的节缺 question |
+| info | `uncovered` | 正文段落未写入骨架（图表块不报） |
+| info | `list_only` | 疑点：≥4 句的句子级段落，已填的句间 rel 只有展开 / 并列，没有因此、因为、对比、让步、递进——可能只有罗列、没有推理 |
+| info | `unframed_parallel` | 疑点：连续 ≥3 项并列（首项后接 rel=并列），首项及其前没有框架或主张句——可能缺一句点明这些并列项是什么 |
+| warn | `part_unsupported` | 全文或节写了 `parts`，某部分没有任何段或直接子节的 `supports` 指向它：答案的这一部分可能没有展开 |
+| warn | `summary_missing` | 总结性顶层块（摘要/前置、引言、结论各自，含其子节）的段 / 句 answers 合起来没覆盖全文某个问题：“<块> 未总结 Qn”（块内一个 answers 都没标时不查） |
+| warn | `point_missing` | 段写了 `points` 与句子，某要点没有句子的 `point` 指向它：要点没写进正文 |
+| warn | `unknown_point` | 句的 `point` 不是本段 `points` 的序号或文字 |
+| info | `orphan_para` | 疑点：节写了 `parts`，段的 `supports` 为空或不在其中：这段可能没挂到本节结论上（孤段）；路标、元信息、图表段豁免 |
+| info | `summary_roundup` | 疑点：总结性块里同时回答 ≥2 个问题的主张 / 小结句（收束句）没提其余问题 |
+| info | `extra_sentence` | 疑点：段写了 `points`，句未标 `point` 且 role 不是过渡 / 框架：可能不对应任何要点（可删候选） |
+| info | `long_point` | 疑点：某要点由 ≥4 句服务：这个要点可能写长了 |
+| info | `wordy` | 疑点：段写了 `points`，正文字数（纯文本、去空白）/ 要点数 > 120：这段可能写长了 |
+| info | `planned_written` | 待写段（`planned`）在正文里已经有了：可去掉 planned 并补指纹 |
+| error | `unknown_source` | 节的 `takes_from` 不是骨架里的节 ref、问题编号或全文 parts 之一 |
+| info | `en_sentence_drop` | 疑点：文档有英文稿时，同编号段英文比中文少 ≥2 句，或中文 ≥3 句且英文句数 ≤ 中文的 80%：英文可能合并或删去了句子、丢了衔接（同步或压页时）。骨架里该段有句标了 `link` / `point` 时一并列出，最该核对它们在英文里是否还在。列表段（含 `\item`）不比：条目标题在中文自成一句，英文常写成“Prediction:” |
+| info | `takes_gives` | 疑点：节写了 `takes`，而来源（`takes_from`；不写时为同一父节下的上一个非旁支节）没写 `gives`，或两者文字互不包含——请对照两者；旁支节不比对 |
+| info | `question_lead` | 疑点：节的 `takes_from` 写了它所回答的问题编号（“这一问”的入口节，接的是引言提出的问题；总结性节除外；依赖链上的方法、设置小节不报），而第一个子节之前没有自己的段，或首段既没标 `answers`、role 也不是路标 / 引入、首句也不是框架句：这一节可能缺一句点明它回答哪个问题的开头 |
+
+`list_only`、`unframed_parallel`、`takes_gives`、`question_lead` 及上表其余 info 是“疑点提示”：只提醒“这里可能衔接得不好”，不是规则。读过觉得没问题就不用改，更不要为了消掉提示把段落改写成八股。段的 `from` 只检查是否在词表内（不在则报 `unknown_rel`），它与上一段是否真的接得上无法由机器判断，交给盲读对照。
+
+## 金字塔逐级审读（zoom）
+
+整篇骨架一次塞进上下文，判断力会被稀释。`zoom` 把骨架按高度切成块，一块一块看、每块记一两行结论，再把握全局：
+
+| level | 块 | 内容 |
+|---|---|---|
+| 0 | 全文（一块） | thesis 与 parts、问题列表、各顶层节的 question / answer / takes / gives / parts / supports；自身无问答、只有子节的顶层节（如“实验结果”）列出其子节的问答 |
+| 1 | 一节（节 ref） | 问答与承接、接自（takes_from 来源，默认上一个非旁支节）交出的东西、旁支标记、各段 role + claim + 承上 / 接 / 支撑、子节 answer、下一节接过（takes） |
+| 2 | 一段（段编号） | 本段 claim、上一段与下一段的 claim、每句 role / rel / link / gist |
+| 3 | 一段原文（段编号；待写段只标“待写，尚无正文”） | 逐句原文（与 blind-pack 同样去 LaTeX 噪声）配句号，每句下附骨架的 role / rel / gist，核对骨架与文字是否一致 |
+
+- 每块第一行是面包屑：主旨 → 所属问题 → 父节 answer（level 2、3 再加所在节 answer），只给上层的一句话，不带上层全文。
+- 不给 `--block` 时列出该层全部块的编号与字数，便于按块逐个派读。level 1 的块超过约 2000 字时按段拆成 `ref@1`、`ref@2`…（重复块头，子节与下一节只在最后一块）。
+- 推荐顺序：level 0 看全文主线与各节分工 → 逐节 level 1 看段间推进 → 只对 level 1 有疑点或改动过的段下钻 level 2 / 3。
+
+## 盲读对照
+
+骨架是作者自己写的，作者知道每段想说什么，读不出断裂。盲读对照让一个没看过骨架的读者只读正文作答，再与骨架并排，找出“作者以为接上了、读者没读出来”的地方。插件只做数据准备与对比，不调用模型、不做语义打分。
+
+1. `blind-pack`：阅读包 Markdown，依次是作答说明、正文（节编号 `§0` 为前置，其余按层级 `1`、`1.2`、`1.2.3`；段编号 `[intro-01]`；句号 〔1〕〔2〕… 与 check 的切句一致；引用写成 `[文献]` / `[编号]`，链接写成〔代码链接〕（`\codeurl`）/〔链接〕（`\url{…}`、`\resultsurl` 等无参数链接宏），`\href` 只留文字，其余格式命令去掉只留文字，数学原样；跳过图表块）和 JSON 作答模板。读者要答：全文在回答什么（`thesis`）；每节接住上一节什么、交出什么（`sections[].takes/gives`）；每段一句话要点（`gist`）与上一段的关系（`from`）；段内哪些相邻句读不出衔接（`breaks: [{sentence: 后一句号码, why}]`）；读着散的段（`loose`：理由）。
+2. 派一个没看过骨架、也不读 skeleton.yaml 的代理（或人）读阅读包，写 reader.json。大稿用 `--out` 分块导出：每节自身的段为一块（无段的父节不成块），超过约 2000 字按段拆成 `2.1@1`、`2.1@2`…；块头只给节路径（标题取自正文）与上文末句，不给任何骨架内容；分块模板不问 thesis，拆开的节首块答 takes、末块答 gives。每块派一个读者，各自的作答一并交给 `blind-compare`（多次 `--reader`，按节合并 takes / gives，段依次连接）。
+3. `blind-compare`：报告按“全文 → 节间 → 段间 → 段内”排列：全文主旨对照；读者填了承接的节，与骨架的 takes / gives（没写时给 question / answer）并排；每段读者要点与骨架 claim 并排，按字符二元组重叠升序（只作排序参考，越靠前越可能不同），附读者与骨架的“承上”关系；读者标为断裂的相邻句（附前后句原文、骨架该句的 rel 与 link）；读者说读得散的段（附骨架 claim 与句间 rel）。
+
+**英文盲读（`--lang en`，只在里程碑跑）**：骨架只按中文写，英文由同步代理逐段翻译；同步或压页时删掉衔接句、合并句子，骨架在英文侧就失效了。`check` 的 `en_sentence_drop` 每轮都能低成本地点出可疑段；英文盲读贵，只在里程碑跑：投稿前、大改后整体同步英文之后。不每轮跑。
+
+- 推荐只派 1–2 个读者，只读改动大的节：`blind-pack --lang en --section <节>`（或 `--out` 分块后挑块）。
+- 阅读包与中文版同一格式：段编号相同，引用、链接宏（`\codeurl` →〔代码链接〕等）与图表块的处理也相同；正文是英文，句号按英文切分；作答说明要求读者仍用中文作答，便于与中文骨架对照。
+- `blind-compare --lang en`：按段编号把读者要点与中文骨架的 claim / from、节的 takes / gives 并排；断裂句附英文原句，只在英文句数与骨架句数相同时附骨架该句的 rel / link（句号对不上时不附，以免张冠李戴）。结果存 `paper-session/review/skeleton/blind-<doc>-en.json`（接口 `GET …/skeleton/blind?doc=main&lang=en`），不覆盖中文盲读；网页“盲读”页签仍显示中文那份。
+- 读者在英文里读出断裂、中文盲读却没有的地方，多半是同步时丢了衔接：回到中文找该句的连接词，让同步代理补回英文，不要反过来改中文骨架。
+## 网页
+
+- 接口：`GET /api/papers/{pid}/skeleton/blind?doc=main[&lang=en]` → `{report}`：最近一次 blind-compare 的结果（没有时为 `null`；`lang=en` 为英文盲读）。
+- 接口：`GET /api/papers/{pid}/skeleton?doc=main` → `{skeleton, file, paras: {段落编号: {status, issues}}, issues, views: {by_question, claims, labels, reading, map, issues}}`；`by_question` / `claims` 与 `show --by-question` / `--claims` 同一份数据，`labels` 为 key 的可读形式，`reading` / `map` / `issues` 见下面三个页签（`marglot/ext/skeleton/reading.py`）；没有骨架文件时 `skeleton` 与 `views` 为 `null`。
+- 应用“骨架”（启动器）：跟随焦点文档窗口；页签依次为 读稿 / 结构 / 论证地图 / 问题 / 按问题 / 主张索引 / 盲读，默认读稿，记住上次的页签：
+  - 读稿：把骨架当一篇短文读，不显示任何标签、key、编号。第一段是 thesis 加“全文回答 n 个问题：…”；每节一小段（子节缩进），由本节各段 claim 依次接成：段写了 `from` 时按它加连接词（展开→具体而言、因此→因此、因为→这是因为、对比→相比之下、让步→诚然、递进→进一步、转折→但，并列不加）；没写时只在 role 变化处加少量连接词（动机→方法“为此”，结果 / 方法→分析“进一步”，转入总结“总之”），其余不加。路标、图表、元信息段不进正文；一节只有路标段或没有段时用该节 answer。拼接是确定性规则，不调模型。点句子跳到正文该段；
+  - 结构：逐级展开。默认只显示全文主旨、问题和各节标题 + 一句答；点节展开问题、承接字段、段 claim 与子节；点句子级段落展开逐句骨架。展开状态按论文与文档记在本浏览器。角色、关系、key、问题徽标、承接与要点等标注默认隐藏，勾“显示标注”打开（平时悬停 claim / 句也能看到 role 与问题）；可勾“只看有问题的”；
+  - 论证地图：第一列“共用 / 铺垫”，其后每个问题一列。节的有效问题是自身与祖先节 answers 的并集；顶层节和有效问题与父节不同的节各成一张卡片（节名 + 一句答，其余直接子节名以小字列在卡片下），放进它服务的每一列，不专属问题的放共用列。节写了 `takes` 或来源节（`takes_from`，默认同一父节下的上一个非旁支节）写了 `gives` 时，从来源节所在卡片画箭头到本节所在卡片（悬停看交接内容）；来源是问题或全文 parts 时不画，没填不画。旁支节的卡片在标题下标“旁支”小字。窗口窄于约 560 px 时退化为纵向列表，交接改为卡片下的“接：…”小字；
+  - 问题：全部检查结果按 全文 → 节 → 段 → 句 分组，组内按文中顺序（未写入骨架的正文段排在它前面最近的骨架段之后），每条带级别、段 / 句号、所在节与检查代码，点它跳到正文。读稿与结构里不再就地显示问题文字，只在对应位置留一个小圆点（红 = 有错误，橙 = 有警告，灰 = 只有疑点提示；悬停看全部问题），点圆点到“问题”页签的该条；
+  - 按问题、主张索引：内容同上面两种 `show`，问题归属不一致等提示就地显示；
+  - 盲读：最近一次盲读对照，按全文 → 节间 → 段间 → 段内，读者与骨架两边原文并排；点段跳到正文；
+  - `parts` / `points`、承接字段属于标注，结构页签“显示标注”时以小字显示在节问答下与段 claim 下；待写段（planned）带虚线“待写”标记、claim 变淡；
+  - 引用显示为“→主场 res-06：…”，悬停看完整 claim 与所在节；超过两个时折叠为“引用 N 个主场”，悬停列出。
+- 文档扩展：正文段头显示该段 role 小徽标，悬停看 claim 与问题；有 error / warn 的段徽标为红 / 橙。段头下另有一行淡色小字“骨架 · <claim>”（页边对照；超长省略，悬停展开），点它打开骨架应用、在结构页签里展开该段所在节并闪烁该段；文档窗口漏斗面板“骨架”一节可关掉（本浏览器记住，所有文档窗口共用）。它经文档扩展的 `rowPrefix` 钩子实现：段旁的右侧栏归批注旁注所有、扩展点不提供左侧页边，所以放在段头下而非侧栏；PDF 应用（页面图像）不显示。
+- 改了骨架文件后，在文档窗口点更新提示条或重新载入即可刷新。

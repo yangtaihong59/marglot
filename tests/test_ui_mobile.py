@@ -269,3 +269,18 @@ def test_tablet_two_panes(rich_url, browser):
     assert sorted(shown) == ["w2", "w3"], shown
     assert errors == []
     ctx.close()
+
+
+def test_tablet_portrait_bars_not_crowded(live_url, browser):
+    """平板竖屏：顶栏只留用着的、当前的和一个空位编号，编号不折行、论文名不截断；底部栏窗口与目录靠左、启动器靠右。"""
+    ctx, page, errors = open_shell(browser, live_url, **TABLET)
+    visible = page.evaluate("[...document.querySelectorAll('#ws-list .ws-dot')].filter((b) => b.offsetParent).map((b) => +b.dataset.ws)")
+    assert visible == [1, 2], visible
+    dot = box(page, '#ws-list [data-ws="1"]')
+    assert dot["height"] <= 36, dot
+    assert page.evaluate("(() => { const l = document.querySelector('#paper-name'); return l.scrollWidth <= l.clientWidth + 1; })()")
+    wins, launch = box(page, "#m-wins"), box(page, "#m-launch")
+    assert wins["x"] < 60 and launch["x"] + launch["width"] > 820 - 60, (wins, launch)
+    no_hscroll(page)
+    assert errors == []
+    ctx.close()

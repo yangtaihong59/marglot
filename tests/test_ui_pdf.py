@@ -409,7 +409,7 @@ def test_long_press_on_pdf_locates_on_touch(demo_url, browser):
 
 
 def test_download_button_saves_current_pdf(demo_url, browser):
-    """标题栏的下载按钮把当前显示的 PDF 存为“论文-文档-语言.pdf”。"""
+    """标题栏的下载按钮把当前显示的 PDF 存为“论文简称-文档-语言.pdf”（简称与工作区旁的一致）。"""
     ctx, page, errors = open_demo(browser, demo_url)
     open_reader(page)
     with page.expect_download() as info:

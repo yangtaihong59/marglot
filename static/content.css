@@ -291,6 +291,13 @@ button.bar-chip:hover { background: var(--fill-2); color: var(--text); }
   font-variant-numeric: tabular-nums;
 }
 .nv-chip:hover { color: var(--text); background: var(--fill-2); }
+/* “N 段读后有改动”：标为已读后又被改过的段，橙色提示；手机上用短文字 */
+.stale-chip, .stale-chip:hover { margin-left: var(--s-1); color: var(--orange); background: color-mix(in srgb, var(--orange) var(--soft), transparent); }
+.stale-chip .lbl-short { display: none; }
+body.wm-phone .stale-chip .lbl-long { display: none; }
+body.wm-phone .stale-chip .lbl-short { display: inline; }
+.diff-legend .act-reread { margin-left: var(--s-2); vertical-align: middle; }
+body.wm-touch .diff-legend .act-reread { height: 44px; padding: 0 var(--s-4); font-size: var(--t-14); }
 
 .progress {
   display: inline-flex;
@@ -386,9 +393,13 @@ label.check.set-row > span { flex: 1; min-width: 0; }
 .toc a:hover { background: var(--fill-2); }
 .toc a.active { background: var(--fill-3); color: var(--text); }
 .toc a.active .ttl { font-weight: 600; }
-.toc a.lvl-section, .toc a.lvl-part, .toc a.lvl-front { color: var(--text); }
+.toc a.lvl-section, .toc a.lvl-part, .toc a.lvl-chapter, .toc a.lvl-front { color: var(--text); }
+.toc a.lvl-chapter .ttl { font-weight: 600; }
 .toc a.lvl-subsection { grid-template-columns: 1.3em minmax(0, 1fr) auto; padding-left: calc(var(--s-2) + 2.1em + 6px); }
 .toc a.lvl-subsubsection { grid-template-columns: 1.3em minmax(0, 1fr) auto; padding-left: calc(var(--s-2) + 3.4em + 12px); font-size: var(--t-12); }
+.toc.has-chapters a.lvl-section { padding-left: calc(var(--s-2) + 1.2em); }
+.toc.has-chapters a.lvl-subsection { padding-left: calc(var(--s-2) + 3.3em + 6px); }
+.toc.has-chapters a.lvl-subsubsection { padding-left: calc(var(--s-2) + 4.6em + 12px); }
 .toc a.filtered-out { opacity: .38; }
 .toc .tnum { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--t-12); font-weight: 500; white-space: nowrap; }
 .toc .ttl { min-width: 0; overflow-wrap: anywhere; }
@@ -563,6 +574,7 @@ table.dtable .dc-mod { box-shadow: inset 2px 0 0 var(--ins-fg); }
 .view-zh .heading-cells .en, .view-en .heading-cells .zh { display: none; }
 .row.heading { padding: var(--s-8) 0 var(--s-2); }
 .row.heading.lvl-subsection { padding-top: var(--s-5); }
+.row.heading.lvl-chapter h2 { font-size: calc(var(--fs) * 1.7); }
 .row.heading.lvl-subsubsection { padding-top: var(--s-3); }
 .row.heading h2, .row.heading h3, .row.heading h4 { margin: 0; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; color: var(--text); }
 .row.heading h2 { font-size: calc(var(--fs) * 1.45); }
@@ -624,9 +636,22 @@ h1.paper-title { font-size: 1.5em; line-height: 1.3; margin: .1em 0 .3em; font-w
   text-indent: 0;
 }
 .todo b { font-weight: 700; letter-spacing: .04em; margin-right: .15em; }
-.unk { background: var(--unk-bg); border: 1px dashed var(--unk-border); border-radius: var(--r-xs); padding: 0 3px; }
-.cell .unk code, .unk-name, .unk-brace, .unk-arg { font-family: var(--mono); color: var(--unk-fg); font-size: .82em; background: transparent; padding: 0; }
-.unk-env { border: 1px dashed var(--unk-border); border-radius: var(--r-sm); padding: var(--s-1) var(--s-2); margin: .4em 0; }
+/* 未识别的宏 / 环境：只显示文字与内容，后跟可点的淡色标记（点开选择处理方式，写入论文的 [render]） */
+.unk-mark { font: 500 .68em/1 var(--ui); color: var(--unk-fg); opacity: .55; cursor: pointer; vertical-align: super; margin-left: 1px; }
+.unk-env > .unk-mark { display: inline-block; vertical-align: baseline; font-size: var(--t-11); border: 1px dashed var(--unk-border); border-radius: var(--r-xs); padding: 1px 4px; margin-bottom: 2px; }
+.unk-mark:hover { opacity: 1; background: var(--unk-bg); }
+.unk-name { font-family: var(--mono); color: var(--unk-fg); font-size: .82em; }
+.unk-menu { position: fixed; z-index: 95; display: flex; flex-direction: column; min-width: 12em; padding: var(--s-1); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-2); font: var(--t-13)/1.3 var(--ui); }
+.unk-menu .unk-menu-head { padding: 3px 8px 5px; color: var(--muted); font-size: var(--t-12); }
+.unk-menu button { text-align: left; padding: 6px var(--s-3); border: 0; background: none; color: var(--text); border-radius: var(--r-sm); cursor: pointer; }
+.unk-menu button:hover { background: var(--accent-soft); }
+/* [render] 与类文件归类：封面元数据键值、带标签框、论文副标题 */
+.meta-kv { display: inline-block; margin: 0 .9em .2em 0; font-size: .9em; color: var(--text-2); }
+.meta-kv .meta-k { color: var(--muted); font-size: .9em; margin-right: .25em; }
+.r-box { border: 1px solid var(--sep-strong); border-radius: var(--r-sm); padding: 1px var(--s-2); margin: .3em 0; }
+div.r-box { display: block; padding: var(--s-1) var(--s-2); }
+.r-box-label { font: 600 var(--t-11) var(--ui); color: var(--muted); margin-right: .3em; }
+.paper-subtitle { color: var(--text-2); font-size: .95em; margin: -.2em 0 .3em; }
 .revadd { color: var(--ins-fg); }
 .revdel { color: var(--del-fg); }
 .revdel::before { content: "【原："; }
@@ -827,20 +852,8 @@ table.tex-table .table-wrap { margin: 0; }
 .note.no-quote-match .quote-missing { display: inline-flex; }
 .note.flash { animation: qflash 1.2s var(--ease); }
 @keyframes qflash { 0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
-.note.folded {
-  padding: 6px var(--s-3);
-  font-size: var(--t-12);
-  line-height: 1.5;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--sep);
-}
-.note.folded:hover { background: var(--fill-1); }
-.note.folded .fold-meta { color: var(--faint); font-size: var(--t-11); }
-.note.folded .fold-text { color: var(--text-2); }
+.note.hist { opacity: .82; }
+.note .hist-tag { color: var(--muted); }
 .note-reply.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .note .reply-more { display: block; margin-top: 2px; }
 

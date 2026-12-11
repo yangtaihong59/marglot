@@ -6,6 +6,8 @@
 //     每个工作区一个窗口，跟随焦点文档窗口的文档；点总览里的一行在文档窗口里跳到该主张并显示它。
 'use strict';
 (function () {
+  window.WmKeys.registerApp('KeyE', '下一条待确认或有分歧的证据', { plugin: 'evidence-ui' });
+  window.WmKeys.registerApp('Shift+KeyE', '上一条待确认或有分歧的证据', { plugin: 'evidence-ui' });
   const STATUS_ORDER = ['author-rejected', 'disputed', 'awaiting-author', 'unverified', 'stale', 'verified'];
   const ATTENTION = ['awaiting-author', 'disputed', 'author-rejected'];
   const VERDICT = {

@@ -6,7 +6,10 @@ const sidebar = [
     items: [
       { text: '快速开始', link: '/guide/quick-start' },
       { text: '稿件组织', link: '/guide/manuscript' },
+      { text: '渲染规则', link: '/guide/render-rules' },
       { text: '一轮审阅', link: '/guide/workflow' },
+      { text: '按块编辑源码', link: '/guide/block-edit' },
+      { text: '论证骨架', link: '/skeleton' },
       { text: '命令行与 MCP', link: '/guide/mcp' },
       { text: '配置', link: '/guide/configuration' },
       { text: '安全与访问', link: '/guide/security' },

@@ -34,7 +34,7 @@
   }
 
   // 开窗：与启动器相同（在焦点窗口处 dwindle 切分）。文档窗口可以开多个；别的应用每个工作区一个（已开着就聚焦）。
-  function open({ app, paper, doc, lang, workspace }) {
+  function open({ app, paper, doc, lang, workspace, round, status }) {
     const spec = T.apps().find((a) => a.name === app);
     if (!spec) throw new Error(`没有应用 ${app}（可用：${T.apps().map((a) => a.name).join('、')}）`);
     if (workspace || (paper && paper !== env.paper())) T.showWorkspace(workspace, paper);
@@ -44,7 +44,9 @@
       if (!pid) throw new Error('当前工作区还没有论文：加 --paper');
       id = T.open({ app, state: { pid, doc: doc || 'main', ...(lang ? { view: lang } : {}) } });
     } else {
-      id = env.showApp(app, { ...(doc ? { doc } : {}), ...(lang ? { lang } : {}) });
+      // 批注窗口可带筛选（round / status）：新开时作初始状态，已开着时经 open(target) 改筛选。
+      const filter = round || status ? { ...(round ? { round: String(round) } : {}), ...(status ? { status: status === 'any' ? '' : status } : {}) } : undefined;
+      id = env.showApp(app, { ...(doc ? { doc } : {}), ...(lang ? { lang } : {}), ...(filter || {}) }, filter);
     }
     return { window: id, workspace: T.state.active };
   }

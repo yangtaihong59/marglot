@@ -58,12 +58,17 @@ body {
 .ws-dot { position: relative; }
 .ws-count { position: absolute; top: -3px; right: -3px; min-width: 12px; height: 12px; padding: 0 3px; border-radius: var(--r-pill); background: var(--surface); color: var(--muted); box-shadow: 0 0 0 1px var(--sep-strong); font: 600 9px/12px var(--ui); }
 .ws-dot.drop-target { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
-.ws-paper { display: inline-block; max-width: 6.5em; margin-left: 4px; overflow: hidden; vertical-align: top; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ws-paper { display: inline-block; max-width: 8em; margin-left: 4px; overflow: hidden; vertical-align: top; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 /* 拖窗口到别的论文的工作区：不可放，编号下方写出该工作区的论文 */
 .ws-dot.drop-deny { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); box-shadow: 0 0 0 2px var(--red); cursor: not-allowed; }
 .ws-dot.drop-deny::after { content: "不可放：" attr(data-paper-name); position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; padding: 3px 8px;
   border-radius: var(--r-pill); background: var(--red); color: #fff; font: 600 var(--t-11)/1.4 var(--ui); white-space: nowrap; pointer-events: none; }
 .ws-dot.current { min-width: 34px; color: var(--accent-text); background: var(--wm-active); }
+/* 拖动编号调整顺序：被拖的变淡，落点一侧显示插入竖线 */
+body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: none; }
+.ws-dot.ws-drag-src { opacity: .45; }
+.ws-dot.ws-drag-to::before { content: ""; position: absolute; top: 2px; bottom: 2px; right: -3px; width: 2px; border-radius: 1px; background: var(--accent); }
+.ws-dot.ws-drag-before::before { right: auto; left: -3px; }
 #paper-picker { position: relative; display: inline-flex; align-items: center; gap: 4px; margin-left: var(--s-2); color: var(--text); font-weight: 600; }
 
 #desk { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -245,6 +250,19 @@ body.drag-h .doc-root > .row, body.drag-v .doc-root > .row { content-visibility:
 /* 段下批注卡与段落共用内容边界（外扩 --bleed） */
 .doc-root { --bleed: 12px; }
 
+/* ============================================================ 文档窗口：批注旁注（doc-rail.js）
+   正文让出右侧 --rail-gap + --rail-w，批注区挪到段落右侧，卡片按 --rail-y 纵向定位；连线层在卡片之下。 */
+.doc-root { --rail-w: 300px; --rail-gap: 36px; }
+.doc-root.notes-side { padding-right: calc(var(--rail-w) + var(--rail-gap) + clamp(12px, 4cqw, 32px)); }
+.doc-root.notes-side > .row > .notes { position: absolute; top: 0; left: calc(100% + var(--rail-gap)); width: var(--rail-w); margin: 0; display: block; }
+.doc-root.notes-side > .row > .notes > * { position: absolute; top: 0; left: 0; right: 0; z-index: 1; margin: 0; transform: translateY(var(--rail-y, 0)); }
+.doc-root.notes-side > .row > .notes > .note { padding-inline: 14px; }
+.rail-lines { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 0; }
+.rail-lines path { fill: none; stroke: color-mix(in srgb, var(--text) 24%, transparent); stroke-width: 1; }
+.rail-lines path.strong { stroke: var(--accent); stroke-width: 1.5; }
+.rail-lines path.leg:not(.strong) { display: none; }
+.doc-root:not(.notes-side) > .rail-lines, body.drag-h .rail-lines, body.drag-v .rail-lines { display: none; }
+
 /* ============================================================ 帮助、设置 */
 .app-pane { padding: var(--s-4) var(--s-5) var(--s-8); max-width: 760px; font: var(--t-14)/1.55 var(--ui); }
 .app-pane h4 { margin: var(--s-5) 0 var(--s-2); font-size: var(--t-13); color: var(--muted); font-weight: 600; }
@@ -252,10 +270,29 @@ body.drag-h .doc-root > .row, body.drag-v .doc-root > .row { content-visibility:
 .keys dt { white-space: nowrap; }
 .keys dd { margin: 0; color: var(--text-2); }
 kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(--r-xs); background: var(--fill-2); box-shadow: inset 0 -1px 0 var(--sep-strong); }
+/* 快捷键自定义（应用“快捷键”） */
+.khead { display: flex; align-items: flex-start; gap: var(--s-3); }
+.khead p { flex: 1; margin: 0; }
+.kedit dt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: normal; }
+.kedit dt.changed .kchip kbd { box-shadow: inset 0 -1px 0 var(--accent); }
+.kchip { position: relative; display: inline-flex; align-items: center; gap: 1px; padding-right: 2px; }
+.k-del { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--faint); font: 600 12px/16px var(--ui); cursor: pointer; opacity: 0; }
+.kchip:hover .k-del, .k-del:focus-visible { opacity: 1; }
+.k-del:hover { background: var(--fill-2); color: var(--red); }
+.k-add { min-width: 22px; height: 20px; padding: 0 6px; border: 1px dashed var(--sep-strong); border-radius: var(--r-xs); background: transparent; color: var(--muted); cursor: pointer; }
+.k-add:hover { color: var(--accent); border-color: var(--accent); }
+.k-rec { padding: 1px 6px; border-radius: var(--r-xs); background: var(--accent-soft); color: var(--accent); font-size: var(--t-12); }
+.kgroup > summary { cursor: pointer; list-style: revert; }
+.kgroup > summary h4 { display: inline; }
+@media (hover: none) { .k-del { opacity: 1; } }
 
 /* ============================================================ 文档窗口：提示条（对比基准说明、稿件已更新） */
 .doc-banner { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4);
   background: color-mix(in srgb, var(--orange) 12%, var(--bg)); color: var(--text); font: var(--t-13)/1.4 var(--ui); box-shadow: inset 0 -.5px 0 var(--sep); }
+.doc-issues { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4);
+  background: color-mix(in srgb, var(--red) 9%, var(--bg)); color: var(--text); font: var(--t-13)/1.4 var(--ui); box-shadow: inset 0 -.5px 0 var(--sep); }
+.doc-issues span { flex: 1; min-width: 0; }
+.doc-issues code { font: var(--t-12) var(--mono); color: var(--red); }
 .doc-root { position: relative; }
 
 /* ============================================================ 目录 */
@@ -514,6 +551,19 @@ body.wm-tablet #wbar { --wm-bar: 48px; height: calc(var(--wm-bar) + var(--safe-t
 body.wm-tablet .ws-dot { min-width: 34px; height: 34px; line-height: 34px; }
 body.wm-tablet #wbar .ib { width: 40px; height: 40px; }
 body.wm-tablet #wbar #submit-round { height: 34px; font-size: var(--t-14); }
+.ws-dot { white-space: nowrap; }
+body.wm-tablet #paper-picker, body.wm-tablet #wbar .bar-chip, body.wm-tablet #wbar .ib, body.wm-tablet #submit-round { flex: none; }
+/* 平板竖屏等窄宽度：编号只留用着的、当前的和一个空位，论文名只在选择器里写一次 */
+@media (max-width: 1100px) {
+  body.wm-tablet .ws-dot.spare { display: none; }
+  body.wm-tablet .ws-dot .ws-paper { display: none; }
+  body.wm-tablet #wbar { gap: var(--s-1); }
+}
+/* 底部栏：窗口、目录靠左成组，阅读进度居中，启动器靠右 */
+body.wm-touch #mbar { justify-content: flex-start; }
+body.wm-touch #mbar #unread-group { margin-inline: auto; }
+body.wm-touch #mbar #m-toc:not([hidden]) + .mb-slot + #m-launch, body.wm-touch #mbar #m-launch { margin-left: auto; }
+body.wm-touch #mbar #unread-group:not([hidden]) ~ #m-launch { margin-left: 0; }
 body.wm-tablet .doc-root .row > .notes > .note-editor { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
 body.wm-tablet .m-sheet { left: max(0px, calc(50% - 300px)); right: max(0px, calc(50% - 300px)); }
 

@@ -1,7 +1,8 @@
 """把编号块的 LaTeX 渲染成中间表示（IR），再序列化为 HTML 或用于逐字/逐词对比的记号。
 
-原则：已知命令按语义渲染；版式声明（\\centering、字号等）有意忽略；未知宏以可见源码显示并计数，
-绝不静默丢弃。数学式原文交给浏览器端的 KaTeX 渲染。
+原则：已知命令按语义渲染；版式声明（\\centering、字号等）有意忽略；不认识的宏与环境先按论文的 [render]
+与类文件归类处理（见 rules），仍不认识的只显示文字参数与内容，加一个可点的淡色标记并计数，绝不静默丢弃。
+数学式原文交给浏览器端的 KaTeX 渲染。
 """
 
 from __future__ import annotations
@@ -12,11 +13,15 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .macros import Macro, UserEnv, parse_definitions, parse_env_aliases, parse_user_envs
+from .rules import TAIL, RenderRules, Rule, chinese_number, macro_kind, read_macro_args
 from .texutil import (
+    BOX_ENVS,
     FLOAT_ENVS,
+    KEYWORD_ENVS,
     LIST_ENVS,
     MATH_ENVS,
     TABULAR_ENVS,
+    THEOREM_ENVS,
     VERBATIM_ENVS,
     TexError,
     find_env_end,
@@ -271,6 +276,10 @@ IGNORE0 = {
     "IEEEpeerreviewmaketitle", "appendix", "linebreak", "noalign", "toprule", "midrule", "bottomrule", "hline",
     "morecmidrules", "footnotemark", "displaystyle", "textstyle", "boldmath", "unboldmath", "onecolumn", "twocolumn",
     "makeatletter", "makeatother", "cleardoublepage", "FloatBarrier", "suppressfloats", "item@",
+    "IEEEQEDhere", "begingroup", "endgroup", "endfirsthead", "endhead", "endfoot", "endlastfoot",
+    # 生成型与书籍分区命令（目录、图表目录、索引）：不产生正文。
+    "tableofcontents", "listoffigures", "listoftables", "printindex", "makeindex", "frontmatter", "mainmatter",
+    "backmatter",
 }
 # 命令名 → (可选参数个数, 必选参数个数)：读取并丢弃参数。
 IGNORE_ARGS = {
@@ -390,8 +399,10 @@ class Renderer:
         doc_class: str = "IEEEtran",
         env_aliases: dict[str, str] | None = None,
         user_envs: dict[str, UserEnv] | None = None,
+        rules: RenderRules | None = None,
     ):
         self.lang = lang
+        self.rules = rules or RenderRules()
         self.macros = dict(macros)
         self.env_aliases: dict[str, str] = dict(env_aliases or {})
         self.user_envs: dict[str, UserEnv] = dict(user_envs or {})
@@ -431,6 +442,8 @@ class Renderer:
             if kind == "table":
                 return roman(n)
             return str(n)
+        if self.counters["chapter"] and kind in ("equation", "figure", "table"):
+            return f"{self.heading_numbers.get('chapter', '')}.{n}"  # 书籍类：按章编号
         return str(n)
 
     def expand_counter(self, kind: str, n: int) -> str | None:
@@ -447,6 +460,7 @@ class Renderer:
             body = re.sub(r"\\alph\s*\{[^{}]*\}", alpha(n).lower(), body)
             body = body.replace("\\the" + "subsection", self.heading_numbers.get("subsection", ""))
             body = body.replace("\\the" + "section", self.heading_numbers.get("section", ""))
+            body = body.replace("\\the" + "chapter", self.heading_numbers.get("chapter", ""))
             if "\\" not in body:
                 return body
         return None
@@ -455,13 +469,20 @@ class Renderer:
         if level == "part":
             self.counters["part"] += 1
             return roman(self.counters["part"])
-        if level == "section":
+        if level == "chapter":
+            self.counters["chapter"] += 1
+            for kind in ("section", "subsection", "subsubsection", "equation", "figure", "table"):
+                self.counters[kind] = 0
+            num = self.format_counter("chapter", self.counters["chapter"])
+        elif level == "section":
             self.counters["section"] += 1
             self.counters["subsection"] = 0
             self.counters["subsubsection"] = 0
             num = self.format_counter("section", self.counters["section"])
             if num == str(self.counters["section"]) and self.doc_class == "IEEEtran":
                 num = roman(self.counters["section"])
+            elif num == str(self.counters["section"]) and self.counters["chapter"]:
+                num = f"{self.heading_numbers.get('chapter', '')}.{num}"
         elif level == "subsection":
             self.counters["subsection"] += 1
             self.counters["subsubsection"] = 0
@@ -488,7 +509,7 @@ class Renderer:
 
     # -- 入口 ----------------------------------------------------------------
     def render_heading(self, level: str, starred: bool, title: str, label: str | None, aux_number: str | None = None) -> dict:
-        number = "" if starred or level not in ("part", "section", "subsection", "subsubsection") else None
+        number = "" if starred or level not in ("part", "chapter", "section", "subsection", "subsubsection") else None
         if number is None:
             number = self.heading_number(level)
             self.current_target = (level, number)
@@ -501,6 +522,9 @@ class Renderer:
                 number = resolved.number
         elif aux_number and not starred:
             number = aux_number
+        fmt = self.rules.chapter_format
+        if level == "chapter" and fmt and number.isdigit():  # 第一章 之类（引用仍用数字）
+            number = fmt.replace("{n}", number).replace("{cn}", chinese_number(int(number)))
         self.last_char = ""
         nodes = self.inline(title)
         return {
@@ -838,6 +862,12 @@ class Parser:
         src = self.src
         start = self.pos
         name, end = read_command(src, self.pos)
+        if name == TAIL:  # 标题环境标题外的参数（rules.tail_source），按摘要关键词的样式显示
+            self.pos = end
+            label, text = self.take(), self.take()
+            head = [Node("span", {"class": "env-label"}, [label]), " "] if label else []
+            out.block(Node("div", {"class": "keywords"}, head + self.r.inline(text)))
+            return
         if name == INTERNAL_CTX:
             self.pos = end
             parts, items = self.take(), self.take()
@@ -856,7 +886,11 @@ class Parser:
             m = CTRL_WS.match(src, self.pos)
             if m and src[m.end() : m.end() + 1] != "\n":
                 self.pos = m.end()
-        # 优先级：内建语义 → 稿件导言区的安全宏 → 符号/空白/样式表 → 未知（可见源码）。
+        # 优先级：[render] 的用户指定 → 内建语义 → 稿件导言区的安全宏 → 符号/空白/样式表 → 类文件归类 → 兜底。
+        rule = self.r.rules.macros.get(name)
+        if rule is not None and rule.user:
+            self.apply_rule(out, name, rule, start)
+            return
         handler = getattr(self, "c_" + name, None) if name.isalpha() else None
         if handler is not None:
             handler(out, name, star, start)
@@ -919,7 +953,58 @@ class Parser:
             return
         if macro is not None and not macro.safe and self.fallback_macro(out, macro):
             return
+        defined = self.r.rules.class_macros.get(name)
+        if defined is not None:
+            kind = macro_kind(defined, self.known)
+            self.apply_rule(out, name, Rule(kind, body=defined.body, nargs=defined.nargs, default=defined.default), start)
+            return
         self.unknown(out, name, star, start)
+
+    def known(self, name: str) -> bool:
+        """渲染器认识的命令（内建、导言区宏、符号与版式表）：类文件里只用这些命令的宏可以照常展开。"""
+        return (name in self.r.macros or (name.isalpha() and hasattr(self, "c_" + name)) or name in SYMBOLS
+                or name in SPACES or name in ACCENT_MARKS or name in TEXT_STYLE or name in DECLARATIONS
+                or name in IGNORE0 or name in IGNORE_ARGS or name in DIM_REGISTERS or name in TEXT_MATH
+                or name == "\\" or not (name.isalpha() or name.startswith("@")))
+
+    def apply_rule(self, out: Builder, name: str, rule: Rule, start: int) -> None:
+        """按处理方式显示宏（见 rules.Rule）。"""
+        if rule.kind == "expand":
+            macro = Macro(name, rule.nargs or 0, rule.default, rule.body, "<render>")
+            if self.expansions < 400:
+                self.expand_macro(out, macro, start)
+            return
+        try:
+            args, self.pos = read_macro_args(self.src, self.pos, rule)
+        except TexError:
+            args = []
+        texts = [a for a in args if a]
+        if rule.kind == "drop":
+            return
+        if rule.kind == "meta":
+            # 键名：类文件给了 \<名>pre 之类的标签（学位论文模板常见，如 \majorpre = 一级学科名称）就用它，否则用宏名。
+            # 没有时按定义体存进的内部宏找（\degree 存进 \@appdegree → \appdegreepre = 申请学位类别）。
+            macros = self.r.rules.class_macros
+            names = [name] + re.findall(r"\\@([A-Za-z]+)", macros[name].body if name in macros else "")
+            pre = next((macros[n + "pre"] for n in names if n + "pre" in macros), None)
+            usable = pre and not pre.nargs and macro_kind(pre, self.known) == "expand"
+            key = self.r.inline(re.sub(r"[：:]\s*$", "", pre.body.strip())) if usable else [name]
+            out.add(Node("span", {"class": "meta-kv", "title": f"\\{name}"},
+                         [Node("span", {"class": "meta-k"}, key), " "]
+                         + [n for t in texts for n in [*self.r.inline(t), " "]][:-1]))
+            return
+        if rule.kind == "heading":
+            out.block(Node("div", {"class": f"inline-heading {rule.level or 'section'}"},
+                           self.r.inline(texts[-1] if texts else name)))
+            return
+        if rule.kind == "text":
+            out.add(self.r.inline(texts[-1]) if texts else [])
+            return
+        inner = [n for t in texts for n in self.r.inline(t)]
+        if rule.kind == "box":
+            out.add(Node("span", {"class": "r-box"}, [Node("span", {"class": "r-box-label"}, [name]), " "] + inner))
+            return
+        out.add(inner)  # wrap
 
     def skip_args(self, nopt: int, nreq: int) -> None:
         for _ in range(nopt):
@@ -991,27 +1076,25 @@ class Parser:
         return True
 
     def unknown(self, out: Builder, name: str, star: bool, start: int) -> None:
-        """未知宏：以可见源码显示命令名，参数按行内内容渲染（不丢弃）。"""
+        """兜底：未识别的宏只显示最后一个有文字的参数（没有时什么都不显示），后跟可点的淡色标记（悬停显示宏名）。"""
         self.r.unknown["\\" + name] += 1
         head = "\\" + name + ("*" if star else "")
-        children: list = [Node("code", {"class": "unk-name"}, [head])]
+        args: list[str] = []
         for _ in range(3):
             opt, end = read_optional(self.src, self.pos)
             if opt is not None and not re.search(r"\s", self.src[self.pos : self.pos + 1]):
-                children.append(Node("code", {"class": "unk-arg"}, [f"[{opt}]"]))
                 self.pos = end
                 continue
             if self.src.startswith("{", self.pos):
                 value, end = read_group(self.src, self.pos)
                 if value is None:
                     break
-                children.append(Node("code", {"class": "unk-brace"}, ["{"]))
-                children.extend(self.r.inline(value))
-                children.append(Node("code", {"class": "unk-brace"}, ["}"]))
+                args.append(value)
                 self.pos = end
                 continue
             break
-        out.add(Node("span", {"class": "unk", "title": f"未识别的宏 {head}（按源码显示）"}, children))
+        text = next((nodes for nodes in (self.r.inline(a) for a in reversed(args)) if has_visible_content(nodes)), [])
+        out.add(Node("span", {"class": "unk"}, text + [unknown_mark(name, "macro", head)]))
 
     def styled(self, out: Builder, name: str) -> None:
         if name == "makebox" or name == "framebox":
@@ -1088,6 +1171,10 @@ class Parser:
         self.take_optional()
         self.take()
         out.add(Node("span", {"class": "parbox"}, self.r.inline(self.take())))
+
+    def c_shortstack(self, out, name, star, start):
+        self.take_optional()
+        out.add(Node("span", {"class": "shortstack"}, self.r.inline(self.take())))
 
     def c_raisebox(self, out, name, star, start):
         self.take()
@@ -1448,11 +1535,22 @@ class Parser:
         self.take_optional()
         self.r.flag("title")
         out.block(Node("h1", {"class": "paper-title"}, self.r.inline(self.take())))
+        extra = [t for t in self.class_extra_args(name) if t.strip()]  # 如学位论文模板的 \title{中}{副}{英}{英副}
+        if extra:
+            out.block(Node("div", {"class": "paper-subtitle"}, self.r.inline(" / ".join(extra))))
 
     def c_author(self, out, name, star, start):
         self.take_optional()
         self.r.flag("author")
-        out.block(Node("div", {"class": "paper-author"}, self.r.inline(self.take())))
+        main = self.r.inline(self.take())
+        extra = [t for t in self.class_extra_args(name) if t.strip()]
+        out.block(Node("div", {"class": "paper-author"}, main + self.r.inline("".join(" / " + t for t in extra))))
+
+    def class_extra_args(self, name: str) -> list[str]:
+        """类文件把内建命令重定义成多参数（\\title[4]、\\author[2]）时，读走第一个之后的必选参数。"""
+        defined = self.r.rules.class_macros.get(name)
+        count = defined.nargs - (1 if defined.default is not None else 0) - 1 if defined else 0
+        return [self.take() for _ in range(max(count, 0))]
 
     def c_markboth(self, out, name, star, start):
         left = self.r.inline(self.take())
@@ -1547,6 +1645,8 @@ class Parser:
         self.take_optional()
         out.add(self.r.inline(self.take()))
 
+    c_chapter = c_section
+
     def c_input(self, out, name, star, start):
         target = self.take()
         out.add(Node("span", {"class": "unk", "title": "未展开的 \\input"}, [f"\\input{{{target}}}"]))
@@ -1565,6 +1665,8 @@ class Parser:
         # 旧式表格别名把列格式留在使用处，继续沿用目标表格的签名。
         legacy_table = user is not None and not user.safe and canonical in TABULAR_ENVS
         signature = user.signature if user is not None and not legacy_table else None
+        if user is None and env in self.r.rules.class_envs:  # 类文件定义的环境（含重定义的 abstract 等）按其签名读参数
+            signature = self.r.rules.class_envs[env].signature
         try:
             args, body_start = read_env_args(self.src, self.pos, canonical, signature)
         except TexError:
@@ -1590,14 +1692,20 @@ class Parser:
 
     def environment(self, out, env, args, body, closed, virtual, parts, items, begin_src) -> None:
         r = self.r
+        rule = r.rules.envs.get(env)
+        if rule is not None and rule.user:
+            self.env_rule(out, env, rule, body, virtual and parts > 0)
+            return
         user = r.user_envs.get(env)
         if user is not None:
             # 与宏展开一样有界处理，循环定义降级为可见源码。
             if user.safe and r.env_depth < 40 and len(args) == user.nargs:
                 self.user_env(out, user, args, body, closed, virtual, parts, items)
                 return
-            if user.safe or r.env_aliases.get(env) not in TABULAR_ENVS:
-                self.unknown_env(out, env, body, closed, begin_src)
+            # 用了 @ 内部命令等、不能安全展开的定义：包的是表格，或是不带参数的列表包装（如 suppitems），按包住的环境渲染
+            plain_list = user.nargs == 0 and r.env_aliases.get(env) in LIST_ENVS
+            if user.safe or (r.env_aliases.get(env) not in TABULAR_ENVS and not plain_list):
+                self.unknown_env(out, env, body, closed, begin_src, virtual and parts > 0)
                 return
         if env in MATH_ENVS:
             numbered = not env.endswith("*") and env not in ("displaymath", "math")
@@ -1613,7 +1721,7 @@ class Parser:
             self.tabular_env(out, env, args, body, closed, virtual, parts)
             return
         canonical = r.env_aliases.get(env, env)
-        if env in LIST_ENVS or (user is None and canonical in LIST_ENVS) or env == "tablenotes":
+        if env in LIST_ENVS or ((user is None or not user.safe and user.nargs == 0) and canonical in LIST_ENVS) or env == "tablenotes":
             self.list_env(out, canonical if canonical != "list" else "itemize", args, body, closed, virtual, items)
             return
         if env == "abstract":
@@ -1623,9 +1731,13 @@ class Parser:
             if not has_visible_content(inner) and not closed:
                 return
             head = [] if (virtual and parts > 0) else [Node("div", {"class": "env-label"}, [label])]
+            if closed and args and args[-1]:  # 类文件把关键词作为摘要环境的参数（\\begin{abstract}{关键词}）
+                keywords = "关键词" if r.lang == "zh" else "Keywords"
+                inner.append(Node("div", {"class": "keywords"},
+                                  [Node("span", {"class": "env-label"}, [keywords]), " "] + r.inline(args[-1])))
             out.block(Node("div", {"class": "abstract"}, head + inner))
             return
-        if env in ("IEEEkeywords", "keywords", "IEEEkeyword"):
+        if env in KEYWORD_ENVS:
             r.flag("keywords")
             label = "关键词" if r.lang == "zh" else "Index Terms"
             inner = r.inline(body)
@@ -1633,17 +1745,13 @@ class Parser:
                 return
             out.block(Node("div", {"class": "keywords"}, [Node("span", {"class": "env-label"}, [label]), " "] + inner))
             return
-        if env in ("center", "flushleft", "flushright", "quote", "quotation", "verse", "minipage", "small",
-                   "footnotesize", "scriptsize", "adjustbox", "threeparttable", "subfigure", "multicols", "landscape",
-                   "sideways", "spacing", "singlespace", "IEEEbiography", "IEEEbiographynophoto", "document",
-                   "subequations"):
+        if env in BOX_ENVS:
             inner = r.flow(body)
             if not has_visible_content(inner):
                 return
             out.block(Node("div", {"class": f"env env-{env}"}, inner))
             return
-        if env in ("theorem", "lemma", "proposition", "corollary", "definition", "remark", "assumption", "example",
-                   "proof", "IEEEproof", "problem"):
+        if env in THEOREM_ENVS:
             label = "Proof" if env == "IEEEproof" else env.capitalize()
             if env == "IEEEproof" and "IEEEproofname" in r.macros:
                 label = r"\IEEEproofname"
@@ -1652,15 +1760,40 @@ class Parser:
             out.block(Node("div", {"class": "env env-theorem"}, [Node("span", {"class": "env-label"}, r.inline(label + ". "))]
                            + r.flow(body)))
             return
-        self.unknown_env(out, env, body, closed, begin_src)
+        self.unknown_env(out, env, body, closed, begin_src, virtual and parts > 0)
 
-    def unknown_env(self, out, env, body, closed, begin_src) -> None:
-        # 未知或无法安全展开的环境：保留边界及实参，正文照常渲染。
-        self.r.unknown_envs[env] += 1
+    def unknown_env(self, out, env, body, closed, begin_src, cont: bool = False) -> None:
+        """未知或无法安全展开的环境：有类文件归类时按归类显示；否则透明包装，只在环境开头一块加可点的淡色标记。"""
+        rule = self.r.rules.envs.get(env)
+        if rule is not None:
+            self.env_rule(out, env, rule, body, cont)
+            return
         inner = self.r.flow(body)
-        out.block(Node("div", {"class": "unk-env", "title": f"未识别的环境 {env}"},
-                       [Node("code", {"class": "unk-name"}, [begin_src])] + inner
-                       + ([Node("code", {"class": "unk-name"}, [f"\\end{{{env}}}"])] if closed else [])))
+        if cont:
+            out.block(Node("div", {"class": "unk-env"}, inner))
+            return
+        self.r.unknown_envs[env] += 1
+        # 开头的必选参数（多是标题之类的文字）跟在标记后面；可选参数多为版式选项，不显示。
+        args, i = [], begin_src.index("}") + 1
+        while True:
+            _, i = read_optional(begin_src, i)
+            value, i = read_group(begin_src, i)
+            if value is None:
+                break
+            args += [" "] + self.r.inline(value)
+        out.block(Node("div", {"class": "unk-env"}, [unknown_mark(env, "env", f"\\begin{{{env}}}")] + args + inner))
+
+    def env_rule(self, out, env: str, rule: Rule, body: str, cont: bool) -> None:
+        """按处理方式显示环境（walker 已把 wrap / text / heading 的边界去掉，这里只在宏展开等出现的环境上用到它们）。"""
+        if rule.kind == "drop":
+            return
+        inner = self.r.flow(body)
+        if rule.kind == "box":
+            head = [] if cont else [Node("div", {"class": "r-box-label"}, [env])]
+            out.block(Node("div", {"class": "r-box"}, head + inner))
+            return
+        for node in inner:
+            out.block(node)
 
     def user_env(self, out, user: UserEnv, args, body, closed, virtual, parts, items) -> None:
         """按定义展开环境；命令与计数器交给普通解析流程，保持正文执行顺序。"""
@@ -1764,6 +1897,13 @@ class Parser:
 for _cite in CITE_COMMANDS:
     setattr(Parser, "c_" + _cite, Parser.c_cite)
 del _cite
+
+
+def unknown_mark(name: str, kind: str, head: str) -> Node:
+    """未识别宏 / 环境的淡色标记：悬停显示名字，点击弹出处理方式菜单（写入论文的 [render]）。"""
+    word = "环境" if kind == "env" else "宏"
+    return Node("span", {"class": "unk-mark", "data-unk": name, "data-unk-kind": kind, "role": "button",
+                         "title": f"未识别的{word} {head}，点击选择处理方式"}, [name if kind == "env" else "?"])
 
 
 def add_mixed(out: Builder, nodes: list) -> None:

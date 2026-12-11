@@ -1,13 +1,18 @@
 // 文档扩展 reading-progress（已读数据在批注库的 /reads 接口）：逐段已读（按段落指纹，读后有改动按未读计）、
 // “标为已读”、未读标记、“读后有改动”徽标（有改动对比扩展时可点，原位显示标为已读时 → 现在的差异）、
-// 窗口键 u / p 跳到下一段 / 上一段未读、读完自动跳下一段（设置项）、筛选“未读”，并把阅读进度交给顶栏。
+// 窗口键 u / p 跳到下一段 / 上一段未读、读完自动跳下一段（设置项）、筛选“未读”，并把阅读进度（含读后有改动段数）交给顶栏；
+// 窗口键 i 逐段过“读后有改动”的段：跳过去并原位展开读时 → 现在的差异，看完在差异说明行点“重新标为已读”。
 // 每个文档窗口一份；已读记录由同一论文的窗口共用（review.js），一个窗口标了已读，同一文档的其他窗口一起更新。
 // 进度与跳转的纯函数在 static/readscope.js。
 'use strict';
 (function () {
+  window.WmKeys.registerApp('KeyU', '下一段未读', { plugin: 'reading-progress' });
+  window.WmKeys.registerApp('KeyP', '上一段未读', { plugin: 'reading-progress' });
+  window.WmKeys.registerApp('KeyI', '下一段读后有改动（展开标为已读时 → 现在的差异）', { plugin: 'reading-progress' });
   const READ_MARK = '<span class="badge read read-mark" hidden>已读</span>';
   const READ_MARK_BTN = '<button type="button" class="badge read read-mark act-readdiff" aria-expanded="false" hidden>已读</button>';
   const READ_BTN = '<button class="btn ghost act-read" type="button">标为已读</button>';
+  const REREAD_BTN = '<button class="btn primary small act-reread" type="button">重新标为已读</button>';
   const pidOf = (row) => row.id || row.key;
   const prefs = () => window.Tiling.env.prefs;
 
@@ -29,7 +34,8 @@
     const isStale = (row) => readState(row) === 'stale';
     // 计入进度 / 未读的段：当前视图下可阅读的正文段。
     const countable = (row) => window.ReadScope.readable(row, win.view);
-    const progress = () => window.ReadScope.progress(win.data.rows, win.view, isRead);
+    const progress = () => ({ ...window.ReadScope.progress(win.data.rows, win.view, isRead),
+      stale: window.ReadScope.count(win.data.rows, win.view, isStale) });
     const paraDiff = () => win.part('paraDiff');
 
     function updateReadState(el) {
@@ -54,7 +60,7 @@
         badge.title = '';
         badge.removeAttribute('aria-label');
       }
-      el.querySelector('.act-read').textContent = state === 'read' ? '取消已读' : '标为已读';
+      el.querySelector('.act-read').textContent = { read: '取消已读', stale: '重新标为已读', unread: '标为已读' }[state];
     }
     function updateAll() {
       for (const el of win.rowEls()) if (el.classList.contains('block')) updateReadState(el);
@@ -75,31 +81,48 @@
       if (i < 0) return -1;
       return dir > 0 ? i - 1 : i;
     }
-    // 跳过读不到的缺失段与被筛选隐藏的段，到头循环；全部读完时提示。
-    function jumpUnread(dir, fromIndex) {
-      if (!win.data) return null;
+    // 跳到沿 dir 下一个 want 为真的段：跳过读不到的缺失段与被筛选隐藏的段，到头循环；没有时返回 null。
+    function jumpWhere(want, dir, fromIndex) {
       const els = win.rowEls();
       const from = fromIndex != null ? fromIndex : currentRowIndex(dir);
-      const i = window.ReadScope.nextUnread(win.data.rows, win.view, isRead, from, dir, (row, k) => els[k].hidden);
-      if (i < 0) {
-        const p = progress();
-        env.toast(p.read >= p.total ? '本视图下的段落已全部读完' : '没有可跳转的未读段落（可能被筛选隐藏）');
-        return null;
-      }
+      const i = window.ReadScope.nextWhere(win.data.rows, win.view, want, from, dir, (row, k) => els[k].hidden);
+      if (i < 0) return null;
       const el = win.reveal(els[i]);
       jumpPid = el.dataset.pid;
       win.scrollTo(el, 12);
       win.flash(el);
+      return el;
+    }
+    function jumpUnread(dir, fromIndex) {
+      if (!win.data) return null;
+      const el = jumpWhere((row) => !isRead(row), dir, fromIndex);
       const p = progress();
-      env.toast(`未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`);
+      if (!el) env.toast(p.read >= p.total ? '本视图下的段落已全部读完' : '没有可跳转的未读段落（可能被筛选隐藏）');
+      else env.toast(`未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`);
+      return el;
+    }
+    // 逐段过读后有改动的段：跳到下一段，原位展开“标为已读时 → 现在”的差异。
+    function jumpStale() {
+      if (!win.data) return null;
+      const el = jumpWhere(isStale, 1);
+      const n = progress().stale;
+      if (!el) { env.toast(n ? '没有可跳转的读后有改动段落（可能被筛选隐藏）' : '没有读后有改动的段落'); return null; }
+      if (paraDiff()) setReadDiff(el, true, { manual: true });
+      env.toast(`读后有改动 ${n} 段：看完差异点“重新标为已读”`);
       return el;
     }
 
-    async function toggleRead(el) {
+    async function toggleRead(el, read = !isRead(win.rowOf(el))) {
       const row = win.rowOf(el);
-      const read = !isRead(row);
+      const wasStale = isStale(row);
       try {
         await store().setRead(win.doc, row, read);
+        if (wasStale) {
+          // 重新标为已读：收起读后差异，告诉还剩几段
+          if (paraDiff()) setReadDiff(el, false, { manual: true });
+          const n = progress().stale;
+          env.toast(n ? `还有 ${n} 段读后有改动` : '读后有改动的段落都已重新标为已读');
+        }
         if (read && prefs().get('autoNextUnread', false) === true) jumpUnread(1, +el.dataset.index);
       } catch (err) { env.toast(err.message, true); }
     }
@@ -117,7 +140,7 @@
           ? `标为已读时（${t(d.read_at)}）→ 现在`
           : `找不到标为已读时（${t(d.read_at)}）的那一版（当时有未提交改动、未记下版本），改为相对读之前最近一次提交` +
             `（${env.esc(String(d.base).slice(0, 7))}，${t(d.base_time)}）→ 现在，改动可能多于读后的改动`;
-        return { base: d.base, head };
+        return { base: d.base, head, actions: REREAD_BTN };
       });
     }
     const toggleReadDiff = (el) => setReadDiff(el, null, { manual: true });
@@ -134,8 +157,8 @@
       load: () => store().loadReads(win.doc),
       rowBadges: () => (paraDiff() ? READ_MARK_BTN : READ_MARK),
       rowActions: () => READ_BTN,
-      clicks: { '.act-read': (el) => toggleRead(el), '.act-readdiff': (el) => toggleReadDiff(el) },
-      keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1) },
+      clicks: { '.act-read': (el) => toggleRead(el), '.act-reread': (el) => toggleRead(el, true), '.act-readdiff': (el) => toggleReadDiff(el) },
+      keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1), KeyI: () => jumpStale() },
       filters: [{
         key: 'unread', order: 30, control: { type: 'check', label: '未读' },
         test: (row) => countable(row) && !isRead(row), chip: () => '未读',

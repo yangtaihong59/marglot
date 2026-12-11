@@ -34,8 +34,10 @@ MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.internal" python -m marglot serve -
 - 例外都要你主动触发：
   - 提交一轮时，在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存稿件快照（不碰 `.git/index`，不随普通 push 推送）；
   - `init-docs --write` 写 `paper-review.toml`；
+  - 页面上点未识别标记选择处理方式时，改写该论文 `paper-review.toml` 的 `[render]` 里那一行（见[渲染规则](./render-rules#menu)）；
   - 启用 `builds` 插件并点“编译并解析”（或 `rebuild --compile`）时，按 `paper-review.toml` 声明的命令编译。命令以参数列表执行、不经 shell，可执行文件要在白名单里。**只对自己信任的稿件仓库启用 `builds`**；
   - 启用 `evidence` 插件后，作者在网页上确认证据时，追加写入 `<论文>/evidence/attestations.jsonl`。
+  - 启用 `block-edit` 插件后，在页面里按块编辑源码并保存时，把这一块写回原 `.tex` 文件（只替换这一块的行区间，临时文件 + 改名原子写入）。只写论文目录内、本文档经 `\input` 实际引用的 `.tex`，带 `X-Paper-Review` 头，磁盘上这一块已被改过时拒绝（见[按块编辑源码](./block-edit)）。不提交 Git。
 
 ## 外部命令
 

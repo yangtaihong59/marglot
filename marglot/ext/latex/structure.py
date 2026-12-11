@@ -14,10 +14,15 @@ from pathlib import PurePosixPath
 from ... import tools
 from ...providers import FileProvider, GitProvider, WorktreeProvider
 from .macros import UserEnv, parse_env_aliases, parse_user_envs
+from .rules import RenderRules, class_rules, class_sources, heading_source, read_macro_args, tail_source
 from .texutil import (
+    BEGIN_END,
+    FLOAT_ENVS,
     INPUT,
+    KNOWN_ENVS,
     LIST_ENVS,
     MARKER,
+    TABULAR_ENVS,
     VERBATIM_ENVS,
     TexError,
     find_env_end,
@@ -30,11 +35,13 @@ from .texutil import (
     uncomment,
 )
 
-HEADING_LEVELS = ("part", "section", "subsection", "subsubsection")
-HEADING = re.compile(r"\\(part|section|subsection|subsubsection)(\*?)\s*(?=[\[{])")
+HEADING_LEVELS = ("part", "chapter", "section", "subsection", "subsubsection")
+HEADING = re.compile(r"\\(part|chapter|section|subsection|subsubsection)(\*?)\s*(?=[\[{])")
+# 结构与生成型命令（目录、索引、书籍分区等）：从块内容里去掉，单独成块时不产生空块。
 STRUCTURAL = re.compile(
     r"\\(?:maketitle|clearpage|newpage|cleardoublepage|IEEEpeerreviewmaketitle|IEEEdisplaynontitleabstractindextext"
-    r"|balance|onecolumn|twocolumn|appendix)\b\*?"
+    r"|balance|onecolumn|twocolumn|appendix|frontmatter|mainmatter|backmatter|tableofcontents|listoffigures"
+    r"|listoftables|printindex|makeindex)\b\*?"
     r"|\\(?:bibliographystyle|bibliography|bstctlcite|nocite|IEEEtriggeratref|IEEEtriggercmd)\s*\{[^{}]*\}"
     r"|\\(?:begin|end)\s*\{document\}"
 )
@@ -110,6 +117,7 @@ class LangWalk:
     preamble: str
     warnings: list[dict]
     supp_preamble: str = ""
+    rules: RenderRules = field(default_factory=RenderRules)
 
     @property
     def blocks(self) -> list[Block]:
@@ -122,8 +130,12 @@ class LangWalk:
 
 
 class Walker:
-    def __init__(self, provider: FileProvider, lang: str, lang_root: str, part: str = "main", stem_ids: bool = False):
+    def __init__(self, provider: FileProvider, lang: str, lang_root: str, part: str = "main", stem_ids: bool = False,
+                 rules: RenderRules | None = None):
         self.provider = provider
+        self.user_rules = rules or RenderRules()  # [render] 的用户指定；读到导言区后与类文件的自动归类合并
+        self.rules = self.user_rules
+        self.open_rules: list[str] = []  # 已打开的按规则处理的环境：结束处要补的源码
         self.stem_ids = stem_ids  # 无编号文字用“文件名:序号”作编号（补充材料、信件等，不随行号漂移）
         self.lang = lang
         self.lang_root = lang_root.strip("/")
@@ -169,7 +181,19 @@ class Walker:
         except (OSError, FileNotFoundError, tools.CalledProcessError):
             return False
         # 带编号行的文件，或没有编号行但含章节命令的章节文件（如只有英文的附件，按未编号段落显示）
-        return "%%¶" in text or re.search(r"^[^%\n]*\\(?:sub){0,2}section\*?\s*[\[{]", text, re.M) is not None
+        return "%%¶" in text or re.search(r"^[^%\n]*\\(?:chapter|(?:sub){0,2}section)\*?\s*[\[{]", text, re.M) is not None
+
+    def is_prose_input(self, target: str, line: str, match: re.Match, pending: str) -> bool:
+        """独占一行、不在浮动体或表格里的 \\input（如摘要、致谢正文）：与章节文件一样按文件遍历。"""
+        if line.strip() != match[0] or self.local(target).startswith("shared/"):
+            return False
+        names = [entry.name for entry in self.stack]
+        for m in BEGIN_END.finditer(pending):
+            if m[1] == "begin":
+                names.append(m[2].strip())
+            elif m[2].strip() in names:
+                del names[len(names) - 1 - names[::-1].index(m[2].strip()):]
+        return not any(self.env_aliases.get(n, n) in FLOAT_ENVS | TABULAR_ENVS | set(VERBATIM_ENVS) for n in names)
 
     def expand_shared_inputs(self, text: str, depth: int = 0) -> str:
         """块内的 \\input{shared/...} 就地展开（与 zh_en_sync.expand_shared 一致，只限 shared/）。"""
@@ -193,7 +217,8 @@ class Walker:
             raise FileNotFoundError(f"找不到 {self.lang_root}/{main}")
         self.process(main_rel, is_main=True)
         # 与 sync 工具一致：未被 \input 的 sections/*.tex 也纳入（附在末尾并告警）。
-        return LangWalk(self.lang, self.items, self.visited, "\n".join(self.preamble_parts), self.warnings)
+        return LangWalk(self.lang, self.items, self.visited, "\n".join(self.preamble_parts), self.warnings,
+                        rules=self.rules)
 
     def process(self, rel: str, is_main: bool = False) -> None:
         if rel in self.visited:
@@ -214,12 +239,17 @@ class Walker:
                     begin = idx + 1
                     preamble = "".join(lines[:idx])
                     self.preamble_parts.append(preamble)
+                    own: list[str] = []
                     for _, src in preamble_sources(self.provider, self.lang, preamble, lang_root=self.lang_root):
                         users = parse_user_envs(src)
                         for name in users:
                             self.env_aliases.pop(name, None)
                         self.env_aliases.update(parse_env_aliases(src))
                         self.user_envs.update(users)
+                        own.append(src)
+                    known = KNOWN_ENVS | set(self.user_envs) | set(self.env_aliases)
+                    sources = class_sources(self.provider, preamble, self.lang_root)
+                    self.rules = class_rules(sources, known, "\n".join(own)).merged(self.user_rules)
                     break
             else:
                 self.preamble_parts.append(text)
@@ -252,7 +282,8 @@ class Walker:
             structural = []
             for m in inputs:
                 target = self.resolve(m[1])
-                if target and self.is_structural(target):
+                if target and (self.is_structural(target)
+                               or self.is_prose_input(target, plain, m, uncomment("".join(segment)))):
                     structural.append(target)
             if structural:
                 flush()
@@ -268,7 +299,7 @@ class Walker:
     def flush(self, file: str, text: str, block: tuple | None, start_line: int) -> None:
         if block is None and not text.strip():
             return
-        content = self.expand_shared_inputs(uncomment(text))
+        content = self.apply_rules(self.expand_shared_inputs(uncomment(text)))
         parts = split_headings(content)
         emitted_block = False
         heading_only: Heading | None = None
@@ -325,6 +356,53 @@ class Walker:
                 env = [entry.snapshot() for entry in self.stack]
                 self.items.append(Block(bid, file, mline, raw, "", env, metadata, part=self.part))
 
+    def env_signature(self, name: str) -> str | None:
+        user = self.user_envs.get(name)
+        if user is not None:
+            return user.signature if user.safe else None
+        known = self.rules.class_envs.get(name)
+        return known.signature if known is not None else None
+
+    def apply_rules(self, content: str) -> str:
+        """按 [render] 与类文件归类处理环境边界：当作标题的换成 \\<层级>*{标题}，透明包装的去掉边界
+        （此后不进跨块环境栈，各段不再带它）；行数不变。用户指定为标题的宏同样换成标题命令。"""
+        envs = {name: rule for name, rule in self.rules.envs.items() if rule.kind in ("wrap", "text", "heading")}
+        heads = [name for name, rule in self.rules.macros.items() if rule.kind == "heading"]
+        if not envs and not heads:
+            return content
+        out: list[str] = []
+        pos = 0
+        pattern = BEGIN_END if not heads else re.compile(
+            BEGIN_END.pattern + r"|\\(" + "|".join(map(re.escape, heads)) + r")(?![A-Za-z@])")
+        for m in pattern.finditer(content):
+            k = m.start() - 1
+            while k >= 0 and content[k] == "\\":
+                k -= 1
+            if m.start() < pos or (m.start() - 1 - k) % 2:
+                continue
+            name = (m[2] or m[3] or "").strip()
+            rule = envs.get(name) if m[2] else self.rules.macros.get(name)
+            if rule is None:
+                continue
+            if m[1] == "end":  # 标题环境标题外的参数显示在结束处
+                out.append(content[pos : m.start()] + (self.open_rules.pop() if m[2] and self.open_rules else ""))
+                pos = m.end()
+                continue
+            try:
+                if m[2]:
+                    args, end = read_env_args(content, m.end(), name, rule.signature or "o")
+                else:
+                    args, end = read_macro_args(content, m.end(), rule)
+            except TexError:
+                continue
+            new = heading_source(rule, args, name, self.rules) if rule.kind == "heading" else ""
+            if m[2]:
+                self.open_rules.append(tail_source(rule, args) if rule.kind == "heading" else "")
+            out.append(content[pos : m.start()] + new + "\n" * content.count("\n", m.start(), end))
+            pos = end
+        out.append(content[pos:])
+        return "".join(out)
+
     def transition(self, content: str, had_content: bool = True) -> None:
         """按块内的 \\begin/\\end/\\item 更新跨块环境栈。
 
@@ -365,9 +443,7 @@ class Walker:
                     continue
                 try:
                     canonical = self.env_aliases.get(name, name)
-                    user = self.user_envs.get(name)
-                    signature = user.signature if user is not None and user.safe else None
-                    _, end = read_env_args(content, match.end(), canonical, signature)
+                    _, end = read_env_args(content, match.end(), canonical, self.env_signature(name))
                 except TexError:
                     end = match.end()
                 self.stack.append(EnvEntry(name, content[match.start() : end]))
@@ -505,17 +581,17 @@ def brace_depths(text: str) -> list[int]:
 
 def walk_language(
     provider: FileProvider, lang: str, include_supplement: bool = False, main: str = "main.tex",
-    lang_root: str | None = None, stem_ids: bool = False,
+    lang_root: str | None = None, stem_ids: bool = False, rules: RenderRules | None = None,
 ) -> LangWalk:
     """遍历一种语言的稿件。lang_root 为该语言主文件所在目录（默认中文 zh/、英文稿件根）；main 相对 lang_root。"""
     if lang_root is None:
         lang_root = "zh" if lang == "zh" else ""
-    walker = Walker(provider, lang, lang_root, stem_ids=stem_ids)
+    walker = Walker(provider, lang, lang_root, stem_ids=stem_ids, rules=rules)
     result = walker.walk(main)
     if include_supplement:
         supp = walker.resolve("supplementary.tex")
         if supp and (not lang_root or supp.startswith(lang_root + "/")):
-            supp_walker = Walker(provider, lang, lang_root, part="supp")
+            supp_walker = Walker(provider, lang, lang_root, part="supp", rules=rules)
             try:
                 supp_result = supp_walker.walk("supplementary.tex")
             except FileNotFoundError:

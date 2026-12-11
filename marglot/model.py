@@ -22,7 +22,7 @@ from typing import Any, Callable
 # 块的类型（行的 kind 字段；前端按 kind-<类型> 排版）。
 BLOCK_KINDS = ("para", "figure", "table", "float-part", "title", "author", "abstract", "keywords", "item", "equation")
 # 参与节号与目录的标题层级。
-SECTION_LEVELS = ("part", "section", "subsection", "subsubsection")
+SECTION_LEVELS = ("part", "chapter", "section", "subsection", "subsubsection")
 
 
 @dataclass

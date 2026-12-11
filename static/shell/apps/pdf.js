@@ -14,6 +14,7 @@
 // 文档窗口里的 f 键打开（或聚焦）PDF 窗口。
 'use strict';
 (function () {
+  window.WmKeys.registerApp('KeyF', '打开 PDF 窗口（已开着则转到它）', { plugin: 'pdf-view' });
   const PDFJS = new URL('../../vendor/pdfjs/', document.currentScript.src).href;
   const LANG_NAME = { zh: '中文', en: '英文' };
   const ICON = {

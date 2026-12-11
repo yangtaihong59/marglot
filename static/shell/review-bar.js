@@ -1,4 +1,4 @@
-// 顶栏的审阅部分：待处理批注（计数与 j / k 跳转按钮）、阅读进度环与未读跳转（u / p）、“提交批注 (n)”与提交对话框。
+// 顶栏的审阅部分：待处理批注（计数与 j / k 跳转按钮）、阅读进度环与未读跳转（u / p）、“N 段读后有改动”（i）、“提交批注 (n)”与提交对话框。
 // 进度与跳转跟随焦点文档窗口（焦点不在文档窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
 // “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有文档窗口也照常显示）。
 'use strict';
@@ -34,6 +34,11 @@
     $('#progress-ring').setAttribute('stroke-dasharray', `${pct.toFixed(1)} 100`);
     $('#progress-ring').style.opacity = p.read ? '' : '0';  // 0% 时圆头线帽会画出一个点
     group.title = `未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`;
+    // 标为已读之后又被改过的段（按未读计）单独列出，免得像是已读丢了；点了逐段看差异
+    const stale = $('#stale-next');
+    stale.hidden = !p.stale;
+    stale.innerHTML = `<span class="lbl-long">${p.stale} 段读后有改动</span><span class="lbl-short">读后改 ${p.stale}</span>`;
+    stale.title = `${p.stale} 段在标为已读之后被改过（按未读计）。点击或按 i 逐段跳过去并展开“标为已读时 → 现在”的差异，看完点“重新标为已读”`;
   }
 
   // 顶栏只说“还有几条已提交、等统筹处理”，并且只在有的时候出现。
@@ -155,5 +160,6 @@
     $('#pending-next').addEventListener('click', () => press('KeyJ'));
     $('#unread-prev').addEventListener('click', () => press('KeyP'));
     $('#unread-next').addEventListener('click', () => press('KeyU'));
+    $('#stale-next').addEventListener('click', () => press('KeyI'));
   });
 })();

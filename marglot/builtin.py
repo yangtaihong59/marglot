@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from .ext.access import ACCESS_LOOPBACK, STORE_SQLITE
+from .ext.block_edit import BLOCK_EDIT
 from .ext.builds import BUILDS
 from .ext.diff_rounds import DIFF_ROUNDS
 from .ext.evidence import EVIDENCE, EVIDENCE_UI
@@ -18,6 +19,7 @@ from .ext.latex import RENDER_LATEX, SOURCE_LATEX
 from .ext.pages import PAGES
 from .ext.pdf_view import PDF_VIEW
 from .ext.round_events import ROUND_EVENTS
+from .ext.skeleton import SKELETON
 from .ext.ui import DIFF_VIEW, DRAFTS, RAIL, READING_PROGRESS, SYNC_BADGES, TOC
 from .ext.zh_en_sync import ZH_EN_SYNC
 from .tools import declare
@@ -25,7 +27,7 @@ from .tools import declare
 # 前端插件的顺序也是段头徽标、操作按钮等按插件顺序排列时的顺序（改动对比、同步状态、已读）。
 BUILTIN = (ACCESS_LOOPBACK, STORE_SQLITE, SOURCE_LATEX, RENDER_LATEX, KATEX, FIGURES, FLOATS, ZH_EN_SYNC, DIFF_ROUNDS,
            BUILDS, PAGES, PDF_VIEW, EXPORT_MD, INIT_DOCS, EVIDENCE, EVIDENCE_UI, ROUND_EVENTS, DIFF_VIEW, SYNC_BADGES,
-           READING_PROGRESS, TOC, RAIL, DRAFTS)
+           READING_PROGRESS, TOC, RAIL, DRAFTS, SKELETON, BLOCK_EDIT)
 # 内置插件的外部命令声明在 import 时登记，插件的实现模块（不经宿主直接调用时）也受同一白名单约束。
 for _plugin in BUILTIN:
     declare(_plugin.name, _plugin.capabilities)

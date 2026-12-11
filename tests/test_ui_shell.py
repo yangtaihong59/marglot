@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from conftest import single_doc_layout  # noqa: E402
+from conftest import single_doc_layout, wait_until  # noqa: E402
 
 AREA = "{x: 0, y: 0, w: 1600, h: 900}"
 
@@ -91,6 +91,18 @@ def test_workspaces_and_serialization(core):
     assert out["same"] and out["bad"] is None and out["old"] == 2
 
 
+def test_move_workspace_reorders_contents(core):
+    out = js(core, THREE + """
+      let t = C.moveToWorkspace(s, 'w3', 4, area, 10);   // 1: w1 w2，4: w3（当前）
+      t = C.moveWorkspace(t, 4, 2);                        // 4 挪到 2，原 2–3 依次后移
+      const where = {w1: C.workspaceOf(t, 'w1'), w3: C.workspaceOf(t, 'w3')};
+      const back = C.moveWorkspace(t, 2, 4);
+      return {where, active: t.active, order: C.workspaceOrder(4, 2), backWhere: C.workspaceOf(back, 'w3'), backActive: back.active};""")
+    assert out["where"] == {"w1": 1, "w3": 2} and out["active"] == 2
+    assert out["order"] == [1, 4, 2, 3, 5, 6, 7, 8, 9]
+    assert out["backWhere"] == 4 and out["backActive"] == 4
+
+
 def test_keys_mac_linux_and_ctrl_shift(core):
     out = js(core, """
       const ev = (o) => Object.assign({altKey: false, ctrlKey: false, shiftKey: false, metaKey: false}, o);
@@ -118,6 +130,33 @@ def test_keys_mac_linux_and_ctrl_shift(core):
     assert out["csAltOnly"] is None
     assert out["input"] and not out["div"]
     assert out["labels"] == ["⌥", "Alt+Shift", "Ctrl+Shift+Alt"]
+
+
+
+def test_keymap_overrides(core):
+    out = js(core, """
+      const ev = (o) => Object.assign({altKey: false, ctrlKey: false, shiftKey: false, metaKey: false}, o);
+      K.registerApp('KeyJ', '下一条'); K.registerApp('Shift+KeyE', '上一条证据');
+      const over = {close: ['Alt+KeyW'], 'app:KeyJ': ['KeyM']};
+      return {
+        newClose: K.match(ev({altKey: true, code: 'KeyW'}), 'alt', over), oldClose: K.match(ev({altKey: true, code: 'KeyQ'}), 'alt', over),
+        appDefault: K.matchApp(ev({code: 'KeyJ'})), appNew: K.matchApp(ev({code: 'KeyM'}), 'alt', over),
+        appOld: K.matchApp(ev({code: 'KeyJ'}), 'alt', over), raw: K.matchApp(ev({code: 'KeyG'})), shiftE: K.matchApp(ev({shiftKey: true, code: 'KeyE'})),
+        help: K.match(ev({shiftKey: true, code: 'Slash', key: '?'})),
+        helpInInput: K.match(ev({shiftKey: true, code: 'Slash', key: '?'}), 'alt', {}, {editable: true}),
+        altInInput: K.match(ev({altKey: true, code: 'KeyW'}), 'alt', over, {editable: true}),
+        cleared: K.match(ev({altKey: true, code: 'KeyF'}), 'alt', {fullscreen: []}),
+        csDefault: K.bindings('close', 'ctrl-shift'),
+        chord: K.chordOf(ev({ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyK'})), onlyMod: K.chordOf(ev({code: 'ShiftLeft'})),
+        caps: [K.keycaps('Alt+Shift+KeyH', 'MacIntel'), K.keycaps('Shift+Slash'), K.keycaps('Alt+Digit3', 'Linux')],
+      };""")
+    assert out["newClose"] == {"action": "close", "arg": None} and out["oldClose"] is None
+    assert out["appDefault"] == "KeyJ" and out["appNew"] == "KeyJ" and out["appOld"] is None and out["raw"] == "KeyG" and out["shiftE"] == "Shift+KeyE"
+    assert out["help"] == {"action": "help", "arg": None} and out["helpInInput"] is None
+    assert out["altInInput"] == {"action": "close", "arg": None} and out["cleared"] is None
+    assert out["csDefault"] == ["Ctrl+Shift+KeyQ"]
+    assert out["chord"] == "Ctrl+Alt+Shift+KeyK" and out["onlyMod"] is None
+    assert out["caps"] == [["⌥", "Shift", "H"], ["?"], ["Alt", "3"]]
 
 
 # ---------------------------------------------------------------- 浏览器端（真实服务）
@@ -388,3 +427,59 @@ def test_root_serves_shell(live_url):
     with pytest.raises(urllib.error.HTTPError) as err:
         urllib.request.urlopen(live_url + "tiling", timeout=30)
     assert err.value.code == 404
+
+
+def test_customize_keys_and_restore_defaults(browser, live_url):
+    """快捷键窗口里录入新组合、冲突时从原命令移走、单条与全部恢复默认；改动记在本浏览器。"""
+    ctx, page, errors = open_shell(browser, live_url)
+    page.keyboard.press("Shift+Slash")
+    page.wait_for_selector(".win .help-pane .kedit")
+    close_row = '.help-pane dt[data-id="close"]'
+    # 给“关闭焦点窗口”加 Alt+W
+    page.click(close_row + " .k-add")
+    page.wait_for_selector(close_row + " .k-rec")
+    page.keyboard.press("Alt+KeyW")
+    page.wait_for_selector(close_row + ' .kchip[data-chord="Alt+KeyW"]')
+    assert page.evaluate("JSON.parse(localStorage.getItem('paper-review:keymap')).close") == ["Alt+KeyQ", "Alt+KeyW"]
+    assert page.locator('.help-pane .k-reset[data-id="close"]').count() == 1
+    # 冲突：把 Alt+Q 录给“浮动开 / 关”，从“关闭焦点窗口”移走
+    page.click('.help-pane dt[data-id="float"] .k-add')
+    page.keyboard.press("Alt+KeyQ")
+    page.wait_for_selector('.help-pane dt[data-id="float"] .kchip[data-chord="Alt+KeyQ"]')
+    assert page.locator(close_row + ' .kchip[data-chord="Alt+KeyQ"]').count() == 0
+    assert "已从「关闭焦点窗口」移到这里" in page.inner_text("#toast")
+    # 录入时 Esc 取消，不改任何东西
+    page.click('.help-pane dt[data-id="fullscreen"] .k-add')
+    page.keyboard.press("Escape")
+    page.wait_for_selector('.help-pane dt[data-id="fullscreen"] .k-add')
+    assert "fullscreen" not in page.evaluate("JSON.parse(localStorage.getItem('paper-review:keymap'))")
+    # 新组合真的生效：Alt+W 关闭焦点的快捷键窗口
+    page.keyboard.press("Alt+KeyW")
+    wait_until(page, "!document.querySelector('.win .help-pane')")
+    # 重新打开：改动还在；单条恢复默认、全部恢复默认
+    page.keyboard.press("Shift+Slash")
+    page.wait_for_selector(".win .help-pane .kedit")
+    page.click('.help-pane .k-reset[data-id="float"]')
+    wait_until(page, "!JSON.parse(localStorage.getItem('paper-review:keymap')).float")
+    page.click(".help-pane .k-reset-all")
+    wait_until(page, "localStorage.getItem('paper-review:keymap') === '{}'")
+    assert page.locator(close_row + ' .kchip[data-chord="Alt+KeyQ"]').count() == 1
+    assert page.is_disabled(".help-pane .k-reset-all")
+    assert errors == []
+    ctx.close()
+
+
+def test_settings_button_floats_launcher_tiles(browser, live_url):
+    ctx, page, errors = open_shell(browser, live_url)
+    page.click("#settings-btn")
+    page.wait_for_selector(".win[data-id=w2] .settings-pane")
+    assert [f["id"] for f in ws_state(page)["floats"]] == ["w2"], "按钮打开的设置默认浮动"
+    assert errors == []
+    ctx.close()
+    ctx, page, errors = open_shell(browser, live_url)
+    launch(page, "设置")
+    page.wait_for_selector(".win .settings-pane")
+    st = ws_state(page)
+    assert st["floats"] == [] and len(page.evaluate("Object.keys(Tiling.state.windows)")) == 2, "启动器 Enter/点击平铺"
+    assert errors == []
+    ctx.close()

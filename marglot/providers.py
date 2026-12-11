@@ -35,6 +35,7 @@ class FileProvider:
 class WorktreeProvider(FileProvider):
     def __init__(self, root: Path):
         self.root = root.resolve()
+        self.reads: set[Path] = set()  # 读过的文件（渲染缓存按它们的 stat 判断失效）
 
     def _path(self, rel: str) -> Path:
         path = (self.root / rel).resolve()
@@ -49,7 +50,9 @@ class WorktreeProvider(FileProvider):
             return False
 
     def read(self, rel: str) -> str:
-        return self._path(rel).read_text(encoding="utf-8")
+        path = self._path(rel)
+        self.reads.add(path)
+        return path.read_text(encoding="utf-8")
 
     def mtime(self, rel: str) -> float | None:
         try:

@@ -60,6 +60,17 @@ MATH_ENVS = {
     "math",
 }
 VERBATIM_ENVS = {"verbatim", "verbatim*", "lstlisting", "minted", "comment"}
+# 渲染器按语义显示的其余环境：包装类（显示为带样式的块）、定理类、摘要与关键词。
+BOX_ENVS = (
+    "center", "flushleft", "flushright", "quote", "quotation", "verse", "minipage", "small", "footnotesize",
+    "scriptsize", "adjustbox", "threeparttable", "subfigure", "multicols", "landscape", "sideways", "spacing",
+    "singlespace", "IEEEbiography", "IEEEbiographynophoto", "document", "subequations",
+)
+THEOREM_ENVS = ("theorem", "lemma", "proposition", "corollary", "definition", "remark", "assumption", "example",
+                "proof", "IEEEproof", "problem")
+KEYWORD_ENVS = ("IEEEkeywords", "keywords", "IEEEkeyword")
+KNOWN_ENVS = (MATH_ENVS | FLOAT_ENVS | TABULAR_ENVS | LIST_ENVS | set(VERBATIM_ENVS) | set(BOX_ENVS)
+              | set(THEOREM_ENVS) | set(KEYWORD_ENVS) | {"abstract", "tablenotes"})
 
 
 class TexError(ValueError):

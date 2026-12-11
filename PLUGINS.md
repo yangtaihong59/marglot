@@ -144,4 +144,4 @@ window.Tiling.docExt('hello-x', {
 
 ## 7. 默认集合
 
-公开版默认关闭这几个插件：`builds`（会执行稿件仓里声明的命令）、`zh-en-sync` 与它的页面徽标 `sync-badges`（依赖外部同步约定）、`evidence` 和 `evidence-ui`（依赖本地 PDF 与证据库）、`round-events`（统筹守望专用）。需要的话在 `[plugins] enable` 里列出来。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
+公开版默认关闭这几个插件：`builds`（会执行稿件仓里声明的命令）、`zh-en-sync` 与它的页面徽标 `sync-badges`（依赖外部同步约定）、`evidence` 和 `evidence-ui`（依赖本地 PDF 与证据库）、`round-events`（统筹守望专用）。需要的话在 `[plugins] enable` 里列出来。默认启用的只读插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。

@@ -146,7 +146,7 @@ def test_round_filter_history_reveal_and_persistence(live, browser):
     assert page.locator(f'{W1} mark.qmark.dim[data-note="{old}"]').count() >= 1
     assert page.is_hidden("#pending-group"), "没有已提交的待处理批注时顶栏不显示"
     page.click(f"{r} .hist-count")
-    assert page.locator(f'{W1} .note.folded[data-id="{old}"]').count() == 1
+    assert page.locator(f'{W1} .note.hist[data-id="{old}"]').count() == 1
     page.click(f"{r} .hist-count")
     assert page.locator(f'{W1} .note[data-id="{old}"]').count() == 0
     # 点被隐藏批注的高亮：临时显示、提示、卡片在窗口可见区内

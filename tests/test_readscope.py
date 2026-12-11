@@ -44,3 +44,14 @@ def test_next_unread_skips_missing_and_wraps():
 def test_all_read_returns_minus_one():
     assert run("R.nextUnread(rows,'zh',r=>true,0,1)") == -1
     assert run("R.progress(rows,'zh',r=>true)") == {"read": 3, "total": 3}
+
+
+def test_stale_count_and_next():
+    """“读后有改动”：只数当前视图可阅读的段；跳转同样跳过不可读与隐藏的段。"""
+    st = "(r=>['b','c','d'].includes(r.id))"
+    assert run(f"R.count(rows,'dual',{st})") == 2  # b c；已删除的 d 不计
+    assert run(f"R.count(rows,'zh',{st})") == 1  # c 缺中文
+    assert run(f"R.nextWhere(rows,'dual',{st},-1,1)") == 2
+    assert run(f"R.nextWhere(rows,'dual',{st},2,1)") == 3
+    assert run(f"R.nextWhere(rows,'dual',{st},3,1)") == 2  # 循环
+    assert run(f"R.nextWhere(rows,'en',{st},-1,1,(r,i)=>i===3)") == -1

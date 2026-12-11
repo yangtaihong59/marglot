@@ -1,0 +1,217 @@
+"""插件 block-edit：块的定位、预览、写回（只替换该块）、乐观锁冲突、路径限制，以及不改变正文块的编号与指纹。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import tbl
+from marglot.ext.block_edit import body_span, chunks, marker_span
+from marglot.server import create_app
+
+H = {"X-Paper-Review": "1"}
+
+
+@pytest.fixture
+def demo(demo_cfg, tmp_path):
+    app = create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl())
+    root = demo_cfg.paper("demo").manuscript
+    return TestClient(app, base_url="http://127.0.0.1"), root
+
+
+def row_of(client, pid):
+    return next(r for r in client.get("/api/papers/demo/document").json()["rows"] if r.get("id") == pid)
+
+
+def block(client, row, lang):
+    return client.get("/api/papers/demo/blocks", params={"lang": lang, "file": row[lang]["file"],
+                                                         "line": row[lang]["line"]}).json()
+
+
+def git_diff(root) -> str:
+    return subprocess.run(["git", "-C", str(root), "diff", "-U0", "--", "."], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def test_spans():
+    lines = ["\\documentclass{x}\n", "\\begin{document}\n", "\\section{A}\n", "%%¶ a-1\n", "one\n", "\n",
+             "%%¶ a-2\n", "two\n"]
+    assert body_span(lines, 4, True) == (4, 6, "a-1")      # 编号行
+    assert body_span(lines, 3, True) == (2, 3, None)       # 第一个编号行之前的标题
+    assert body_span(lines, 1, True) is None               # 导言区不是正文块
+    assert marker_span(lines, "a-2", True) == (7, 8)
+    assert marker_span(lines, None, True) == (2, 3)
+    long = [f"x{i}\n" if i % 5 else "\n" for i in range(80)]
+    parts = chunks(long, 0, 80)
+    assert parts[0][0] == 0 and parts[-1][1] == 80 and len(parts) > 1
+    assert all(a[1] == b[0] for a, b in zip(parts, parts[1:]))
+    assert chunks(long, 0, 20) == [(0, 20)]
+
+
+def test_edit_one_block_only(demo):
+    client, root = demo
+    row = row_of(client, "intro-01")
+    got = block(client, row, "en")
+    unit = got["unit"]
+    assert unit["kind"] == "body" and unit["id"] == "intro-01" and unit["file"] == "sections/intro.tex"
+    assert unit["text"] == "Reviewers read the Chinese and English versions side by side.\n"
+    new = unit["text"].replace("side by side", "together")
+    preview = client.post("/api/papers/demo/blocks/preview", headers=H,
+                          json={"lang": "en", "file": unit["file"], "start": unit["start"], "end": unit["end"], "text": new}).json()
+    assert [i["type"] for i in preview["items"]] == ["block"] and "together" in preview["items"][0]["html"]
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": unit["text"], "text": new})
+    assert res.status_code == 200, res.text
+    assert res.json()["unit"]["text"] == new and set(res.json()["after"]) == {"zh", "en"}
+    changed = [line for line in git_diff(root).splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
+    assert changed == ["-Reviewers read the Chinese and English versions side by side.",
+                       "+Reviewers read the Chinese and English versions together."]
+    assert "%%¶ intro-01" in (root / "sections/intro.tex").read_text()
+    after = row_of(client, "intro-01")
+    assert "together" in after["en"]["html"] and after["changed"]["en"] == "modified"
+
+
+def test_zh_side_and_heading(demo):
+    client, root = demo
+    got = block(client, row_of(client, "intro-02"), "zh")
+    assert got["unit"]["file"] == "zh/sections/intro.tex" and "\\begin{equation}" in got["unit"]["text"]
+    preview = client.post("/api/papers/demo/blocks/preview", headers=H, json={
+        "lang": "zh", "file": got["unit"]["file"], "start": got["unit"]["start"], "end": got["unit"]["end"],
+        "text": got["unit"]["text"]}).json()
+    assert 'class="math' in preview["items"][0]["html"]
+    heading = next(r for r in client.get("/api/papers/demo/document").json()["rows"] if r["type"] == "heading")
+    unit = block(client, heading, "en")["unit"]
+    assert unit["text"] == "\\section{Introduction}\n"
+    preview = client.post("/api/papers/demo/blocks/preview", headers=H, json={
+        "lang": "en", "file": unit["file"], "start": unit["start"], "end": unit["end"], "text": "\\section{Intro}\n"}).json()
+    assert preview["items"][0]["type"] == "heading" and "Intro" in preview["items"][0]["html"]
+
+
+def test_conflict_relocate_and_force(demo):
+    client, root = demo
+    unit = block(client, row_of(client, "intro-04"), "en")["unit"]
+    path = root / "sections/intro.tex"
+    # 别处插入两行：区间移位，但这一块没变 → 按编号重新定位后照常保存
+    path.write_text(path.read_text().replace("side by side.\n", "side by side.\n% extra\n% extra2\n"))
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": unit["text"], "text": "Edited.\n"})
+    assert res.status_code == 200 and res.json()["unit"]["start"] == unit["start"] + 2
+    # 磁盘上这一块被别人改了 → 409，返回磁盘版本；force 覆盖
+    path.write_text(path.read_text().replace("Edited.", "Agent edit."))
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": "Edited.\n", "text": "Mine.\n"})
+    assert res.status_code == 409 and res.json()["current"]["text"] == "Agent edit.\n"
+    res = client.put("/api/papers/demo/blocks", headers=H,
+                     json={"unit": unit, "base": "Edited.\n", "text": "Mine.\n", "force": True})
+    assert res.status_code == 200 and "Mine.\n" in path.read_text() and "Agent edit." not in path.read_text()
+    # 编号被删：找不到这一块，不能覆盖
+    path.write_text(path.read_text().replace("%%¶ intro-04 zh=491c22a3\n", ""))
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": "Mine.\n", "text": "x", "force": True})
+    assert res.status_code == 409 and res.json()["current"] is None
+
+
+def test_guards(demo):
+    client, root = demo
+    unit = block(client, row_of(client, "intro-01"), "en")["unit"]
+    body = {"unit": unit, "base": unit["text"], "text": "x\n"}
+    assert client.put("/api/papers/demo/blocks", json=body).status_code == 403          # 没有写请求头
+    for bad in ("../../../etc/passwd.tex", "../../outside.tex", "/etc/x.tex"):
+        res = client.put("/api/papers/demo/blocks", headers=H, json={**body, "unit": {**unit, "file": bad}})
+        assert res.status_code == 400, bad
+    (root / "notes.tex").write_text("not referenced\n")                                    # 论文目录内、但本文档没引用
+    res = client.put("/api/papers/demo/blocks", headers=H, json={**body, "unit": {**unit, "file": "notes.tex", "kind": "file"}})
+    assert res.status_code == 403
+    assert client.get("/api/papers/demo/blocks", params={"lang": "en", "file": "notes.tex", "line": 1}).status_code == 404
+    assert git_diff(root) == ""
+
+
+def test_preamble_and_shared_file(demo):
+    client, root = demo
+    (root / "shared").mkdir()
+    (root / "shared/defs.tex").write_text("\\newcommand{\\demoword}{alpha}\n")
+    for rel in ("main.tex", "zh/main.tex"):
+        p = root / rel
+        p.write_text(p.read_text().replace("\\usepackage{amsmath}\n", "\\usepackage{amsmath}\n\\input{shared/defs}\n"))
+    p = root / "sections/intro.tex"
+    p.write_text(p.read_text().replace("side by side.", "side by side \\demoword."))
+    langs = client.get("/api/papers/demo/blocks/preamble").json()["langs"]
+    en = langs["en"]
+    assert [u["file"] for u in en] == ["main.tex", "shared/defs.tex"]
+    assert en[0]["text"].startswith("\\documentclass") and "\\begin{document}" not in en[0]["text"]
+    assert not en[0]["shared"] and en[1]["shared"] and langs["zh"][1]["shared"]
+    defs = en[1]
+    res = client.put("/api/papers/demo/blocks", headers=H,
+                     json={"unit": defs, "base": defs["text"], "text": "\\newcommand{\\demoword}{omega}\n"})
+    assert res.status_code == 200 and res.json()["shared"]
+    assert "omega" in row_of(client, "intro-01")["en"]["html"]
+    main = en[0]
+    res = client.put("/api/papers/demo/blocks", headers=H,
+                     json={"unit": main, "base": main["text"], "text": main["text"] + "\\newcommand{\\x}{y}\n"})
+    assert res.status_code == 200
+    text = (root / "main.tex").read_text()
+    assert "\\newcommand{\\x}{y}\n\\begin{document}\n%%¶ title-01" in text
+
+
+def test_related_shared_table_file(demo):
+    client, root = demo
+    (root / "shared").mkdir()
+    (root / "shared/tab.tex").write_text("\\TDdef{tab-demo}{r1}{1 & 2}\n")
+    for rel in ("main.tex", "zh/main.tex"):
+        p = root / rel
+        p.write_text(p.read_text().replace("\\usepackage{amsmath}\n", "\\usepackage{amsmath}\n\\input{shared/tab}\n"))
+    p = root / "sections/intro.tex"
+    p.write_text(p.read_text().replace("1 & 2 \\\\", "\\TD{tab-demo}{r1} \\\\"))
+    got = block(client, row_of(client, "intro-03"), "en")
+    assert [(u["kind"], u["file"], u["shared"]) for u in got["related"]] == [("file", "shared/tab.tex", True)]
+
+
+def test_ids_and_shas_unchanged(cfg, tmp_path):
+    """启用本插件不改变任何正文块的编号与指纹（已读、批注按它们对应段落）。"""
+    def shas(table, doc):
+        app = create_app(cfg, "example", tmp_path / str(len(table.get("disable", []))), plugin_table=table)
+        rows = TestClient(app, base_url="http://127.0.0.1").get("/api/papers/example/document", params={"doc": doc}).json()["rows"]
+        return [(r.get("key"), r.get("id"), *((r.get(lang) or {}).get("sha") for lang in ("zh", "en"))) for r in rows]
+
+    assert shas(tbl(), "main") == shas(tbl(disable=["block-edit"]), "main")
+
+
+def test_save_triggers_one_debounced_compile(demo_cfg, tmp_path):
+    """保存时 compile=1：防抖窗口内两次保存只编一次；编译期间再保存则编完再排一次；没有 build 声明时返回原因。"""
+    paper = demo_cfg.paper("demo")
+    count = tmp_path / "compiles.txt"
+    # 假构建命令：记一行、稍等，便于在编译期间再保存一次
+    fake = f"import pathlib, time; p = pathlib.Path({str(count)!r}); p.write_text(p.read_text() + 'x' if p.exists() else 'x'); time.sleep(0.6)"
+    (paper.dir / "paper-review.toml").write_text(
+        '[[docs]]\nid = "main"\nroot = "manuscript-ieee"\nzh = "zh/main.tex"\nen = "main.tex"\n'
+        f'build = {{ en = ["python3", "-c", {json.dumps(fake)}] }}\n', encoding="utf-8")
+    app = create_app(demo_cfg, "demo", tmp_path / "state",
+                     plugin_table=tbl(builds={"tools": ["python3"]}, **{"block-edit": {"compile_delay": 0.3}}))
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    def save(word):
+        unit = block(client, row_of(client, "intro-01"), "en")["unit"]
+        res = client.put("/api/papers/demo/blocks", headers=H, json={
+            "unit": unit, "base": unit["text"], "text": f"Reviewers read both versions {word}.\n", "compile": True})
+        assert res.status_code == 200, res.text
+        return res.json()["compile"]
+
+    def wait(state, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = client.get("/api/papers/demo/blocks/compile").json()
+            if st["state"] == state:
+                return st
+            time.sleep(0.05)
+        raise AssertionError(f"等不到 {state}：{st}")
+
+    assert save("together") == "waiting" and save("jointly") == "waiting"
+    wait("running")
+    assert save("together") == "queued"
+    st = wait("idle")
+    assert st["last"]["ok"] and not st["queued"]
+    assert count.read_text() == "xx"  # 窗口内的两次保存一次，编译期间的保存再一次
+
+    (paper.dir / "paper-review.toml").unlink()
+    client = TestClient(create_app(demo_cfg, "demo", tmp_path / "state2", plugin_table=tbl()), base_url="http://127.0.0.1")
+    assert "build" in save("jointly")

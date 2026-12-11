@@ -4,7 +4,7 @@
 (function () {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const LANG_NAME = { zh: '中文', en: '英文' };
-  const HEADING_TAG = { part: 'h2', section: 'h2', subsection: 'h3', subsubsection: 'h4' };
+  const HEADING_TAG = { part: 'h2', chapter: 'h2', section: 'h2', subsection: 'h3', subsubsection: 'h4' };
   const pidOf = (row) => row.id || row.key;
   const rowDomId = (row, i) => (row.id ? 'p-' + row.id : 'r-' + i);
   const anchorId = (lang, key) => `L-${lang}-${key}`;

@@ -98,7 +98,7 @@ def test_config_decides_plugin_commands(tmp_path, installed, capsys):
 
 def test_public_default_set():
     names = enabled_names(BUILTIN, {})
-    for off in ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events"):
+    for off in ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit"):
         assert off not in names
     for on in ("access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "diff-rounds", "floats",
                "export-md", "reading-progress", "toc", "rail", "drafts", "diff-view"):

@@ -28,7 +28,7 @@ static/
   content.css            正文与通用控件：段落行、单元格、徽标、公式、表、图、批注卡、目录条目、浮层、触屏尺寸
   shell.css              窗口管理器与壳的外观：顶栏、窗口、启动器、底部栏、面板、段落操作条（后加载，同名规则以它为准）
   figures.css、evidence.css、pdf-view.css   插件样式（插件启用时由服务端注入，位于 content.css 与 shell.css 之间）
-  readscope.js           已读进度与“跳到未读”的纯函数（window.ReadScope）
+  readscope.js           已读进度、“读后有改动”计数与跳转的纯函数（window.ReadScope）
   shell/
     wm-core.js           纯逻辑：dwindle 树、浮动层、工作区、焦点、序列化（window.WmCore）
     wm-keys.js           纯逻辑：按键 → 动作（mainMod、event.code、输入框例外）（window.WmKeys）
@@ -38,14 +38,15 @@ static/
     review.js            每篇论文一份的批注、轮次与逐文档已读（window.Review），变化时发壳内事件 'review'
     quote.js             引文定位与高亮（window.Quote）
     sentence.js          按句定位与高亮（window.Sentence）：分句、中英对应句对齐、文档窗口里的句子高亮（PDF 按句定位与遥控 goto 共用，§4.4）
-    review-bar.js        顶栏的审阅部分：待处理 j / k、阅读进度与 u / p、“提交批注 (n)”与提交对话框
+    review-bar.js        顶栏的审阅部分：待处理 j / k、阅读进度与 u / p、“N 段读后有改动”与 i、“提交批注 (n)”与提交对话框
     drafts.js            离线草稿（插件 drafts）：网络失败的新批注暂存本浏览器，顶栏“待发送 n 条”，恢复后用原请求 ID 补发
     touch.js             触屏（手机、平板，§7）：底部栏、窗口与工作区面板、段落操作条、面板下拉关闭、键盘跟随、左右滑切视图、手机顶栏收起
     zoom.js              图 / 表全屏查看（window.Zoom）：桌面点击关闭；触屏双指缩放、单指拖动、双击放大
     poll.js              20 s 轮询：按打开着的文档窗口查 /version（变了在窗口顶部出“重新载入”提示条），按各工作区论文查批注
     remote.js            界面遥控（§10）：SSE 收服务端推来的白名单指令、执行、应答；报告最近活跃、工作区与形态
     apps/doc.js          应用“文档”（正文 / 补充 / 扩展 / 任意登记文档）
-    apps/doc-notes.js    文档窗口部件：段下批注卡片、编辑器、选区 → 批注、批注显示筛选
+    apps/doc-notes.js    文档窗口部件：批注卡片、编辑器、选区 → 批注、批注显示筛选
+    apps/doc-rail.js     文档窗口部件：批注旁注（卡片放正文右侧一栏、连线到引文；放不下时退回段后，§4.2）
     apps/doc-filter.js   文档窗口部件：标题栏漏斗面板（各部件的选项与段落筛选）与窗口顶部的标签条
     apps/help.js         应用“快捷键”
     apps/settings.js     应用“设置”：mainMod、主题、字体、字号、版心、段落编号、“已同步”标记、图表位置、阅读选项
@@ -170,7 +171,12 @@ Node = { win: 'w3' }                                   // 叶：一个窗口
   同一个键在不同应用里可以有不同含义。
 - 已知浏览器保留键：Ctrl+Shift 模式下 Ctrl+Shift+Q（Linux / Windows Chrome 退出浏览器，需长按才生效）与
   Ctrl+Shift+J（开发者工具）无法被页面拦下；设置说明里写明，默认 Alt 模式不受影响。
-- `WmKeys.match(ev, mainMod)` 返回 `{ action, arg }` 或 `null`；`WmKeys.isEditable(target)`；
+- **可自定义**：上表是默认绑定。命令表在 `wm-keys.js`（全局命令）与各应用 / 插件里的 `WmKeys.registerApp(键名, 说明, { plugin })`
+  （应用命令，键名即 `keys` 表里的键与默认组合）。用户在“快捷键”窗口里改、加、删组合，单条或全部恢复默认；
+  改动整条记在浏览器偏好 `keymap`（命令 id → 组合数组，空数组为不绑定），mainMod 改了时未自定义的命令随之变化。
+  同一组合只对应一条命令（录入时从原命令移走）。带 Ctrl / Alt 的组合在输入框里也生效，其余不拦截；
+  未登记的应用键（PDF 窗口的 g、空格等）照旧按 `event.code` 发给应用。
+- `WmKeys.match(ev, mainMod, overrides)` 返回 `{ action, arg }` 或 `null`；`WmKeys.isEditable(target)`；
   `WmKeys.defaultMod(platform)`（`navigator.platform` 含 Mac → `'alt'` 也是 ⌥，名称显示为 ⌥）。
 
 ## 4. 应用接口与文档扩展
@@ -227,7 +233,7 @@ Tiling.docExt('sync-badges', {          // 名字即服务端插件名，未启�
 ```
 
 需要窗口状态的扩展写成**窗口部件**：`Tiling.docExt(name, { attach(win) })` 每个文档窗口实例化一次，返回部件对象；
-批注（`doc-notes.js`）与筛选（`doc-filter.js`）也是部件。`win` 是窗口上下文：`id、env、host、root、scroller、pid、doc、view、base、data、
+批注（`doc-notes.js`）、旁注（`doc-rail.js`）与筛选（`doc-filter.js`）也是部件。`win` 是窗口上下文：`id、env、host、root、scroller、pid、doc、view、base、data、
 rowEls()、rowOf(el)、rowElOf(pid)、reveal(pid)、flash(el)、scrollTo(el)、offsetIn(el)、renderMath(el)、applyFilters()、setFilter(key, v)、
 setBase(ref)、part(name)、parts()`。部件可选的钩子：
 
@@ -238,11 +244,30 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 | `keys: { KeyJ: fn }` | 窗口单键（焦点窗口、无修饰键、非输入框时由壳分派） |
 | `filters: [{ key, order, control, chip, test(row) }]` | 段落筛选：面板控件、标签条文字、判定 |
 | `panel() → { order, html, bind(el) }` | 漏斗面板里的一节（批注显示、对比基准、改动段落显示对比……） |
-| `load() / rendered() / afterFilter() / viewChanged() / destroy()` | 生命周期 |
+| `load() / rendered() / afterFilter() / viewChanged() / resized() / destroy()` | 生命周期（`resized`：窗口尺寸变了，拖分隔条时只在松手后） |
+| `notesChanged() / noteFocus(id, sticky)` | 批注部件发出：某段批注区重画、编辑框开合；悬停 / 点选的批注变了 |
 | `provides: { name: api }` | 给其他部件用（如 `paraDiff`、`reading`）；`noteActions / noteClicks` 往批注卡片加按钮 |
 
 同一文档开在多个窗口时，段落 DOM id 不加前缀（各窗口重复），所有查找限定在本窗口 `root` 内；批注与已读经 `review.js` 共享并广播，
 各窗口同步重画。
+
+#### 批注位置：旁注 / 段后（`doc-rail.js`）
+
+- 设置在文档窗口漏斗面板的“批注位置”一节（分段控件“旁注 | 段后”），默认旁注；偏好 `notesPlace` 记在本浏览器，所有文档窗口共用
+  （改了即时通知各窗口，壳内事件 `notesPlace`）。想要旁注但放不下时面板里注明“暂时显示在段后”。
+- 旁注：`.doc-root.notes-side` 右侧让出 `--rail-gap`（36 px）+ `--rail-w`（300 px），整行（双栏时是中 | 英两栏之外）右侧是旁注栏，
+  不插在两栏之间。卡片仍在各段的 `.notes` 里（回复、再改、接受、编辑、草稿、历史批注、筛选、“批注”列表跳转后闪一下都由批注部件照常处理），
+  `.notes` 绝对定位到段落右侧，卡片按 CSS 变量 `--rail-y` 纵向定位。
+- 排布：锚点是引文高亮第一行的顶端（无引文时是段首；新建编辑框锚在实时引文）。按锚点顺序依次下推，卡片之间 10 px，互不重叠；
+  点选粘住的卡片若被推离锚点，则让它对齐锚点、前面的卡片向上让位（不越过窗口顶端，否则维持依次下推）。悬停不移动卡片，只加强连线。
+- 连线：`.rail-lines` 是正文里的一层 SVG（在卡片之下、不接收指针）。每张卡片一根：从引文第一行末端（下沿）水平走到段落右缘外 6 px，
+  再以三次曲线接到卡片左缘、卡片头一行的高度；无引文时从段落右缘起。平时是 24% 的正文色细线（深色模式同样按 `--text` 混色，看得清），
+  焦点卡片（悬停或点选）的线为 1.5 px 强调色并画在最上层。
+- 何时重排：卡片和连线都在滚动内容里，滚动时自然跟随、不重排。正文或卡片尺寸变化（ResizeObserver：公式排版、展开回复、追问框）、
+  批注重画、换视图、窗口尺寸变化时，按帧（rAF）合并重排一次。拖窗间分隔条期间不重排、连线隐藏（与正文只按帧预览一致），
+  松手后壳通知 `resized` 再排；版式（旁注或段后）在正文重画、换视图、`resized` 时同步定下，再恢复阅读位置，避免行宽变化带偏位置。
+- 退回段后：只在桌面形态（手机、平板总是段后），且正文区内容宽（窗口宽减两侧内边距）≥ 正文最小宽度 + `--rail-w` + `--rail-gap`，
+  正文最小宽度双栏为 2 × 28 em + 40 px、单语为 30 em（沿用旧侧栏阈值；默认字号 16.5 px 时双栏约需 1300 px、单语约 830 px 内容宽）。
 
 ### 4.3 插件在前端的位置
 
@@ -504,7 +529,7 @@ body
 | 英文过期、检查告警 | 徽标 `.badge.sync.warn`、`.badge.chk` | dot-orange（手机中文视图隐藏） |
 | 英文缺失 / 中文缺失 | 徽标 `.badge.sync.bad` | dot-red |
 | 已同步 | 徽标 `.badge.sync.ok.synced`（设置可关） | dot-green |
-| 读后有改动 | 徽标 `.read-mark`（只在这种情况显示；有对比服务时是按钮，区分“读后有改动 · 本轮 / 之前轮次”，悬停加底色、虚下划线，点开读时 → 现在的差异，与本轮对比同一位置、同一样式；之前轮次改动段在段头与手机操作条也提供“对比”入口） | dot-green |
+| 读后有改动 | 徽标 `.read-mark`（只在这种情况显示；有对比服务时是按钮，区分“读后有改动 · 本轮 / 之前轮次”，悬停加底色、虚下划线，点开读时 → 现在的差异，与本轮对比同一位置、同一样式；之前轮次改动段在段头与手机操作条也提供“对比”入口；顶栏进度旁 `#stale-next`“N 段读后有改动”逐段跳转（`i`）并展开差异，差异说明行末“重新标为已读”） | dot-green |
 | 批注 待处理 / 已处理 / 不采纳 / 已接受 | 卡片头圆点 + 着色状态名 | orange / green / gray / gray |
 | 页数紧张 / 超限 | 顶栏页数前的圆点；超限时文字变红 | dot-orange / dot-red |
 | 引文高亮 | 浅底 + 2 px 下划线；编辑中的引文 orange；被筛掉的历史批注为淡色点线 | accent |

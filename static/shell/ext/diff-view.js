@@ -37,8 +37,10 @@
 
     // ---------------------------------------------------------------- 段内对比
     // 在各语言栏内放一份 .diff[data-key]（载入过的保留）；diff 为空时 legend 是说明（载入中、出错），下面照常显示正文。
-    function fillDiff(el, key, legend, diff) {
+    // actions（按钮 HTML）只放一份：在看得见的那一栏（英文视图或缺中文时放英文栏，否则中文栏）的说明行末。
+    function fillDiff(el, key, legend, diff, actions = '') {
       const row = win.rowOf(el);
+      const home = win.view === 'en' || !row.zh ? 'en' : 'zh';
       for (const cell of el.querySelectorAll('.cells > .cell')) {
         const lang = cell.dataset.lang;
         if (!row[lang]) continue;
@@ -51,9 +53,10 @@
           cell.appendChild(div);
         }
         const d = diff && diff[lang];
+        const tail = lang === home ? actions : '';
         div.innerHTML = d
-          ? `<div class="diff-legend">${legend}：<del class="d">删去</del> <ins class="d">新增</ins></div>${d}`
-          : `<div class="diff-legend">${legend}${diff ? ' 无改动' : ''}</div>${row[lang].html}`;
+          ? `<div class="diff-legend">${legend}：<del class="d">删去</del> <ins class="d">新增</ins>${tail}</div>${d}`
+          : `<div class="diff-legend">${legend}${diff ? ' 无改动' : ''}${tail}</div>${row[lang].html}`;
       }
       win.renderMath(el);
     }
@@ -85,16 +88,16 @@
       setDiff(el, on);
     }
 
-    // 服务 paraDiff：在段落原位开合“某版本 → 现在”的对比。load() 返回 { base, head }（head 为说明，HTML）。
+    // 服务 paraDiff：在段落原位开合“某版本 → 现在”的对比。load() 返回 { base, head, actions }（head 为说明，actions 为说明行末的按钮，HTML）。
     async function setParaDiff(el, key, on, load) {
       if (!on) { if (isOpen(el, key)) openDiff(el, ''); return false; }
       if (hasDiff(el, key)) { openDiff(el, key); return true; }
       fillDiff(el, key, '载入中…（首次需要按当时的版本解析稿件，约数秒）', null);
       openDiff(el, key);
       try {
-        const { base, head } = await load();
+        const { base, head, actions } = await load();
         const d = await paraDiff(el.dataset.pid, base);
-        fillDiff(el, key, head, d.diff || {});
+        fillDiff(el, key, head, d.diff || {}, actions);
       } catch (err) {
         fillDiff(el, key, `<span class="warn">${esc(err.message)}</span>`, null);
       }

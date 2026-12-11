@@ -129,6 +129,7 @@
     view: null,           // WmView
     papers: [],
     mainMod: 'alt',
+    keymap: {},           // 用户改过的快捷键：命令 id → [组合…]（WmKeys.bindings 的 overrides）
     lastDoc: null,        // 最近获得焦点的文档窗口
     mode: 'desk',         // 'desk' | 'tablet' | 'phone'（§7）
     sheet: null,          // 手机底部面板里的窗口 { id, temp }；temp 为面板专门开的（收起即关窗），否则是借来显示的已有窗口
@@ -148,7 +149,18 @@
     papersInUse: () => [...new Set(WS_NUMBERS.map((n) => wsPaper(n)).filter(Boolean))],
     mode: () => W.mode,
     get mainMod() { return W.mainMod; },
+    // 快捷键自定义：读当前覆盖、整条设置（null 恢复默认）、全部恢复默认；改完通知 'keymap'。
+    keymap: {
+      get: () => W.keymap,
+      set(id, chords) {
+        const next = { ...W.keymap };
+        if (chords == null) delete next[id]; else next[id] = [...chords];
+        setKeymap(next);
+      },
+      reset: () => setKeymap({}),
+    },
   };
+  function setKeymap(next) { W.keymap = next; prefs.set('keymap', next); emit('keymap', next); }
   const curWs = () => W.state.workspaces[W.state.active] || C.emptyWorkspace();
   const focused = () => curWs().focus;
   const wsPaper = (n = W.state.active) => C.paperOf(W.state, n);
@@ -438,6 +450,7 @@
         if (!windowCount(arg) && !wsPaper()) openLauncher();  // 新的空工作区先选论文
         return;
       case 'launcher': openLauncher(); return;
+      case 'help': openSingleton('help'); return;
       case 'select': focusId(arg); return;          // 手机窗口列表：切到这个窗口
       case 'promote': promoteSheet(); return;       // 底部面板 → 正式窗口
       case 'sheet-close': dismissSheet(); return;
@@ -465,25 +478,28 @@
   // ---------------------------------------------------------------- 快捷键
   function onKey(ev) {
     if (ev.defaultPrevented) return;
-    const hit = K.match(ev, W.mainMod);
+    const editable = K.isEditable(ev.target);
+    // 带 Ctrl / Alt 的全局组合在输入框、启动器、弹层里也生效；其余按键遇到这些都让路
+    const blocked = editable || !!document.querySelector('dialog[open], .zoom') || !$('#launcher').hidden;
+    const hit = K.match(ev, W.mainMod, W.keymap, { editable: blocked });
     if (hit) { ev.preventDefault(); ev.stopPropagation(); closeLauncher(); run(hit); return; }
-    if (K.isEditable(ev.target)) return;
+    if (editable) return;
     if (ev.key === 'Escape') { closeLauncher(); closeMenu(); tooltip.hide(); return; }
-    if (document.querySelector('dialog[open], .zoom') || !$('#launcher').hidden) return;
-    if (ev.key === '?' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); openSingleton('help'); return; }
-    // 应用的单键只发给焦点窗口：无修饰键为 event.code，带 Shift 的写作 'Shift+KeyE'；Ctrl / Alt / Cmd 组合不算。
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    const inst = env.instance(focused());
-    const fn = inst && inst.keys && inst.keys[(ev.shiftKey ? 'Shift+' : '') + ev.code];
+    if (blocked) return;
+    // 应用命令只发给焦点窗口：按用户的快捷键找到应用 keys 表里的键名（默认组合，如 'KeyJ'、'Shift+KeyE'）。
+    const name = K.matchApp(ev, W.mainMod, W.keymap);
+    const inst = name && env.instance(focused());
+    const fn = inst && inst.keys && inst.keys[name];
     if (fn) { ev.preventDefault(); fn(); }
   }
 
   // 帮助、设置这类应用同一工作区只开一个：已开着就把焦点给它。
-  function openSingleton(appName) {
+  // 设置从启动器以外的地方打开时默认浮动；启动器里 Enter 平铺、Shift+Enter 浮动。
+  function openSingleton(appName, float = appName === 'settings') {
     const ws = curWs();
     const open = C.allIds(ws).find((id) => W.state.windows[id].app === appName);
     if (open) commit(C.updateWorkspace(W.state, W.state.active, (w) => C.focusWindow(w, open)));
-    else openWindow({ app: appName, state: {} });
+    else openWindow({ app: appName, state: {} }, { float });
   }
 
   // ---------------------------------------------------------------- 启动器（mainMod+Enter）
@@ -521,7 +537,7 @@
   function pickLauncher(li, float) {
     const it = launchItems[+li.dataset.i];
     closeLauncher();
-    if (it.single) openSingleton(it.app);
+    if (it.single) openSingleton(it.app, float);
     else openWindow({ app: it.app, state: it.state }, { ...launchOpts, float });
   }
   function bindLauncher() {
@@ -534,7 +550,7 @@
       const sel = (i) => items.forEach((li, k) => li.setAttribute('aria-selected', String(k === i)));
       if (ev.key === 'ArrowDown') { ev.preventDefault(); sel(Math.min(items.length - 1, cur + 1)); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); sel(Math.max(0, cur - 1)); }
-      else if (ev.key === 'Enter' && items[cur] && !K.match(ev, W.mainMod)) { ev.preventDefault(); pickLauncher(items[cur], ev.shiftKey); }
+      else if (ev.key === 'Enter' && items[cur] && !K.match(ev, W.mainMod, W.keymap, { editable: true })) { ev.preventDefault(); pickLauncher(items[cur], ev.shiftKey); }
       else if (ev.key === 'Escape') closeLauncher();
     });
     list.addEventListener('click', (ev) => { const li = ev.target.closest('li'); if (li) pickLauncher(li, ev.shiftKey); });
@@ -573,21 +589,76 @@
   // ---------------------------------------------------------------- 顶栏（工作区、论文、按钮）
   // 工作区编号：窗口数 + 论文简称（论文 id，悬停显示全名）；论文选择器显示当前工作区的论文。
   function renderBar() {
+    // 空着的工作区里只有第一个不算“备用”（spare）；窄屏只显示用着的、当前的和这一个
+    const firstFree = WS_NUMBERS.find((k) => !windowCount(k) && k !== W.state.active);
     $('#ws-list').innerHTML = WS_NUMBERS.map((n) => {
       const c = windowCount(n);
       const pid = wsPaper(n);
       const name = pid ? paperName(pid) : '未选论文';
-      return `<button type="button" class="ws-dot${n === W.state.active ? ' current' : ''}${c ? ' used' : ''}" data-ws="${n}" ` +
+      const spare = !c && !pid && n !== W.state.active && n !== firstFree;
+      return `<button type="button" class="ws-dot${n === W.state.active ? ' current' : ''}${c ? ' used' : ''}${spare ? ' spare' : ''}" data-ws="${n}" ` +
         `data-paper-name="${esc(name)}" aria-label="工作区 ${n}（${esc(name)}，${c} 个窗口）" ` +
-        `title="工作区 ${n}：${esc(name)}，${c} 个窗口（可把窗口标题栏拖到这里）" aria-pressed="${n === W.state.active}">` +
-        `${n}${pid ? `<span class="ws-paper">${esc(pid)}</span>` : ''}${c ? `<span class="ws-count">${c}</span>` : ''}</button>`;
+        `title="工作区 ${n}：${esc(name)}，${c} 个窗口（可把窗口标题栏拖到这里；拖动编号调整顺序）" aria-pressed="${n === W.state.active}">` +
+        `${n}${pid ? `<span class="ws-paper">${esc(paperShort(pid))}</span>` : ''}${c ? `<span class="ws-count">${c}</span>` : ''}</button>`;
     }).join('');
     $('#paper-select').value = wsPaper() || '';
     $('#paper-name').textContent = wsPaper() ? paperName(wsPaper()) : '选择论文';
   }
+  const paperShort = (pid) => { const p = W.papers.find((x) => x.id === pid); return (p && p.short) || pid; };
   const paperName = (pid) => { const p = W.papers.find((x) => x.id === pid); return p ? (p.name || p.dir) : pid; };
   function bindBar() {
-    $('#ws-list').addEventListener('click', (ev) => { const b = ev.target.closest('[data-ws]'); if (b) run({ action: 'workspace', arg: +b.dataset.ws }); });
+    const list = $('#ws-list');
+    let dragged = false;   // 刚拖完：吞掉随后的 click，不当成切换
+    list.addEventListener('click', (ev) => {
+      if (dragged) { dragged = false; return; }
+      const b = ev.target.closest('[data-ws]');
+      if (b) run({ action: 'workspace', arg: +b.dataset.ws });
+    });
+    // 拖动编号调整工作区顺序：编号位置不变，内容挪到松手处，其余依次让位。
+    list.addEventListener('pointerdown', (ev) => {
+      const src = ev.target.closest('[data-ws]');
+      if (!src || ev.button !== 0) return;
+      const from = +src.dataset.ws;
+      const x0 = ev.clientX;
+      let on = false;
+      let to = from;
+      const over = (e) => {
+        const b = document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest('#ws-list [data-ws]')).find(Boolean);
+        if (b) return +b.dataset.ws;
+        const dots = [...list.querySelectorAll('[data-ws]')];   // 越过两端时落在首尾
+        if (e.clientX < dots[0].getBoundingClientRect().left) return 1;
+        if (e.clientX > dots[dots.length - 1].getBoundingClientRect().right) return dots.length;
+        return to;
+      };
+      const mark = () => list.querySelectorAll('[data-ws]').forEach((b) => {
+        b.classList.toggle('ws-drag-src', on && +b.dataset.ws === from);
+        b.classList.toggle('ws-drag-to', on && +b.dataset.ws === to && to !== from);
+        b.classList.toggle('ws-drag-before', on && +b.dataset.ws === to && to < from);
+      });
+      const move = (e) => {
+        if (!on && Math.abs(e.clientX - x0) < 5) return;
+        if (!on) { on = true; document.body.classList.add('ws-reordering'); }
+        to = over(e);
+        mark();
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        if (!on) return;
+        dragged = true;
+        setTimeout(() => { dragged = false; }, 0);
+        document.body.classList.remove('ws-reordering');
+        on = false;
+        mark();
+        if (to === from) return;
+        W.view.renumber(C.workspaceOrder(from, to, WS_NUMBERS.length));
+        commit(C.moveWorkspace(W.state, from, to, WS_NUMBERS.length), { animate: false });
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    });
     $('#launch-btn').addEventListener('click', () => openLauncher());
     $('#help-btn').addEventListener('click', () => openSingleton('help'));
     $('#settings-btn').addEventListener('click', () => openSingleton('settings'));
@@ -629,6 +700,8 @@
   async function start() {
     applyMode();
     W.mainMod = prefs.get('mainMod', 'alt');
+    const km = prefs.get('keymap', {});
+    W.keymap = km && typeof km === 'object' && !Array.isArray(km) ? km : {};
     setTheme(prefs.get('theme', 'auto'));
     const info = await api('papers');
     W.papers = info.papers;
@@ -675,7 +748,7 @@
     run: (action, arg, id) => run({ action, arg }, id),
     get mode() { return W.mode; },
     get sheet() { return W.sheet ? W.sheet.id : null; },
-    workspaces: () => WS_NUMBERS.map((n) => ({ n, pid: wsPaper(n), name: wsPaper(n) ? paperName(wsPaper(n)) : '', count: windowCount(n), current: n === W.state.active })),
+    workspaces: () => WS_NUMBERS.map((n) => ({ n, pid: wsPaper(n), short: wsPaper(n) ? paperShort(wsPaper(n)) : '', name: wsPaper(n) ? paperName(wsPaper(n)) : '', count: windowCount(n), current: n === W.state.active })),
     open: (req, opts) => openWindow(req, opts),
     showWorkspace,
     setTheme, setMainMod,

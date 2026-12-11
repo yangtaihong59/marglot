@@ -15,7 +15,7 @@
     synced: (on) => body.classList.toggle('show-synced', on),
     hlUnread: (on) => body.classList.toggle('hl-unread', on),
   };
-  const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, synced: true, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true };
+  const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, synced: true, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true, autoCompile: true };
   for (const [key, fn] of Object.entries(APPLY)) fn(env.prefs.get(key, DEFAULTS[key]));
 
   function setPref(key, value) {
@@ -51,6 +51,7 @@
         ['source', 'LaTeX 源码', '按 LaTeX 源码中的位置']]) : '') + '</div>' +
       (has('reading-progress') ? '<h4>阅读</h4><div class="group">' + check('hlUnread', '突出未读段') +
         check('autoNextUnread', '标已读后跳到下一段未读') + '</div>' : '') +
+      (has('block-edit') ? '<h4>编辑</h4><div class="group">' + check('autoCompile', '保存源码后自动重编 PDF') + '</div>' : '') +
       '<h4>触屏</h4><div class="group">' + check('swipe', '在正文上左右滑动切换中 / 双 / 英') + '</div>' +
       '</div>';
   }

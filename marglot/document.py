@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import gitinfo
-from .config import DocConfig, PaperConfig
+from .config import DECLARATION, DocConfig, PaperConfig
 from .model import SECTION_LEVELS, Item
 from .outline import language_outlines
 from .providers import WorktreeProvider
@@ -81,6 +81,7 @@ class Built:
     built_at: float
     stats: dict
     files: dict = field(default_factory=dict)  # 语言 → 本次解析读到的源文件（判断 PDF 是否过期）
+    deps: list = field(default_factory=list)  # 本次解析经工作区读过的全部文件（\input 的章节、类文件等），缓存按其 stat 失效
 
 
 def manuscript_prefix(paper: PaperConfig, repo: Path) -> str:
@@ -205,7 +206,7 @@ def build(paper: PaperConfig, repo: Path, base_ref: str | None = None, include_s
     tail = {k: doc_payload[k] for k in PAYLOAD_TAIL if k in doc_payload}
     doc_payload = head | {k: v for k, v in doc_payload.items() if k not in head and k not in tail} | tail
     files = {lang: [str(root / rel) for rel in envs[lang].files] for lang in doc.langs()}
-    return Built(doc_payload, "", started, doc_payload["stats"], files)
+    return Built(doc_payload, "", started, doc_payload["stats"], files, sorted(map(str, provider.reads)))
 
 
 def block_payload(item: Item, lang: str) -> dict:
@@ -500,8 +501,10 @@ def header_info(paper: PaperConfig, repo: Path, rendered: dict, sync: dict | Non
 
 
 def signature(paper: PaperConfig, repo: Path, extra: str, state_dir: Path | None = None,
-              doc: DocConfig | None = None, host=None, ext: dict | None = None) -> str:
-    """稿件文件 stat 与 Git HEAD 的变化指纹，加上各插件（钩子 doc.signature）给出的部分（如图片源文件、默认基准）。"""
+              doc: DocConfig | None = None, host=None, ext: dict | None = None, deps: list | None = None) -> str:
+    """稿件文件 stat 与 Git HEAD 的变化指纹，加上各插件（钩子 doc.signature）给出的部分（如图片源文件、默认基准）。
+
+    稿件文件：常用子目录里的源文件，加上上次解析实际读过的文件 deps（\\input 到任意子目录的章节、类文件等）。"""
     parts = [extra, gitinfo.git(repo, "rev-parse", "HEAD", check=False)]
     for extra_parts in (host.hooks("doc.signature") if host is not None else []):
         parts += extra_parts(paper, repo, state_dir, ext if ext is not None else {})
@@ -518,16 +521,27 @@ def signature(paper: PaperConfig, repo: Path, extra: str, state_dir: Path | None
         dirs += [base, base / "sections", base / "supp", base / doc.build_dir]
     dirs = list(dict.fromkeys(dirs))
     parts.append(repr(doc.as_dict()))
+    try:  # [render] 改了要重新渲染
+        st = (paper.dir / DECLARATION).stat()
+        parts.append(f"{DECLARATION}:{st.st_mtime_ns}:{st.st_size}")
+    except OSError:
+        pass
     for directory in dirs:
         try:
             with os.scandir(directory) as it:
                 for entry in it:
-                    if entry.is_file() and entry.name.endswith((".tex", ".aux", ".bbl", ".json", ".tsv", ".bib", ".md")):
+                    if entry.is_file() and entry.name.endswith((".tex", ".aux", ".bbl", ".json", ".tsv", ".bib", ".md", ".cls", ".sty", ".cfg")):
                         st = entry.stat()
                         parts.append(f"{entry.path}:{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             continue
-    return hashlib.sha1("\n".join(sorted(parts)).encode("utf-8")).hexdigest()
+    for path in deps or []:
+        try:
+            st = os.stat(path)
+            parts.append(f"{path}:{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append(f"{path}:missing")
+    return hashlib.sha1("\n".join(sorted(set(parts))).encode("utf-8")).hexdigest()
 
 
 class PaperState:
@@ -567,8 +581,8 @@ class PaperState:
             doc = self._doc_or_none()
             commit = gitinfo.resolve(self.repo, base_ref) if base_ref else None
             key = (commit or base_ref or "", include_supp)
-            sig = self.signature(key, doc)
             cached = self.cache.get(key)
+            sig = self.signature(key, doc, cached.deps if cached else None)
             if cached is not None and cached.signature == sig and not force:
                 return cached
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -580,19 +594,20 @@ class PaperState:
             except Exception as exc:
                 self.last = {"parsed_at": stamp, "ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
                 raise
-            built.signature = self.signature(key, doc)
+            built.signature = self.signature(key, doc, built.deps)
             self.cache[key] = built
             self.last = {"parsed_at": stamp, "ok": True, "error": "",
                          "seconds": built.doc.get("header", {}).get("build", {}).get("seconds"), "files": built.files}
             return built
 
-    def signature(self, key: tuple, doc: DocConfig | None) -> str:
-        return signature(self.paper, self.repo, f"{key}", self.state_dir, doc, self.plugins, self.ext)
+    def signature(self, key: tuple, doc: DocConfig | None, deps: list | None = None) -> str:
+        return signature(self.paper, self.repo, f"{key}", self.state_dir, doc, self.plugins, self.ext, deps)
 
     def current_signature(self, base_ref: str | None = None, include_supp: bool = False) -> str:
         commit = gitinfo.resolve(self.repo, base_ref) if base_ref else None
         key = (commit or base_ref or "", include_supp)
-        return self.signature(key, self._doc_or_none())
+        cached = self.cache.get(key)
+        return self.signature(key, self._doc_or_none(), cached.deps if cached else None)
 
 
 def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp: bool = False,

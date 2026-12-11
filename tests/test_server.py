@@ -59,7 +59,8 @@ def test_allowlist_and_figures(client, cfg):
     available = [tag for tag in sync_tags_for(paper.manuscript) if gitinfo.resolve(cfg.repo, tag)]
     # 隔离批注库尚无提交轮次，应退回本稿倒数第二个本地同步点。
     assert doc["header"]["base"]["ref"] == available[-2]
-    assert "无已提交轮次" in doc["header"]["base"]["note"]
+    # 批注库可能尚未建立（单独或并行运行时），两种情况都应退回自动规则。
+    assert "退回自动规则" in doc["header"]["base"]["note"]
     assert doc["rows"] and doc["signature"]
     url = next(r["media"][0]["url"] for r in doc["rows"] if r.get("media"))
     image = client.get("/" + url)

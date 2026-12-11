@@ -70,7 +70,7 @@ enable  = ["builds", "zh-en-sync"]   # 追加：默认关闭的内置插件，�
 disable = ["drafts"]                 # 关闭：默认开启的插件
 ```
 
-- 没写到的插件按各自的默认值启用或关闭。公开版默认关闭 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`，完整列表见[插件总览](../plugins/)。
+- 没写到的插件按各自的默认值启用或关闭。公开版默认关闭 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`，完整列表见[插件总览](../plugins/)。
 - **依赖要一起处理**：关掉一个插件时，依赖它的插件也要关；启用一个插件时，它的依赖也必须已启用。Marglot 不会隐式拉起或关掉依赖，名字写错、依赖缺失、同一个名字同时出现在 `enable` 与 `disable` 里，都会在启动时直接报错。
 - `access-loopback` 与 `store-sqlite` 是基座，不能关闭。
 - **第三方插件**只有在 `enable` 里点名才会加载：已安装但没点名的包不会被 import。

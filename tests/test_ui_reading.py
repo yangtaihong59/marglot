@@ -186,6 +186,56 @@ def test_read_then_edit_shows_diff_since_read(demo, browser):
     ctx.close()
 
 
+def test_stale_summary_walk_and_reread(demo, browser):
+    """顶栏“N 段读后有改动”：点它（或按 i）逐段跳到读后有改动的段并展开读时 → 现在的差异，
+    差异说明行的“重新标为已读”写入当前指纹、计数减一；手机上入口在底部栏，用短文字。"""
+    cfg, url = demo
+    ctx, page, errors = open_demo(browser, url)
+    for pid in ("intro-01", "intro-02", "intro-04"):
+        mark_read(page, pid)
+    assert page.is_hidden("#stale-next")
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW).replace("稳定的编号", "稳定的段落编号"), encoding="utf-8")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector("#stale-next:not([hidden])")
+    stale = page.evaluate(f"[...document.querySelectorAll('{ROWS} .act-readdiff:not([hidden])')].map((b) => b.closest('.row').dataset.pid)")
+    assert stale == ["intro-01", "intro-04"]
+    assert page.inner_text("#stale-next") == "2 段读后有改动"
+    assert progress(page)[0] == 1  # 读后有改动按未读计
+
+    page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
+    page.click("#stale-next")
+    row = f'{ROWS}[data-pid="intro-01"]'
+    page.wait_for_selector(row + ".flash")
+    assert "标为已读时" in read_legend(page, row)
+    reread = page.locator(row + " .act-reread")
+    assert reread.count() == 1 and reread.is_visible()  # 双栏也只放一个
+    reread.click()
+    wait_until(page, f"document.querySelector('{row}').classList.contains('is-read')")
+    assert page.inner_text("#stale-next") == "1 段读后有改动"
+    assert not page.is_visible(row + READ_DIFF)  # 重新标为已读后收起差异
+    page.reload(wait_until="networkidle")  # 写入的是当前指纹：刷新后仍是已读
+    page.wait_for_selector("#stale-next:not([hidden])")
+    assert "is-read" in page.get_attribute(row, "class") and page.inner_text("#stale-next") == "1 段读后有改动"
+
+    row4 = f'{ROWS}[data-pid="intro-04"]'
+    assert press(page, "i") == "intro-04"
+    read_legend(page, row4)
+    # 手机：入口在底部栏，短文字；点它同样跳过去展开差异
+    phone = phone_like(browser, ctx)
+    chip = phone.locator("#mbar #stale-next")
+    assert chip.is_visible() and chip.inner_text() == "读后改 1"
+    chip.click()
+    phone.wait_for_selector(row4 + ".flash")
+    read_legend(phone, row4)
+    phone.context.close()
+    page.click(row4 + " .act-reread")
+    wait_until(page, "document.querySelector('#stale-next').hidden")
+    assert progress(page)[0] == 3
+    assert not errors, errors
+    ctx.close()
+
+
 def test_earlier_round_read_diff_base_switch_and_show_diff(demo, browser):
     """对比基准在窗口的面板里切换（“其他 ref…”输入提交号）；B 类（之前轮次改过）与 A 类（本轮改过）的徽标与对比；
     “改动段落显示对比”展开 / 收起，手动点开的不收。"""

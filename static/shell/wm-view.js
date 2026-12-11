@@ -380,7 +380,17 @@
       handlers.onFloatRect(win.dataset.id, r);
     }
 
-    return { render, remove, area, gap: GAP_IN, layerOf };
+    // 工作区换了编号（拖动调整顺序）：各工作区的图层随内容改号，窗口留在原图层里，不重排、不丢滚动位置。
+    function renumber(order) {
+      for (const map of [layers, recent]) {
+        const old = new Map(map);
+        map.clear();
+        order.forEach((src, i) => { if (old.has(src)) map.set(i + 1, old.get(src)); });
+      }
+      for (const [n, el] of layers) el.dataset.ws = String(n);
+    }
+
+    return { render, remove, area, gap: GAP_IN, layerOf, renumber };
   }
 
   root.WmView = Object.freeze({ mount });

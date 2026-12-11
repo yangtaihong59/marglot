@@ -1,7 +1,7 @@
 // 触屏（手机、平板；设计见 static/DESIGN.md 第 7 节）：
 //   - 底部栏 #mbar：窗口与工作区面板、目录、阅读进度与未读上下（顶栏的 #unread-group 搬过来）、启动器；
 //   - 窗口与工作区面板 #m-sheet：轻点切换窗口，左滑或 × 关窗；工作区 1–9；
-//   - 段落操作条 #pbar：轻点段落浮出，按钮是该段段头操作（批注、标为已读、对比）的代理，另加“看英文 / 中文”与“PDF 定位”；
+//   - 段落操作条 #pbar：轻点段落浮出，按钮是该段段头操作（批注、标为已读、对比、源码）的代理，另加“看英文 / 中文”与“PDF 定位”；
 //   - 底部面板（手机上 .win.sheet、#m-sheet、批注编辑框）按住顶部或内容在顶端时下拉关闭；
 //   - 键盘跟随（--kb、--vvh）、正文左右滑切换中 / 双 / 英、手机上向下读时收起顶栏与底栏。
 'use strict';
@@ -20,6 +20,7 @@
     diff: '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M7 3.75v5.5M4.25 6.5h5.5M4.25 14.5h5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12.5 4.5 16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     peek: '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M3.5 5.25h7M7 3.5v1.75M9 5.25c-.5 3.25-2.5 5.75-5.25 7M5.5 8.25c1 1.75 2.5 3 4.25 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m10.5 16.5 3-7.25 3 7.25M11.5 14.25h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     pdf: '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M5.5 2.75h6l3.5 3.5v11h-9.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10" cy="11.5" r="2.25" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 7.5v1.75M10 13.75v1.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    source: '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M7.5 5.5 3.75 10l3.75 4.5M12.5 5.5l3.75 4.5-3.75 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     close: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   };
 
@@ -82,7 +83,7 @@
         `<span class="m-win-sub">${env.esc(sub)}</span></button><button type="button" class="ib m-win-close" aria-label="关闭窗口">${ICON.close}</button></li>`;
     }).join('');
     const spaces = T.workspaces().map((w) => `<button type="button" class="m-ws${w.current ? ' current' : ''}" data-ws="${w.n}" aria-pressed="${w.current}">` +
-      `<b>${w.n}</b><span class="m-ws-paper">${env.esc(w.pid || '空')}</span>${w.count ? `<span class="m-ws-count">${w.count} 个窗口</span>` : ''}</button>`).join('');
+      `<b>${w.n}</b><span class="m-ws-paper">${env.esc(w.short || '空')}</span>${w.count ? `<span class="m-ws-count">${w.count} 个窗口</span>` : ''}</button>`).join('');
     list.innerHTML = `<div class="m-sheet-head sheet-grab"><strong>窗口</strong><span class="muted">工作区 ${s.active}` +
       `${here.name ? ' · ' + env.esc(here.name) : ''}</span><button type="button" class="ib" data-sheet-close aria-label="关闭">${ICON.close}</button></div>` +
       `<ul class="m-wins">${wins || '<li class="muted m-empty">这个工作区还没有窗口</li>'}</ul>` +
@@ -152,7 +153,7 @@
 
   // 操作条的按钮：段头操作的代理（点了就点原按钮，行为与桌面完全相同）+ 对照另一语言 + PDF 定位。
   const PROXIES = [['.act-note', ICON.note, () => '批注'], ['.act-read', ICON.read, (b) => (b.textContent.includes('取消') ? '取消已读' : '已读')],
-    ['.act-diff', ICON.diff, () => '对比']];
+    ['.act-diff', ICON.diff, () => '对比'], ['.act-source', ICON.source, () => '源码']];
   function fillBar() {
     const inst = instOf(sel);
     const view = inst.win.view;
@@ -188,6 +189,7 @@
       } else {
         if (act === '.act-note') inst.win.scrollTo(sel, 8);  // 编辑框从底部滑出前，把这一段放到窗口顶部
         $(`:scope > .row-head .row-actions ${act}`, sel).click();
+        if (act === '.act-source') { select(null); return; }  // 源码编辑器在段内展开，收起操作条免得挡住预览下沿
       }
       setTimeout(() => { if (sel) fillBar(); }, 0);
     });

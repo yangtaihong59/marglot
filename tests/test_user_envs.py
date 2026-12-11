@@ -90,10 +90,10 @@ def test_custom_counter_format_and_five_successive_propositions():
     r"\newenvironment{opaque}[1]{\begin{list}{}{\def\x{#1}}}{\end{list}}",
     r"\newenvironment{opaque}[1]{#2}{}",
 ])
-def test_unsafe_environment_retains_visible_source_and_arguments(definition):
+def test_unsafe_environment_keeps_arguments_and_body_with_marker(definition):
     r = user_renderer(definition)
     html = to_html(r.render_block(r"\begin{opaque}{Title}Visible body.\end{opaque}", []).nodes)
-    assert r'\begin{opaque}{Title}' in html and r'\end{opaque}' in html and 'Visible body.' in html
+    assert 'data-unk="opaque"' in html and 'Title' in html and 'Visible body.' in html and r'\end{opaque}' not in html
     assert r.unknown_envs == {'opaque': 1}
 
 
@@ -192,3 +192,18 @@ def test_environment_boundaries_do_not_insert_paragraph_breaks():
     r = user_renderer(r"\newenvironment{claim}{\textbf{Claim.}\quad\ignorespaces}{}")
     html = to_html(r.render_block("\\begin{claim}\nBody.\n\\end{claim}", []).nodes)
     assert html.count('<p>') == 1 and '<strong>Claim.</strong>' in html and 'Body.' in html
+
+
+def test_unsafe_list_wrapper_still_renders_as_list():
+    """用了 @ 内部命令、不能安全展开的列表包装环境（如补充材料的 suppitems）：按包住的列表渲染，条目标号照常。"""
+    r = user_renderer(r"\makeatletter\newenvironment{suppitems}{\@beginparpenalty=\@M\begin{list}{}"
+                      r"{\setlength{\leftmargin}{2em}}}{\end{list}}\makeatother")
+    html = to_html(r.render_block(r"\begin{suppitems}\item[$\bullet$] First.\item[(1)] Second.\end{suppitems}", []).nodes)
+    assert html.count("<li") == 2 and '<span class="item-label">(1)</span>' in html
+    assert "suppitems" not in html and not r.unknown_envs
+
+
+def test_layout_only_macros_are_silent():
+    r = renderer()
+    html = to_html(r.render_block(r"Done.\IEEEQEDhere \begingroup x\endgroup \shortstack[c]{a\\b}", []).nodes)
+    assert not r.unknown and "IEEEQEDhere" not in html and "a" in html and "b" in html

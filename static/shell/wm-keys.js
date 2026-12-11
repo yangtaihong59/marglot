@@ -1,45 +1,102 @@
-// 窗口管理器快捷键（纯函数，不碰 DOM）。设计见 static/DESIGN.md 第 3 节。
+// 快捷键（纯函数，不碰 DOM）。设计见 static/DESIGN.md 第 3 节。
 // 一律按 event.code 匹配：Mac 上 Option+字母的 event.key 是特殊字符（⌥H = ˙），不可靠。从不使用 Cmd（metaKey）组合。
+// 组合键写成“修饰键+code”，修饰键顺序固定为 Ctrl、Alt、Shift（如 'Alt+Shift+KeyH'、'KeyJ'、'Shift+KeyE'）。
+// 每条命令有默认组合；用户改过的命令整条覆盖（overrides[id] = [组合…]，空数组即不绑定），恢复默认即删掉覆盖。
 'use strict';
 (function (root) {
-  // mainMod：'alt'（Linux / Windows 的 Alt，Mac 的 Option ⌥）或 'ctrl-shift'。
-  // 每种 mainMod 下“mainMod”与“mainMod+Shift”两层各要求的修饰键（必须完全一致）。
+  // mainMod：'alt'（Linux / Windows 的 Alt，Mac 的 Option ⌥）或 'ctrl-shift'；“mainMod”与“mainMod+Shift”两层的修饰键前缀。
   const MODS = {
-    alt: { base: { alt: true, ctrl: false, shift: false }, shifted: { alt: true, ctrl: false, shift: true } },
-    'ctrl-shift': { base: { alt: false, ctrl: true, shift: true }, shifted: { alt: true, ctrl: true, shift: true } },
+    alt: { base: 'Alt', shifted: 'Alt+Shift' },
+    'ctrl-shift': { base: 'Ctrl+Shift', shifted: 'Ctrl+Alt+Shift' },
   };
+  const modOf = (mainMod) => MODS[mainMod] || MODS.alt;
 
-  const DIRS = { KeyH: 'l', KeyJ: 'd', KeyK: 'u', KeyL: 'r', ArrowLeft: 'l', ArrowDown: 'd', ArrowUp: 'u', ArrowRight: 'r' };
-  // mainMod 层（不带 Shift）的单键动作。
-  const BASE = { KeyF: 'fullscreen', KeyV: 'float', KeyQ: 'close', Enter: 'launcher', NumpadEnter: 'launcher', KeyE: 'togglesplit' };
+  // ---------------------------------------------------------------- 命令表
+  // 全局命令（窗口管理器，任何焦点下都有效）：{ id, action, arg, group, label, keys(mainMod) → 默认组合 }。
+  // 应用命令（发给焦点窗口的应用）：id 为 'app:' + 应用 keys 表里的键名（即默认组合），plugin 为所需插件。
+  const DIR_NAME = { l: '左', d: '下', u: '上', r: '右' };
+  const DIR_KEYS = { l: ['KeyH', 'ArrowLeft'], d: ['KeyJ', 'ArrowDown'], u: ['KeyK', 'ArrowUp'], r: ['KeyL', 'ArrowRight'] };
+  const COMMANDS = [];
+  const add = (c) => COMMANDS.push({ scope: 'global', ...c });
+  for (const d of ['l', 'd', 'u', 'r']) {
+    add({ id: `focus.${d}`, action: 'focus', arg: d, group: '窗口', label: `焦点移到${DIR_NAME[d]}边的窗口`,
+      keys: (m) => DIR_KEYS[d].map((k) => `${modOf(m).base}+${k}`) });
+  }
+  for (const d of ['l', 'd', 'u', 'r']) {
+    add({ id: `swap.${d}`, action: 'swap', arg: d, group: '窗口', label: `与${DIR_NAME[d]}边的窗口交换位置`,
+      keys: (m) => DIR_KEYS[d].map((k) => `${modOf(m).shifted}+${k}`) });
+  }
+  add({ id: 'launcher', action: 'launcher', arg: null, group: '窗口', label: '应用启动器（选中项按 Shift+Enter 以浮动窗打开）',
+    keys: (m) => [`${modOf(m).base}+Enter`, `${modOf(m).base}+NumpadEnter`] });
+  add({ id: 'close', action: 'close', arg: null, group: '窗口', label: '关闭焦点窗口', keys: (m) => [`${modOf(m).base}+KeyQ`] });
+  add({ id: 'fullscreen', action: 'fullscreen', arg: null, group: '窗口', label: '全屏开 / 关', keys: (m) => [`${modOf(m).base}+KeyF`] });
+  add({ id: 'float', action: 'float', arg: null, group: '窗口', label: '浮动开 / 关', keys: (m) => [`${modOf(m).base}+KeyV`] });
+  add({ id: 'togglesplit', action: 'togglesplit', arg: null, group: '窗口', label: '切换焦点窗口所在分割的方向（左右 ↔ 上下）',
+    keys: (m) => [`${modOf(m).base}+KeyE`] });
+  for (let n = 1; n <= 9; n += 1) {
+    add({ id: `workspace.${n}`, action: 'workspace', arg: n, group: '工作区', label: `切到工作区 ${n}`,
+      keys: (m) => [`${modOf(m).base}+Digit${n}`, `${modOf(m).base}+Numpad${n}`] });
+  }
+  for (let n = 1; n <= 9; n += 1) {
+    add({ id: `movetows.${n}`, action: 'movetows', arg: n, group: '工作区', label: `把焦点窗口移到工作区 ${n}`,
+      keys: (m) => [`${modOf(m).shifted}+Digit${n}`, `${modOf(m).shifted}+Numpad${n}`] });
+  }
+  add({ id: 'help', action: 'help', arg: null, group: '其他', label: '打开快捷键（本窗口）', keys: () => ['Shift+Slash'] });
+  const BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
+  // 应用与插件登记自己 keys 表里的键（键名即默认组合），快捷键窗口据此列出并允许改；plugin 为所需插件（未启用时不列）。
+  function registerApp(code, label, { plugin = null, group = '文档窗口（只作用于焦点窗口）' } = {}) {
+    const id = `app:${code}`;
+    if (BY_ID.has(id)) return;
+    const c = { scope: 'app', id, code, plugin, group, label, keys: () => [code] };
+    COMMANDS.push(c);
+    BY_ID.set(id, c);
+  }
 
-  const digit = (code) => { const m = /^(?:Digit|Numpad)([1-9])$/.exec(code); return m ? +m[1] : null; };
-  const modsOf = (ev) => ({ alt: !!ev.altKey, ctrl: !!ev.ctrlKey, shift: !!ev.shiftKey });
-  const same = (a, b) => a.alt === b.alt && a.ctrl === b.ctrl && a.shift === b.shift;
+  const defaults = (id, mainMod = 'alt') => { const c = BY_ID.get(id); return c ? c.keys(mainMod) : []; };
+  const bindings = (id, mainMod = 'alt', overrides = {}) =>
+    (overrides && Array.isArray(overrides[id]) ? overrides[id] : defaults(id, mainMod));
 
-  // 按键 → { action, arg } 或 null。action：focus / swap（arg 方向 l r u d）、workspace / movetows（arg 1..9）、
-  // fullscreen、float、close、launcher、togglesplit。
-  function match(ev, mainMod = 'alt') {
-    if (ev.metaKey) return null;
-    const mod = MODS[mainMod] || MODS.alt;
-    const m = modsOf(ev);
-    const n = digit(ev.code);
-    if (same(m, mod.base)) {
-      if (DIRS[ev.code]) return { action: 'focus', arg: DIRS[ev.code] };
-      if (n) return { action: 'workspace', arg: n };
-      if (BASE[ev.code]) return { action: BASE[ev.code], arg: null };
-    }
-    if (same(m, mod.shifted)) {
-      if (DIRS[ev.code]) return { action: 'swap', arg: DIRS[ev.code] };
-      if (n) return { action: 'movetows', arg: n };
-    }
-    return null;
+  // ---------------------------------------------------------------- 匹配
+  const MOD_CODES = /^(?:Shift|Control|Alt|Meta|OS)(?:Left|Right)?$/;
+  // 按键 → 组合键字符串；带 Cmd（metaKey）或只按了修饰键时为 null。
+  function chordOf(ev) {
+    if (ev.metaKey || !ev.code || MOD_CODES.test(ev.code)) return null;
+    // 打出的是“?”（各键盘布局位置不同）一律记作 Shift+Slash
+    if (ev.key === '?' && !ev.ctrlKey && !ev.altKey) return 'Shift+Slash';
+    return [ev.ctrlKey && 'Ctrl', ev.altKey && 'Alt', ev.shiftKey && 'Shift', ev.code].filter(Boolean).join('+');
+  }
+  // 带 Ctrl / Alt 的组合在输入框里也生效；无修饰或只带 Shift 的在输入框里不拦截（照常输入）。
+  const strong = (chord) => /(^|\+)(Ctrl|Alt)\+/.test(chord);
+
+  // 组合 → 命令（先全局、后应用；同一组合只留第一条）。
+  function table(mainMod = 'alt', overrides = {}) {
+    const map = new Map();
+    for (const c of COMMANDS) for (const k of bindings(c.id, mainMod, overrides)) if (!map.has(k)) map.set(k, c);
+    return map;
+  }
+
+  // 全局命令：按键 → { action, arg } 或 null。editable 为真（焦点在输入框）时只认带 Ctrl / Alt 的组合。
+  function match(ev, mainMod = 'alt', overrides = {}, { editable = false } = {}) {
+    const chord = chordOf(ev);
+    if (!chord || (editable && !strong(chord))) return null;
+    const c = table(mainMod, overrides).get(chord);
+    return c && c.scope === 'global' ? { action: c.action, arg: c.arg } : null;
+  }
+  // 应用命令：按键 → 应用 keys 表里的键名（如 'KeyJ'、'Shift+KeyE'）或 null；输入框里不调用。
+  // 没登记的应用键（如 PDF 窗口自己的 g、空格）按原样（无修饰或只带 Shift）发给应用，只要这个键名没被登记占用。
+  function matchApp(ev, mainMod = 'alt', overrides = {}) {
+    const chord = chordOf(ev);
+    if (!chord) return null;
+    const c = table(mainMod, overrides).get(chord);
+    if (c) return c.scope === 'app' ? c.code : null;
+    return !strong(chord) && !BY_ID.has(`app:${chord}`) ? chord : null;
   }
 
   // 鼠标手势的修饰键：只看 mainMod 层（不带额外 Shift）。
   function isMainMod(ev, mainMod = 'alt') {
     if (ev.metaKey) return false;
-    return same(modsOf(ev), (MODS[mainMod] || MODS.alt).base);
+    const base = modOf(mainMod).base;
+    return !!ev.ctrlKey === base.includes('Ctrl') && !!ev.altKey === base.includes('Alt') && !!ev.shiftKey === base.includes('Shift');
   }
 
   // 焦点在可输入元素里：无 mainMod 的按键一律不拦截。
@@ -50,13 +107,39 @@
 
   const isMac = (platform) => /Mac|iPhone|iPad/.test(platform || '');
 
-  // 写给人看的组合键（快捷键帮助与设置里用）。
+  // ---------------------------------------------------------------- 写给人看
+  // mainMod 本身的写法（快捷键帮助与设置里用）。
   function label(mainMod, platform, { shift = false } = {}) {
     const mac = isMac(platform);
     const alt = mac ? '⌥' : 'Alt';
     if (mainMod === 'ctrl-shift') return shift ? `Ctrl+Shift+${alt}` : 'Ctrl+Shift';
     return shift ? `${alt}+Shift` : alt;
   }
+  const CODE_NAMES = {
+    Enter: 'Enter', NumpadEnter: '小键盘 Enter', Space: '空格', Slash: '/', Backslash: '\\', Comma: ',', Period: '.',
+    Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backquote: '`',
+    ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', Tab: 'Tab', Backspace: '⌫', Delete: 'Del',
+  };
+  function codeName(code) {
+    let m = /^Key([A-Z])$/.exec(code);
+    if (m) return m[1];
+    m = /^Digit(\d)$/.exec(code);
+    if (m) return m[1];
+    m = /^Numpad(\d)$/.exec(code);
+    if (m) return `小键盘 ${m[1]}`;
+    return CODE_NAMES[code] || code;
+  }
+  // 组合 → 键帽文字数组（如 ['⌥', 'Shift', 'H']）；'Shift+Slash' 写作 '?'。
+  function keycaps(chord, platform) {
+    if (chord === 'Shift+Slash') return ['?'];
+    const parts = chord.split('+');
+    const code = parts.pop();
+    const mac = isMac(platform);
+    return [...parts.map((p) => (p === 'Alt' && mac ? '⌥' : p)), codeName(code)];
+  }
 
-  root.WmKeys = Object.freeze({ match, isMainMod, isEditable, isMac, label, MODS: Object.keys(MODS) });
+  root.WmKeys = Object.freeze({
+    match, matchApp, chordOf, strong, table, defaults, bindings, keycaps, isMainMod, isEditable, isMac, label, registerApp,
+    commands: () => COMMANDS.slice(), MODS: Object.keys(MODS),
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

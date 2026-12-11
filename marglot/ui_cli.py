@@ -3,6 +3,7 @@
   python -m marglot ui clients                                   # 已连接的页面（最近活跃的在前）
   python -m marglot ui layout   [--client ID]                    # 页面当前的工作区、窗口、各窗口的论文 / 文档 / 视图、焦点
   python -m marglot ui open     --app doc [--paper P] [--doc D] [--lang zh|en] [--workspace N]
+  python -m marglot ui open     --app notes [--round focus|cur|all|28] [--status addressed|any]
   python -m marglot ui goto     --paper P [--doc D] --para ID [--sentence N | --quote "…"] [--lang zh|en] [--pdf]
   python -m marglot ui workspace N [--paper P]
   python -m marglot ui focus    --window w3
@@ -50,6 +51,9 @@ def add_ui(sub, add_common) -> None:
     p.add_argument("--doc", default=None, help="文档 id（文档窗口默认 main）")
     p.add_argument("--lang", default=None, choices=("zh", "en"), help="语言：文档窗口的单语视图、PDF 的语言")
     p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="先切到工作区 N")
+    p.add_argument("--round", default=None, help="批注窗口的轮次筛选：focus（本轮 + 待处理）、cur、all 或轮次号，如 28")
+    p.add_argument("--status", default=None, choices=("open", "addressed", "declined", "closed", "any"),
+                   help="批注窗口的状态筛选（any = 全部状态）")
     p = _leaf(actions, "goto", "跳到段落或句子，高亮这一句与另一种语言里的对应句", add_common)
     p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
     p.add_argument("--doc", default="main", help="文档 id（默认 main）")
@@ -101,7 +105,7 @@ def call(base: str, path: str, body: dict | None = None, timeout: float = 30) ->
 
 def ui_args(cfg, args) -> dict:
     """命令行参数 → 指令参数（论文换成编号；没给的不传）。"""
-    keys = {"open": ("app", "paper", "doc", "lang", "workspace"),
+    keys = {"open": ("app", "paper", "doc", "lang", "workspace", "round", "status"),
             "goto": ("paper", "doc", "para", "sentence", "quote", "lang", "pdf"),
             "workspace": ("n", "paper"), "focus": ("window",), "close": ("window",), "view": ("window", "view")}
     out = {k: getattr(args, k) for k in keys.get(args.action, ()) if getattr(args, k) not in (None, False)}

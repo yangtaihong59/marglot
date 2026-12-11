@@ -115,4 +115,4 @@ Marglot 是面向这套约定的 LaTeX 渲染器，不追求支持全部宏：
 
 - 数学式用本地 KaTeX 排版；`\citep` / `\citet` 显示为 [n]，悬停显示文献条目；`\ref` / `\eqref` 显示构建产物中的真实编号。
 - 表格从 tabular / booktabs 转成 HTML，包括 `\multicolumn`、`\multirow`、`\cmidrule`；解析失败时折叠显示 LaTeX 源码。
-- **不认识的宏不会被静默丢掉**：它们以紫色虚线框连同源码显示出来，方便检查。
+- 书籍类结构（`\chapter`、`\part`、`\frontmatter` 等）内置；不认识的宏与环境先按论文 `paper-review.toml` 的 `[render]`、再按论文目录内模板（`.cls` / `.sty`）的定义自动归类，仍不认识的只显示文字，加一个可点的淡色标记（点开可指定处理方式），并计入解析统计。见[渲染规则](./render-rules)。

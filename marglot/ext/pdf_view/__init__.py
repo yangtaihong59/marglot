@@ -105,12 +105,12 @@ def _setup(ctx: PluginContext) -> None:
 
         @app.get("/api/papers/{pid}/pdf/{lang}.pdf")
         def pdf_file(pid: str, lang: Lang, doc: str | None = None, download: bool = False) -> FileResponse:
-            """download=1 时作为附件下载，文件名为“论文-文档-语言.pdf”。"""
+            """download=1 时作为附件下载，文件名为“论文简称-文档-语言.pdf”。"""
             d = registry.doc(pid, doc)
             path = pdf_path(d, lang)
             if path is None:
                 raise HTTPException(404, "没有这份 PDF（尚未构建？）")
-            name = f"{pid}-{d.id}-{lang}.pdf" if download else path.name
+            name = f"{registry.paper(pid).label}-{d.id}-{lang}.pdf" if download else path.name
             return FileResponse(path, media_type="application/pdf", filename=name,
                                 content_disposition_type="attachment" if download else "inline",
                                 headers={"Cache-Control": "no-cache"})

@@ -1,25 +1,12 @@
-// 应用“快捷键”：窗口管理器的绑定（按当前 mainMod 与平台写出组合键）与鼠标手势。
+// 应用“快捷键”：可自定义的快捷键（改 / 加 / 删组合，单条或全部恢复默认；记在本浏览器）与鼠标手势等说明。
 'use strict';
 (function () {
   const K = window.WmKeys;
 
-  function rows(mod, shiftMod, plugins) {
+  function rows(mod, shiftMod, plugins) {  // 不可自定义的说明（鼠标、配套应用、批注、阅读）
     const k = (s) => `<kbd>${s}</kbd>`;
     const when = (plugin, row) => (plugins.has(plugin) ? [row] : []);
     return [
-      ['窗口', [
-        [`${k(mod)} + ${k('H')} ${k('J')} ${k('K')} ${k('L')}`, '焦点移到左 / 下 / 上 / 右的窗口（方向键亦可）'],
-        [`${k(shiftMod)} + ${k('H')} ${k('J')} ${k('K')} ${k('L')}`, '与该方向的窗口交换位置'],
-        [`${k(mod)} + ${k('Enter')}`, '应用启动器（正文 / 补充 / 扩展 / 快捷键 / 设置……；Shift+Enter 以浮动窗打开）'],
-        [`${k(mod)} + ${k('Q')}`, '关闭焦点窗口'],
-        [`${k(mod)} + ${k('F')}`, '全屏开 / 关'],
-        [`${k(mod)} + ${k('V')}`, '浮动开 / 关'],
-        [`${k(mod)} + ${k('E')}`, '切换焦点窗口所在分割的方向（左右 ↔ 上下）'],
-      ]],
-      ['工作区', [
-        [`${k(mod)} + ${k('1')}…${k('9')}`, '切到工作区 1–9'],
-        [`${k(shiftMod)} + ${k('1')}…${k('9')}`, '把焦点窗口移到工作区 1–9'],
-      ]],
       ['鼠标', [
         ['标题栏按钮', '左右 / 上下切开新开、浮动、全屏、移到工作区（⇥）、关闭；双击标题栏切换全屏'],
         ['右键标题栏', '窗口菜单：以上全部操作与“切换分割方向”'],
@@ -28,13 +15,6 @@
         ['拖标题栏到顶栏编号', '移到该工作区（编号右上角是窗口数）'],
         ['拖动窗间缝', '调整分割比例；双击恢复一半'],
         [`${k(mod)} + 左键 / 右键拖动`, '在窗口任意处移动 / 缩放浮动窗'],
-      ]],
-      ['文档窗口里的单键（只作用于焦点窗口；输入框里不拦截）', [
-        [`${k('j')} / ${k('k')}`, '跳到下一条 / 上一条已提交的待处理批注（顶栏批注 ↑↓ 相同）'],
-        [`${k('u')} / ${k('p')}`, '跳到下一段 / 上一段未读（跳过当前视图下读不到的缺失段，到头循环；顶栏进度 ↑↓ 相同）'],
-        [k('n'), '收起 / 展开全部批注（段落旁留“批注 n”可单独展开）'],
-        ...when('pdf-view', [k('f'), '打开 PDF 窗口（已开着则转到它）']),
-        ...when('evidence-ui', [`${k('e')} / ${k('Shift')} + ${k('E')}`, '跳到下一条 / 上一条待作者确认或有分歧的证据，并在证据窗口里显示']),
       ]],
       ['配套应用（启动器里打开，每个工作区一个；跟随焦点文档窗口）', [
         ...when('toc', ['目录', '各节未读数与“改 n / 注 n”；点条目在文档窗口里跳转，没有文档窗口时在旁边新开正文']),
@@ -56,27 +36,116 @@
       ['阅读', [
         ['点节 / 表 / 图 / 式引用', '在旁边新开窗口显示目标；Shift+点击以浮动窗打开'],
         ['悬停文献编号', '显示文献条目'],
-        [k('?'), '打开本帮助（输入框里不拦截）'],
         [k('Esc'), '关闭启动器与提示'],
       ]],
     ];
   }
 
+  // ---------------------------------------------------------------- 可自定义的快捷键
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const caps = (chord, platform) => K.keycaps(chord, platform).map((c) => `<kbd>${esc(c)}</kbd>`).join('+');
+  const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  function editorHtml(env, platform, recording) {
+    const over = env.keymap.get();
+    const cmds = K.commands().filter((c) => !c.plugin || env.plugins.has(c.plugin));
+    const groups = [...new Set(cmds.map((c) => c.group))];
+    const row = (c) => {
+      const keys = K.bindings(c.id, env.mainMod, over);
+      const changed = Array.isArray(over[c.id]) && !sameList(over[c.id], K.defaults(c.id, env.mainMod));
+      const chips = keys.map((k) => `<span class="kchip" data-chord="${esc(k)}">${caps(k, platform)}` +
+        `<button type="button" class="k-del" data-id="${c.id}" data-chord="${esc(k)}" aria-label="删除这个组合" title="删除这个组合">×</button></span>`).join('');
+      const add = recording === c.id
+        ? '<span class="k-rec" role="status">按下新组合…（Esc 取消）</span>'
+        : `<button type="button" class="k-add" data-id="${c.id}" title="录入新组合">＋</button>`;
+      return `<dt data-id="${c.id}"${changed ? ' class="changed"' : ''}>${chips || '<span class="muted small">未设置</span>'}${add}</dt>` +
+        `<dd>${esc(c.label)}${changed ? ` <button type="button" class="link k-reset" data-id="${c.id}">恢复默认</button>` : ''}</dd>`;
+    };
+    const block = (g) => {
+      const list = cmds.filter((c) => c.group === g);
+      const body = `<dl class="keys kedit">${list.map(row).join('')}</dl>`;
+      // 工作区 18 条较长：折叠，有改动或正在录入时展开
+      if (g !== '工作区') return `<h4>${esc(g)}</h4>${body}`;
+      const open = list.some((c) => over[c.id] || recording === c.id);
+      return `<details class="kgroup"${open ? ' open' : ''}><summary><h4>工作区（1–9 逐个可改）</h4></summary>${body}</details>`;
+    };
+    const dirty = Object.keys(over).length > 0;
+    return '<div class="khead"><p class="muted small">点 ＋ 后按下新的组合键录入，点键帽上的 × 删除；只按 Shift 或不带修饰键的组合在输入框里不生效。' +
+      '改动记在本浏览器。</p>' +
+      `<button type="button" class="btn small k-reset-all"${dirty ? '' : ' disabled'}>全部恢复默认</button></div>` + groups.map(block).join('');
+  }
+
   window.Tiling.app('help', {
     label: '快捷键',
-    launchItems: () => [{ label: '快捷键', hint: '帮助', state: {}, single: true }],
+    launchItems: () => [{ label: '快捷键', hint: '帮助与自定义', state: {}, single: true }],
     create(host) {
+      const env = host.env;
+      let recording = null;   // 正在录入组合的命令 id
       function render() {
         const platform = navigator.platform;
-        const mod = K.label(host.env.mainMod, platform);
-        const shiftMod = K.label(host.env.mainMod, platform, { shift: true });
-        const note = K.isMac(platform) ? '（Mac：mainMod 为 Option ⌥，从不使用 ⌘ 组合）' : '（mainMod 为 Alt；可在设置里改为 Ctrl+Shift）';
+        const mod = K.label(env.mainMod, platform);
+        const shiftMod = K.label(env.mainMod, platform, { shift: true });
+        const note = K.isMac(platform) ? '（Mac：mainMod 为 Option ⌥，从不使用 ⌘ 组合）' : '（mainMod 为 Alt；可在设置里改为 Ctrl+Shift，改后未自定义的快捷键随之变化）';
+        const scroll = host.body.firstElementChild ? host.body.firstElementChild.scrollTop : 0;
         host.body.innerHTML = `<div class="app-pane help-pane"><p class="muted">mainMod = <kbd>${mod}</kbd>${note}</p>` +
-          rows(mod, shiftMod, host.env.plugins).map(([title, list]) => `<h4>${title}</h4><dl class="keys">` +
+          editorHtml(env, platform, recording) +
+          rows(mod, shiftMod, env.plugins).map(([title, list]) => `<h4>${title}</h4><dl class="keys">` +
             list.map(([keys, text]) => `<dt>${keys}</dt><dd>${text}</dd>`).join('') + '</dl>').join('') + '</div>';
+        host.body.firstElementChild.scrollTop = scroll;
       }
+
+      // 录入：抢在壳的快捷键之前拿到按键（捕获阶段、window 上）。
+      function onRecord(ev) {
+        if (!recording) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) { stopRecording(); return; }
+        if (ev.metaKey) { env.toast('不支持 ⌘ / Win 组合（留给浏览器与系统）', true); return; }
+        const chord = K.chordOf(ev);
+        if (!chord) return;   // 只按了修饰键：继续等
+        assign(recording, chord);
+        stopRecording();
+      }
+      function stopRecording() {
+        recording = null;
+        window.removeEventListener('keydown', onRecord, true);
+        render();
+      }
+      // 组合已被别的命令占用：从那条命令移走（同一组合只对应一条命令）。
+      function assign(id, chord) {
+        const over = env.keymap.get();
+        const taken = K.commands().filter((c) => c.id !== id && K.bindings(c.id, env.mainMod, over).includes(chord));
+        for (const c of taken) env.keymap.set(c.id, K.bindings(c.id, env.mainMod, env.keymap.get()).filter((k) => k !== chord));
+        const mine = K.bindings(id, env.mainMod, env.keymap.get());
+        if (!mine.includes(chord)) env.keymap.set(id, [...mine, chord]);
+        const shown = K.keycaps(chord, navigator.platform).join('+');
+        if (taken.length) env.toast(`${shown} 已从「${taken.map((c) => c.label).join('」「')}」移到这里`);
+      }
+
+      host.body.addEventListener('click', (ev) => {
+        const b = ev.target.closest('button');
+        if (!b) return;
+        const id = b.dataset.id;
+        if (b.classList.contains('k-add')) {
+          recording = id;
+          window.addEventListener('keydown', onRecord, true);
+          render();
+        } else if (b.classList.contains('k-del')) {
+          env.keymap.set(id, K.bindings(id, env.mainMod, env.keymap.get()).filter((k) => k !== b.dataset.chord));
+        } else if (b.classList.contains('k-reset')) {
+          env.keymap.set(id, null);
+        } else if (b.classList.contains('k-reset-all')) {
+          env.keymap.reset();
+          env.toast('快捷键已全部恢复默认');
+        }
+      });
+      const off = env.on('keymap', render);
       render();
-      return { serialize: () => ({}), focused: render };
+      return {
+        serialize: () => ({}),
+        focused: render,
+        destroy() { off(); window.removeEventListener('keydown', onRecord, true); },
+      };
     },
   });
 })();

@@ -50,7 +50,7 @@ def row_context(doc: dict | None) -> tuple[dict, list[str]]:
     for row in doc.get("rows", []):
         if row["type"] == "heading":
             cell = row.get("zh") or row.get("en") or {}
-            if row.get("level") in ("section", "subsection", "subsubsection"):
+            if row.get("level") in ("chapter", "section", "subsection", "subsubsection"):
                 section = f"{cell.get('number', '')} {cell.get('text', '')}".strip()
             pid = row.get("id") or row["key"]
         else:
