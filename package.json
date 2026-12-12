@@ -1,6 +1,7 @@
 {
   "name": "marglot-docs",
   "private": true,
+  "license": "MPL-2.0",
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "docs:dev": "vitepress dev docs",
