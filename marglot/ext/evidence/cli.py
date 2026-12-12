@@ -1,14 +1,15 @@
 """命令行：evidence 子命令（统筹与各代理写入主张、AI 签名与机械检查）。
 
   review evidence list    --paper my-paper [--doc main] [--status unverified|stale|disputed|awaiting-author|verified|author-rejected|unanchored]
-                          [--blind] [--unsigned-by MODEL] [--json]
-  review evidence show    --paper my-paper --claim c0007 [--json]
+                          [--blind] [--unsigned-by MODEL] [--claim c1,c2] [--para p1,p2] [--limit N] [--offset M] [--json] [--full]
+  review evidence show    --paper my-paper --doc main --claim c0007 [--full]             # 默认列证据位置，核原文加 --full
+  （输出写到终端或管道时最多 32 KB，超出整份不输出并提示；重定向到文件或加 --full 不限。AI 先看汇总，再按条下钻。）
   review evidence para    --paper my-paper --para rel-02 [--lang zh]        # 段落的网页文字（anchor.quote 按它写）
   review evidence add     --paper my-paper --file claim.json [--by 会话名]
   review evidence import  --paper my-paper --file claims.jsonl [--by 会话名]  # 先全部校验再写
   review evidence sign    --paper my-paper --claim c0007 --hash <当前哈希> --model X --verdict support --reason "…" [--agent 会话名]
   review evidence sign    --paper my-paper --batch signs.json                  # [{"claim","hash","model","verdict","reason"}, …]
-  review evidence check   --paper my-paper [--claim c0007] [--write]          # 摘录对 PDF、图片 sha、引文在段中；--write 记 tool 记录
+  review evidence check   --paper my-paper [--claim c0007] [--failed-only] [--write]          # 摘录对 PDF、图片 sha、引文在段中；--write 记 tool 记录
   review evidence migrate --paper my-paper [--write]                      # 哈希 v2→v3：列出（--write 才追加）migration 记录
   review evidence crop    --paper my-paper --pdf materials/…/x.pdf --page 3 [--bbox x,y,w,h] [--dpi 200] --out img/c0007-1.png
   review evidence extract --paper my-paper [--doc main] [--para rel-01,rel-02] [--lang zh]
@@ -21,12 +22,60 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .evidence import EvidenceError, EvidenceStore, content_hash, mechanical_checks, para_texts, payload
+from ...output import add_page_args, compact, continuation, emit, navigated, next_step, page, read_step
+from ...plugins import McpAction
+from .evidence import STATUS_NAMES, EvidenceError, EvidenceStore, content_hash, mechanical_checks, para_texts, payload
+
+
+def mcp_actions():
+    """共享解析器按动作列出适用的 dest，参数类型、默认值与说明沿用 CLI。"""
+    def action(signature, fields, help_text, example=None, required=()):
+        return McpAction(signature, help_text, example or {},
+                         fields=("paper", "evidence_repo", "full", *fields.split()), required=required)
+
+    return {
+        "list": action("主张核验 list(paper) blind 隐藏结论",
+                       "doc claim para status blind unsigned_by json limit offset",
+                       "默认 main 段目录，para 或 claim 支持逗号列表，筛选取交集，选中后每页 20 条。"
+                       "status 可选 " + "、".join(STATUS_NAMES) + "、unanchored。签名前取单条全文并复查完整 hash。",
+                       {"json": True}),
+        "show": action("show(paper,claim)", "doc claim blind",
+                       "按证据序号查位置，doc 要与主张一致，补充材料显式传 supp。全文含原文、译文及记录，独立核验全程 blind。",
+                       {"claim": "c0001", "doc": "main", "blind": True}, ("claim",)),
+        "para": action("para(paper,para)", "doc para lang", "查看指定语言网页原文，供核对 anchor.quote。", required=("para",)),
+        "add": action("add*(paper,file)", "doc file by", "写单条 JSON 主张，by 署名，回 ID 与完整 hash。",
+                      {"file": "claim.json"}, ("file",)),
+        "import": action("import*(paper,file)", "doc file by", "批量 JSON 数组或 JSONL，全部校验后写入，by 署名。",
+                         {"file": "claims.jsonl"}, ("file",)),
+        "sign": action("sign*(paper,batch 或 claim,hash,model,verdict,reason)",
+                       "claim hash model agent verdict reason batch",
+                       "单条需 claim、当前完整 hash、model、verdict、reason，agent 可选。或用 batch JSON 数组，"
+                       "每项字段同单条。追加 AI 签名，先核对原件并复查哈希，不能用 TSV 短哈希。",
+                       {"batch": "signs.json"}),
+        "check": action("check(paper) write* 追加", "doc claim failed_only write",
+                        "机械核对 PDF 摘录、图片和引文。failed_only 只影响显示，write 仍追加所选范围全部记录。"),
+        "crop": action("crop*(paper,pdf,page,out)", "pdf page out bbox dpi",
+                       "pdf 相对论文目录，page 从 1 起按 PDF 文件页序。bbox 为左上原点的 x,y,w,h（PDF 点），"
+                       "省略裁整页。out 为相对 paper-session/evidence/ 的 PNG 路径。",
+                       {"pdf": "materials/x.pdf", "page": 3, "bbox": "0,0,200,100", "out": "img/part.png"},
+                       ("pdf", "page", "out")),
+        "extract": action("extract*(paper) 写候选", "doc para lang per_cite pdf_search",
+                          "写候选文件。para 可逗号分隔，per_cite 按引文去重，配合 pdf_search 可复制 PDF。"),
+        "sources": action("sources(paper) write* 更新，pdf_search* 可复制", "claim by write pdf_search",
+                          "跨文档按引用键补齐来源，by 署名。预览单条只传 claim，省略 write 与 pdf_search。"),
+        "refnote": action("refnote*(paper,非 list 需 key，append 需 file) show 缺篇建模板",
+                          "op key status json file by force pdf_search",
+                          "只读查询用 op=list，可按 status 或 key 筛选。默认 show，缺篇建模板。init 建模板，"
+                          "start 开读，force 接手，append 追加 Markdown 文件，done 读完，by 署名。"
+                          "建模板时 pdf_search 可复制 PDF。", {"op": "list", "json": True}),
+        "migrate": action("migrate(paper) write* 追加", "write", "预览 v2 到 v3 的哈希映射，write 追加迁移记录。"),
+    }
 
 
 def add_parser(sub, add_common) -> None:
@@ -39,13 +88,17 @@ def add_parser(sub, add_common) -> None:
     ev.add_argument("--doc", default=None, help="文档 id（默认 main）")
     ev.add_argument("--evidence-repo", type=Path, default=None,
                     help="证据库所在的 papers checkout（默认同 --repo，即论文目录下的 evidence/）")
-    ev.add_argument("--claim", default=None)
-    ev.add_argument("--para", default=None)
+    ev.add_argument("--claim", default=None, help="主张 ID，list 可用逗号分隔多个")
+    ev.add_argument("--para", default=None, help="段 ID，list 或 extract 可用逗号分隔多个")
     ev.add_argument("--lang", default="zh", choices=("zh", "en"))
-    ev.add_argument("--status", default=None)
+    ev.add_argument("--status", default=None, help="list 按主张状态筛选，refnote list 按 empty、reading、done 筛选")
     ev.add_argument("--blind", action="store_true", help="隐藏其他模型的结论与作者确认（独立交叉核验用）")
     ev.add_argument("--unsigned-by", default=None, help="只列出该模型尚未对当前内容签名的主张")
     ev.add_argument("--json", action="store_true")
+    ev.add_argument("--full", action="store_true",
+                    help="list、show、sources、refnote list 输出完整数据；任何命令免 32 KB 输出上限")
+    add_page_args(ev)
+    ev.add_argument("--failed-only", action="store_true", help="check：只列出未通过的主张")
     ev.add_argument("--file", type=Path, default=None)
     ev.add_argument("--by", default="", help="写入者（模型或会话名）")
     ev.add_argument("--hash", default=None)
@@ -95,12 +148,34 @@ def read_items(path: Path) -> list[dict]:
 
 
 def run(cfg, paper, args) -> int:
-    store = store_for(paper, args)
     try:
-        return ACTIONS[args.action](cfg, paper, args, store)
+        return ACTIONS[args.action](cfg, paper, args, store_for(paper, args))
     except EvidenceError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+
+
+def summary(c: dict) -> dict:
+    """list --json 的每条摘要：定位、状态、签名所需的哈希、各模型最新结论。"""
+    ai = {m: r.get("verdict") for m, r in (c["check"].get("ai_latest") or {}).items()}
+    statement = c.get("statement")
+    if statement and len(statement) > 48:
+        statement = statement[:48] + "…"
+    return {"id": c["id"], "doc": c.get("doc", "main"), "type": c.get("type"), "para": c["anchor"]["para"],
+            "status": c["check"]["status"], "unanchored": c["check"]["unanchored"], "hash": c["check"]["hash"],
+            "statement": statement, "ai": ai}
+
+
+def brief(c: dict) -> dict:
+    """位置序号与 mechanical_checks 一致，从 1 开始。"""
+    items = [{"index": i, **{k: e[k] for k in ("kind", "source", "file") if k in e}}
+             for i, e in enumerate(c.get("evidence") or [], 1)]
+    return {**summary(c), "evidence_count": len(items), "evidence": items}
+
+
+def step(args, action, **kwargs):
+    repo = str(args.evidence_repo) if args.evidence_repo else None
+    return read_step(args, "evidence", action, evidence_repo=repo, **kwargs)
 
 
 def do_list(cfg, paper, args, store) -> int:
@@ -111,20 +186,69 @@ def do_list(cfg, paper, args, store) -> int:
         items = [c for c in items if c["check"]["unanchored"]]
     elif args.status:
         items = [c for c in items if c["check"]["status"] == args.status]
+    if args.claim:
+        items = [c for c in items if c["id"] in set(args.claim.split(","))]
+    if args.para:
+        items = [c for c in items if c["anchor"]["para"] in set(args.para.split(","))]
     if args.unsigned_by:
         records = store.attestations()
         items = [c for c in items if not any(r.get("claim") == c["id"] and r.get("kind") == "ai" and
                                              r.get("model") == args.unsigned_by and r.get("hash") in c["check"]["accepted"]
                                              for r in records)]
+    matched = len(items)
+    directory = not (args.para or args.claim or args.full)
+    out = {"matched": matched, "counts": data["counts"], "errors": data["errors"]}
+    if directory:
+        counts = Counter(c["anchor"]["para"] for c in items)
+        items = [{"para": k, "count": v} for k, v in counts.items()]
+        out["doc"] = doc
+    total = len(items)
+    if not directory or args.limit is not None or args.offset:
+        items = page(items, args)
+        out["offset"] = args.offset
+        if directory:
+            out["para_count"] = total
+    steps = []
+    if not args.full:
+        filters = dict(doc=doc, blind=args.blind or None, unsigned_by=args.unsigned_by, status=args.status, json=True)
+        if not items:
+            steps.append(next_step("evidence", action="help", topic="list"))
+        elif directory:
+            steps.append(step(args, "list", **filters, para=items[0]["para"]))
+        else:
+            steps.append(step(args, "show", doc=doc, claim=items[0]["id"], blind=args.blind or None))
+        steps.extend(continuation(args, "evidence", items, total, **filters, claim=args.claim, para=args.para,
+                                  evidence_repo=str(args.evidence_repo) if args.evidence_repo else None))
+    hint = "用 --claim/--para/--status 筛选或用 --limit/--offset 分页。"
     if args.json:
-        print(json.dumps({"claims": items, "counts": data["counts"], "errors": data["errors"]}, ensure_ascii=False,
-                         indent=2))
-        return 0
-    for c in items:
-        q = (c["anchor"]["quote"].get("zh") or c["anchor"]["quote"].get("en") or "")[:60]
-        flag = " 失锚" if c["check"]["unanchored"] else ""
-        print(f"{c['id']}\t{c['check']['hash'][:12]}\t{c['type_name']}\t{c['anchor']['para']}\t"
-              f"{c['check']['status_name']}{flag}\t{q}")
+        if args.full:
+            text = json.dumps({"claims": items, "counts": data["counts"], "errors": data["errors"]},
+                              ensure_ascii=False, indent=2)
+        elif directory:
+            text = compact({**out, "paras": items, "nextSteps": steps})
+        else:
+            rows = ",\n".join(compact(summary(c)) for c in items)
+            text = compact({**out, "nextSteps": steps})[:-1] + ',"claims":[\n' + rows + "\n]}"
+        return emit(text + "\n", full=args.full, hint=hint)
+    if directory:
+        text = "".join(f"{r['para']}\t{r['count']}\n" for r in items)
+    else:
+        lines = []
+        for c in items:
+            q = (c["anchor"]["quote"].get("zh") or c["anchor"]["quote"].get("en") or "")[:60]
+            flag = " 失锚" if c["check"]["unanchored"] else ""
+            lines.append(f"{c['id']}\t{c['check']['hash'][:12]}\t{c['type_name']}\t{c['anchor']['para']}\t"
+                         f"{c['check']['status_name']}{flag}\t{q}\n")
+        text = "".join(lines)
+    code = emit(navigated(text, steps, args), full=args.full, hint=hint)
+    if code:
+        return code
+    if directory:
+        print(f"{doc}，共 {total} 段，匹配 {matched} 条", file=sys.stderr)
+    elif not args.full or args.offset or args.limit is not None:
+        end = args.offset + len(items)
+        span = f"{args.offset + 1}–{end}" if items else "空页"
+        print(f"{span}，共 {matched} 条", file=sys.stderr)
     for error in data["errors"]:
         print(f"警告：{error}", file=sys.stderr)
     if not args.blind:
@@ -134,18 +258,22 @@ def do_list(cfg, paper, args, store) -> int:
 
 def do_show(cfg, paper, args, store) -> int:
     claim = store.claim(args.claim or "")
-    data = payload(store, rows_for(cfg, paper, args), claim.get("doc", "main"), blind=args.blind)
+    doc = claim.get("doc", "main")
+    data = payload(store, rows_for(cfg, paper, args), doc, blind=args.blind)
     item = next(c for c in data["claims"] if c["id"] == claim["id"])
-    print(json.dumps(item, ensure_ascii=False, indent=2))
-    return 0
+    if args.full:
+        text = json.dumps(item, ensure_ascii=False, indent=2)
+    else:
+        call = step(args, "show", doc=doc, claim=claim["id"], blind=args.blind or None, full=True)
+        text = compact({**brief(item), "nextSteps": [call]})
+    return emit(text + "\n", full=args.full, hint=f"摘要用 list --json --claim {claim['id']}。")
 
 
 def do_para(cfg, paper, args, store) -> int:
     texts = para_texts(rows_for(cfg, paper, args))
     if args.para not in texts:
         raise EvidenceError(f"没有这个段落：{args.para}")
-    print(texts[args.para].get(args.lang, ""))
-    return 0
+    return emit(texts[args.para].get(args.lang, "") + "\n", full=args.full, hint="可用 --para 选择较短的段落。")
 
 
 def do_add(cfg, paper, args, store) -> int:
@@ -164,9 +292,8 @@ def do_add(cfg, paper, args, store) -> int:
             elif para not in texts:
                 print(f"警告：没有段落 {para}", file=sys.stderr)
     ids = store.save_claims(items, by=args.by)
-    for cid in ids:
-        print(f"{cid}\t{content_hash(store.claim(cid))}")
-    return 0
+    text = "".join(f"{cid}\t{content_hash(store.claim(cid))}\n" for cid in ids)
+    return emit(text, full=args.full, hint=f"已写入 {len(ids)} 条，请用 list --json --limit 20 分页核对。")
 
 
 def _in(text: str, quote: str) -> bool:
@@ -200,26 +327,36 @@ def do_check(cfg, paper, args, store) -> int:
         claims = [c for c in store.claims()[0] if c.get("doc", "main") == doc]
     texts = para_texts(rows_for(cfg, paper, args))
     records = []
+    lines = []
     bad = 0
     for claim in claims:
         ok, notes = mechanical_checks(store, claim, texts)
         bad += not ok
-        print(f"{claim['id']}\t{'通过' if ok else '未通过'}\t" + "；".join(notes))
+        reason = "；".join(notes)
+        if not (ok and args.failed_only):
+            lines.append(f"{claim['id']}\t{'通过' if ok else '未通过'}\t{reason}\n")
         records.append({"claim": claim["id"], "kind": "tool", "tool": "paper_review.evidence.check",
-                        "verdict": "pass" if ok else "fail", "hash": content_hash(claim), "reason": "；".join(notes)})
+                        "verdict": "pass" if ok else "fail", "hash": content_hash(claim), "reason": reason})
+    receipt = ""
     if args.write and records:
         store.append(records)
-        print(f"已写入 {len(records)} 条机械检查记录")
-    return 1 if bad else 0
+        receipt = f"已写入 {len(records)} 条机械检查记录"
+        lines.append(receipt + "\n")
+    total = f"共 {len(claims)} 条：通过 {len(claims) - bad}，未通过 {bad}"
+    lines.append(total + "\n")
+    return emit("".join(lines), code=1 if bad else 0, full=args.full,
+                hint=f"{total}。{receipt} 查看结果用 check --failed-only 或 --claim，不加 --write。")
 
 
 def do_migrate(cfg, paper, args, store) -> int:
     """v2 签名登记到 v3 哈希。只追加 kind=migration 记录，不改已有记录；不加 --write 只列出。"""
     plan = store.migrate(write=args.write)
-    for rec in plan:
-        print(f"{rec['claim']}\tv2 {rec['from_hash'][:12]} → v3 {rec['hash'][:12]}")
-    print(f"{'已追加' if args.write else '将追加（加 --write 写入）'} {len(plan)} 条迁移记录", file=sys.stderr)
-    return 0
+    text = "".join(f"{rec['claim']}\tv2 {rec['from_hash'][:12]} → v3 {rec['hash'][:12]}\n" for rec in plan)
+    result = f"{'已追加' if args.write else '将追加（加 --write 写入）'} {len(plan)} 条迁移记录"
+    code = emit(text, full=args.full, hint=result + "。")
+    if not code:
+        print(result, file=sys.stderr)
+    return code
 
 
 def do_crop(cfg, paper, args, store) -> int:
@@ -229,8 +366,7 @@ def do_crop(cfg, paper, args, store) -> int:
         raise EvidenceError("crop 需要 --pdf --page --out")
     bbox = [float(x) for x in args.bbox.split(",")] if args.bbox else None
     item = crop(store, args.pdf, args.page, bbox, args.dpi, args.out)
-    print(json.dumps(item, ensure_ascii=False))
-    return 0
+    return emit(json.dumps(item, ensure_ascii=False) + "\n", full=args.full, hint=f"已生成 {args.out}。")
 
 
 # 读 .bib 条目的函数：插件 setup 时取 source-latex 的服务 parse_bib_entries 注入（插件之间不互相 import）。
@@ -252,13 +388,19 @@ def do_sources(cfg, paper, args, store) -> int:
     refs = references(paper, args, store)
     claims = [store.claim(args.claim)] if args.claim else store.claims()[0]
     changed = []
+    lines = []
+    cited, missing_ids = [], []
     for claim in claims:
         keys = (claim.get("anchor") or {}).get("cite") or []
         if not keys:
             continue
+        cited.append(claim["id"])
         sources = refs.sources(keys)
         missing = [s["bib"] for s in sources if s.get("pdf_status") != "local"]
-        print(f"{claim['id']}\t{','.join(keys)}\t" + ("缺 PDF：" + ",".join(missing) if missing else "PDF 齐"))
+        if missing:
+            missing_ids.append(claim["id"])
+        status = "缺 PDF：" + ",".join(missing) if missing else "PDF 齐"
+        lines.append(f"{claim['id']}\t{','.join(keys)}\t{status}\n")
         if claim.get("sources") != sources:
             before = content_hash(claim)
             claim = dict(claim, sources=sources)
@@ -266,8 +408,22 @@ def do_sources(cfg, paper, args, store) -> int:
             changed.append(claim)
     if args.write and changed:
         store.save_claims(changed, by=args.by or "evidence sources")
-    print(f"{'已更新' if args.write else '需更新（加 --write 写入）'} {len(changed)} 条", file=sys.stderr)
-    return 0
+    result = f"{'已更新' if args.write else '需更新（加 --write 写入）'} {len(changed)} 条"
+    text = "".join(lines)
+    if not args.full:
+        if args.claim:
+            call = step(args, "show", claim=args.claim, doc=claims[0].get("doc", "main"), full=True)
+            text = text or f"{args.claim}\t无引用键\n"
+        else:
+            text = (f"有引用 {len(cited)} 条，缺 PDF {len(missing_ids)} 条\t{','.join(missing_ids)}\n"
+                    f"{result}\n")
+            call = (step(args, "sources", claim=(missing_ids or cited)[0]) if cited
+                    else next_step("evidence", action="help", topic="sources"))
+        text = navigated(text, [call], args)
+    code = emit(text, full=args.full, hint=f"{result}，证据库 {store.root}。用 --claim 查看单条。")
+    if not code:
+        print(result, file=sys.stderr)
+    return code
 
 
 def do_extract(cfg, paper, args, store) -> int:
@@ -313,12 +469,28 @@ def do_refnote(cfg, paper, args, store) -> int:
 
     notes = RefNotes(store.media)
     if args.op == "list":
-        rows = notes.listing()
+        rows = [r for r in notes.listing() if (not args.status or r["status"] == args.status)
+                and (not args.key or r["bib"] == args.key)]
+        if args.full or args.key:
+            text = "".join(f"{r['bib']}\t{r['status']}\t{r['reader']}\t摘录 {r['excerpts']}\t{r['updated']}\n" for r in rows)
+        else:
+            by_status = {}
+            for row in rows:
+                by_status.setdefault(row["status"], []).append(row["bib"])
+            groups = [{"status": k, "count": len(keys), "keys": keys} for k, keys in by_status.items()]
+            text = "".join(f"{g['status']}\t{g['count']}\t{','.join(g['keys'])}\n" for g in groups)
+        if args.full:
+            if args.json:
+                text = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
+            return emit(text, full=True)
+        call = (step(args, "refnote", op="list", key=rows[0]["bib"], status=args.status, json=True)
+                if rows and not args.key else next_step("evidence", action="help", topic="refnote"))
         if args.json:
-            print(json.dumps(rows, ensure_ascii=False, indent=2))
-        for r in rows if not args.json else []:
-            print(f"{r['bib']}\t{r['status']}\t{r['reader']}\t摘录 {r['excerpts']}\t{r['updated']}")
-        return 0
+            out = {"notes": rows} if args.key else {"groups": groups}
+            text = compact({**out, "nextSteps": [call]}) + "\n"
+        else:
+            text = navigated(text, [call], args)
+        return emit(text, hint="用 --op list --key K 只查单篇元数据。")
     if not args.key:
         raise EvidenceError("refnote 需要 --key（list 除外）")
     if args.op in ("show", "init") and notes.read(args.key) is None:
@@ -339,8 +511,9 @@ def do_refnote(cfg, paper, args, store) -> int:
         if not args.file:
             raise EvidenceError("append 需要 --file（一段 Markdown：若干“### p.N §节 定位”小节）")
         notes.append(args.key, args.file.read_text(encoding="utf-8"), args.by)
-    print(notes.path(args.key) if args.op != "show" else notes.path(args.key).read_text(encoding="utf-8"))
-    return 0
+    path = notes.path(args.key)
+    text = path.read_text(encoding="utf-8") if args.op == "show" else str(path)
+    return emit(text + "\n", full=args.full, hint=f"可直接读取 {path}。")
 
 
 ACTIONS = {"list": do_list, "show": do_show, "para": do_para, "add": do_add, "import": do_add, "sign": do_sign,

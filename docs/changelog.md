@@ -1,5 +1,18 @@
 # 更新日志
 
+## 2026-12-13
+
+- **骨架按节和段读取**。`show`、`check`、`zoom` 默认列目录。终端和 MCP 的 `extract`、`blind-pack` 先列节或块，重定向仍输出完整制品。`blind-compare` 省略 reader 只读存档，传 reader 才覆盖。原完整输出加 `--full`。见[论证骨架](./skeleton)。
+- **写作倾向**。author 新增 `style-memory`，basic 保持关闭。用已回复的批注整理写法，按论文和全局分层维护，窗口可锁定或提升。连接只取前 8 条，整轮待处理导出给全部，重建只给读取入口。见[写作倾向](./guide/mcp#style)。
+
+- **重建和插件目录**。`rebuild --json` 逐文档给异常数和缓存路径，`plugins --id NAME` 查单个插件。需要原结构时加 `--full`，渲染审计脚本已同步。
+
+- **MCP 改为领域工具**。author 预设 9 组，新增动作帮助、插件指引和成本测试。移除旧名，按[迁移表](./guide/mcp)更新白名单与模板，重连后按动作授权。
+
+- **证据先按段定位**。`evidence list` 默认完整段目录，选段或主张后才分页。`show` 按证据序号列位置，`sources` 汇总缺 PDF 主张，`refnote --op list` 按状态分组并支持按键只读查询。需要旧结构加 `--full`。机械检查仍默认列全部行，`--failed-only` 仅筛显示，末行保留汇总。
+- **起步预设与教学 skill**。用 `marglot init-config` 预览配置，选 `basic` 从基础开始或选 `author` 开启作者日常用的八个插件。加 `--write` 写入论文仓库根的 `marglot.toml`，普通安装后自动读取。新增 `skills/marglot-tutor`，代理在安装前先问你选哪种工作流，再分六课带你上手。见[快速开始](./guide/quick-start#presets)。
+- **批注先看轮次索引，再按轮查看**。`note list` 和 `round list` 默认列当前轮号和每轮统计。按文档、状态、段落筛选只列命中轮，`note list --round N` 才列批注摘要。open_count 含追问和待确认项。轮次、批注、已读与导出回执提供 nextSteps。已读按段查时间，加 --full 取版本，`note show --id N` 读全文。批注摘要保留前 60 字，`evidence list --json` 的主张摘要保留前 48 字。两种摘要默认每页 20 条，用 `--limit`、`--offset` 翻页。`--full` 恢复原结构。证据命令、批注与轮次列表、`export --print` 超过 32 KiB 时整份不打印，退出 3（已有非零码优先）。导出文件仍完整，stderr 给出条数和路径。普通文件重定向、`--full` 和 MCP 的 `full=true` 免上限。
+
 ## 2026-12-12
 
 - **项目目标改为人与 AI 共同写作**。Marglot 从中英审阅工具改定位为人与 AI 共同写作 LaTeX 论文的工作台：作者读稿、批注、定方向，AI 经命令行与 MCP 改稿、编译、回复。README 新增“目标”一节，首页与包描述同步改写，首页新增“论证骨架与主旨”卡片。

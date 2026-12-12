@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 
 from .. import config
-from ..plugins import Plugin, PluginContext
+from ..plugins import McpAction, Plugin, PluginContext
 
 
 def add_parser(sub, add_common) -> None:
@@ -49,7 +49,8 @@ def routes(app, services) -> None:
 
 
 def _setup(ctx: PluginContext) -> None:
-    ctx.add_command("init-docs", add_parser, run, order=60)
+    ctx.add_command("init-docs", add_parser, run, order=60, group="paper", actions={
+        "init-docs": McpAction("init-docs(paper) write* 写文档清单，force 覆盖")})
     ctx.add_routes(routes)
 
 

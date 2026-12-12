@@ -15,7 +15,8 @@
   python -m marglot ui <clients|layout|open|goto|workspace|focus|close|close-workspace|view> …  # 遥控已打开的页面（JSON 输出）
   python -m marglot plugins                                   # 插件与启用状态（JSON）
   python -m marglot doctor [--json]                           # 环境自检（Python、依赖、git、TeX、poppler）
-  python -m marglot mcp                                       # MCP 服务（stdio）：以上命令都是 MCP 工具
+  python -m marglot init-config [--preset basic|author] [--write]  # 在论文仓库根生成 marglot.toml（插件预设）
+  python -m marglot mcp                                       # MCP 服务（stdio）：按领域和 action 调用
   python -m marglot evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
 """
 
@@ -34,8 +35,10 @@ from . import config as configmod
 from . import store as storemod
 from . import tools
 from .doctor import add_doctor, run_doctor
+from .init_config import add_init_config, run_init_config
+from .output import compact, emit, navigated, read_step
 from .notes_cli import add_note, add_round, run_note, run_round
-from .plugins import CliCommand, PluginError, PluginHost, available_plugins
+from .plugins import CliCommand, McpAction, PluginError, PluginHost, available_plugins
 from .store import StoreError
 from .ui_cli import add_reads, add_ui, run_reads, run_ui
 
@@ -48,9 +51,9 @@ def builtin_plugins() -> tuple:
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", type=Path, default=None, help="配置文件（源码运行默认用仓库根目录的 config.toml，安装后用内置配置）")
+    parser.add_argument("--config", type=Path, default=None, help="配置文件（默认先找源码仓库根目录的 config.toml，再找论文仓库根的 marglot.toml）")
     parser.add_argument("--repo", type=Path, default=None,
-                        help="论文仓库根目录（默认取配置中的 repo，安装后未提供配置时取当前目录）")
+                        help="论文仓库根目录（默认取配置的 repo，无配置时取当前目录）")
     parser.add_argument("--state-dir", type=Path, default=None,
                         help="批注库与缓存的根目录（默认各论文的 paper-session/review/；测试与演示用）")
 
@@ -77,7 +80,8 @@ def add_rebuild(sub, add_common) -> None:
     rebuild.add_argument("--compile", action="store_true", help="先按 paper-review.toml 的 build 命令编译")
     rebuild.add_argument("--base", default=None, help="对比基准 ref（默认：本稿上一个同步 tag）")
     rebuild.add_argument("--supp", action="store_true", help="正文后接补充材料一起解析（旧用法；也可用 --doc supp）")
-    rebuild.add_argument("--json", action="store_true", help="以 JSON 输出统计")
+    rebuild.add_argument("--json", action="store_true", help="每文档一行统计与缓存路径")
+    rebuild.add_argument("--full", action="store_true", help="免输出上限，JSON 保留完整统计、编译与插件回执")
 
 
 def add_list(sub, add_common) -> None:
@@ -87,22 +91,49 @@ def add_list(sub, add_common) -> None:
 
 
 def add_plugins(sub, add_common) -> None:
-    plugins = sub.add_parser("plugins", help="列出插件、启用状态、钩子、命令与外部命令声明（JSON，同 GET /api/plugins）")
+    plugins = sub.add_parser("plugins", help="列出插件、启用状态与命令")
     add_common(plugins)
+    plugins.add_argument("--id", help="按插件名查版本、简介、依赖和钩子")
+    plugins.add_argument("--full", action="store_true", help="含权限与外部命令，免输出上限")
 
 
 def add_mcp(sub, add_common) -> None:
-    mcp = sub.add_parser("mcp", help="MCP 服务（stdio）：每个命令行命令（serve 等长驻命令除外）都是一个 MCP 工具")
+    mcp = sub.add_parser("mcp", help="MCP 服务（stdio）：按领域调用命令，action=help 查看动作")
     add_common(mcp)
+    mcp.add_argument("--paper", help="连接时读取指定论文的指引")
 
 
 # 核心子命令；插件子命令按各自的 order 插在中间。mcp=False 的命令不作为 MCP 工具。
 CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
-                 CliCommand("rebuild", add_rebuild, None, "", 40),
-                 CliCommand("note", add_note, None, "", 80), CliCommand("round", add_round, None, "", 85),
-                 CliCommand("reads", add_reads, None, "", 86), CliCommand("ui", add_ui, None, "", 88),
-                 CliCommand("list", add_list, None, "", 90), CliCommand("doctor", add_doctor, None, "", 91),
-                 CliCommand("plugins", add_plugins, None, "", 92),
+                 CliCommand("rebuild", add_rebuild, None, "", 40, group="paper", actions={
+                     "rebuild": McpAction("重建 rebuild*(paper 或 all_papers) 写缓存，可编译并通知",
+                                          "指定 paper，默认 main，all 取该论文全部文档。all_papers 重建所有论文。", {"paper": "demo"})}),
+                 CliCommand("note", add_note, None, "", 80, group="note", actions={
+                     "list": McpAction("批注 list(paper)"),
+                     "show": McpAction("show(paper,id)"),
+                     "add": McpAction("add*(paper,para,text) AI 传 by≤40 字，省略为 user"),
+                     "edit": McpAction("edit*(paper,id) 限本轮"),
+                     "delete": McpAction("delete*确认(paper,id) 限本轮"),
+                     "accept": McpAction("accept*(paper,id) 关整串"),
+                     "followup": McpAction("followup*(paper,id,text) 重开根")}),
+                 CliCommand("round", add_round, None, "", 85, group="round", actions={
+                     "list": McpAction("轮次 list(paper)"),
+                     "submit": McpAction("submit*确认(paper) 记快照并开新轮")}),
+                 CliCommand("reads", add_reads, None, "", 86, group="reads", actions={
+                     "list": McpAction("已读 list(paper)"), "mark": McpAction("mark*(paper,paras) 记快照"),
+                     "unmark": McpAction("unmark*(paper,paras) 取消已读")}),
+                 CliCommand("ui", add_ui, None, "", 88, group="ui", actions={
+                     "clients": McpAction("遥控页面 clients()"), "layout": McpAction("layout()"),
+                     "open": McpAction("open*(app)"), "goto": McpAction("goto*(paper,para)"),
+                     "workspace": McpAction("workspace*(n) 可绑定"),
+                     "close-workspace": McpAction("close-workspace*(n) 关闭全部窗口并解绑"),
+                     "focus": McpAction("focus*(window)"), "close": McpAction("close*(window)"),
+                     "view": McpAction("view*(window,view)")}),
+                 CliCommand("list", add_list, None, "", 90, group="paper", actions={"list": McpAction("选论文与文档 list()")}),
+                 CliCommand("doctor", add_doctor, None, "", 91, group="system", actions={"doctor": McpAction("环境诊断 doctor()")}),
+                 CliCommand("init-config", add_init_config, None, "", 91, group="system", actions={
+                     "init-config": McpAction("init-config() write* 新建配置，已有拒写")}),
+                 CliCommand("plugins", add_plugins, None, "", 92, group="system", actions={"plugins": McpAction("plugins() 插件")}),
                  CliCommand("mcp", add_mcp, None, "", 95, mcp=False))
 
 
@@ -178,11 +209,11 @@ def main(argv: list[str] | None = None) -> int:
 
             return serve_stdio(args)
         if args.command == "plugins":
-            print(json.dumps({"plugins": host.describe(), "enabled": host.enabled, "tools": tools.declared()},
-                             ensure_ascii=False, indent=2))
-            return 0
+            return list_plugins(host, args)
         if args.command == "doctor":
             return run_doctor(args)
+        if args.command == "init-config":
+            return run_init_config(cfg, args)
         if args.command == "list":
             if args.json:
                 out = []
@@ -220,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
             return serve(cfg, paper, args)
         if args.command == "rebuild":
             return rebuild(cfg, paper, args, host)
+        args.mcp_instructions = host.mcp_instructions
+        args.receipt = host.receipt
         if args.command == "note":
             return run_note(cfg, paper, args)
         if args.command == "round":
@@ -295,26 +328,63 @@ def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp:
     return impl(cfg, paper, state_dir, base, supp, doc)
 
 
-def rebuild(cfg, paper, args, host: PluginHost) -> int:
-    if args.all:
-        targets = [d.id for d in paper.docs()[0]]
+def list_plugins(host, args) -> int:
+    plugins = host.describe()
+    if args.id is not None:
+        plugin = next((p for p in plugins if p["name"] == args.id), None)
+        if not plugin:
+            raise ValueError(f"没有插件 {args.id}")
+        if args.full:
+            out = {**plugin, "tools": tools.declared().get(args.id, [])}
+        else:
+            out = {k: plugin[k] for k in ("name", "enabled", "commands", "version", "summary", "requires", "hooks")}
+            out["nextSteps"] = [read_step(args, "system", "plugins", id=args.id, full=True)]
+    elif args.full:
+        out = {"plugins": plugins, "enabled": host.enabled, "tools": tools.declared()}
     else:
-        targets = [paper.doc(args.doc).id]
-    code = 0
-    for did in targets:
-        code = max(code, rebuild_one(cfg, paper, did, args, host))
-    return code
+        out = {"enabled": host.enabled,
+               "plugins": [{k: p[k] for k in ("name", "enabled", "commands")} for p in plugins]}
+        out["nextSteps"] = [read_step(args, "system", "plugins", id=plugins[0]["name"])]
+    text = json.dumps(out, ensure_ascii=False, indent=2) if args.full else compact(out)
+    return emit(text + "\n", full=args.full, hint="用 --id NAME 查看单插件。")
+
+
+def rebuild(cfg, paper, args, host: PluginHost) -> int:
+    targets = [d.id for d in paper.docs()[0]] if args.all else [paper.doc(args.doc).id]
+    return rebuild_batch(cfg, [(paper, did) for did in targets], args, host)
 
 
 def rebuild_all(cfg, args, host: PluginHost) -> int:
-    code = 0
-    for paper in cfg.papers:
-        for doc in paper.docs()[0]:
-            code = max(code, rebuild_one(cfg, paper, doc.id, args, host))
-    return code
+    targets = [(p, doc.id) for p in cfg.papers for doc in p.docs()[0]]
+    return rebuild_batch(cfg, targets, args, host)
 
 
-def rebuild_one(cfg, paper, did: str, args, host: PluginHost) -> int:
+def rebuild_batch(cfg, targets, args, host) -> int:
+    lines, completed, steps = [], [], []
+    for paper, did in targets:
+        if rebuild_one(cfg, paper, did, args, host, lines, steps) == 0:
+            completed.append(f"{paper.id}/{did} {paper.state_dir(args.state_dir) / 'cache'}")
+    hint = (f"已重建 {len(completed)} 份（{', '.join(completed)}），请读取所列缓存目录下的统计和文档。"
+            "单份可用 --paper 和 --doc 定位，勿自动重试。")
+    text = navigated("".join(line + "\n" for line in lines), steps, args)
+    return emit(text, full=args.full, code=int(len(completed) != len(targets)), hint=hint)
+
+
+def compile_summary(compiled):
+    if not compiled or compiled.get("skipped"):
+        return compiled
+    return {"ok": compiled["ok"], "seconds": compiled["seconds"],
+            "langs": {lang: {k: info[k] for k in ("ok", "exit", "log")}
+                      for lang, info in compiled["langs"].items()}}
+
+
+def render_counts(stats):
+    return {"unknown_macros": stats["unknown_macros"], "unknown_envs": sum(stats["unknown_envs"].values()),
+            **{k: len(stats[k]) for k in ("unresolved_refs", "unresolved_cites", "refs_from_source", "ref_mismatch")},
+            "table_fallbacks": stats["table_fallbacks"]}
+
+
+def rebuild_one(cfg, paper, did: str, args, host: PluginHost, lines: list[str], steps: list[dict]) -> int:
     from .server import summary
 
     state_dir = paper.state_dir(args.state_dir)
@@ -333,6 +403,8 @@ def rebuild_one(cfg, paper, did: str, args, host: PluginHost) -> int:
         state, built = build_doc(cfg, paper, args.state_dir, args.base, supp, did)
     except Exception as exc:  # noqa: BLE001
         print(f"错误：{paper.name}/{did} 解析失败：{type(exc).__name__}: {exc}", file=sys.stderr)
+        if args.json and not args.full:
+            lines.append(compact({"paper": paper.id, "doc": did, "error": str(exc), "compile": compile_summary(compiled)}))
         return 1
     # 插件的附加输出（钩子 doc.rebuilt，如预先生成图片预览）：JSON 字段与文字行。
     reports = [report(state, built, args) for report in state.plugins.hooks("doc.rebuilt")]
@@ -341,37 +413,46 @@ def rebuild_one(cfg, paper, did: str, args, host: PluginHost) -> int:
     cache = state_dir / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     suffix = "" if did == "main" else f"-{did}"
-    (cache / f"document{suffix}.json").write_text(json.dumps(built.doc, ensure_ascii=False), encoding="utf-8")
+    document_path = cache / f"document{suffix}.json"
+    stats_path = cache / f"stats{suffix}.json"
+    document_path.write_text(json.dumps(built.doc, ensure_ascii=False), encoding="utf-8")
     stats = built.stats
-    (cache / f"stats{suffix}.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2, default=str),
-                                               encoding="utf-8")
+    stats_path.write_text(json.dumps(stats, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     notified = notify_server(state_dir, paper.id, args.base, supp, did)
-    if args.json:
-        print(json.dumps({"paper": paper.id, "doc": did, "summary": summary(stats), "stats": stats,
-                          **extra_fields, "notified": notified, "compile": compiled,
-                          "base": built.doc["header"]["base"]}, ensure_ascii=False, indent=2, default=str))
-        return 0
     base = built.doc["header"]["base"]
+    sync = stats["sync_check"]
+    receipt = {} if args.full else host.receipt("rebuild", paper, args)
+    if args.json:
+        result = {"paper": paper.id, "doc": did, "summary": summary(stats)}
+        if args.full:
+            lines.append(json.dumps({**result, "stats": stats, **extra_fields, "notified": notified,
+                                     "compile": compiled, "base": base}, ensure_ascii=False, indent=2, default=str))
+        else:
+            lines.append(compact({**result, "base": {"short": base["short"]}, "notified": notified,
+                                  "compile": compile_summary(compiled),
+                                  "sync": {"ok": sync["ok"], "warnings": sum(sync["warnings"].values())},
+                                  "render": {lang: render_counts(stats["render"][lang]) for lang in ("zh", "en")},
+                                  "cache": {"stats": str(stats_path), "document": str(document_path)}, **receipt}))
+        return 0
+    steps.extend(step for step in receipt.get("nextSteps", []) if step not in steps)
     label = paper.name if did == "main" else f"{paper.name}/{did}"
-    print(f"{label}：中文 {stats['zh_blocks']} 段，英文 {stats['en_blocks']} 段，对齐 {stats['aligned']}，"
-          f"仅中文 {len(stats['zh_only'])}，仅英文 {len(stats['en_only'])}")
+    lines.append(f"{label}：中文 {stats['zh_blocks']} 段，英文 {stats['en_blocks']} 段，对齐 {stats['aligned']}，"
+                 f"仅中文 {len(stats['zh_only'])}，仅英文 {len(stats['en_only'])}")
     for lang in ("zh", "en"):
         r = stats["render"][lang]
-        print(f"  [{lang}] 未识别宏 {r['unknown_macros']} {r['unknown_macro_names'] or ''}；未识别环境 {r['unknown_envs'] or 0}；未解析引用 {len(r['unresolved_refs'])}；"
-              f"未解析引文 {len(r['unresolved_cites'])}；按源码推算的标签 {len(r['refs_from_source'])}；"
+        lines.append(f"  [{lang}] 未识别宏 {r['unknown_macros']} {r['unknown_macro_names'] or ''}；未识别环境 {r['unknown_envs'] or 0}；未解析引用 {len(r['unresolved_refs'])}；"
+                     f"未解析引文 {len(r['unresolved_cites'])}；按源码推算的标签 {len(r['refs_from_source'])}；"
               f"编号与源码不一致 {len(r['ref_mismatch'])}；表格降级为源码 {r['table_fallbacks']}")
-    print(f"  对比基准 {base['ref']}（{base['short']}）：本轮修改 {stats['changed']} 处，删除 {stats['deleted']} 段"
-          + (f"；{base['note']}" if base.get("note") else ""))
-    sync = stats["sync_check"]
+    lines.append(f"  对比基准 {base['ref']}（{base['short']}）：本轮修改 {stats['changed']} 处，删除 {stats['deleted']} 段"
+                 + (f"；{base['note']}" if base.get("note") else ""))
     if sync.get("error") == "本文档未参与同步检查":
-        print("  同步检查：本文档未参与")
+        lines.append("  同步检查：本文档未参与")
     else:
-        print(f"  同步检查：{'可用' if sync['ok'] else '不可用'}，退出码 {sync['exit']}，告警 {dict(sync['warnings'])}")
-    for line in extra_lines:
-        print(line)
+        lines.append(f"  同步检查：{'可用' if sync['ok'] else '不可用'}，退出码 {sync['exit']}，告警 {dict(sync['warnings'])}")
+    lines.extend(extra_lines)
     if compiled and not compiled.get("skipped"):
-        print(f"  编译：{'成功' if compiled['ok'] else '失败'}，{compiled['seconds']} s")
-    print(f"  快照：{cache / f'document{suffix}.json'}；" + ("已通知运行中的服务" if notified else "未发现运行中的服务"))
+        lines.append(f"  编译：{'成功' if compiled['ok'] else '失败'}，{compiled['seconds']} s")
+    lines.append(f"  快照：{cache / f'document{suffix}.json'}；" + ("已通知运行中的服务" if notified else "未发现运行中的服务"))
     return 0
 
 

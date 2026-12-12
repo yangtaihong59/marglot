@@ -374,7 +374,7 @@
       const langs = Object.keys(BLIND_LANG).filter((lang) => blindReports[lang]);
       const available = langs.length > 0;
       const checked = available && blindOn ? ' checked' : '';
-      const help = available ? '' : ' title="用 skeleton blind-compare 生成盲读结果后重新载入"';
+      const help = available ? '' : ' title="用 skeleton blind-compare --reader reader.json 生成盲读结果后重新载入"';
       const lang = langs.length === 2
         ? `<select data-opt="blind-lang" aria-label="盲读语言">${langs.map((k) =>
           `<option value="${k}"${k === blindLang ? ' selected' : ''}>${BLIND_LANG[k]}</option>`).join('')}</select>`

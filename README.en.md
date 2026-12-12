@@ -53,7 +53,7 @@ Run these commands in the directory where you ran `git clone`. The first lists t
 
 ```bash
 marglot export --config marglot/config.toml --paper example --print md
-marglot reply --config marglot/config.toml --paper example --id 1 --status addressed --reply "Yes, all three exponents are 2 in both versions."
+marglot reply --config marglot/config.toml --paper example --id 1 --status replied --reply "Yes, all three exponents are 2 in both versions."
 ```
 
 This reply leaves the equation unchanged. If you edit the `.tex` files, run `marglot rebuild --config marglot/config.toml --paper example` to refresh the text. An AI assistant can also read and reply to comments via [MCP](docs/guide/mcp.md).
@@ -90,6 +90,8 @@ pipx install "git+https://github.com/yangtaihong59/marglot.git"
 ```
 
 </details>
+
+From the root of your paper repository, run `marglot init-config --preset author` to preview a setup with compilation, block editing, evidence checks, and writing preferences. Add `--write` to create `marglot.toml`. Choose `basic` to start with reading and comments. For a guided tour, ask your AI assistant to follow [marglot-tutor](skills/marglot-tutor/SKILL.md).
 
 If the demo is running, stop it with Ctrl+C. From `my-papers/`, check your environment, list the papers Marglot found, and start the server.
 
@@ -162,7 +164,7 @@ The server listens on loopback by default. KaTeX and the PDF reader come with th
 <details>
 <summary>Extensions and development</summary>
 
-Plugins can add UI, commands, and review event handlers. Plugin commands are also available through MCP.
+Plugins can add UI, commands, and review event handlers. Plugin commands are also available through MCP. The `author` preset groups actions into nine tools. Use `action="help"` to check parameters and follow `nextSteps` to explore review rounds, evidence, and the argument outline.
 
 - [Plugin overview](docs/plugins/index.md) · [Development guide](PLUGINS.md) · [Minimal plugin](examples/marglot-hello/)
 - [CLI and MCP](docs/guide/mcp.md) · [LaTeX rendering rules](docs/guide/render-rules.md)

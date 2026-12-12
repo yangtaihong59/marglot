@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 from ... import store as storemod
-from ...plugins import Plugin, PluginContext
+from ...output import emit, paper_instructions, read_step
+from ...plugins import McpAction, Plugin, PluginContext
 
 
 def add_export(sub, add_common) -> None:
@@ -24,6 +25,7 @@ def add_export(sub, add_common) -> None:
     export.add_argument("--out", type=Path, default=None, help="输出目录（默认 <state>/exports/）")
     export.add_argument("--print", dest="print_format", choices=("md", "json", "none"), default="none",
                         help="同时把 Markdown 或 JSON 打到标准输出")
+    export.add_argument("--full", action="store_true", help="--print 免输出上限")
     export.add_argument("--no-locations", action="store_true", help="不渲染稿件（导出不带段落位置与摘录）")
 
 
@@ -72,14 +74,24 @@ def export(cfg, paper, args) -> int:
                             doc_filter=doc_filter, doc_names=names, include_ai_notes=args.include_ai_notes)
     out_dir = args.out or paper.state_dir(args.state_dir) / "exports"
     json_path, md_path = write_export(payload, md, out_dir)
-    if args.print_format == "md":
-        print(md)
-    elif args.print_format == "json":
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
-    else:
-        print(json.dumps({"count": payload["count"], "round": payload["round"], "status": payload["status"],
-                          "json": str(json_path), "markdown": str(md_path)}, ensure_ascii=False))
-    return 0
+    if args.print_format != "none":
+        text = md if args.print_format == "md" else json.dumps(payload, ensure_ascii=False, indent=2)
+        return emit(text + "\n", full=args.full,
+                    hint=f"已导出，仅打印超限。count={payload['count']}，请直接读取 {json_path} 或 {md_path}。"
+                         "可用 --round/--status/--doc 缩小范围。")
+    out = {"count": payload["count"], "round": payload["round"], "status": payload["status"],
+           "json": str(json_path), "markdown": str(md_path)}
+    if not args.full:
+        try:
+            out.update(paper_instructions(cfg, paper, args))
+            out.update(args.receipt("export", paper, args, payload["round_info"]))
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{exc}。已导出 {json_path} 和 {md_path}，勿重新导出。") from exc
+        out.setdefault("nextSteps", []).insert(0, read_step(
+            args, "note", "list", round=str(payload["round"]), doc=doc_filter,
+            status=None if args.status == "all" else args.status))
+    return emit(json.dumps(out, ensure_ascii=False) + "\n", full=args.full,
+                hint=f"已导出 count={payload['count']}，请读取 {json_path} 或 {md_path}，勿重新导出。")
 
 
 def default_reply_by(cfg, paper) -> str | None:
@@ -138,9 +150,16 @@ def dedupe(cfg, paper, args) -> int:
 
 
 def _setup(ctx: PluginContext) -> None:
-    ctx.add_command("export", add_export, export, order=20)
-    ctx.add_command("reply", add_reply, reply, order=30)
-    ctx.add_command("dedupe", add_dedupe, dedupe, order=50)
+    ctx.add_command("export", add_export, export, order=20, group="note", actions={
+        "export": McpAction("export*(paper) 写双文件，默认跳过待确认 AI 串",
+                            "默认最近提交轮，无提交取当前轮。print_format 仅控制额外打印，写后按路径核对。")})
+    ctx.add_command("reply", add_reply, reply, order=30, group="note", actions={
+        "reply": McpAction("reply*(paper,id,status=replied,reply 或 batch) 署名 by",
+                           "单条需 id、status=replied 和回复，或用 batch JSON 数组。declined 表示未采纳。"
+                           "批量条目 by 优先于命令 by，其后依次取论文/defaults、插件、顶层 reply_by，最后留空。",
+                           {"id": 1, "status": "replied", "reply": "已修改", "by": "MODEL"})})
+    ctx.add_command("dedupe", add_dedupe, dedupe, order=50, group="note", actions={
+        "dedupe": McpAction("dedupe(paper) apply+yes*确认 备份后合并删除")})
 
 
 EXPORT_MD = Plugin(

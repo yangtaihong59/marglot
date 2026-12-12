@@ -46,7 +46,9 @@ CORE_EVENTS = frozenset({"round.submitted"})
 #   store.open(paper, path) -> AnnotationStore              批注库后端（必须恰有一个提供者；协议见 store.AnnotationStore）
 #   http.guard(request) -> Response|None                    访问守卫，按插件依赖顺序串联，任何一个返回响应即拒绝；
 #                                                          第一个守卫必须来自 essential 插件（见 Plugin.essential）
-CORE_HOOKS = {"doc.status": "many", "doc.compile": "one", "document.payload": "many",
+CORE_HOOKS = {"mcp.instructions": "many",  # (cfg, paper 或 None) -> str，仅返回该层原文
+              "cli.receipt": "many",  # (command, paper, args, round_info) -> 回执附加字段
+              "doc.status": "many", "doc.compile": "one", "document.payload": "many",
               "doc.source": "one", "doc.render": "one", "doc.assets": "one", "doc.sync": "one", "doc.base": "one",
               "doc.rows": "many", "doc.finish": "many", "doc.signature": "many", "doc.rebuilt": "many",
               "round.sync_tag": "one", "store.open": "one", "http.guard": "many"}
@@ -76,6 +78,18 @@ class Plugin:
                 raise PluginError(f"插件 {self.name} 的依赖名不合法：{dep!r}")
 
 
+@dataclass(frozen=True)
+class McpAction:
+    """公开动作对应的 CLI 子路径或位置 action；未指定时按同名匹配。"""
+    signature: str = ""
+    help: str = ""
+    example: dict = field(default_factory=dict)
+    path: tuple[str, ...] = ()
+    choice: str = ""
+    fields: tuple[str, ...] | None = None
+    required: tuple[str, ...] = ()
+
+
 @dataclass
 class CliCommand:
     name: str
@@ -83,11 +97,14 @@ class CliCommand:
     run: Callable         # (cfg, paper, args) -> int
     plugin: str = ""
     order: int = 70       # 帮助文本中的位置（核心：serve 10、rebuild 40、list 90；同值按登记顺序）
-    mcp: bool = True      # 是否同时作为 MCP 工具（python -m marglot mcp）；只有长驻、交互式的命令才设 False
+    mcp: bool = True
+    group: str = ""
+    actions: dict[str, McpAction] = field(default_factory=dict)
 
 
 @dataclass
 class Contributions:
+    instructions: list[str] = field(default_factory=list)
     routes: list[Callable] = field(default_factory=list)       # (app, services) -> None
     commands: list[CliCommand] = field(default_factory=list)
     serve_args: list[Callable] = field(default_factory=list)   # (serve_parser) -> None
@@ -112,9 +129,16 @@ class PluginContext:
     def add_routes(self, register: Callable) -> None:
         self._host._contrib(self.name).routes.append(register)
 
-    def add_command(self, name: str, add_parser: Callable, run: Callable, order: int = 70, mcp: bool = True) -> None:
+    def add_command(self, name: str, add_parser: Callable, run: Callable, order: int = 70, mcp: bool = True,
+                    *, group: str = "", actions: dict[str, McpAction] | None = None) -> None:
         """登记命令行子命令；它自动也是 MCP 工具（mcp=False 只给长驻、交互式的命令用）。"""
-        self._host._add_command(CliCommand(name, add_parser, run, self.name, order, mcp))
+        self._host._add_command(CliCommand(name, add_parser, run, self.name, order, mcp, group, actions or {}))
+
+    def add_mcp_instructions(self, text: str) -> None:
+        parts = self._host._contrib(self.name).instructions
+        if len("\n".join([*parts, text]).encode()) > 256:
+            raise PluginError(f"插件 {self.name} 的 MCP 指引超过 256 字节")
+        parts.append(text)
 
     def add_hook(self, hook: str, fn: Callable) -> None:
         """登记核心钩子（见 CORE_HOOKS）。"""
@@ -330,6 +354,22 @@ class PluginHost:
 
     def styles(self, early: bool = False) -> list[str]:
         return [s for p in self.order for s in getattr(self._contribs[p.name], "early_styles" if early else "styles")]
+
+    def receipt(self, command, paper, args, round_info=None) -> dict:
+        result = {}
+        for fn in self.hooks("cli.receipt"):
+            for key, value in fn(command, paper, args, round_info).items():
+                if key == "nextSteps":
+                    result.setdefault(key, []).extend(value)
+                else:
+                    result[key] = value
+        return result
+
+    def mcp_fragments(self) -> dict[str, str]:
+        return {name: "\n".join(self._contribs[name].instructions) for name in self.enabled}
+
+    def mcp_instructions(self, cfg, paper=None) -> str:
+        return "\n".join(filter(None, (fn(cfg, paper) for fn in self.hooks("mcp.instructions"))))
 
     def commands(self) -> dict[str, CliCommand]:
         return dict(self._commands)

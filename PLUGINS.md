@@ -56,7 +56,7 @@ greeting = "你好"
 |---|---|
 | `ctx.add_routes(register)` | `register(app, services)` 挂 FastAPI 路由。`services`：`registry`、`cfg`、`get_built`。路由自动经过访问守卫与 CSP |
 | `ctx.options` | 宿主运行参数：`create_app(..., **options)` 的关键字参数，命令行 `serve` 上插件登记的参数也原样放在这里 |
-| `ctx.add_command(name, add_parser, run, order=70, mcp=True)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int`。它自动也是 MCP 工具：参数定义转成工具的输入格式，调用即运行该命令、返回标准输出；输出 JSON 最便于代理使用。只有长驻、交互式的命令才传 `mcp=False` |
+| `ctx.add_command(name, add_parser, run, order=70, mcp=True, *, group="", actions=None)` | 命令行子命令。`add_parser(subparsers, add_common)`；`run(cfg, paper, args) -> int`。它自动也是 MCP 工具：参数定义转成工具的输入格式，调用即运行该命令、返回标准输出；输出 JSON 最便于代理使用。只有长驻、交互式的命令才传 `mcp=False` |
 | `ctx.add_serve_args(fn)` | 给 `serve` 加参数 |
 | `ctx.add_script(path, early=False)` / `ctx.add_style(path, early=False)` | 前端资源，只允许 `static/**.js/.css`。脚本放在壳的脚本之后、样式放在正文样式与壳样式之间；`early=True` 放在最前（第三方库，如 KaTeX） |
 | `ctx.add_hook(name, fn)` | 核心钩子，见下表 |
@@ -77,6 +77,7 @@ greeting = "你好"
 | `doc.rows` (many) | `(pipe, rows, item_of) -> (rows, warnings)` | 行变换 |
 | `doc.finish` (many) | `(pipe, envs, payload) -> None` | 给 `/document` 响应补字段（按插件顺序排在核心字段 `bib` 之后、`sync_global` 之前） |
 | `doc.signature` (many) | `(paper, repo, state_dir, ext) -> [str]` | 页面版本指纹的附加部分（如图片源文件的修改时间） |
+| `cli.receipt` (many) | `(command, paper, args, round_info) -> dict` | 默认导出路径和重建回执的附加字段。`nextSteps` 按加载顺序追加，其他字段用独立名称。重建的 `round_info` 为 None |
 | `doc.rebuilt` (many) | `(state, built, args) -> {fields, lines}` | 命令行 `rebuild` 的附加输出：`--json` 里的字段与文字行 |
 | `doc.status` (many) | `(paper, doc, state_dir, parsed) -> dict` | 文档清单项的附加字段 |
 | `doc.compile` (one) | `(paper, doc, state_dir) -> dict` | 编译 |
@@ -144,4 +145,35 @@ window.Tiling.docExt('hello-x', {
 
 ## 7. 默认集合
 
-公开版默认关闭这几个插件：`builds`（会执行稿件仓里声明的命令）、`zh-en-sync` 与它的页面徽标 `sync-badges`（依赖外部同步约定）、`evidence` 和 `evidence-ui`（依赖本地 PDF 与证据库）、`round-events`（统筹守望专用）。需要的话在 `[plugins] enable` 里列出来。默认启用的只读插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
+公开版默认关闭这几个插件：`builds`（会执行稿件仓里声明的命令）、`zh-en-sync` 与它的页面徽标 `sync-badges`（依赖外部同步约定）、`evidence` 和 `evidence-ui`（依赖本地 PDF 与证据库）、`round-events`（统筹守望专用）、`block-edit`（改写源码）、`style-memory`（写入论文和全局倾向）。需要的话在 `[plugins] enable` 里列出来。默认启用的只读插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
+
+## 让命令加入 MCP 领域
+
+在 `setup(ctx)` 中登记，完整示例见 `examples/marglot-hello`。第三方插件需安装并在 `[plugins].enable` 点名。
+
+```python
+from marglot.plugins import McpAction
+from marglot.output import compact, emit, next_step
+
+def run(cfg, paper, args):
+    step = next_step("hello", action="help", topic="greet")
+    return emit(compact({"text": paper.name, "nextSteps": [step]}) + "\n")
+
+ctx.add_command("hello", add_parser, run, group="hello", actions={
+    "greet": McpAction("greet(paper)", "只读问候", {"paper": "demo"})})
+ctx.add_mcp_instructions("用 hello.greet 测试问候。")
+```
+
+改为 `group="paper"` 即可加入已有领域，记得同步调整 next_step 和指引。动作不可重名或占用 help，同组同名参数类型须一致。
+`McpAction` 可用 `path` 元组指定子路径，`choice` 指定位置 action 值，`fields` 限定适用 dest，`required` 补充必填。
+未标注时用顶层命令作组，子路径用连字符连接，位置 action 沿用 choices，单叶动作名 run。长驻命令传 `mcp=False`。
+用 `action="help",topic="greet"` 取动作帮助。导航只指向已启用的只读动作或帮助。
+
+每插件静态指引合计最多 256 UTF-8 字节。动态内容另用 `ctx.add_hook("mcp.instructions", fn)`，
+`fn(cfg, paper)` 返回带作用域的原文，无内容返回空串。paper 为 None 时只取全局，给 PaperConfig 时只取该篇。
+握手先取全局，指定论文或只有一篇时再调用论文钩子。`ctx.options` 在 MCP 宿主中提供显式指定的 `mcp_paper`（未指定为 None）和 `state_root`。例如 `style-memory` 仅在对应的那次调用合并提醒，省略 `--paper` 时只列全局。条目按顺序最多注入 8 条，余项提示用 `style show` 查全。批注索引不附倾向。
+
+导出插件在写完文件后调用 `args.receipt("export", paper, args, payload["round_info"])` 征集回执字段。`style-memory` 只给整轮待处理导出附上 `writingStyle`，重建只附读取导航。`GET /api/papers/{pid}/style` 读取两层，POST 写单个动作，`GET /api/papers/{pid}/style/sources` 按轮或编号读批注素材。网页的解锁不注册 CLI 与 MCP 动作。
+
+用 `scripts/mcp_initial_cost.py` 测握手总量，
+`breakdown(box)` 按启用顺序计各插件净增量。

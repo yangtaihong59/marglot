@@ -147,9 +147,19 @@ export const plugins: PluginInfo[] = [
     hooks: ['前端', 'offline'],
   },
   {
+    name: 'skeleton', group: 'assist', default: 'on',
+    summary: '论证骨架与主旨。按节、段和句查看结构，对照盲读报告。',
+    hooks: ['命令 skeleton', '路由 /api/papers/{pid}/skeleton', '前端'],
+  },
+  {
     name: 'block-edit', group: 'assist', default: 'public-off', requires: ['source-latex', 'render-latex'],
     summary: '按块编辑源码：正文块、导言块与共享文件在页面里原位编辑，正文块即时预览，乐观锁写回 `.tex`（不提交 Git）。',
     hooks: ['路由 /api/papers/{pid}/blocks…', '前端'],
+  },
+  {
+    name: 'style-memory', group: 'assist', default: 'public-off',
+    summary: '从已回复的批注整理写作倾向。按论文与全局分层编辑、锁定和提升。',
+    hooks: ['命令 style', 'mcp.instructions', 'cli.receipt', '路由 /api/papers/{pid}/style', '前端'],
   },
 ]
 

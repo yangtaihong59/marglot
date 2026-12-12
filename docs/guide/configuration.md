@@ -1,6 +1,12 @@
 # 配置
 
-Marglot 读一个 TOML 配置文件，默认是仓库根目录的 `config.toml`。接入自己的稿件时，建议复制一份不提交的 `config.local.toml`，运行时在子命令后加 `--config`：
+Marglot 只读一份主配置，按以下顺序查找。
+
+1. 子命令后用 `--config` 指定的文件。
+2. 工具目录的 `config.toml`（源码运行或可编辑安装）。
+3. 论文仓库根（`--repo` 指定的目录，未指定时为当前目录）的 `marglot.toml`。其中的 `repo` 默认为文件所在目录。
+
+未指定文件且两处都没有配置时使用内置默认值。普通安装可直接生成[起步预设](./quick-start#presets)。从源码运行时，可以复制一份不提交的本地配置并显式指定它。
 
 ```bash
 cp config.toml config.local.toml
@@ -35,7 +41,7 @@ page_limit = 12             # 英文正文页数上限，顶栏显示余量
 
 [plugins]
 enable = ["zh-en-sync"]     # 打开默认关闭的插件，或点名第三方插件
-disable = ["evidence-ui"]   # 关掉默认开启的插件
+disable = ["drafts"]        # 关掉默认开启的插件
 
 [plugins.zh-en-sync]        # 每个插件自己的配置命名空间
 # tool = "tools/zh_en_sync.py"
@@ -70,7 +76,8 @@ enable  = ["builds", "zh-en-sync"]   # 追加：默认关闭的内置插件，�
 disable = ["drafts"]                 # 关闭：默认开启的插件
 ```
 
-- 没写到的插件按各自的默认值启用或关闭。公开版默认关闭 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`，完整列表见[插件总览](../plugins/)。
+- `marglot init-config --preset author` 预览作者的插件组合，`--preset basic` 预览公开默认组合。确认后加 `--write` 写入。
+- 没写到的插件按各自的默认值启用或关闭。公开版默认关闭 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`、`style-memory`，完整列表见[插件总览](../plugins/)。
 - **依赖要一起处理**：关掉一个插件时，依赖它的插件也要关；启用一个插件时，它的依赖也必须已启用。Marglot 不会隐式拉起或关掉依赖，名字写错、依赖缺失、同一个名字同时出现在 `enable` 与 `disable` 里，都会在启动时直接报错。
 - `access-loopback` 与 `store-sqlite` 是基座，不能关闭。
 - **第三方插件**只有在 `enable` 里点名才会加载：已安装但没点名的包不会被 import。

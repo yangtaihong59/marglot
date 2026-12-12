@@ -26,6 +26,7 @@ from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = TOOL_DIR / "config.toml"
+LOCAL_CONFIG = "marglot.toml"  # 论文仓库根的配置（marglot init-config 生成）；不给 --config 且没有工具目录的 config.toml 时读它
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 DECLARATION = "paper-review.toml"
 DOC_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
@@ -532,15 +533,18 @@ class Config:
 def load(path: Path | None = None, repo: Path | None = None) -> Config:
     """读取配置。指定 repo 优先，其次取配置文件里的 repo（相对配置文件）。
 
-    安装后缺省配置文件不存在时，用内置配置并以当前目录为默认仓库。"""
-    path = (path or DEFAULT_CONFIG).resolve()
-    if path.is_file():
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-        repo = (repo or (path.parent / data.get("repo", "../.."))).resolve()
-    elif path == DEFAULT_CONFIG.resolve():
+    已安装的包里没有本机的 config.toml：不给 --config 又找不到默认文件时，读仓库根（--repo，再不给则当前目录）的
+    marglot.toml；它也没有时用内置默认值。marglot.toml 的 repo 默认为它所在目录。"""
+    implicit = path is None
+    if implicit:
+        path = DEFAULT_CONFIG if DEFAULT_CONFIG.is_file() else (repo or Path.cwd()) / LOCAL_CONFIG
+    path = path.resolve()
+    if implicit and not path.is_file():
         data, repo = {}, (repo or Path.cwd()).resolve()
     else:
-        raise FileNotFoundError(f"配置文件不存在：{path}")
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        default_repo = "." if path.name == LOCAL_CONFIG else "../.."
+        repo = (repo or (path.parent / data.get("repo", default_repo))).resolve()
     server = data.get("server", {})
     defaults = dict(data.get("defaults", {}))
     papers = []

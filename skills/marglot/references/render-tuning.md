@@ -1,5 +1,7 @@
 # 渲染调校：先调好，再给用户看
 
+先用 `list` 定位，再用 `rebuild --paper P --doc D --json` 看异常数。按 cache.stats 路径查 render.zh 或 render.en。审计脚本逐文档直接用 `--json --full`，缓存不含插件回执。
+
 Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的标签、解析失败的表格都会悄悄降级显示。**接入新论文或大改稿件之后，交给用户看之前，必须先跑完下面的闭环**，让用户看到的是调好的页面，而不是由他发现“这里有个宏没认出来”。
 
 ## 四层规则（`docs/guide/render-rules.md`）

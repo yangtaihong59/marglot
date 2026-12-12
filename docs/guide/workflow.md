@@ -1,5 +1,7 @@
 # 一轮审阅
 
+重建时用 `--json` 逐文档看统计，按 cache.stats 查异常。需要完整插件回执时首次加 `--full`。
+
 Marglot 的工作单位是“轮”。作者在页面上读稿、写批注，然后提交一轮；处理方（合作者，或者一个 AI 代理）用命令行导出这一轮的批注，改稿，逐条回复；作者下一次打开时，页面以上一轮提交时的稿件为基准，标出这一轮改了什么。
 
 ```text
@@ -31,6 +33,8 @@ Marglot 的工作单位是“轮”。作者在页面上读稿、写批注，然
 - 记下提交时间、Git HEAD、同步点，以及**稿件快照**：工作区干净时就是 HEAD；有未提交改动时，用临时索引把工作区写成一个提交（不碰 `.git/index`），由 `refs/paper-review/<论文目录>/round-<轮>` 指住，防止被 gc。这些 ref 不随普通 `git push` 推送。
 
 ## 3. 导出（export）
+
+先用 `note list --paper my-paper` 看轮次目录。单给文档、段或状态只列命中轮。选轮加 `--round N`，按 ID 用 `note show --paper my-paper --id ID` 读整串。open_count 含追问及待确认项，处理量看导出 count。MCP 可回放 nextSteps，导出回执只引向读取。启用[写作倾向](./mcp#style)时，已提交整轮的 `--status open` 路径回执还会给出完整写法。
 
 ```bash
 python -m marglot export --paper my-paper --round latest --status open
@@ -114,7 +118,7 @@ python -m marglot dedupe --paper my-paper               # 只读：列出疑似�
 python -m marglot dedupe --paper my-paper --apply --yes # 确认后合并：每组保留最小编号，先备份
 ```
 
-网页上的批注与轮次操作都有对应命令（`note list|show|add|edit|delete|accept|followup`、`round list|submit`），同时也是 MCP 工具，见[命令行与 MCP](./mcp)。
+网页上的批注与轮次操作都有对应命令（`note list|show|add|edit|delete|accept|followup`、`round list|submit`），MCP 选 note 或 round 并传 action，导出和回复分别用 note.export 和 note.reply，见[命令行与 MCP](./mcp)。
 
 `note add` 省略 `--by` 时使用作者名 `user`，表示人写的批注。`note list` 和 `note show` 用根批注的布尔字段 `awaiting_human` 表示是否需要作者确认 AI 批注。
 

@@ -53,7 +53,7 @@ marglot serve --config marglot/config.toml --paper example --next-free
 
 ```bash
 marglot export --config marglot/config.toml --paper example --print md
-marglot reply --config marglot/config.toml --paper example --id 1 --status addressed --reply "已核对，两版的三个指数都是 2。"
+marglot reply --config marglot/config.toml --paper example --id 1 --status replied --reply "已核对，两版的三个指数都是 2。"
 ```
 
 本例只需核对公式。若修改了 `.tex` 文件，运行 `marglot rebuild --config marglot/config.toml --paper example` 刷新正文。也可以让 AI 助手通过 [MCP](docs/guide/mcp.md) 读取和回复批注。
@@ -90,6 +90,8 @@ pipx install "git+https://github.com/yangtaihong59/marglot.git"
 ```
 
 </details>
+
+在论文仓库根运行 `marglot init-config --preset author` 可预览作者工作流，加 `--write` 生成 `marglot.toml`。它会开启编译、按块编辑、证据核验和写作倾向等插件。想先读稿和批注，可选 `basic`，也可以让 AI 按 [marglot-tutor](skills/marglot-tutor/SKILL.md) 带你练习。
 
 如果示例仍在运行，按 Ctrl+C 停止服务。进入 `my-papers/`，检查环境、查看论文列表并启动审阅。
 
@@ -162,7 +164,7 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 <details>
 <summary>扩展与开发</summary>
 
-插件可添加界面、命令和审阅事件处理。插件命令也可通过 MCP 调用。
+插件可添加界面、命令和审阅事件处理。插件命令也可通过 MCP 调用。`author` 预设提供 9 个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
 
 - [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/)
 - [命令行与 MCP](docs/guide/mcp.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)

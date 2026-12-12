@@ -57,20 +57,23 @@ def _qa(s: dict, labels: dict[str, str]) -> str:
                    if s.get(f)) + (f"-{outline_text(s, labels)}{link_text(s, labels)}\n" if s.get("parts") or s.get("supports") else "")
 
 
-def _split(bid: str, head: str, items: list[str], tail: str) -> list[tuple[str, str]]:
+def _split(bid: str, head: str, items: list[tuple[str, str]], tail: str) -> list[tuple[str, str, str | None]]:
     """一节的段超过 LIMIT 字时按段拆块，每块重复块头，块尾只放在最后一块。"""
-    groups: list[list[str]] = [[]]
+    groups: list[list[tuple[str, str]]] = [[]]
     for it in items:
-        if groups[-1] and len(head) + sum(map(len, groups[-1])) + len(it) > LIMIT:
+        if groups[-1] and len(head) + sum(len(line) for _, line in groups[-1]) + len(it[1]) > LIMIT:
             groups.append([])
         groups[-1].append(it)
-    if len(groups) == 1:
-        return [(bid, head + "".join(items) + tail)]
-    return [(f"{bid}@{k}", head + f"（第 {k}/{len(groups)} 部分）\n" + "".join(g) + (tail if k == len(groups) else ""))
-            for k, g in enumerate(groups, 1)]
+    out = []
+    for k, group in enumerate(groups, 1):
+        key = bid if len(groups) == 1 else f"{bid}@{k}"
+        part = "" if len(groups) == 1 else f"（第 {k}/{len(groups)} 部分）\n"
+        text = head + part + "".join(line for _, line in group) + (tail if k == len(groups) else "")
+        out.append((key, text, group[0][0] if group else None))
+    return out
 
 
-def _lead_blocks(skel: dict, sections: list[Section]) -> list[tuple[str, str]]:
+def _lead_blocks(skel: dict, sections: list[Section]) -> list[tuple[str, str, str | None]]:
     """每节只看正文各段首句，顺序取自源码。"""
     real = {s.ref: s.paras for s in sections}
     roles = {str(p.get("id")): p.get("role") for s, _ in chains(skel) for p in s.get("paras") or []}
@@ -78,18 +81,21 @@ def _lead_blocks(skel: dict, sections: list[Section]) -> list[tuple[str, str]]:
     for sec, _ in chains(skel):
         ref = sec.get("ref", "")
         lines = [f"# {_title(sec)}（{ref}）", f"- 问：{sec.get('question') or '—'}", ""]
+        first = None
         for p in real.get(ref, []):
             if roles.get(p.id) not in NO_CLAIM and not p.is_float and (sents := p.sentences()):
+                if p.id in roles:
+                    first = first or p.id
                 lines.append(f"〔{p.id}〕{plain(sents[0])}")
         lines += ["", "只读上面各段首句，能否串成本节的论证？串不起来的段缺主题句。"]
-        out.append((ref, "\n".join(lines) + "\n"))
+        out.append((ref, "\n".join(lines) + "\n", first))
     return out
 
 
 def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = False,
            story_text: str | None = None, leads: bool = False,
-           merged: dict[str, list[str]] | None = None) -> list[tuple[str, str]]:
-    """该层全部块 [(编号, 文本)]。level 0 只有一块“全文”，1 以节 ref 编号，2、3 以段编号。"""
+           merged: dict[str, list[str]] | None = None) -> list[tuple[str, str, str | None]]:
+    """该层全部块 [(编号, 文本, 首个下钻段号)]。level 0 只有一块“全文”，1 以节 ref 编号，2、3 以段编号。"""
     nodes = _nodes(skel)
     labels = part_labels(skel)
     if level == 0:
@@ -103,7 +109,7 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
                 lines.append(f"## {_title(s)}\n" + _qa(s, labels))
                 if not (s.get("question") or s.get("answer")):  # 自身无问答、只有子节的顶层节：列子节的问答
                     lines += [f"### {_title(c)}\n" + _qa(c, labels) for c in n["children"]]
-        return [("全文", "".join(lines))]
+        return [("全文", "".join(lines), None)]
     if level == 1:
         if leads:
             return _lead_blocks(skel, sections)
@@ -122,7 +128,7 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
             tail = "".join(f"- 子节 {_title(c)}：{c.get('answer') or '—'}\n" for c in n["children"])
             if n["next"] is not None:
                 tail += f"- 下一节 {_title(n['next'])} 接过：{n['next'].get('takes') or '—'}\n"
-            out += _split(s.get("ref", ""), head, [_para_line(p, labels) for p in s.get("paras") or []], tail)
+            out += _split(s.get("ref", ""), head, [(str(p.get("id")), _para_line(p, labels)) for p in s.get("paras") or []], tail)
         return out
     real = {p.id: p for sec in sections for p in sec.paras}
     flat = [(p, n) for n in nodes for p in n["sec"].get("paras") or []]
@@ -150,19 +156,27 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
                 text += f"〔{k}〕{sentence}\n"
                 if k <= len(sents):
                     text += f"    骨架：[{tag(sents[k - 1])}] {sents[k - 1].get('gist') or '—'}{link_text(sents[k - 1], labels)}\n"
-        out.append((pid, text))
+        out.append((pid, text, pid))
     return out
 
 
 def zoom(skel: dict, sections: list[Section], level: int, block: str | None = None, *, ends: bool = False,
-         story_text: str | None = None, leads: bool = False, merged: dict[str, list[str]] | None = None) -> str:
-    """有 block 时输出该块；否则列出该层全部块的编号与字数（按块逐个派读）。"""
+         story_text: str | None = None, leads: bool = False, merged: dict[str, list[str]] | None = None,
+         full: bool = False) -> tuple[str, dict]:
+    """返回正文和下一块的选择器。目录使用实际拆块号。"""
+    if level == 0 and block is None and not full:
+        level = 1
     items = blocks(skel, sections, level, ends=ends and block is not None, story_text=story_text, leads=leads, merged=merged)
     if block is None and level == 0:
-        return items[0][1]
+        return items[0][1], {}
     if block is None:
-        return f"level {level}：{len(items)} 块（编号 字数）\n" + "".join(f"{b} {len(t)}\n" for b, t in items)
-    for b, t in items:
+        text = f"level {level}：{len(items)} 块（编号 字数）\n" + "".join(f"{b} {len(t)}\n" for b, t, _ in items)
+        return text, dict(level=level, block=items[0][0], ends=ends or None, leads=leads or None) if items else {}
+    for b, text, pid in items:
         if b == block:
-            return t
+            if pid and level < 3:
+                return text, dict(level=level + 1, block=pid)
+            if level == 3 and ends:
+                return text, dict(level=3, block=pid)
+            return text, {}
     raise KeyError(f"level {level} 没有块 {block}（不给 --block 可列出全部块）")

@@ -287,7 +287,7 @@
     const ids = C.allIds(W.state.workspaces[n] || C.emptyWorkspace());
     if (!ids.length && !wsPaper(n)) return 0;
     if (ids.some((id) => { const inst = env.instance(id); return inst && inst.dirty && inst.dirty(); }) &&
-        !window.confirm(`工作区 ${n} 里有未保存的源码修改，关闭后会丢失。仍要关闭？`)) return 0;
+        !window.confirm(`工作区 ${n} 里有未保存的修改，关闭后会丢失。仍要关闭？`)) return 0;
     persist();  // 先收回各窗口最新的应用状态，撤销时按它重新建窗口
     const saved = { ws: W.state.workspaces[n], windows: Object.fromEntries(ids.map((id) => [id, W.state.windows[id]])) };
     commit(C.closeWorkspace(W.state, n));
@@ -501,7 +501,9 @@
       case 'fullscreen': upd((w) => C.toggleFullscreen(w, id)); break;
       case 'float': upd((w) => C.toggleFloat(w, id, area, gap)); break;
       case 'togglesplit': upd((w) => C.toggleSplit(w, id)); break;
-      case 'close': commit(C.closeWindow(W.state, id)); break;
+      case 'close':
+        if (env.instance(id)?.dirty?.() && !confirm('窗口里有未保存的修改，仍要关闭？')) return;
+        commit(C.closeWindow(W.state, id)); break;
     }
   }
 

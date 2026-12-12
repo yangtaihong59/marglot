@@ -236,11 +236,21 @@ def test_reads_list_mark_unmark(demo_cfg, tmp_path, capsys):
     common = ["--config", str(tmp_path / "config.toml"), "--state-dir", str(tmp_path / "state"), "--paper", "demo"]
     assert cli.main(["reads", "mark", "--para", "intro-01", "--para", "intro-02", *common]) == 0
     marked = json.loads(capsys.readouterr().out)
-    assert marked["count"] == 2 and set(marked["reads"]) == {"intro-01", "intro-02"}
-    first = marked["reads"]["intro-01"]
+    assert marked["count"] == 2 and set(marked["paras"]) == {"intro-01", "intro-02"}
+    assert marked["nextSteps"][0]["arguments"]["paras"] == marked["paras"]
+    assert cli.main(["reads", "list", "--para", "intro-01", *common]) == 0
+    selected = json.loads(capsys.readouterr().out)
+    assert selected["count"] == 2 and list(selected["reads"]["intro-01"]) == ["read_at"]
+    assert selected["nextSteps"][0]["arguments"]["full"]
+    assert cli.main(["reads", "list", "--para", "intro-01", "--full", *common]) == 0
+    full = json.loads(capsys.readouterr().out)
+    assert list(full["reads"]) == ["intro-01"]
+    first = full["reads"]["intro-01"]
     assert first["zh_sha"] and first["en_sha"] and first["commit_sha"]   # 与网页相同：内容摘要与读时版本
     assert cli.main(["reads", "unmark", "--para", "intro-02", *common]) == 0
-    capsys.readouterr()
+    assert json.loads(capsys.readouterr().out)["paras"] == ["intro-02"]
+    assert cli.main(["reads", "list", "--para", "intro-02", *common]) == 0
+    assert json.loads(capsys.readouterr().out)["reads"] == {}
     assert cli.main(["reads", "list", *common]) == 0
     assert list(json.loads(capsys.readouterr().out)["reads"]) == ["intro-01"]
     assert cli.main(["reads", "mark", "--para", "no-such", *common]) == 2

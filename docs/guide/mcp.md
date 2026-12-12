@@ -1,13 +1,15 @@
 # 命令行与 MCP
 
+`system(action="plugins")` → 加 `id` 查单插件 → 加 `full=true` 看权限。`paper(action="rebuild",paper=P,json=true)` 每文档一行，按 cache.stats 和 cache.document 取缓存。需要完整插件回执时首次传 full=true。
+
 Marglot 的一条设计原则：**网页能做的事，命令行和 MCP 都能做**。读批注、写批注、追问与接受、提交一轮、导出、回复、重建、标已读，以及遥控已打开的页面（开窗、跳到某一句并高亮、切工作区），既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
 
-MCP 工具不逐个手写。`python -m marglot mcp` 启动时遍历命令行的命令注册表（核心命令加上已启用插件登记的命令），把每个命令的参数定义转成 MCP 工具的输入格式；调用工具就是运行对应的命令行命令，返回它的标准输出。所以插件只要登记命令行子命令，就同时有了 MCP 工具，不用写任何 MCP 代码。
+启动 `python -m marglot mcp` 时，Marglot 读取核心命令和已启用插件的命令，按领域生成工具。每个工具用 `action` 选择命令，用 `help` 查询单个动作的参数。插件可以沿用默认映射，也可以[指定领域、动作与指引](../plugins/authoring)。
 
 ## 启动
 
 ```bash
-python -m marglot mcp                         # stdio；用默认 config.toml
+python -m marglot mcp                         # stdio，配置查找顺序与命令行一致
 python -m marglot mcp --config /path/to/config.toml [--repo …] [--state-dir …]
 ```
 
@@ -37,7 +39,7 @@ claude mcp add marglot -e PYTHONPATH=/path/to/marglot -- python -m marglot mcp -
 }
 ```
 
-**Codex CLI**（`~/.codex/config.toml`）：
+**Codex CLI**（客户端配置文件）：
 
 ```toml
 [mcp_servers.marglot]
@@ -48,40 +50,70 @@ env = { PYTHONPATH = "/path/to/marglot" }
 
 ## 命令与工具
 
-| 命令行 | MCP 工具 | 作用 |
+升级后更新客户端白名单、提示模板、skill 和结果解析器，再重连刷新清单。旧名称没有别名。
+author 预设有 9 个领域、61 个业务动作，basic 少 evidence 和 style。CLI 仍用原命令。
+
+| 旧 MCP 名 | 领域 | action |
 |---|---|---|
-| `list [--json]` | `list` | 论文与各自的文档 |
-| `note list` | `note_list` | 列出批注（可按文档、轮次、状态、段落筛选），带轮次与各文档计数 |
-| `note show --id N` | `note_show` | 一条批注所在的对话串 |
-| `note add --para ID --text … [--by NAME]` | `note_add` | 新建批注，`by` 可填 AI 模型名（最多 40 字），省略时记为 `user` |
-| `note edit` / `note delete` | `note_edit` / `note_delete` | 修改或删除本轮未提交的批注 |
-| `note accept` / `note followup` | `note_accept` / `note_followup` | 接受处理（整串 closed）/ 追问（根批注回到 open） |
-| `round list` / `round submit` | `round_list` / `round_submit` | 列出各轮 / 提交当前一轮（与网页“提交”相同：记快照、发出事件） |
-| `export` | `export` | 导出批注，默认跳过请作者确认的 AI 批注，`--include-ai-notes` 可一并导出（MCP 中为 `include_ai_notes: true`） |
-| `reply` | `reply` | 写回处理状态、回复与署名（单条或批量文件） |
-| `rebuild` | `rebuild` | 重新解析（`json: true` 返回统计与同步检查） |
-| `dedupe`、`init-docs` | `dedupe`、`init_docs` | 重复批注、生成文档清单 |
-| `reads list` / `reads mark` / `reads unmark` | `reads_list` / `reads_mark` / `reads_unmark` | 已读：列出、标为已读（可多个 `--para`，记下段落内容与读时稿件版本，与网页相同）、取消已读 |
-| `ui clients` | `ui_clients` | 已连接的页面：编号、最近活跃时间、当前工作区与论文、形态（见下文“遥控页面”） |
-| `ui layout` | `ui_layout` | 页面当前的布局：工作区、窗口树、各窗口的应用与论文 / 文档 / 视图、焦点、可开的应用 |
-| `ui open --app …` | `ui_open` | 开窗（与启动器相同） |
-| `ui goto --paper P --para ID` | `ui_goto` | 跳到段落或其中一句，高亮中英对应句（`pdf: true` 时 PDF 也跳过去） |
-| `ui workspace N` | `ui_workspace` | 切工作区，可绑定论文 |
-| `ui focus` / `ui close` / `ui view` | `ui_focus` / `ui_close` / `ui_view` | 聚焦、关闭窗口；文档窗口的中 / 双 / 英视图 |
-| `ui close-workspace N` | `ui_close_workspace` | 关整个工作区（全部窗口并解除论文绑定；页面上给撤销提示），返回关掉的窗口数 |
-| `doctor` | `doctor` | 环境自检，使用 `--json` 输出结构化结果 |
-| `plugins` | `plugins` | 插件、启用状态与外部命令声明（同 `GET /api/plugins`） |
-| 插件命令（如 `evidence`） | 同名工具 | 插件启用时自动出现 |
+| `note_*`、export、reply、dedupe | note | list、show、add、edit、delete、accept、followup、export、reply、dedupe |
+| `round_*` | round | list、submit |
+| `reads_*` | reads | list、mark、unmark |
+| `ui_*` | ui | clients、layout、open、goto、workspace、focus、view、close、close-workspace |
+| list、rebuild、init_docs | paper | list、rebuild、init-docs |
+| doctor、plugins、init_config | system | doctor、plugins、init-config |
+| 新增写作倾向 | style | list、show、sources、add、edit、move、delete、lock、promote |
+| evidence、skeleton | 各自同名 | 沿用原业务动作 |
 
-`note_list` 和 `note_show` 的根批注带布尔字段 `awaiting_human`。AI 写的根批注处于 `open` 且没有人写的追问时，该字段为 `true`，网页显示“待确认”。导出工具可用 `print_format: "json"` 直接返回 JSON。
+例如旧 `ui_close_workspace(n=2)` 改用 `ui(action="close-workspace",n=2)`。参数用 argparse 的 dest，
+如 `state_dir`、`print_format`、`tags`、`paras`、`reader`，后三个为数组。清单只列合并后的字段，
+业务动作只接受自己的参数。每组都有无需 paper 的 help，省略 topic 可看启用动作和提供者。
+以下是可直接交给 `tools/call` 的 params。
 
-转换规则：
+```json
+{"name":"note","arguments":{"action":"help","topic":"reply"}}
+```
 
-- 工具名是命令路径用 `_` 连接（`note add` → `note_add`，`init-docs` → `init_docs`）。
-- 参数名取命令行参数的 `dest`：`--state-dir` → `state_dir`，`--print` → `print_format`，`--tag`（可重复）→ `tags` 数组。
-- 位置参数与必填选项是必填属性；`choices` 成为 `enum`；开关成为布尔值；默认值照抄。
-- 返回命令的标准输出；退出码非零时 `isError` 为真，标准错误附在后面。
-- `serve` 与 `mcp` 这类长驻命令不暴露。配置里没启用的插件，它的命令也不暴露。
+先查 `note(action="list",paper="my-paper")`，选轮加 `round="1"`，按号用 `action="show",id=2`。
+结果内如有 `nextSteps`，数组每项都是可回放的 params。局部读取不能判断全篇缺项。AI 新建批注传
+`by`（至多 40 字），省略记为 user。根批注的 `awaiting_human` 表示等待作者确认，导出默认跳过这些串。
+看 `isError` 判断业务失败，`content[0].text` 是 stdout，非空 stderr 在第二段。带导航的文本查询返回
+`{text,nextSteps}`。超限时 stdout 为空，写入可能已完成，按路径核对，勿自动重试。
+用 `python scripts/mcp_initial_cost.py --config C` 实测工具数、指引、清单和总 UTF-8 字节。
+
+## 写作倾向 {#style}
+
+`author` 启用 `style-memory`。写法只管表达，事实、作者当前要求和明确规则优先。先读论文层，再读全局层，冲突按论文执行。同文只提醒一次。全局跟随运行账号，跨仓库使用。Marglot 不自动提炼批注。
+
+```bash
+python -m marglot mcp --paper P
+python -m marglot style show --paper P
+python -m marglot style list --paper P --scope paper
+python -m marglot style sources --paper P --round latest
+python -m marglot style sources --paper P --id 12
+python -m marglot ui open --app style --paper P
+```
+
+- 每次连接从文件读取，`--paper P` 指定启动稿，不代替业务动作的 `paper`。未指定时只取全局。两层合计最多注入前 8 条，超出提示余数。首次选稿、换稿、作者编辑后或有余项时，用 `style(action="show",paper="P")` 取全部。
+- `export --paper P --round latest --status open` 的默认路径回执附完整 `writingStyle`。也可指定已提交轮号。必须是全部文档、排除待确认 AI 批注。回退到当前轮、`--print md/json`、`--full` 和两个导出文件都不附倾向。重建有倾向就给 `nextSteps` 读取入口。没有条目时没有提醒。
+- 论文文件为 `<论文>/writing-style.yaml`，全局为 `$XDG_CONFIG_HOME/marglot/writing-style.yaml`，默认 `~/.config/marglot/writing-style.yaml`。使用 `--state-dir D` 时只读写 `D/P/writing-style.yaml` 与 `D/global-writing-style.yaml`。直接编辑文件须相应增加 `rev`，建议在窗口操作。
+
+先用 `style(action="help",topic="add")` 查参数。按 `list` 查版本和重复项，按 `sources` 核对作者原文、回复及是否还有追问。向作者提议并获得明确授权后才写。例如下面的命令与 MCP 参数等价。
+
+```bash
+python -m marglot style add --paper P --scope paper --rev 0 --text "比较时先写基线和差值。" --source 12 --source 23 --by M
+```
+
+```json
+{"name":"style","arguments":{"action":"add","paper":"P","scope":"paper","rev":0,"text":"比较时先写基线和差值。","sources":[12,23],"by":"M"}}
+```
+
+每条要有 1–3 个不同的已提交、已有回复的作者批注号。增改需署名，修改可整组替换来源。网页保存自动锁定，解锁只在窗口操作。锁定项不能由 Agent 修改、删除、移动、跨越重排或提升。`promote` 传论文层的 `id` 和 `rev`，须单独确认跨仓库生效。它复制条目，保留本篇原条，两层可独立修改。版本冲突要重读核对。锁限制工具操作，无法隔离同一运行账号。
+
+强烈建议每层不超过 8 条、每条 60 字。条目越多模型越难照做，先提合并或删减方案。超出时网页须再次确认并标黄。仅在作者明确坚持时传 `--over-limit` 或 `over_limit=true`，写后检查 `warning`。硬上限为每层 30 条、每条 200 字，超限整次拒绝。回执仍计入 32 KiB，超限按错误提示核对文件或条目，勿重试写入。
+
+## 证据核验
+
+从 `evidence(action="list",paper=P,doc="main",blind=true,unsigned_by=M,json=true)` 的 paras 选段，传 para 后从 claims 选编号。回放 nextSteps 读证据位置，再用同一 doc、claim、blind 加 full 查全文。按原 PDF 核验并复查完整哈希再签。附录显式传 doc="supp"。来源预览不带 write 或 pdf_search。笔记按键只读取 `action="refnote",op="list",key=K`，默认 show 在缺篇时会写模板。
 
 ## 遥控页面 {#ui}
 
@@ -103,7 +135,7 @@ python -m marglot ui close-workspace 2             # 关掉工作区 2 的全部
 ```
 
 `ui goto` 返回两边高亮的文字（`{"highlight": {"zh": "…", "en": "…"}}`，对不上句子的一侧为 `null`，只描整段），代理可以据此确认跳对了地方。
-经 MCP 调用时参数名同上（`ui_goto` 的 `paper`、`para`、`quote`、`pdf`……）。
+经 MCP 调用时参数名同上（`ui(action="goto")` 的 `paper`、`para`、`quote`、`pdf`……）。
 
 - 不给 `client` 时发给最近活跃（键盘、鼠标、切回标签页）的页面；没有页面连接时报“没有已连接的页面”。
 - 默认等页面 5 秒（`--timeout` 可改），超时报错；页面执行失败（没有这个段落、不是文档窗口）时退出码 2，带页面给的原因。
@@ -111,4 +143,6 @@ python -m marglot ui close-workspace 2             # 关掉工作区 2 的全部
 
 ## 安全
 
-MCP 工具与命令行权限相同：以启动它的本机用户运行，写入范围与对应命令一样（批注库、导出目录；`dedupe` 仍要 `apply` 加 `yes` 才合并）。`note delete`、`round submit`、`reply` 会改批注库，建议在客户端里保留这几个工具的调用确认。
+MCP 使用启动服务的本机用户权限。`*` 标写入或界面变更，标记不授予权限。按动作和参数授权。
+`note.delete`、`round.submit` 和 `note.dedupe(apply=true,yes=true)` 需用户明确确认，正常回复按已授权流程执行。
+只能按工具名授权时整组保留确认，勿把旧 note_list 的自动许可迁给 note。

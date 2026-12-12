@@ -119,7 +119,7 @@ def pack(sections: list[Section], doc: str, only: str | None = None, lang: str =
 
 
 def pack_blocks(sections: list[Section], doc: str, only: str | None = None, lang: str = "zh", *,
-                reread: set[str] | None = None) -> list[tuple[str, str]]:
+                reread: set[str] | None = None, catalog: list | None = None) -> list[tuple[str, str]]:
     """分块阅读包 [(块编号, Markdown)]：每节自身的段为一块，超过 LIMIT 字按段拆成 2.1@1、2.1@2…；
     块头只给节路径（标题来自正文）与上文末句，不含任何骨架内容。各块作答可一并交给 blind-compare。"""
     out, names, last = [], {}, ""
@@ -146,6 +146,8 @@ def pack_blocks(sections: list[Section], doc: str, only: str | None = None, lang
             template = {"doc": doc, "block": bid, "sections": [{"sec": num, "title": _title(sec), **fields}],
                         "paras": [_para_tmpl(pid) for pid, _ in group]}
             out.append((bid, _doc(doc, body, template, CHUNK_NOTE, lang)))
+            if catalog is not None:
+                catalog.append((sec.ref, bid, len(group), len(out[-1][1])))
             last = group[-1][1][-1]
     return out
 

@@ -1,14 +1,4 @@
-"""MCP 服务（stdio）：命令行注册表里的每个命令自动成为一个 MCP 工具。
-
-工具清单不逐个手写：遍历核心命令与已启用插件命令的 argparse 定义，把参数转成 JSON Schema
-（位置参数与 required 选项为必填；choices → enum；store_true → boolean；append → 数组；默认值照抄），
-嵌套子命令（如 ``note add``）各成一个工具（``note_add``）。调用工具等价于运行对应的命令行
-``python -m marglot <命令> …``（子进程），返回其标准输出；退出码非零时 ``isError`` 为真并附上标准错误。
-``CliCommand.mcp`` 为 False 的长驻命令（serve、mcp 本身）不暴露。
-
-协议只用到 MCP 的一小部分（initialize、ping、tools/list、tools/call），按 JSON-RPC 2.0 每行一条消息
-在 stdin / stdout 上收发，不依赖 MCP SDK。
-"""
+"""MCP stdio 服务。领域清单、动作帮助与 CLI 转发共用启用命令的注册表。"""
 
 from __future__ import annotations
 
@@ -16,11 +6,14 @@ import argparse
 import json
 import os
 import sys
+import shlex
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import branding, tools
 from . import config as configmod
-from .plugins import PluginHost, available_plugins
+from .output import compact
+from .plugins import McpAction, PluginError, PluginHost, available_plugins
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")  # 支持的协议版本，新的在前
 COMMON = ("config", "repo", "state_dir")  # add_common 的参数：未给时取 mcp 服务启动时的值
@@ -84,7 +77,11 @@ def parser_schema(parser: argparse.ArgumentParser) -> dict:
     """一个（叶子）子命令解析器 → MCP 工具的 inputSchema。属性名取 argparse 的 dest。"""
     props, required = {}, []
     for action in _arguments(parser):
-        props[action.dest] = arg_schema(action)
+        if type(action) is argparse._StoreConstAction:
+            prop = props.setdefault(action.dest, {"type": "string", "enum": []})
+            prop["enum"].append(action.const)
+        else:
+            props[action.dest] = arg_schema(action)
         if not action.option_strings or action.required:
             required.append(action.dest)
     schema = {"type": "object", "properties": props, "additionalProperties": False}
@@ -104,42 +101,178 @@ def walk(parser: argparse.ArgumentParser, path: tuple[str, ...], help_text: str)
         yield from walk(child, (*path, name), helps.get(name, ""))
 
 
-class Toolbox:
-    """按 config.toml 的 [plugins] 生成工具清单，并把工具调用转成命令行参数。"""
+@dataclass
+class Route:
+    path: tuple[str, ...]
+    parser: argparse.ArgumentParser
+    owner: str
+    text: str
+    meta: McpAction
+    schema: dict
 
-    def __init__(self, config: Path | None = None, repo: Path | None = None, state_dir: Path | None = None):
+
+def routes(command, parser, text):
+    """优先用注册项。普通叶子、嵌套命令与位置 action 均可零配置加入。"""
+    leaves = {path: (leaf, help_text) for path, leaf, help_text in walk(parser, (), text)}
+    declared = command.actions
+    if not declared:
+        declared = {}
+        for path, (leaf, _) in leaves.items():
+            choices = next((a.choices for a in _arguments(leaf) if a.dest == "action"), None)
+            for choice in choices or ("",):
+                name = "-".join((*path, choice) if choice else path) or "run"
+                declared[name] = McpAction(path=path, choice=choice)
+    for name, meta in declared.items():
+        path = meta.path or (() if () in leaves else (name,))
+        leaf, help_text = leaves[path]
+        schema = parser_schema(leaf)
+        props = schema["properties"]
+        choice = props.pop("action", None)
+        cli_path = (command.name, *path)
+        if choice:
+            cli_path += (meta.choice or name,)
+        if meta.fields is not None:
+            props = {k: props[k] for k in (*COMMON, *meta.fields) if k in props}
+            schema["properties"] = props
+        required = [k for k in schema.pop("required", []) if k in props]
+        if required or meta.required:
+            schema["required"] = [*required, *meta.required]
+        yield name, Route(cli_path, leaf, command.plugin or "core", help_text, meta, schema)
+
+
+def merge_property(key, props):
+    types = {p["type"] for p in props}
+    if len(types) != 1:
+        raise PluginError(f"同组参数 {key} 类型冲突")
+    result = {"type": props[0]["type"]}
+    if "items" in props[0]:
+        result["items"] = merge_property(key, [p["items"] for p in props])
+    if all("enum" in p for p in props):
+        result["enum"] = list(dict.fromkeys(v for p in props for v in p["enum"]))
+    if "default" in props[0] and all(p.get("default") == props[0]["default"] for p in props):
+        result["default"] = props[0]["default"]
+    return result
+
+
+def descriptor(group, actions):
+    fields = {}
+    signatures = []
+    for name, route in actions.items():
+        for key, prop in route.schema["properties"].items():
+            fields.setdefault(key, []).append(prop)
+        if route.meta.signature:
+            signatures.append(route.meta.signature)
+        elif route.text not in signatures:
+            signatures.append(route.text or name)
+    props = {"action": {"type": "string", "enum": [*actions, "help"]}, "topic": {"type": "string"}}
+    props.update({k: merge_property(k, values) for k, values in fields.items()})
+    return {"name": group, "description": " ".join(signatures),
+            "inputSchema": {"type": "object", "properties": props, "required": ["action"],
+                            "additionalProperties": False}}
+
+
+def sample(key, prop):
+    if "enum" in prop:
+        return prop["enum"][0]
+    if prop["type"] == "array":
+        return [sample(key, prop["items"])]
+    if prop["type"] in ("integer", "number"):
+        return 1
+    return {"paper": "demo", "para": "intro-01", "paras": "intro-01", "app": "doc",
+            "window": "w1", "text": "请核对"}.get(key, key)
+
+
+class Toolbox:
+    def __init__(self, config: Path | None = None, repo: Path | None = None, state_dir: Path | None = None,
+                 paper: str | None = None):
         from . import cli
 
         self.defaults = {"config": config, "repo": repo, "state_dir": state_dir}
-        table = configmod.load(config, repo).extra.get("plugins", {})
-        enabled = PluginHost(available_plugins(cli.builtin_plugins(), table), table).commands().values()
-        exposed = {c.name for c in (*cli.CORE_COMMANDS, *enabled) if c.mcp}
+        self.cfg = configmod.load(config, repo)
+        table = self.cfg.extra.get("plugins", {})
+        self.paper = self.cfg.paper(paper) if paper else None
+        self.host = PluginHost(available_plugins(cli.builtin_plugins(), table), table,
+                               {"state_root": state_dir, "mcp_paper": self.paper})
         root = cli.build_parser(table)
         helps = _helps(root)
-        self.tools: dict[str, dict] = {}
-        for name, sub in _subparsers(root).items():
-            if name not in exposed:
+        parsers = _subparsers(root)
+        self.groups: dict[str, dict[str, Route]] = {}
+        for cmd in (*cli.CORE_COMMANDS, *self.host.commands().values()):
+            if not cmd.mcp:
                 continue
-            for path, leaf, text in walk(sub, (name,), helps.get(name, "")):
-                tool = "_".join(path).replace("-", "_")
-                self.tools[tool] = {"path": path, "parser": leaf,
-                                    "spec": {"name": tool, "title": f"{branding.PACKAGE} {' '.join(path)}",
-                                             "description": text or " ".join(path),
-                                             "inputSchema": parser_schema(leaf)}}
+            group = cmd.group or cmd.name
+            actions = self.groups.setdefault(group, {})
+            for name, route in routes(cmd, parsers[cmd.name], helps.get(cmd.name, "")):
+                if name == "help" or name in actions:
+                    raise PluginError(f"{route.owner} 不能覆盖 {group}.{name}")
+                actions[name] = route
+        self.specs = self.list()
 
-    def list(self) -> list[dict]:
-        return [t["spec"] for t in self.tools.values()]
+    def list(self, owners=None) -> list[dict]:
+        result = []
+        for group, routes in self.groups.items():
+            actions = {a: r for a, r in routes.items() if owners is None or r.owner in owners}
+            if actions:
+                result.append(descriptor(group, actions))
+        return result
 
-    def argv(self, name: str, arguments: dict) -> list[str]:
-        """工具调用 → 命令行参数（位置参数按定义顺序在前，选项在后）。"""
-        tool = self.tools.get(name)
-        if tool is None:
+    def instructions(self, owners=None) -> str:
+        parts = [
+            "先用 paper.list 确认论文与文档，多篇时请用户指定目标。note 查批注，round 查轮次，reads 查已读，"
+            "ui 遥控页面，system 查环境与插件。其他领域见清单。",
+            "先查索引再按号读，已知目标可直达。nextSteps 各项可直接作 tools/call 参数。"
+            "局部、摘要和首屏不能证明不存在。陌生动作先用 action=help，topic 指定动作。清单是并集，按动作传参。",
+            "* 表示写入或界面变更，*确认 先征得用户明确同意。写前核对目标和权限，写后只读复查。"
+            "看 isError 和 stderr，超限可能已写入，勿自动重试。",
+            "当前用户要求优先于一般规则，作者规则优先于 Agent 记忆，论文倾向优先于全局。"
+            "遵守权限与确认要求，未经同意不更新，作者锁定项不可改，提议写回须有来源批注。"]
+        parts.extend(text for owner, text in self.host.mcp_fragments().items()
+                     if text and (owners is None or owner in owners))
+        if owners is None:
+            parts.append(self.host.mcp_instructions(self.cfg))
+            if self.paper:
+                parts.append(f"当前论文 {self.paper.id}，论文指引仅用于该稿。")
+                parts.append(self.host.mcp_instructions(self.cfg, self.paper))
+            elif len(self.cfg.papers) == 1:
+                parts.append(self.host.mcp_instructions(self.cfg, self.cfg.papers[0]))
+        return "\n".join(filter(None, parts))
+
+    def route(self, name, action):
+        if name not in self.groups:
             raise KeyError(f"没有工具 {name}")
+        if action not in self.groups[name]:
+            raise ValueError(f"{name} 没有动作 {action}")
+        return self.groups[name][action]
+
+    def help(self, name, topic=None):
+        if topic is None:
+            return {"actions": {a: r.owner for a, r in self.groups[name].items()}}
+        route = self.route(name, topic)
+        schema = route.schema
+        example = {k: sample(k, schema["properties"][k]) for k in schema.get("required", [])}
+        example.update(route.meta.example)
+        args = {"action": topic, **example}
+        exclusive = [list(dict.fromkeys(a.dest for a in g._group_actions if a.dest in schema["properties"]))
+                     for g in route.parser._mutually_exclusive_groups]
+        return {"provider": route.owner, "signature": route.meta.signature,
+                "help": " ".join(filter(None, (route.text, route.meta.help))),
+                "parameters": schema, "mutuallyExclusive": [keys for keys in exclusive if len(keys) > 1],
+                "example": {"name": name, "arguments": args},
+                "cli": shlex.join(["python", "-m", branding.PACKAGE, *self.argv(name, args, defaults=False)])}
+
+    def cli_hint(self, name, arguments):
+        if arguments["action"] == "help":
+            return [*self.route(name, arguments["topic"]).path, "--help"]
+        return self.argv(name, arguments, defaults=False)
+
+    def argv(self, name: str, arguments: dict, *, defaults=True) -> list[str]:
         arguments = dict(arguments or {})
-        for key in COMMON:
-            if arguments.get(key) is None and self.defaults[key] is not None:
-                arguments[key] = str(self.defaults[key])
-        actions = {a.dest: a for a in _arguments(tool["parser"])}
+        route = self.route(name, arguments.pop("action", None))
+        actions = {a.dest: a for a in _arguments(route.parser) if a.dest in route.schema["properties"]}
+        if defaults:
+            for key, value in self.defaults.items():
+                if key in actions and arguments.get(key) is None and value is not None:
+                    arguments[key] = str(value)
         unknown = sorted(set(arguments) - set(actions))
         if unknown:
             raise ValueError(f"工具 {name} 没有参数：{', '.join(unknown)}")
@@ -153,6 +286,9 @@ class Toolbox:
             elif isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
                 if bool(value) != bool(action.default):
                     options.append(action.option_strings[-1])
+            elif type(action) is argparse._StoreConstAction:
+                flags = {a.const: a.option_strings[-1] for a in _arguments(route.parser) if a.dest == dest}
+                options.append(flags[value])
             elif isinstance(action, argparse._AppendAction) or action.nargs in ("*", "+") or isinstance(action.nargs, int):
                 values = value if isinstance(value, list) else [value]
                 if isinstance(action, argparse._AppendAction):
@@ -162,14 +298,21 @@ class Toolbox:
                     options += [action.option_strings[-1], *map(str, values)]
             else:
                 options += [action.option_strings[-1], str(value)]
-        return [*tool["path"], *positional, *options]
+        return [*route.path, *positional, *options]
 
     def call(self, name: str, arguments: dict) -> dict:
         """运行对应的命令行命令（子进程，避免命令本身或外部工具的输出混进协议流）。"""
+        if arguments.get("action") == "help":
+            if set(arguments) - {"action", "topic"}:
+                raise ValueError("help 只接受 topic")
+            return {"content": [{"type": "text", "text": compact(self.help(name, arguments.get("topic")))}],
+                    "isError": False}
         argv = self.argv(name, arguments)
-        env = dict(os.environ)
+        env = dict(os.environ, MARGLOT_CALLER="mcp")
+        # 沿用启动目录查找 marglot.toml，同时让 -m 从包目录加载 Marglot。
+        env["PYTHONSAFEPATH"] = "1"
         env["PYTHONPATH"] = os.pathsep.join(p for p in (str(PACKAGE_ROOT), env.get("PYTHONPATH", "")) if p)
-        proc = tools.run("core", [sys.executable, "-m", branding.PACKAGE, *argv], cwd=PACKAGE_ROOT, env=env,
+        proc = tools.run("core", [sys.executable, "-m", branding.PACKAGE, *argv], env=env,
                          timeout=CALL_TIMEOUT)
         content = [{"type": "text", "text": proc.stdout}]
         if proc.stderr.strip():
@@ -196,14 +339,17 @@ def handle(box: Toolbox, message: dict) -> dict | None:
         version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
         from . import __version__
 
+        try:
+            instructions = box.instructions()
+        except (ValueError, OSError) as exc:
+            return err(-32603, str(exc))
         return ok({"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": branding.PACKAGE, "title": branding.APP_NAME, "version": __version__},
-                   "instructions": f"{branding.APP_NAME}：每个工具对应一条命令行命令 python -m {branding.PACKAGE} …，"
-                                   "返回它的标准输出。"})
+                   "instructions": instructions})
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": box.list()})
+        return ok({"tools": box.specs})
     if method == "tools/call":
         try:
             return ok(box.call(params.get("name"), params.get("arguments") or {}))
@@ -213,7 +359,7 @@ def handle(box: Toolbox, message: dict) -> dict | None:
 
 
 def serve_stdio(args, stdin=None, stdout=None) -> int:
-    box = Toolbox(args.config, args.repo, args.state_dir)
+    box = Toolbox(args.config, args.repo, args.state_dir, args.paper)
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     for line in stdin:
@@ -229,6 +375,6 @@ def serve_stdio(args, stdin=None, stdout=None) -> int:
             else:
                 reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "请求必须是 JSON 对象"}}
         if reply is not None:
-            stdout.write(json.dumps(reply, ensure_ascii=False, default=_json_default) + "\n")
+            stdout.write(compact(reply) + "\n")
             stdout.flush()
     return 0

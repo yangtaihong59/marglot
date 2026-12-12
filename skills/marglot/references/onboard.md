@@ -1,5 +1,7 @@
 # 把写了一半的旧论文接入 Marglot
 
+接入前先用 `doctor`，有缺项再查 `doctor --json`。按 snapshot → number → verify 完成后，用 `list` 核对文档，预览 `init-docs --paper P`，确认后再写。
+
 场景：一篇已经写了一半、可能是别人的论文（单语或中英双语），可能不在 git 里，也可能不在 papers 仓库里。
 
 **第一原则：绝不丢、不改原稿。** 流程是“存原稿 → 只插入编号行 → 逐字节核对”，每一步都有检查点；任何一步失败都能用 tag 或 tar.gz 恢复。脚本只用 Python 标准库与 git，不改写历史、不 force、不 reset、不删除文件。

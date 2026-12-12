@@ -1,0 +1,42 @@
+/* 壳自带的窗口菜单保留分割、移动与浮动，右端只留 ▾ ×。 */
+.win .style-head .win-ctl { display: flex; order: 1; opacity: 1; }
+.win .style-head .win-ctl > :not([data-wm="close"]) { display: none; }
+.win .style-head .win-more, .win .style-head .sm-add { display: inline-flex; flex: none; width: 24px; height: 24px; font-size: var(--t-15); }
+.win .style-head { gap: var(--s-1); }
+.win .style-head .win-tools { flex: 1 0 auto; white-space: nowrap; }
+.style-head .sm-add { color: var(--link); }
+.style-pane { overflow-wrap: anywhere; }
+.style-pane p { margin: 0 0 var(--s-3); font-size: var(--t-13); }
+.sm-row { display: grid; grid-template-columns: 2ch minmax(0,1fr) auto; gap: var(--s-2); padding: var(--s-3) 0; border-bottom: 1px solid var(--sep); }
+.sm-order, .sm-meta, .sm-count, .sm-fields label, .sm-edit small { color: var(--muted); font-size: var(--t-12); }
+.sm-order { line-height: 24px; font-variant-numeric: tabular-nums; }
+.sm-text, .sm-row summary { background: transparent; color: var(--text); padding: 0; border: none; text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.sm-text:hover, .sm-row summary:hover { color: var(--link); }
+.sm-meta, .sm-fields, .sm-row details div { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+.sm-meta { margin-top: var(--s-1); gap: var(--s-3); }
+.sm-lock { color: var(--text-2); font-weight: 500; }
+.sm-row summary { list-style: none; width: 26px; text-align: center; }
+.sm-row details[open] { display: contents; }
+.sm-row details[open]::details-content { display: contents; }
+.sm-row details div { grid-column: 2 / -1; }
+.sm-row [data-act=delete], .sm-error { color: var(--red); }
+.sm-error:not(:empty), .sm-context:not(:empty), .sm-check:not(:empty) { font-size: var(--t-13); margin: var(--s-2) 0; white-space: pre-wrap; }
+.sm-edit { padding: var(--s-3) 0; border-bottom: 1px solid var(--sep); }
+.sm-edit textarea, .sm-edit input { font: var(--t-14)/1.55 var(--ui); padding: var(--s-2); border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--sep-strong); color: var(--text); }
+.sm-edit textarea { display: block; width: 100%; resize: vertical; }
+.sm-edit input { width: 13em; max-width: 100%; }
+.sm-fields { margin-top: var(--s-2); }
+.sm-count { margin-right: auto; }
+.style-head .seg button.sm-warning, .style-pane .sm-warning { background: var(--yellow-bg); color: var(--text); border-radius: var(--r-sm); }
+.style-pane .sm-warning { padding: var(--s-1) var(--s-2); }
+@container win (max-width: 390px) {
+  .style-head .seg span { display: none; }
+}
+@container win (max-width: 270px) {
+  .style-head .win-title { display: none; }
+}
+body.wm-touch .win .style-head { height: var(--tap); }
+body.wm-touch .win .style-head .win-ctl, body.wm-touch .win .style-head .win-more { display: inline-flex; }
+body.wm-touch .win .style-head button, body.wm-touch .style-pane :is(button,summary) { min-height: var(--tap); min-width: var(--tap); }
+body.wm-touch .sm-edit :is(input,textarea) { font-size: 16px; }
+.sm-path { display: block; }

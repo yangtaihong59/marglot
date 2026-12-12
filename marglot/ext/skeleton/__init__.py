@@ -10,15 +10,19 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 
 from fastapi import Body, HTTPException
 
-from ...plugins import Plugin, PluginContext
+from ...output import emit, navigated, read_step
+from ...plugins import McpAction, Plugin, PluginContext
 from ...store import Store
 from . import blind, reading, story, zoom
 from . import skeleton as sk
 from .churn import churn
+from .queries import check, comparison, help_step, step
 from .source import merges
 
 
@@ -37,14 +41,15 @@ def write_blind(path: Path, report: dict) -> None:
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str) -> dict:
-    """接口与 check --json 共用：骨架、逐段状态、全部问题与视图数据（读稿、论证地图、排好序的问题、按问题、主张索引）。
+def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str, sections=None) -> dict:
+    """接口与 check --json --full 共用：骨架、逐段状态、全部问题与视图数据（读稿、论证地图、排好序的问题、按问题、主张索引）。
     没有骨架文件时 skeleton 为 null。"""
     path = sk.skeleton_path(doc, filename)
     skel = sk.load(path)
     if skel is None:
         return {"skeleton": None, "file": path.name, "paras": {}, "issues": [], "views": None}
-    sections = sk.parse_doc(doc)
+    if sections is None:
+        sections = sk.parse_doc(doc)
     rounds = Store.submitted_rounds(state_dir / "annotations.sqlite", paper)
     issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if doc.en else None,
                       blind=read_blind(state_dir, doc.id), merged=merges(doc), churn=churn(doc, repo, rounds))
@@ -63,21 +68,22 @@ def add_parser(sub, add_common) -> None:
     p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh", "blind-pack", "blind-compare", "dismiss", "story"))
     p.add_argument("--paper", required=True)
     p.add_argument("--doc", default="main")
+    p.add_argument("--full", action="store_true", help="按所选范围展开全文或完整制品，免输出上限")
     p.add_argument("--section", default=None,
-                   help="extract / blind-pack：只要这一节（节的 \\label，无 label 时为标题文字；blind-pack 含其子节）")
+                   help="按节定位（节的 \\label，无 label 时为标题文字；blind-pack 含其子节）")
     p.add_argument("--level", type=int, choices=(0, 1, 2, 3), default=0,
-                   help="zoom：0 全文、1 一节、2 一段、3 一段原文（逐句核对）")
-    p.add_argument("--block", default=None, help="zoom：块编号（节 ref 或段编号）；不给时列出该层全部块与字数")
+                   help="zoom：0 列节块（--full 读全文）、1 一节、2 一段、3 一段原文（逐句核对）")
+    p.add_argument("--block", default=None, help="zoom / blind-pack：照抄目录中的块编号，保留拆块号")
     p.add_argument("--ends", action="store_true", help="zoom --level 3：每句超过 28 字时只显示首尾各 14 字")
     p.add_argument("--leads", action="store_true", help="zoom --level 1：串看节内各论证段的首句")
     p.add_argument("--out", default=None, help="blind-pack：分块导出到这个目录（每块一个文件，便于每块单独派读者）")
     p.add_argument("--reread", action="store_true", help="blind-pack：只导出含需重读段或有合并来源段的节")
     p.add_argument("--reader", action="append", default=None,
-                   help="blind-compare：读者按阅读包模板写的 reader.json；分块派读时可给多次，作答合并后对照")
+                   help="blind-compare：传 reader.json 合并作答并覆盖报告，可重复；省略只读已存报告")
     p.add_argument("--lang", choices=("zh", "en"), default="zh",
                    help="blind-pack / blind-compare：读哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
     p.add_argument("--sentences", action="store_true", help="extract：每段切句，每句给原文前 20 字作提示")
-    p.add_argument("--para", help="trace / refresh：段编号；dismiss：读着散用段编号，断裂用段编号/后一句编号")
+    p.add_argument("--para", help="段编号；dismiss：读着散用段编号，断裂用段编号/后一句编号")
     p.add_argument("--reason", help="dismiss：判定为误报的理由")
     p.add_argument("--write", action="store_true", help="refresh：更新该段指纹，句数变动时重建句级骨架")
     p.add_argument("--json", action="store_true", help="check：输出 JSON")
@@ -91,6 +97,103 @@ def add_parser(sub, add_common) -> None:
                       help="show：主张索引（每个主场 key 的主场段与全部引用处）")
 
 
+def mcp_actions():
+    def action(signature, fields, help_text, example=None, required=()):
+        return McpAction(signature, help_text, example or {}, fields=("paper", "doc", "full", *fields.split()),
+                         required=required)
+
+    return {
+        "show": action("论证 show(paper)", "view section", "默认节树。view 用 question 或 claims 列问题或主张。"
+                       "section 只看直属段，full 展开句级。", {"view": "question"}),
+        "check": action("check(paper)", "section para json", "先看全篇计数，section 查位置，para 查原消息。"
+                        "交集筛选不改变全篇错误退出码。", {"json": True}),
+        "zoom": action("zoom(paper)", "level block ends leads", "默认列节块号。按目录原样传 block，"
+                       "level 1 读节，2 读段计划，3 核逐句原文。0 层 full 读全文问答。", {"level": 1}),
+        "story": action("story(paper) init*/ack*", "init ack", "写改审前读作者主旨。init 建模板，ack 在对齐后记录指纹。"),
+        "trace": action("trace(paper,para)", "para", "追溯段、句引用和主场。", required=("para",)),
+        "refresh": action("refresh(paper,para) write*", "para write", "比对句级计划。write 更新骨架。", required=("para",)),
+        "extract": action("extract(paper)", "section para sentences", "从正文列节。section、para 交集生成 YAML，"
+                          "sentences 带句提示。full 取完整模板。"),
+        "blind-pack": action("blind-pack(paper) out*", "section block lang reread out", "只给读者正文包。"
+                             "section 含子节，block 取目录中的原块，out 分块写文件。"),
+        "blind-compare": action("blind-compare(paper) reader* 覆盖", "section para lang reader",
+                                "省略 reader 只读存档。先 blind-pack 派读，再以 reader 文件路径数组生成一次报告。"
+                                "section 查接交，para 查段，按段 full 含误报理由和指纹。英文始终用 lang=en。"),
+        "dismiss": action("dismiss*(paper,para,reason)", "para reason lang", "只标中文盲读误报。para 为段号或段号/后一句序号。",
+                          {"reason": "前句已给条件"}, ("para", "reason")),
+    }
+
+
+def interactive(args):
+    return not args.full and (os.environ.get("MARGLOT_CALLER") == "mcp" or sys.stdout.isatty())
+
+
+def run_extract(doc, args):
+    sections = sk.parse_doc(doc)
+    if args.section or args.para or not interactive(args):
+        text = sk.extract(sections, doc.id, args.section, args.sentences, args.para)
+    else:
+        lines = []
+        for sec in sections:
+            paras = [p for p in sec.paras if not p.is_float]
+            count = f" {sum(len(p.sentences()) for p in paras)} 句" if args.sentences else ""
+            lines.append(f"{sec.ref} {sec.title} {len(paras)} 段{count}")
+        target = step(args, section=sections[0].ref, sentences=args.sentences) if sections else help_step(args)
+        text = navigated("\n".join(lines) + "\n", [target], args)
+    return emit(text, full=args.full, hint="用 --section 或 --para 缩小范围。")
+
+
+def pack_output(doc, args, reread):
+    sections = sk.parse_doc(doc, args.lang)
+    hint = "用 --section 或 --block 缩小范围。"
+    empty = "没有需要重读的段\n"
+    if not (args.out or args.block) and (args.section or not interactive(args)):
+        text = blind.pack(sections, doc.id, args.section, args.lang, reread=reread)
+        return emit(text or empty, full=args.full, hint=hint)
+    catalog = []
+    blocks = blind.pack_blocks(sections, doc.id, args.section, args.lang, reread=reread, catalog=catalog)
+    if args.reread and not blocks:
+        return emit(empty)
+    if args.block:
+        blocks = [(bid, text) for bid, text in blocks if bid == args.block]
+        if not blocks:
+            raise KeyError(f"没有阅读块 {args.block}")
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        files = []
+        for k, (bid, text) in enumerate(blocks, 1):
+            name = f"{k:02d}-{bid.replace('@', '-')}.md"
+            (out / name).write_text(text, encoding="utf-8")
+            files.append(f"{name} {len(text)}\n")
+        return emit("".join(files), full=args.full, hint=f"已写 {len(files)} 份到 {out}。勿重试。")
+    if args.block:
+        return emit(blocks[0][1], full=args.full, hint=hint)
+    lines = [f"{ref} {bid} {n} 段 {size} 字" for ref, bid, n, size in catalog]
+    target = step(args, block=blocks[0][0], lang=args.lang, reread=args.reread) if blocks else help_step(args)
+    return emit(navigated("\n".join(lines) + "\n", [target], args), hint=hint)
+
+
+def run_show(skel, args):
+    mode = args.view or "tree"
+    if args.full:
+        return emit(sk.show(skel, mode, args.section, full=True), full=True)
+    if not args.section:
+        text, first = sk.show_index(skel, mode)
+        target = step(args, view=args.view, section=first) if first else help_step(args)
+    else:
+        text = sk.show(skel, mode, args.section)
+        pid = next((p["id"] for sec, _ in sk.chains(skel) if sec.get("ref") == args.section
+                    for p in sec.get("paras") or [] if p.get("id")), None)
+        if args.view and text.strip():
+            target = step(args, view=args.view, section=args.section, full=True)
+        elif pid and text.strip():
+            target = read_step(args, "skeleton", "zoom", doc=args.doc, level=3, block=pid)
+        else:
+            target = step(args, view=args.view)
+    return emit(navigated(text, [target], args), hint="用 --section 选节。")
+
+
 def setup(ctx: PluginContext) -> None:
     filename = ctx.config.get("file", "skeleton.yaml")
 
@@ -101,17 +204,14 @@ def setup(ctx: PluginContext) -> None:
                 story.init(target)
             except FileExistsError:
                 raise ValueError(f"主旨文件 {target} 已存在") from None
-            print(f"已写入 {target}")
-            return 0
+            return emit(f"已写入 {target}\n", full=args.full)
         text = story.read(target)
         if text is None:
             raise FileNotFoundError(f"没有主旨文件 {target}；先用 skeleton story --init 新建")
         if args.ack:
             story.ack(path, text)
-            print(f"已更新 {path} 的 story_zh")
-        else:
-            print(text, end="")
-        return 0
+            return emit(f"已更新 {path} 的 story_zh\n", full=args.full)
+        return emit(text, full=args.full)
 
     def run_blind_pack(doc, cfg, paper, args) -> int:
         reread = None
@@ -119,34 +219,27 @@ def setup(ctx: PluginContext) -> None:
             res = payload(doc, filename, paper.state_dir(args.state_dir), cfg.repo, paper.name)
             reread = {i["para"] for i in res["issues"] if i["code"] in ("reread", "merged_para")}
             if not reread:
-                print("没有需要重读的段")
-                return 0
-        sections = sk.parse_doc(doc, args.lang)
-        if args.out:
-            blocks = blind.pack_blocks(sections, doc.id, args.section, args.lang, reread=reread)
-            if args.reread and not blocks:
-                print("没有需要重读的段")
-                return 0
-            out = Path(args.out)
-            out.mkdir(parents=True, exist_ok=True)
-            for k, (bid, text) in enumerate(blocks, 1):
-                name = f"{k:02d}-{bid.replace('@', '-')}.md"
-                (out / name).write_text(text, encoding="utf-8")
-                print(f"{name} {len(text)}")
-        else:
-            text = blind.pack(sections, doc.id, args.section, args.lang, reread=reread)
-            print(text or "没有需要重读的段\n", end="")
-        return 0
+                return emit("没有需要重读的段\n")
+        return pack_output(doc, args, reread)
 
     def run(cfg, paper, args) -> int:
         doc = paper.doc(args.doc)
         if args.leads and args.level != 1:
             raise ValueError("--leads 只用于 --level 1")
         if args.action == "extract":
-            print(sk.extract(sk.parse_doc(doc), doc.id, args.section, args.sentences), end="")
-            return 0
+            return run_extract(doc, args)
         if args.action == "blind-pack":
             return run_blind_pack(doc, cfg, paper, args)
+        state = paper.state_dir(args.state_dir)
+        if args.action == "blind-compare":
+            saved = blind_file(state, doc.id, args.lang)
+            if not args.reader:
+                report = read_blind(state, doc.id, args.lang)
+                if report is None:
+                    text = (f"没有报告 {saved}。先用 skeleton blind-pack --lang {args.lang} 派读，"
+                            f"再用 skeleton blind-compare --lang {args.lang} --reader reader.json 生成。\n")
+                    return emit(navigated(text, [help_step(args)], args), code=2)
+                return emit(comparison(args, saved, report), full=args.full, hint="用 --section 或 --para 定位。")
         path = sk.skeleton_path(doc, filename)
         if not path.is_file() and (args.action != "story" or args.ack):
             raise FileNotFoundError(f"没有骨架文件 {path}；先用 skeleton extract 生成")
@@ -158,56 +251,51 @@ def setup(ctx: PluginContext) -> None:
             real = next((p for sec in sk.parse_doc(doc) for p in sec.paras if p.id == args.para), None)
             if real is None:
                 raise KeyError(f"正文里没有段 {args.para}")
-            print(sk.refresh(path, real, args.write), end="")
-            return 0
+            return emit(sk.refresh(path, real, args.write), full=args.full,
+                        hint=f"已更新 1 段 {path}。勿重试。" if args.write else "")
         if args.action == "blind-compare":
-            if not args.reader:
-                raise ValueError("blind-compare 需要 --reader reader.json")
             reader = blind.merge([json.loads(Path(f).read_text(encoding="utf-8")) for f in args.reader])
             text = story.read(path.with_name("story.md"))
             res = blind.compare(sk.load(path), sk.parse_doc(doc, args.lang), reader, args.lang,
                                 story_thesis=story.thesis(text) if text is not None else None)
-            write_blind(blind_file(paper.state_dir(args.state_dir), doc.id, args.lang), res)
-            print(blind.report(res), end="")
-            return 0
+            write_blind(saved, res)
+            return emit(comparison(args, saved, res), full=args.full,
+                        hint=f"已写 1 份报告到 {saved}。不要重传 reader，用 --section 或 --para 回读。")
         if args.action == "dismiss":
             if args.lang != "zh":
                 raise ValueError("dismiss 只用于 check 的中文盲读警告")
             reason = (args.reason or "").strip()
             if not args.para or not reason:
                 raise ValueError("dismiss 需要 --para 段编号[/后一句编号] 和非空的 --reason 理由")
-            state = paper.state_dir(args.state_dir)
             report = read_blind(state, doc.id)
             if report is None:
-                raise FileNotFoundError("没有中文盲读报告，先用 skeleton blind-compare 生成")
+                raise FileNotFoundError("没有中文盲读报告，先用 skeleton blind-compare --reader reader.json 生成")
             blind.dismiss(report, sk.parse_doc(doc), args.para, reason)
             write_blind(blind_file(state, doc.id), report)
-            print(f"{args.para} 误报：{reason}")
-            return 0
+            return emit(f"{args.para} 误报：{reason}\n", full=args.full,
+                        hint=f"已标 1 条误报到 {blind_file(state, doc.id)}。勿重试。")
         if args.action == "zoom":
-            text = story.read(path.with_name("story.md")) if args.level == 0 else None
+            story_text = story.read(path.with_name("story.md")) if args.level == 0 and (args.block or args.full) else None
             merged = merges(doc) if args.level in (2, 3) else None
-            print(zoom.zoom(sk.load(path), sk.parse_doc(doc), args.level, args.block, ends=args.ends,
-                            story_text=text, leads=args.leads, merged=merged), end="")
-            return 0
+            text, target = zoom.zoom(sk.load(path), sk.parse_doc(doc), args.level, args.block, ends=args.ends,
+                                     story_text=story_text, leads=args.leads, merged=merged, full=args.full)
+            steps = []
+            if not args.full:
+                if target:
+                    steps = [step(args, **target)]
+                elif not args.block:
+                    steps = [help_step(args)]
+            return emit(navigated(text, steps, args), full=args.full, hint="用 --block 选块。")
         if args.action == "trace":
             if not args.para:
                 raise ValueError("trace 需要 --para ID")
-            print(sk.trace(sk.load(path), sk.parse_doc(doc), args.para, merged=merges(doc)), end="")
-            return 0
+            return emit(sk.trace(sk.load(path), sk.parse_doc(doc), args.para, merged=merges(doc)), full=args.full)
         if args.action == "show":
-            print(sk.show(sk.load(path), args.view or "tree"), end="")
-            return 0
-        res = payload(doc, filename, paper.state_dir(args.state_dir), cfg.repo, paper.name)
-        if args.json:
-            print(json.dumps({"file": str(path), "issues": res["issues"]}, ensure_ascii=False, indent=1))
-        else:
-            counts = {lv: sum(i["level"] == lv for i in res["issues"]) for lv in sk.LEVELS}
-            print(f"{path}：error {counts['error']}，warn {counts['warn']}，info {counts['info']}")
-            for i in res["issues"]:
-                where = "/".join(str(i[k]) for k in ("section", "para", "sentence", "home") if k in i)
-                print(f"  [{i['level']}] {where} {i['message']}")
-        return 1 if any(i["level"] == "error" for i in res["issues"]) else 0
+            return run_show(sk.load(path), args)
+        sections = sk.parse_doc(doc)
+        res = payload(doc, filename, state, cfg.repo, paper.name, sections)
+        code = int(any(i["level"] == "error" for i in res["issues"]))
+        return emit(check(args, path, res, sections), full=args.full, code=code, hint="用 --section 或 --para 定位。")
 
     def routes(app, services) -> None:
         registry = services["registry"]
@@ -240,7 +328,7 @@ def setup(ctx: PluginContext) -> None:
             path.with_name("story.md").write_bytes(text.encode("utf-8"))
             return story.payload(text, sk.load(path))
 
-    ctx.add_command("skeleton", add_parser, run)
+    ctx.add_command("skeleton", add_parser, run, group="skeleton", actions=mcp_actions())
     ctx.add_routes(routes)
     ctx.add_script("static/shell/apps/skeleton.js")
     ctx.add_style("static/skeleton.css")

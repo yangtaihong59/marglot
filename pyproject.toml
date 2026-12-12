@@ -46,6 +46,7 @@ packages = [
     "marglot.ext.pages",
     "marglot.ext.pdf_view",
     "marglot.ext.skeleton",
+    "marglot.ext.style_memory",
     "marglot.ext.zh_en_sync",
     "marglot.static",
     "marglot.static.shell",

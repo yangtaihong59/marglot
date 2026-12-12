@@ -97,7 +97,8 @@ def _dump(data) -> str:
     return yaml.dump(data, Dumper=_Dumper, allow_unicode=True, sort_keys=False, width=1000)
 
 
-def extract(sections: list[Section], doc: str, only: str | None = None, sentences: bool = False) -> str:
+def extract(sections: list[Section], doc: str, only: str | None = None, sentences: bool = False,
+            para: str | None = None) -> str:
     """空骨架 YAML：节结构与层级、段编号与指纹（跳过图表块）；sentences 时每句给原文前 20 字作提示（hint，check 不读）。"""
     out = []
     for sec in sections:
@@ -105,14 +106,18 @@ def extract(sections: list[Section], doc: str, only: str | None = None, sentence
             continue
         paras = []
         for p in sec.paras:
-            if p.is_float:
+            if p.is_float or (para and p.id != para):
                 continue
             item = {"id": p.id, "zh": p.sha, "role": "", "claim": ""}
             if sentences:
                 item.update(sentences_zh=p.sha, sentences=sentence_template(p))
             paras.append(item)
+        if para and not paras:
+            continue
         out.append({"ref": sec.ref, "title": sec.title, "level": SECTION_LEVELS[max(sec.level, 1) - 1],
                     "question": "", "answer": "", "paras": paras})
+    if para and not out:
+        raise KeyError(f"所选正文里没有段 {para}")
     if only and not out:
         raise KeyError(f"正文里没有节 {only}")
     data = {"schema": SCHEMA, "doc": doc, "thesis": "", "questions": {"Q1": ""}, "sections": out}
@@ -833,21 +838,65 @@ def outline_text(x: dict, labels: dict[str, str]) -> str:
     return out + (" 〔待写〕" if x.get("planned") else "")
 
 
-def show(skel: dict, mode: str = "tree") -> str:
-    """Markdown 文本。tree：节（#/##/### 按层级）→ 段 [role] claim → 句 [role|rel] gist；
-    question：每个问题下的节、主场与引用处；claims：每个主张 key 的主场与引用处。"""
+def show_index(skel: dict, mode: str) -> tuple[str, str | None]:
+    """目录与首个关联节。主场和引用均从全篇索引取。"""
+    lines, first = [], None
+    if mode == "tree":
+        for sec, _ in chains(skel):
+            ref = sec.get("ref", "")
+            first = first or ref
+            lines.append(f"{'#' * (depth(sec) + 1)} {_name(sec.get('title') or ref, ref)} {len(sec.get('paras') or [])} 段")
+    else:
+        recs = places(skel)
+        groups = claims(skel, recs) if mode == "claims" else by_question(skel, recs)
+        for g in groups:
+            refs = dict.fromkeys(r["ref"] for r in [*g.get("sections", []), *g["homes"], *g["refs"]])
+            first = first or next(iter(refs), None)
+            homes = ",".join(h["para"] for h in g["homes"]) or "—"
+            name = f"{g['q']} {g['text']}" if "q" in g else g["key"]
+            lines.append(f"{name} 节 {', '.join(refs)} 主场 {homes} 引用 {len(g['refs'])}")
+    return "\n".join(lines) + "\n", first
+
+
+def show(skel: dict, mode: str = "tree", section: str | None = None, full: bool = False) -> str:
+    """只筛显示位置，跨节主场与继承的问题仍以全篇为准。"""
+    if not section and not full:
+        return show_index(skel, mode)[0]
     recs = places(skel)
     index = claims(skel, recs)
+
+    def selected(groups):
+        for g in groups:
+            if not section:
+                yield g
+                continue
+            local = {k: [r for r in g.get(k, []) if r["ref"] == section] for k in ("sections", "homes", "refs")}
+            if not any(local.values()):
+                continue
+            yield {**g, **local, "outside": [h["para"] for h in g["homes"] if h["ref"] != section]}
+
     labels = home_labels(index)
     parts = part_labels(skel)
-    lines = [f"主旨：{skel.get('thesis') or '（未写 thesis）'}{outline_text(skel, parts)}", ""]
-    qs = skel.get("questions") or {}
-    if qs:
-        lines += ["问题：" + "；".join(f"{k} {question_text(v)}".rstrip() for k, v in qs.items()), ""]
-    if mode == "question":
-        for g in by_question(skel, recs):
+    lines = []
+    if not section:
+        lines = [f"主旨：{skel.get('thesis') or '（未写 thesis）'}{outline_text(skel, parts)}", ""]
+        qs = skel.get("questions") or {}
+        if qs:
+            lines += ["问题：" + "；".join(f"{k} {question_text(v)}".rstrip() for k, v in qs.items()), ""]
+    if mode != "tree" and not full:
+        groups = by_question(skel, recs) if mode == "question" else index
+        for g in selected(groups):
+            name = f"{g['q']} {g['text']}" if mode == "question" else g["key"]
+            homes = "、".join(h["para"] for h in g["homes"]) or "—"
+            refs = "、".join(dict.fromkeys(r["para"] for r in g["refs"])) or "—"
+            outside = " 跨节主场：" + "、".join(g["outside"]) if g["outside"] else ""
+            lines.append(f"## {name} 本节主场：{homes}{outside} 引用处：{refs}")
+    elif mode == "question":
+        for g in selected(by_question(skel, recs)):
             lines.append(f"# {g['q']} {g['text']}")
             lines.append("节：" + ("、".join(_name(s["title"], s["ref"]) for s in g["sections"]) or "—"))
+            if g.get("outside"):
+                lines.append("跨节主场：" + "、".join(g["outside"]))
             lines.append("主场：")
             lines += [f"- {_loc(r)} [{r['role'] or '?'}] {r['text'] or '—'}（{r['title']}）⌂{','.join(r['homes'])}"
                       for r in g["homes"]] or ["- —"]
@@ -856,14 +905,20 @@ def show(skel: dict, mode: str = "tree") -> str:
                       for r in g["refs"]] or ["- —"]
             lines.append("")
     elif mode == "claims":
-        for c in index:
+        for c in selected(index):
             lines.append(f"## {c['key']}")
+            if c.get("outside"):
+                lines.append("跨节主场：" + "、".join(c["outside"]))
+            if not c["homes"] and not c.get("outside"):
+                lines.append("- 主场：（无）")
             lines += [f"- 主场 {h['para']}（{h['path']}）：{h['text'] or '—'}{_qs(h['answers'] or h['scope'])}"
-                      for h in c["homes"]] or ["- 主场：（无）"]
+                      for h in c["homes"]]
             lines += [f"- 引用 {_loc(r)}（{r['title']}）：{r['text'] or '—'}{_qs(r['answers'])}" for r in c["refs"]]
             lines.append("")
     else:
         for sec, _ in chains(skel):
+            if section and section != sec.get("ref"):
+                continue
             tags = [",".join(sec.get("answers") or []), "总结性" if sec.get("summary") else ""]
             lines.append(f"{'#' * (depth(sec) + 1)} {_name(sec.get('title') or sec.get('ref', ''), sec.get('ref', ''))}"
                          + "".join(f"〔{t}〕" for t in tags if t))
@@ -878,6 +933,8 @@ def show(skel: dict, mode: str = "tree") -> str:
                 lines.append(f"  - [{p.get('role') or '?'}] {p.get('claim') or '—'}（{p.get('id')}）"
                              f"{_qs(p.get('answers') or [])}{home}{_cites(p.get('cites') or [], labels)}"
                              f"{link_text(p, parts)}{outline_text(p, parts)}")
+                if not full:
+                    continue
                 for s in p.get("sentences") or []:
                     tag = "|".join(x for x in (s.get("role") or "?", s.get("rel")) if x)
                     lines.append(f"    - [{tag}] {s.get('gist') or s.get('hint') or '—'}"

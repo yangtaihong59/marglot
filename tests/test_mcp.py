@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from marglot import cli, mcp
+from marglot.store import Store
 
 
 def test_arg_schema_covers_argparse_kinds():
@@ -50,39 +51,35 @@ def demo_config(demo_cfg, tmp_path) -> Path:
 def test_tools_follow_command_registry(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
     names = [t["name"] for t in box.list()]
-    # 核心与插件命令都在，嵌套子命令各成一个工具；长驻命令（serve、mcp）不在
-    for name in ("list", "rebuild", "export", "reply", "dedupe", "init_docs", "note_list", "note_add", "note_show",
-                 "note_edit", "note_delete", "note_accept", "note_followup", "round_list", "round_submit", "plugins", "ui_workspace", "ui_close_workspace"):
-        assert name in names
-    assert "serve" not in names and "mcp" not in names
+    assert set(names) == {"note", "round", "ui", "reads", "paper", "system", "skeleton"}
     # 默认关闭的插件命令不暴露；配置启用后自动出现，插件不用写任何 MCP 代码
     assert "evidence" not in names
     demo_config.write_text(demo_config.read_text(encoding="utf-8").replace(
         "[[papers]]", '[plugins]\nenable = ["evidence"]\n\n[[papers]]', 1), encoding="utf-8")
     evidence = {t["name"]: t for t in mcp.Toolbox(demo_config).list()}["evidence"]
     assert evidence["inputSchema"]["properties"]["action"]["enum"][:3] == ["list", "show", "para"]
-    assert set(evidence["inputSchema"]["required"]) == {"action", "paper"}
-    export = next(t for t in box.list() if t["name"] == "export")
+    assert set(evidence["inputSchema"]["required"]) == {"action"}
+    export = next(t for t in box.list() if t["name"] == "note")
     assert export["inputSchema"]["properties"]["print_format"]["enum"] == ["md", "json", "none"]
     assert export["inputSchema"]["properties"]["include_ai_notes"]["type"] == "boolean"
-    note_add = next(t for t in box.list() if t["name"] == "note_add")
+    note_add = next(t for t in box.list() if t["name"] == "note")
     assert note_add["inputSchema"]["properties"]["by"]["type"] == "string"
-    assert export["description"].startswith("导出批注")
+    assert "export*" in export["description"]
 
 
 def test_arguments_to_argv(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
-    argv = box.argv("note_add", {"paper": "demo", "para": "intro-01", "text": "t", "tags": ["措辞", "逻辑"]})
+    argv = box.argv("note", {"action": "add", "paper": "demo", "para": "intro-01", "text": "t", "tags": ["措辞", "逻辑"]})
     assert argv[:2] == ["note", "add"]
     assert argv[argv.index("--config") + 1] == str(demo_config)
     assert argv[argv.index("--state-dir") + 1] == str(tmp_path / "state")
     assert argv.count("--tag") == 2
-    argv = box.argv("export", {"paper": "demo", "print_format": "json", "no_locations": True, "state_dir": "/x"})
+    argv = box.argv("note", {"action": "export", "paper": "demo", "print_format": "json", "no_locations": True, "state_dir": "/x"})
     assert argv[argv.index("--print") + 1] == "json" and "--no-locations" in argv
     assert argv[argv.index("--state-dir") + 1] == "/x"  # 调用时给的优先于服务启动时的默认
-    assert "--no-locations" not in box.argv("export", {"paper": "demo", "no_locations": False})
+    assert "--no-locations" not in box.argv("note", {"action": "export", "paper": "demo", "no_locations": False})
     with pytest.raises(ValueError, match="没有参数"):
-        box.argv("export", {"paper": "demo", "bogus": 1})
+        box.argv("note", {"action": "export", "paper": "demo", "bogus": 1})
     with pytest.raises(KeyError):
         box.argv("serve", {})
 
@@ -96,27 +93,69 @@ def call(box, name, **arguments):
     return result, (json.loads(result["content"][0]["text"]) if not result["isError"] else None)
 
 
+def test_init_config_uses_mcp_working_directory(demo_config, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    box = mcp.Toolbox(demo_config.rename(tmp_path / "demo.toml").relative_to(tmp_path))
+    result = box.call("system", {"action": "init-config", "preset": "author", "write": True})
+    assert not result["isError"]
+    assert (tmp_path / "demo-repo" / "marglot.toml").is_file()
+
+
 def test_tools_call_runs_the_cli(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
-    _, note = call(box, "note_add", paper="demo", para="intro-01", text="这句再精简", quote="示例", tags=["措辞"])
+    _, note = call(box, "note", action="add", paper="demo", para="intro-01", text="这句再精简", quote="示例", tags=["措辞"])
     assert note["id"] == 1 and note["tags"] == ["措辞"] and note["round"] == 1
-    _, listed = call(box, "note_list", paper="demo", status="open")
+    _, listed = call(box, "note", action="list", paper="demo", round="current", status="open")
     assert [n["id"] for n in listed["annotations"]] == [1]
-    _, submitted = call(box, "round_submit", paper="demo", note="第一轮")
+    _, submitted = call(box, "round", action="submit", paper="demo", note="第一轮")
     assert submitted["submitted"]["round"] == 1 and submitted["current"]["round"] == 2
-    _, exported = call(box, "export", paper="demo", print_format="json", no_locations=True)
+    _, exported = call(box, "note", action="export", paper="demo", print_format="json", no_locations=True)
     assert exported["count"] == 1 and exported["round"] == 1
-    _, replied = call(box, "reply", paper="demo", id=1, status="replied", reply="已改", by="tester")
+    _, replied = call(box, "note", action="reply", paper="demo", id=1, status="replied", reply="已改", by="tester")
     assert replied == {"id": 1, "status": "replied", "reply": "已改", "reply_by": "tester", "declined": False}
-    _, followed = call(box, "note_followup", paper="demo", id=1, text="还要再短")
+    _, followed = call(box, "note", action="followup", paper="demo", id=1, text="还要再短")
     assert [n["status"] for n in followed["thread"]] == ["open", "open"]
-    _, accepted = call(box, "note_accept", paper="demo", id=1)
+    _, accepted = call(box, "note", action="accept", paper="demo", id=1)
     assert {n["status"] for n in accepted["thread"]} == {"closed"}
-    result, _ = call(box, "note_edit", paper="demo", id=1, text="改")  # 第 1 轮已提交，不能改
+    result, _ = call(box, "note", action="edit", paper="demo", id=1, text="改")  # 第 1 轮已提交，不能改
     assert result["isError"] and "已提交" in result["content"][-1]["text"]
-    result, _ = call(box, "note_show", paper="demo", id=99)
+    result, _ = call(box, "note", action="show", paper="demo", id=99)
     assert result["isError"] and "不存在" in result["content"][-1]["text"]
     assert rpc(box, 2, "tools/call", name="serve", arguments={})["error"]["code"] == -32602
+
+    store = Store(tmp_path / "state/demo/annotations.sqlite", "2026-demo-paper")
+    for i in range(20):
+        store.create(para_id="intro-02", text=f"{i}" + "文" * 700)
+    result, index = call(box, "note", action="list", paper="demo")
+    assert set(index) == {"current", "doc_counts", "rounds", "nextSteps"} and index["current"] == {"round": 2}
+    assert len(result["content"]) == 1 and index["nextSteps"][0]["arguments"]["round"] == "1"
+
+    def replay(step):
+        result = box.call(**step)
+        assert not result["isError"]
+        return json.loads(result["content"][0]["text"])
+
+    latest = replay(index["nextSteps"][0])
+    assert replay(latest["nextSteps"][0])["thread"][0]["id"] == 1
+    _, rounds = call(box, "round", action="list", paper="demo")
+    assert rounds["rounds"] == index["rounds"]
+    history_one = replay(rounds["nextSteps"][0])
+    assert len(history_one["rounds"]) == 1 and replay(history_one["nextSteps"][0]) == latest
+    _, history = call(box, "round", action="list", paper="demo", full=True)
+    assert history["rounds"][0]["note"] == "第一轮"
+    _, first = call(box, "note", action="list", paper="demo", doc="main", round="current")
+    second = replay(first["nextSteps"][1])
+    assert len(second["nextSteps"]) == 1
+    assert first["matched"] == second["matched"] == 21 and second["offset"] == 20
+    assert [n["id"] for n in first["annotations"] + second["annotations"]] == list(range(2, 23))
+    _, full = call(box, "note", action="list", paper="demo", full=True)
+    assert len(full["annotations"]) == 22 and "rounds" in full
+    args = dict(paper="demo", round="all", print_format="json", no_locations=True)
+    refused, _ = call(box, "note", action="export", **args)
+    assert refused["isError"] and refused["content"][0]["text"] == ""
+    assert all(s in refused["content"][1]["text"] for s in ("已导出", "count=22", "32768", "full=true"))
+    _, complete = call(box, "note", action="export", **args, full=True)
+    assert complete["count"] == 22
 
 
 def test_note_edit_delete_cli(demo_cfg, tmp_path, capsys):
@@ -146,13 +185,28 @@ def test_ai_notes_cli(demo_config, tmp_path, capsys):
         assert cli.main([*command, *common, *options]) == 0
         return json.loads(capsys.readouterr().out)
 
-    add = ("--para", "intro-01", "--text", "请确认新增实验的对照组")
+    index = run("note", "list")
+    assert index.pop("nextSteps")[0]["arguments"]["round"] == "1"
+    assert index == {"current": {"round": 1}, "doc_counts": {},
+                     "rounds": [{"round": 1, "submitted_at": None, "count": 0, "open_count": 0}]}
+    empty = run("note", "list", options=("--round", "current"))
+    assert empty.pop("nextSteps")[0]["arguments"]["action"] == "list"
+    assert empty == {"annotations": [], "current": {"round": 1}, "doc_counts": {}, "matched": 0, "offset": 0}
+    text = "请确认新增实验的对照组" * 6
+    add = ("--para", "intro-01", "--text", text)
     ai = run("note", "add", options=(*add, "--by", "Model A"))
     human = run("note", "add", options=add)
     assert ai["author"] == "Model A" and human["author"] == "user"
     assert ai["id"] != human["id"] and not human["deduplicated"]
-    listed = run("note", "list", options=("--status", "open"))
+    listed = run("note", "list", options=("--status", "open", "--round", "1"))
     assert [n["awaiting_human"] for n in listed["annotations"]] == [True, False]
+    assert "rounds" not in listed and listed["doc_counts"]["main"]["open"] == 2
+    assert listed["annotations"][0] == {"id": ai["id"], "round": 1, "doc": "main", "author": "Model A",
+                                        "para_id": "intro-01", "parent_id": None, "status": "open",
+                                        "text": text[:60] + "…", "awaiting_human": True}
+    full = run("note", "list", options=("--full", "--offset", "1", "--limit", "1"))
+    assert set(full) == {"annotations", "current", "rounds", "doc_counts"}
+    assert full["annotations"][0]["text"] == text and full["annotations"][0]["id"] == human["id"]
     by_id = ("--id", str(ai["id"]))
     assert run("note", "show", options=by_id)["thread"][0]["awaiting_human"] is True
 
@@ -177,20 +231,81 @@ def test_stdio_session(demo_config, tmp_path):
          "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list", "arguments": {"json": True}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "paper", "arguments": {"action": "list", "json": True}}},
         {"jsonrpc": "2.0", "id": 4, "method": "resources/list"},
     ]
     stdin = io.StringIO("\n".join(json.dumps(m) for m in lines) + "\n{not json\n")
     stdout = io.StringIO()
-    args = argparse.Namespace(config=demo_config, repo=None, state_dir=tmp_path / "state")
+    args = argparse.Namespace(config=demo_config, repo=None, state_dir=tmp_path / "state", paper=None)
     assert mcp.serve_stdio(args, stdin, stdout) == 0
     replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert [r["id"] for r in replies] == [1, 2, 3, 4, None]  # 通知不回复
     init = replies[0]["result"]
     assert init["protocolVersion"] == "2025-03-26" and init["capabilities"] == {"tools": {"listChanged": False}}
     assert init["serverInfo"]["name"] == "marglot"
-    assert any(t["name"] == "note_add" for t in replies[1]["result"]["tools"])
+    assert any(t["name"] == "note" for t in replies[1]["result"]["tools"])
     papers = json.loads(replies[2]["result"]["content"][0]["text"])["papers"]
     assert papers[0]["id"] == "demo" and papers[0]["docs"][0]["id"] == "main"
     assert replies[3]["error"]["code"] == -32601
     assert replies[4]["error"]["code"] == -32700
+
+
+def test_action_scope(demo_config, tmp_path):
+    box = mcp.Toolbox(demo_config, state_dir=tmp_path / "state")
+    assert box.argv("system", {"action": "doctor"}) == ["doctor"]
+    assert box.argv("ui", {"action": "close-workspace", "n": 2})[:3] == ["ui", "close-workspace", "2"]
+    argv = box.argv("skeleton", {"action": "blind-compare", "paper": "demo", "reader": ["a", "b"]})
+    assert argv.count("blind-compare") == 1 and argv.count("--reader") == 2
+    with pytest.raises(ValueError, match="没有参数"):
+        box.argv("note", {"action": "show", "batch": "x"})
+    with pytest.raises(KeyError):
+        box.argv("note_list", {"paper": "demo"})
+    demo_config.write_text(demo_config.read_text() + '\n[plugins]\ndisable=["export-md"]\n')
+    box = mcp.Toolbox(demo_config)
+    assert "export" not in str(box.list()) and "batch" not in str(box.list())
+    assert "reply" not in box.help("note")["actions"]
+    with pytest.raises(ValueError):
+        box.call("note", {"action": "help", "topic": "reply"})
+
+
+def test_evidence_replay_and_help(demo_config, demo_cfg, tmp_path):
+    from marglot.ext.evidence.evidence import EvidenceStore
+    from test_evidence import claim
+
+    demo_config.write_text(demo_config.read_text() + '\n[plugins]\nenable=["evidence"]\n')
+    repo = tmp_path / "alternate evidence"
+    store = EvidenceStore(repo / demo_cfg.paper("demo").name)
+    cid, = store.save_claims([claim()])
+    box = mcp.Toolbox(demo_config, state_dir=tmp_path / "state")
+    info = box.help("evidence", "crop")
+    assert "paper-session/evidence/" in info["help"] and "左上" in info["help"]
+    assert info["parameters"]["required"] == ["paper", "pdf", "page", "out"]
+    with pytest.raises(ValueError):
+        box.argv("evidence", {"action": "list", "paper": "demo", "write": True})
+    result, data = call(box, "evidence", action="list", paper="demo", blind=True, evidence_repo=str(repo))
+    assert len(result["content"]) == 2 and data["text"] == "rel-02\t1\n"
+    for action in ("list", "show", "show"):
+        step = data["nextSteps"][0]
+        args = step["arguments"]
+        assert args["blind"] and args["action"] == action and args["doc"] == "main"
+        assert args["evidence_repo"] == str(repo) and not {"write", "out", "pdf_search"}.intersection(args)
+        response = box.call(**step)
+        assert not response["isError"]
+        data = json.loads(response["content"][0]["text"])
+    assert data["id"] == cid and data["check"]["status"] == "blind" and "nextSteps" not in data
+
+
+def test_skeleton_help_and_views(demo_config):
+    box = mcp.Toolbox(demo_config)
+    spec = next(t for t in box.specs if t["name"] == "skeleton")
+    show = box.help("skeleton", "show")
+    props = show["parameters"]["properties"]
+    assert props["view"] == spec["inputSchema"]["properties"]["view"] == {"type": "string", "enum": ["question", "claims"]}
+    assert not show["mutuallyExclusive"] and "reader" not in props
+    assert ["init", "ack"] in box.help("skeleton", "story")["mutuallyExclusive"]
+    compare = box.help("skeleton", "blind-compare")["parameters"]
+    assert compare["required"] == ["paper"] and compare["properties"]["reader"]["type"] == "array"
+    assert set(box.help("skeleton", "dismiss")["parameters"]["required"]) == {"paper", "para", "reason"}
+    for view, flag in (("question", "--by-question"), ("claims", "--claims")):
+        argv = box.argv("skeleton", dict(action="show", paper="demo", view=view))
+        assert flag in argv and view not in argv and cli.build_parser().parse_args(argv).view == view

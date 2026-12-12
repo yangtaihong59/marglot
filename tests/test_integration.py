@@ -9,7 +9,7 @@ from marglot.server import create_app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-PUBLIC_OFF = {'builds', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit'}
+PUBLIC_OFF = {'builds', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory'}
 
 
 def test_demo_config_and_review(tmp_path):
@@ -29,7 +29,7 @@ def test_demo_config_and_review(tmp_path):
         assert response.status_code == 200
         plugins = client.get('/api/plugins').json()
         names = {p['name'] for p in plugins['plugins']}
-        assert len(names) == 25 and PUBLIC_OFF <= names
+        assert len(names) == 26 and PUBLIC_OFF <= names
         assert set(plugins['enabled']) == names - PUBLIC_OFF and not plugins['errors']
 
 

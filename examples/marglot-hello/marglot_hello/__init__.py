@@ -12,7 +12,8 @@
 
 from __future__ import annotations
 
-from marglot.plugins import Plugin, PluginContext
+from marglot.output import compact, emit, next_step
+from marglot.plugins import McpAction, Plugin, PluginContext
 
 
 def _setup(ctx: PluginContext) -> None:
@@ -27,14 +28,16 @@ def _setup(ctx: PluginContext) -> None:
     def add_parser(sub, add_common) -> None:
         cmd = sub.add_parser("hello", help="示例插件：打印问候")
         add_common(cmd)
-        cmd.add_argument("--paper", default=None)
+        cmd.add_argument("--paper", required=True)
 
     def run(cfg, paper, args) -> int:
-        print(f"{greeting}，{paper.name}")
-        return 0
+        step = next_step("hello", action="help", topic="greet")
+        return emit(compact({"text": f"{greeting}，{paper.name}", "nextSteps": [step]}) + "\n")
 
     ctx.add_routes(routes)
-    ctx.add_command("hello", add_parser, run, order=80)
+    ctx.add_command("hello", add_parser, run, order=80, group="hello", actions={
+        "greet": McpAction("greet(paper) 打印问候", "只读，按配置的 greeting 问候论文。", {"paper": "demo"})})
+    ctx.add_mcp_instructions("用 hello.greet 测试问候。")
     ctx.on("round.submitted", lambda submitted, **kw: rounds.append(submitted["round"]))
 
 

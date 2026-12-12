@@ -464,3 +464,244 @@ def test_demo_renumbered_cites_and_tables_keep_anchor_and_signature(demo_cfg, tm
     changed["anchor"]["quote"]["zh"] = after.strip()
     store.save_claims([changed])
     assert ev.summarize(store.claim(cid), store.attestations(), texts)["status"] == "awaiting-author"
+
+
+def test_cli_list_pages_and_blind(demo_cfg, tmp_path, capsys, monkeypatch):
+    from conftest import setup_rich_demo
+    from marglot import cli
+    from marglot.ext.evidence import cli as commands
+
+    cfg_path = demo_cfg.path
+    cfg_path.write_text(cfg_path.read_text() + '\n[plugins]\nenable=["evidence"]\n')
+    setup_rich_demo(demo_cfg.paper("demo").manuscript)
+    monkeypatch.setattr(commands, "rows_for", lambda *args: [])
+    store = ev.EvidenceStore(tmp_path / demo_cfg.paper("demo").name)
+    first = claim(statement="字" * 49)
+    first["evidence"][0]["original"] = "excerpt" * 5000
+    ids = store.save_claims([first, *[claim() for _ in range(20)], claim(doc="supp")])
+    old = {"claim": ids[0], "kind": "ai", "model": "m1", "verdict": "support", "reason": "保密",
+           "hash": ev.content_hash(first, 2), "hash_v": 2}
+    store.log.write_text(json.dumps(old) + "\n", encoding="utf-8")
+    store.append([{"claim": ids[0], "kind": "author", "verdict": "confirm", "hash": ev.content_hash(first)}])
+    cmd = ["evidence", "list", "--config", str(cfg_path), "--paper", "demo", "--state-dir", str(tmp_path),
+           "--evidence-repo", str(tmp_path)]
+
+    def read(*args):
+        assert cli.main([*cmd, "--json", *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    directory = read()
+    assert directory["paras"] == [{"para": "rel-02", "count": 21}] and directory["matched"] == 21
+    assert directory["nextSteps"][0]["arguments"]["para"] == "rel-02"
+    start = read("--para", "rel-02")
+    tail = read("--para", "rel-02", "--offset", "20")
+    assert start["nextSteps"][1]["arguments"]["offset"] == 20 and len(tail["nextSteps"]) == 1
+    assert start["nextSteps"][1]["arguments"]["evidence_repo"] == str(tmp_path)
+    empty = read("--para", "rel-02", "--offset", "22")
+    assert empty["claims"] == [] and empty["nextSteps"][0]["arguments"]["action"] == "help"
+    assert start["matched"] == tail["matched"] == 21 and tail["offset"] == 20
+    assert len(start["claims"]) == 20
+    assert [c["id"] for c in start["claims"] + tail["claims"]] == ids[:-1]
+    assert start["claims"][0] == {"id": ids[0], "doc": "main", "type": "literature", "para": "rel-02",
+                                  "status": "verified", "unanchored": True, "hash": ev.content_hash(first),
+                                  "statement": "字" * 48 + "…", "ai": {"m1": "support"}}
+    filtered = read("--claim", ",".join(ids[:2]), "--status", "unanchored", "--para", "rel-02", "--unsigned-by", "m1")
+    assert filtered["counts"] == start["counts"] and filtered["matched"] == 1
+    assert filtered["claims"][0]["id"] == ids[1]
+    assert [c["id"] for c in read("--doc", "supp", "--para", "rel-02")["claims"]] == ids[-1:]
+    full = read("--full")
+    assert set(full) == {"claims", "counts", "errors"} and len(full["claims"]) == 21
+    item = full["claims"][0]
+    assert item["anchor"] == first["anchor"] and item["evidence"] == first["evidence"]
+    assert old["hash"] in item["check"]["accepted"] and item["check"]["ai"] == [old]
+    assert read("--full", "--limit", "1", "--offset", "20")["claims"] == full["claims"][20:]
+    for flags in ([], ["--full"]):
+        blind = read("--blind", "--claim", ids[0], *flags)
+        assert blind["counts"] == {"unanchored": 21}
+        row = blind["claims"][0]
+        check = row["check"] if flags else row
+        assert check["status"] == "blind" and not check["ai"]
+        if flags:
+            assert not check["author"] and not check["author_history"] and not check["ai_latest"]
+    assert cli.main(cmd) == 0
+    toc = capsys.readouterr()
+    assert toc.out == "rel-02\t21\n" and "main" in toc.err
+    assert cli.main([*cmd, "--para", "rel-02"]) == 0
+    tsv = capsys.readouterr()
+    assert len(tsv.out.splitlines()) == 20 and all(len(line.split("\t")) == 6 for line in tsv.out.splitlines())
+    assert "21 条" in tsv.err
+    assert cli.main([*cmd, "--full"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 21
+    cmd[1] = "show"
+    assert cli.main([*cmd, "--claim", ids[0], "--blind"]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    assert not brief["ai"] and brief["status"] == "blind" and "original" not in brief["evidence"][0]
+    assert brief["evidence_count"] == 1 and brief["evidence"][0]["index"] == 1
+    assert brief["nextSteps"][0]["arguments"]["blind"] and brief["nextSteps"][0]["arguments"]["full"]
+    assert cli.main([*cmd, "--claim", ids[0], "--blind", "--full"]) == 0
+    details = capsys.readouterr().out
+    assert "保密" not in details and "confirm" not in details and "excerpt" * 5000 in details
+
+
+def test_cli_check_overflow_keeps_failure_and_writes(cfg, cfg_path, tmp_path, capsys, monkeypatch):
+    from marglot import cli
+    from marglot.ext.evidence import cli as commands
+
+    store = ev.EvidenceStore(tmp_path / cfg.paper("example").name)
+    good, bad = store.save_claims([claim(), claim()])
+    monkeypatch.setattr(commands, "rows_for", lambda *args: [])
+    monkeypatch.setattr(commands, "mechanical_checks", lambda _, c, texts: (c["id"] == good, ["长" * 11000]))
+    cmd = ["evidence", "check", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path),
+           "--evidence-repo", str(tmp_path)]
+    assert cli.main([*cmd, "--write"]) == 1
+    refused = capsys.readouterr()
+    total = "共 2 条：通过 1，未通过 1"
+    assert refused.out == "" and total in refused.err and "--failed-only" in refused.err and "已写入 2" in refused.err
+    assert [r["claim"] for r in store.attestations()] == [good, bad]
+    assert cli.main([*cmd, "--full"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(good) and lines[1].startswith(bad) and lines[2] == total
+    assert cli.main([*cmd, "--failed-only", "--full"]) == 1
+    assert capsys.readouterr().out.splitlines() == lines[1:]
+    assert cli.main([*cmd, "--failed-only", "--full", "--write"]) == 1
+    filtered = capsys.readouterr().out.splitlines()
+    assert filtered[0] == lines[1] and filtered[-1] == total
+    assert [r["claim"] for r in store.attestations()] == [good, bad, good, bad]
+
+
+def test_directory_slices_errors_and_blind(demo_cfg, tmp_path, capsys, monkeypatch):
+    from marglot import cli
+    from marglot.ext.evidence import cli as commands
+
+    monkeypatch.setattr(commands, "rows_for", lambda *args: [])
+    cfg = demo_cfg.path
+    cfg.write_text(cfg.read_text() + '\n[plugins]\nenable=["evidence"]\n')
+    store = ev.EvidenceStore(demo_cfg.paper("demo").dir)
+    items = [claim() for _ in range(23)]
+    for i, item in enumerate(items):
+        item["anchor"]["para"] = f"p{(i+7)%22}"
+    ids = store.save_claims(items)
+    store.append([{"claim": ids[0], "kind": "ai", "model": "M", "hash": ev.content_hash(items[0]),
+                   "verdict": "support", "reason": "secret"}])
+    (store.claims_dir / "c9000.json").write_text("{")
+    cmd = ["evidence", "list", "--config", str(cfg), "--paper", "demo", "--state-dir", str(tmp_path), "--json"]
+
+    def read(*args):
+        assert cli.main([*cmd, *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    all_rows = read()
+    assert len(all_rows["paras"]) == 22 and sum(r["count"] for r in all_rows["paras"]) == 23
+    assert all_rows["paras"][0] == {"para": "p7", "count": 2} and "c9000" in all_rows["errors"][0]
+    filters = ["--blind", "--unsigned-by", "M", "--status", "unanchored"]
+    part = read(*filters, "--limit", "20")
+    tail = read(*filters, "--offset", "20")
+    assert part["matched"] == tail["matched"] == 22 and part["counts"] == {"unanchored": 23}
+    assert part["para_count"] == 22 and len(part["paras"]) == 20 and len(tail["paras"]) == 2
+    assert len(tail["nextSteps"]) == 1 and "secret" not in str(part)
+    for call in part["nextSteps"]:
+        args = call["arguments"]
+        assert args["blind"] and args["unsigned_by"] == "M" and args["status"] == "unanchored"
+    assert "offset" not in tail["nextSteps"][0]["arguments"]
+    assert read("--offset", "23")["paras"] == []
+
+
+def test_refnote_read_only_directory(demo_cfg, tmp_path, capsys):
+    from marglot import cli
+    from marglot.ext.evidence.refnotes import RefNotes
+
+    cfg = demo_cfg.path
+    cfg.write_text(cfg.read_text() + '\n[plugins]\nenable=["evidence"]\n')
+    store = ev.EvidenceStore(demo_cfg.paper("demo").dir)
+    notes = RefNotes(store.media)
+    cmd = ["evidence", "refnote", "--paper", "demo", "--config", str(cfg), "--state-dir", str(tmp_path)]
+
+    def read(*opts):
+        assert cli.main([*cmd, "--op", "list", "--json", *opts]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    assert read("--key", "unknown")["notes"] == [] and not notes.root.exists()
+    assert cli.main([*cmd, "--key", "unknown"]) == 0
+    assert capsys.readouterr().out == notes.path("unknown").read_text() + "\n"
+    for key in ("b", "a", "c"):
+        notes.init(key, None, [])
+    notes.set_state("b", "reading", "reader")
+    notes.append("b", "### p.2\nsecret", "reader")
+    directory = read()
+    assert directory["groups"][0] == {"status": "empty", "count": 3, "keys": ["a", "c", "unknown"]}
+    assert directory["nextSteps"][0]["arguments"]["op"] == "list"
+    assert read("--status", "reading")["groups"] == [{"status": "reading", "count": 1, "keys": ["b"]}]
+    meta = read("--key", "b")
+    assert meta["notes"][0]["reader"] == "reader" and meta["notes"][0]["excerpts"] == "1"
+    assert "secret" not in str(meta) and meta["nextSteps"][0]["arguments"]["action"] == "help"
+    assert read("--full") == notes.listing()
+    assert cli.main([*cmd, "--op", "list", "--full"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 4
+
+
+def test_sources_project_after_lookup(demo_cfg, capsys, monkeypatch):
+    from marglot import cli
+    from marglot.ext.evidence import cli as commands
+
+    cfg = demo_cfg.path
+    cfg.write_text(cfg.read_text() + '\n[plugins]\nenable=["evidence"]\n')
+    store = ev.EvidenceStore(demo_cfg.paper("demo").dir)
+    first, second = store.save_claims([claim(), claim(doc="supp")])
+    calls = []
+
+    class References:
+        def sources(self, keys):
+            calls.append(keys)
+            return [{"bib": keys[0], "pdf_status": "local" if len(calls) == 1 else "source_unavailable"}]
+
+    monkeypatch.setattr(commands, "references", lambda *args: References())
+    monkeypatch.setenv("MARGLOT_CALLER", "mcp")
+    cmd = ["evidence", "sources", "--config", str(cfg), "--paper", "demo"]
+    assert cli.main([*cmd, "--pdf-search", str(demo_cfg.repo), "--write"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert len(calls) == 2 and "已更新 2" in out["text"] and second in out["text"]
+    assert store.claim(first)["sources"][0]["pdf_status"] == "local"
+    step = out["nextSteps"][0]["arguments"]
+    assert step["claim"] == second and "write" not in step and "pdf_search" not in step
+    assert cli.main([*cmd, "--claim", second]) == 0
+    item = json.loads(capsys.readouterr().out)
+    assert "缺 PDF" in item["text"] and item["nextSteps"][0]["arguments"]["doc"] == "supp"
+    assert cli.main([*cmd, "--full"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 2 and len(calls) == 5
+
+
+def test_sources_search_copy_and_recheck(demo_cfg, tmp_path, monkeypatch, capsys):
+    import shutil
+    from marglot import cli
+    from marglot.ext.evidence.extract import References
+
+    cfg = demo_cfg.path
+    cfg.write_text(cfg.read_text() + '\n[plugins]\nenable=["evidence"]\n')
+    paper = demo_cfg.paper("demo")
+    store = ev.EvidenceStore(paper.dir)
+    ids = store.save_claims([claim(), claim(doc="supp")])
+    key = "doe2020demo"
+    (paper.manuscript / "search.bib").write_text("@article{" + key + ", title={Example PDF Title}}\n")
+    pdf = tmp_path / "external.pdf"
+    pdf.write_bytes(b"test")
+    searches, copies = [], []
+    copy = shutil.copy2
+
+    def search(self, title):
+        searches.append(title)
+        return pdf, "test"
+
+    def copy_file(src, dest):
+        copies.append(src)
+        return copy(src, dest)
+
+    monkeypatch.setattr(References, "_search", search)
+    monkeypatch.setattr(shutil, "copy2", copy_file)
+    cmd = ["evidence", "sources", "--paper", "demo", "--config", str(cfg)]
+    assert cli.main([*cmd, "--pdf-search", str(tmp_path)]) == 0
+    assert "缺 PDF 0" in capsys.readouterr().out
+    assert len(searches) == len(copies) == 1
+    assert (store.media / "pdfs" / f"{key}.pdf").read_bytes() == b"test"
+    assert cli.main([*cmd, "--claim", ids[1]]) == 0
+    assert "PDF 齐" in capsys.readouterr().out and len(copies) == 1
+    assert all("sources" not in store.claim(cid) for cid in ids)

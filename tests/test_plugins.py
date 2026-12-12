@@ -75,7 +75,7 @@ def test_builtin_default_set_and_listing(cfg, tmp_path):
     data = client.get("/api/plugins").json()
     assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "figures", "floats", "zh-en-sync", "diff-rounds",
                                "builds", "pages", "pdf-view", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
-                               "diff-view", "sync-badges", "reading-progress", "toc", "rail", "drafts", "skeleton", "block-edit"]
+                               "diff-view", "sync-badges", "reading-progress", "toc", "rail", "drafts", "skeleton", "block-edit", "style-memory"]
     html = client.get("/").text
     # 插件样式在正文样式之后、壳样式之前，插件清单写进 meta；占位符不残留
     assert html.index("static/content.css") < html.index('href="static/evidence.css"') < html.index("static/shell.css")

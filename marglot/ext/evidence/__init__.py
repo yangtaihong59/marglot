@@ -25,7 +25,8 @@ def _setup_backend(ctx: PluginContext) -> None:
 
     evidence_cli.PARSE_BIB = ctx.service("source-latex", "parse_bib_entries")
     ctx.add_routes(routes)
-    ctx.add_command("evidence", evidence_cli.add_parser, evidence_cli.run)
+    ctx.add_command("evidence", evidence_cli.add_parser, evidence_cli.run, group="evidence",
+                    actions=evidence_cli.mcp_actions())
     ctx.add_serve_args(serve_args)
 
 

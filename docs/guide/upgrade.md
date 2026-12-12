@@ -10,7 +10,7 @@ Marglot 原名 **paper-review**，2026-11-29 更名，旧仓库地址会自动�
 
 ## 从 `python -m marglot` 到 `marglot` 命令 {#console-script}
 
-Marglot 现在可以安装（`pipx install`、`uv tool install` 或 `pip install -e .`，见[快速开始](./quick-start#install)），装好后有命令 `marglot`，用法与 `python -m marglot` 完全相同；`python -m marglot`、`python -m paper_review` 与包装脚本 `./review` 仍可用，不必改已有的脚本和常驻命令。区别只在默认值：已安装时不带本机的 `config.toml`，不给 `--repo` 取当前目录、不给 `--config` 用内置默认值；从源码目录运行时行为不变。新增 `marglot doctor` 做环境自检。
+Marglot 现在可以安装（`pipx install`、`uv tool install` 或 `pip install -e .`，见[快速开始](./quick-start#install)），装好后有命令 `marglot`，用法与 `python -m marglot` 完全相同；`python -m marglot`、`python -m paper_review` 与包装脚本 `./review` 仍可用，不必改已有的脚本和常驻命令。普通安装后，未指定 `--config` 时先读论文仓库根的 [`marglot.toml`](./quick-start#presets)，没有才用内置默认值。源码和可编辑安装仍优先读工具目录的 `config.toml`。新增 `marglot doctor` 做环境自检。
 
 ## 没改什么
 

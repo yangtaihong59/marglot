@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import gitinfo
 from . import store as storemod
+from .output import compact, emit, next_step, read_step
 from .document import build_doc, manuscript_prefix
 
 
@@ -138,8 +139,8 @@ def add_reads(sub, add_common) -> None:
         add_common(p)
         p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
         p.add_argument("--doc", default="main", help="文档 id（默认 main）")
-        if name != "list":
-            p.add_argument("--para", dest="paras", action="append", required=True, help="段落编号（可重复）")
+        p.add_argument("--para", dest="paras", action="append", required=name != "list", help="段落编号（可重复）")
+        p.add_argument("--full", action="store_true", help="含版本指纹，写后返回文档全部已读记录")
 
 
 def run_reads(cfg, paper, args) -> int:
@@ -161,6 +162,24 @@ def run_reads(cfg, paper, args) -> int:
         for pid in args.paras:
             store.set_read(pid, False, doc=did)
     reads = store.reads(did)
-    print(json.dumps({"paper": paper.id, "doc": did, "count": len(reads), "reads": reads}, ensure_ascii=False, indent=2))
-    return 0
-
+    out = {"paper": paper.id, "doc": did, "count": len(reads)}
+    if args.action == "list" and args.paras:
+        reads = {k: reads[k] for k in args.paras if k in reads}
+    if args.full:
+        out["reads"] = reads
+        return emit(json.dumps(out, ensure_ascii=False, indent=2) + "\n", full=True)
+    if args.action != "list":
+        out["paras"] = args.paras
+        step = read_step(args, "reads", "list", doc=did, paras=args.paras)
+    elif args.paras:
+        out["reads"] = {k: {"read_at": v["read_at"]} for k, v in reads.items()}
+        step = (read_step(args, "reads", "list", doc=did, paras=args.paras, full=True) if reads
+                else read_step(args, "reads", "list", doc=did))
+    else:
+        out["reads"] = list(reads)
+        step = (read_step(args, "reads", "list", doc=did, paras=[next(iter(reads))]) if reads
+                else next_step("reads", action="help", topic="list"))
+    out["nextSteps"] = [step]
+    hint = "用 --para 只看选段。" if args.action == "list" else (
+        f"已处理 {len(args.paras)} 段，见 {paper.id}/{did} 的 reads list，勿重写。")
+    return emit(compact(out) + "\n", hint=hint)

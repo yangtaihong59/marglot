@@ -153,6 +153,55 @@ def test_export_reply_round_trip(store, tmp_path):
     assert markdown(export(store, None, "all", None)[0]).startswith("# 批注汇总")
 
 
+def test_cli_round_index_and_note_filters(demo_cfg, tmp_path, capsys, monkeypatch):
+    paper = demo_cfg.paper("demo")
+    store = Store(paper.state_dir(tmp_path) / "annotations.sqlite", paper.name)
+    first = store.create(para_id="intro-01", text="第一轮全文")
+    submitted = store.submit_round(commit="abc", note="第一轮备注", sync_tag="sync/1", snapshot="def")
+    store.reply(first["id"], "replied", "已改")
+    second = store.create(para_id="intro-02", text="第二轮全文")
+
+    def read(command, *options):
+        assert cli.main([command, "list", "--config", str(demo_cfg.path), "--paper", "demo",
+                         "--state-dir", str(tmp_path), *options]) == 0
+        output = capsys.readouterr()
+        return json.loads(output.out), output
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Store, "list", lambda *a, **kw: pytest.fail("轮次索引不应读取批注全文"))
+        index, output = read("note")
+        assert read("note", "--round", "all")[0] == index
+        rounds, other = read("round")
+    assert index.pop("nextSteps")[0]["arguments"]["round"] == "1"
+    assert rounds.pop("nextSteps")[0]["name"] == "round"
+    assert set(index) == {"current", "rounds", "doc_counts"} and index["doc_counts"] == store.doc_counts()
+    assert rounds == {"current": {"round": 2}, "rounds": [
+        {"round": 2, "submitted_at": None, "count": 1, "open_count": 1},
+        {"round": 1, "submitted_at": submitted["submitted_at"], "count": 1, "open_count": 0},
+    ]}
+    assert index["rounds"] == rounds["rounds"] and index["current"] == rounds["current"]
+    assert output.err == other.err == ""
+    assert read("round", "--round", "latest")[0]["rounds"] == store.rounds()[:1]
+    for opts, want in [(("--para", "intro-01"), [1]), (("--status", "open"), [2]),
+                       (("--doc", "main"), [2, 1]), (("--round", "all", "--status", "open", "--doc", "main",
+                                                     "--para", "intro-01"), [])]:
+        filtered, raw = read("note", *opts)
+        assert [r["round"] for r in filtered["rounds"]] == want
+        assert filtered["doc_counts"] == store.doc_counts()
+        assert "annotations" not in filtered and "全文" not in raw.out
+    sliced = read("note", "--limit", "1")[0]
+    assert sliced["matched"] == 2 and sliced["nextSteps"][1]["arguments"]["offset"] == 1
+    assert read("note", "--offset", "2")[0]["rounds"] == []
+    assert len(output.out.splitlines()) == len(rounds["rounds"]) + 2
+    assert read("round", "--full")[0] == {"current": store.current_round(), "rounds": store.rounds()}
+    for options, expected in [(("--round", "latest"), first), (("--round", "1"), first),
+                              (("--round", "current"), second), (("--round", "1", "--para", "intro-01"), first),
+                              (("--round", "current", "--status", "open"), second)]:
+        page, output = read("note", *options)
+        assert page["matched"] == 1 and "rounds" not in page and not output.err
+        assert [n["id"] for n in page["annotations"]] == [expected["id"]]
+
+
 def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
     """命令行：reply 写回、export 输出 JSON 与 Markdown 文件（使用临时状态目录，不碰真实批注库）。"""
     paper = cfg.paper("example")
@@ -177,6 +226,26 @@ def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
     assert data["annotations"][0]["location"]["en"]["file"].startswith("sections/")
     text = open(info["markdown"], encoding="utf-8").read()
     assert "## res-01" in text and "> beats" in text
+    for i in range(20):
+        store.create(para_id="res-01", text=f"{i}" + "字" * 600)
+    expected = [n["id"] for n in store.list()]
+    for fmt in ("md", "json"):
+        out = tmp_path / fmt
+        cmd = ["export", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path), "--round", "all",
+               "--no-locations", "--print", fmt]
+        assert cli.main([*cmd, "--out", str(out)]) == 3
+        refused = capsys.readouterr()
+        paths = [next(out.glob(pattern)) for pattern in ("*.json", "*.md")]
+        assert refused.out == "" and len(refused.err.splitlines()) == 1
+        assert "count=21" in refused.err and all(str(p) in refused.err for p in paths)
+        data = json.loads(paths[0].read_text(encoding="utf-8"))
+        md = paths[1].read_text(encoding="utf-8")
+        assert [n["id"] for n in data["annotations"]] == expected
+        assert all(f"**#{nid}**" in md for nid in expected)
+        assert cli.main([*cmd, "--full", "--out", str(out / "full")]) == 0
+        printed = capsys.readouterr().out
+        saved = next((out / "full").glob(f"*.{fmt}")).read_text(encoding="utf-8")
+        assert printed == saved + ("\n" if fmt == "md" else "")
     assert cli.main(["reply", "--config", str(cfg_path), "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "replied"]) == 2
 
 
@@ -197,3 +266,32 @@ def test_rounds_gain_snapshot_column_and_keep_old_rows(tmp_path):
     store.create(para_id="res-01", lang="zh", category="措辞", text="x")
     submitted = store.submit_round(commit="def", sync_tag="zh-en-sync/1", snapshot="5" * 40)
     assert submitted["round"] == 2 and submitted["snapshot_sha"] == "5" * 40
+
+
+def test_round_directory_40(demo_cfg, tmp_path, capsys):
+    paper = demo_cfg.paper("demo")
+    store = Store(paper.state_dir(tmp_path) / "annotations.sqlite", paper.name)
+    root = store.create(para_id="intro-01", text="第一轮")
+    for i in range(38):
+        if i:
+            item = store.create(para_id="intro-02", text=str(i))
+            store.reply(item["id"], "replied", "已改")
+        store.submit_round(note=str(i))
+    follow = store.followup(root["id"], "追问")
+    store.submit_round()
+    store.create(para_id="intro-01", text="待确认", author="model")
+    common = ["--config", str(demo_cfg.path), "--state-dir", str(tmp_path), "--paper", "demo"]
+
+    def read(*args):
+        assert cli.main(["note", "list", *common, *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    index = read()
+    assert len(index["rounds"]) == 40 and index["nextSteps"][0]["arguments"]["round"] == "39"
+    assert index["rounds"][2]["open_count"] == 0
+    picked = read("--status", "open", "--para", "intro-01", "--doc", "main")
+    assert [(r["round"], r["open_count"]) for r in picked["rounds"]] == [(40, 1), (39, 1), (1, 1)]
+    assert picked["doc_counts"]["main"]["pending"] == 1
+    latest = read("--round", "latest")
+    assert latest["annotations"][0]["parent_id"] == root["id"]
+    assert latest["annotations"][0]["id"] == follow["id"] == read("--round", "39", "--full")["annotations"][0]["id"]

@@ -27,7 +27,31 @@ pip install -e ".[dev]"                             # 开发安装：改源码�
 
 TeX Live、git、poppler 是系统程序，pip 不会装。装好后运行 `marglot doctor` 自检：它列出 Python 依赖、git、latexmk / xelatex / pdflatex / bibtex / biber、pdfinfo / pdftoppm / pdftotext 是否可用，每项标明“必需 / 可选”、对应哪个功能，缺失时按 Linux / macOS / Windows 给出安装命令；必需项缺失时退出码为 1，`--json` 输出机器可读结果。
 
-已安装的包不带本机的 `config.toml`。不给 `--repo` 时，论文仓库取**当前目录**，所以通常 `cd` 到论文仓库后 `marglot serve`，或 `marglot serve --repo <论文仓库>`；不给 `--config` 时使用内置默认值（端口 8790、默认插件集合、自动发现论文）。从源码目录运行时仍读目录里的 `config.toml`。
+普通安装不带本机的 `config.toml`。在论文仓库根运行 `marglot serve`，或用 `marglot serve --repo <论文仓库>`。Marglot 会读取该目录的 `marglot.toml`，找不到就用内置默认值。源码运行和可编辑安装优先读工具目录的 `config.toml`。显式指定的 `--config` 始终优先。
+
+### 选一个起步预设 {#presets}
+
+普通安装后，在论文仓库根选一个预设。默认的 `basic` 适合先读稿、批注、看改动和骨架。`author` 另开中英同步检查与徽标、编译、按块编辑、证据核实、轮次事件和[写作倾向](./mcp#style)。
+
+```bash
+marglot init-config --preset author          # 预览，基础预设把 author 换成 basic
+marglot init-config --preset author --write  # 确认后写入 marglot.toml，不覆盖已有文件
+marglot plugins                              # 核对启用的插件
+```
+
+预览末尾列出所有默认关闭的内置插件、依赖和写入或执行权限。`[x]` 表示预设已开启。请留意 `block-edit` 保存时会改写 `.tex`，`builds` 允许网页触发编译命令。以后调整 `[plugins]` 的 `enable` 列表并重启服务即可。
+
+### 交给 AI 代理安装 {#agent-install}
+
+把下面这段发给你的 AI 代理：
+
+```text
+帮我安装 Marglot（https://github.com/yangtaihong59/marglot），并按仓库里的 skills/marglot-tutor/SKILL.md 带我上手。
+开始前先问我：是参考作者的工作流（author 预设），还是从基础开始自己摸索、用到再加插件（basic 预设）。
+每次只教一课，让我自己在网页上操作。
+```
+
+你选好预设后，代理会安装并运行 `marglot doctor` 自检，在临时仓库用示例稿带你练习“批注 → AI 改稿 → 看改动”，再接入自己的论文。
 
 ## 启动
 
