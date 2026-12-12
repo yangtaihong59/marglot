@@ -10,6 +10,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from marglot import config as configmod
+from marglot import mcp
 from marglot.cli import main
 from marglot.ext.skeleton import blind, reading
 from marglot.ext.skeleton import skeleton as sk
@@ -186,6 +187,58 @@ def codes(skel, ms) -> set[tuple[str, str]]:
 def test_check_clean(paper):
     _, ms = paper
     assert sk.check(filled(ms), parse(ms / "zh" / "main.tex")) == []
+
+
+def test_section_ref_drift_check_and_payload(paper, capsys, tmp_path):
+    config, ms = paper
+    skel = filled(ms)
+    path = ms / "zh" / "sections" / "intro.tex"
+    source = INTRO.replace(r"\label{sec:res-detail}", r"\label{sec:new-detail}")
+    path.write_text(source, encoding="utf-8")
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    drift = {"level": "info", "code": "section_ref_drift", "para": "res-01",
+             "message": "骨架节「sec:res-detail」，正文节「sec:new-detail」，请核对定位"}
+    status, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
+    assert status == 0 and json.loads(out)["issues"] == [drift]
+    app = create_app(configmod.load(config), "x", tmp_path / "state")
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        payload = client.get("/api/papers/x/skeleton").raise_for_status().json()
+    assert payload["issues"] == [drift]
+    assert payload["paras"]["res-01"] == {"status": "info", "issues": [drift]}
+    assert any(item["code"] == "section_ref_drift" for item in payload["views"]["issues"])
+
+    path.write_text(source.replace("结果一。", "结果一改变了。"), encoding="utf-8")
+    sections = parse(ms / "zh" / "main.tex")
+    assert [i["code"] for i in sk.check(skel, sections)] == ["stale", "section_ref_drift"]
+    reader = {"sections": [{"sec": "2.1", "takes": "返回计算量问题"}]}
+    assert blind.compare(skel, sections, reader)["sections"][0]["question"] == ""
+    skel["sections"][4]["ref"] = "sec:new-detail"
+    compared = blind.compare(skel, sections, reader)["sections"][0]
+    assert (compared["question"], compared["answer"]) == ("细节", "一条")
+    assert [i["code"] for i in sk.check(skel, sections)] == ["stale"]
+
+
+def test_section_ref_drift_pairs_and_exclusions(paper):
+    _, ms = paper
+    skel = filled(ms)
+    sections = parse(ms / "zh" / "main.tex")
+    front, intro, contribution, _, detail, _ = sections
+    intro.ref = "sec:new-intro"
+    # 两段移到同一节只报一次，移到另一节另报。
+    skel["sections"][1]["paras"] += skel["sections"][2].pop("paras")
+    assert [i["para"] for i in sk.check(skel, sections) if i["code"] == "section_ref_drift"] == ["intro-01", "intro-03"]
+
+    intro.ref, intro.title = "sec:intro", "引言新标题"
+    contribution.ref = "sec:new-contribution"
+    paras = skel["sections"][1]["paras"]
+    paras[2]["planned"] = True
+    paras.extend([{"id": "fig-01", "role": "结果", "claim": "配图"},
+                  {"id": "missing", "role": "结果", "claim": "已删除"}])
+    detail.paras += [intro.paras[0], front.paras.pop(0)]  # 重号、移入正文章节的元信息
+    paras.extend(skel["sections"][0].pop("paras"))  # 元信息和正文 front 段均豁免
+    issues = sk.check(skel, sections)
+    assert not any(i["code"] == "section_ref_drift" for i in issues)
+    assert any(i["code"] == "unknown_para" and i["para"] == "missing" for i in issues)
 
 
 def test_check_figure_block_optional(paper):
@@ -530,6 +583,7 @@ def test_blind_pack_blocks_and_merge(paper, capsys, tmp_path, monkeypatch):
     assert code == 0 and names == ["01-0.md", "02-1.md", "03-1.1.md", "04-2.1.md", "05-2.1.1.md"]  # 无段的父节不成块
     text = (out / "05-2.1.1.md").read_text(encoding="utf-8")
     assert "位置：§2 结果 › §2.1 细节 › §2.1.1 小节\n上文末句：结果一。\n" in text and "[res-02] 〔1〕小节结果。" in text
+    assert "独立旁支" in text and "本块看不出" in text and "块头用上文末句帮助定位" in text
     assert "新方法更快" not in text   # 不含骨架内容
     monkeypatch.setattr(blind, "LIMIT", 10)          # 超长按段拆块：首块答 takes、末块答 gives
     from marglot.ext.skeleton.source import parse as parse_src
@@ -580,6 +634,95 @@ def test_zoom(paper, capsys):
     assert out.startswith("面包屑：主旨：新方法更快 → 引言：因为慢\n")
     code, _ = run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "2", "--block", "nope")
     assert code != 0
+
+
+def test_zoom_ends(paper, capsys):
+    config, ms = paper
+    short = "短句。"
+    exactly_28 = "甲" * 27 + "；"
+    head, tail = "乙" * 14, "丙" * 13 + "！"
+    long = head + "中" + tail
+    path = ms / "zh" / "sections" / "intro.tex"
+    path.write_text(INTRO.replace("我们提出新方法；它更快！见\\ref{sec:intro}。",
+                                  short + r"\emph{" + exactly_28[:-1] + "}；" + long), encoding="utf-8")
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(filled(ms), allow_unicode=True), encoding="utf-8")
+    args = ("skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "3")
+    _, full = run(capsys, *args, "--block", "intro-02")
+    code, ends = run(capsys, *args, "--block", "intro-02", "--ends")
+    assert code == 0 and ends == full.replace(long, f"{head}…{tail}")
+    assert [line for line in ends.splitlines() if line.startswith("〔")] == [
+        f"〔1〕{short}", f"〔2〕{exactly_28}", f"〔3〕{head}…{tail}",
+    ]
+    assert run(capsys, *args) == run(capsys, *args, "--ends")
+
+
+def test_trace(paper, capsys):
+    config, ms = paper
+    source = ms / "zh" / "sections" / "intro.tex"
+    source.write_text(INTRO.replace("% 这行注释不计。", r"% \ref{comment}")
+                      .replace(r"见\ref{sec:intro}。", r"见\ref{sec:intro}、\eqref{eq:one}及\ref{sec:intro}。")
+                      .replace("结果一。", r"结果一见\eqref{tab:one}。"), encoding="utf-8")
+    skel = filled(ms)
+    para = skel["sections"][1]["paras"][1]
+    para["points"] = ["方法", "结果"]
+    para["sentences"][0]["point"] = "结果"
+    para["sentences"][1]["point"] = 1
+    para["sentences"][2].update(point=2, cites=["r1", "r2", "missing"])
+    skel["sections"][5]["paras"][0]["home"] = ["r2", "r1"]
+    path = ms / "skeleton.yaml"
+    path.write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    original = path.read_bytes()
+
+    box = mcp.Toolbox(config)
+    schema = next(t["inputSchema"] for t in box.list() if t["name"] == "skeleton")
+    assert "trace" in schema["properties"]["action"]["enum"]
+    assert schema["properties"]["ends"]["type"] == "boolean"
+    args = box.argv("skeleton", {"action": "trace", "paper": "x", "para": "intro-02"})
+    code, out = run(capsys, *args)
+    assert code == 0 and out.startswith("# intro-02（引言）\n\n- 节问：为什么\n- claim：新方法\n")
+    header, first, second, third = out.split("\n## ")
+    assert "段 cites：`cost`" in header and "`cost`" not in first + second + third
+    assert first.startswith("〔1〕我们提出新方法；\n- 要点：2 结果\n- 显式 answers：—")
+    assert second.startswith("〔2〕它更快！\n- 要点：1 方法\n- 显式 answers：Q1")
+    assert third.startswith("〔3〕见[编号]、[编号]及[编号]。\n- 要点：2 结果\n- 显式 answers：—")
+    assert "本句正文引用：`sec:intro`、`eq:one`\n" in third
+    assert "eq:x" not in out and "comment" not in out
+    assert "`missing` 主场未定位" in third
+    assert out.count("`r1` 主场 res-01（结果 › 细节）：结果一很快") == 2
+    assert "`r1` 主场 res-02" in third and "`r2` 主场 res-02" in third
+    assert "主场所在节服务：Q1\n    - 该段所引：`tab:one`" in third
+    assert path.read_bytes() == original
+    base = ("skeleton", "trace", "--config", str(config), "--paper", "x")
+    assert run(capsys, *base)[0] == 2
+    assert run(capsys, *base, "--para", "missing")[0] == 2
+
+
+def test_trace_unpaired_sentences(paper):
+    _, ms = paper
+    skel = filled(ms)
+    para = skel["sections"][1]["paras"][1]
+    sections = parse(ms / "zh" / "main.tex")
+    para["zh"] = "old"
+    current = para["sentences_zh"]
+    plan = para["sentences"]
+    for sha, sentences in [("old", plan), (current, plan[:2]), (None, plan)]:
+        para.update(sentences_zh=sha, sentences=sentences)
+        out = sk.trace(skel, sections, "intro-02")
+        assert "段计划待核" in out and "句级计划与现稿未配对" in out
+        assert "〔3〕见[编号]。\n- 本句正文引用：`sec:intro`" in out
+        assert "段 cites：`cost`" in out and "句 cites" not in out and "显式 answers" not in out
+
+    para.pop("sentences")
+    out = sk.trace(skel, sections, "intro-02")
+    assert "段正文引用：`sec:intro`" in out and "〔1〕" not in out and "未配对" not in out
+    para.update(planned=True, sentences=plan)
+    out = sk.trace(skel, sections, "intro-02")
+    assert "待写，仅列计划" in out and "〔2〕更快" in out and "句 cites：`r1`" in out
+    assert "本句正文引用" not in out and "它更快！" not in out
+    para.pop("planned")
+    sections[1].paras.pop(1)
+    out = sk.trace(skel, sections, "intro-02")
+    assert "正文缺段" in out and "段 cites：`cost`" in out and "〔1〕" not in out
 
 
 # ---------------------------------------------------------------------------- 第四轮：支撑链、总结覆盖、要点、先骨后文
@@ -1090,3 +1233,13 @@ def test_blind_pack_and_compare_en(paper, capsys, tmp_path):
         assert c.get("/api/papers/x/skeleton/blind?doc=main&lang=en").json()["report"] == saved
         assert c.get("/api/papers/x/skeleton/blind?doc=main").json() == {"report": None}
         assert [i["code"] for i in c.get("/api/papers/x/skeleton").json()["issues"]] == ["en_sentence_drop"]
+
+
+@pytest.mark.parametrize("sha", ["12345678", "01234567"])
+def test_numeric_fingerprint_is_read_verbatim(tmp_path, sha):
+    path = tmp_path / "skeleton.yaml"
+    path.write_text(f"sections:\n- ref: s\n  paras:\n  - id: p\n    zh: {sha}\n    sentences_zh: {sha}\n    sentences:\n    - point: 1\n",
+                    encoding="utf-8")
+    p = sk.load(path)["sections"][0]["paras"][0]
+    assert p["zh"] == p["sentences_zh"] == sha
+    assert p["sentences"][0]["point"] == 1

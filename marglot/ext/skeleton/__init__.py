@@ -1,6 +1,6 @@
 """内置插件 skeleton：论文的论证骨架（全文 → 节 → 段 → 句），存于稿件目录的 skeleton.yaml（只对中文主稿）。
 
-- 命令行（也是 MCP 工具）：``skeleton extract | check | show | zoom | refresh | blind-pack | blind-compare``；
+- 命令行（也是 MCP 工具）：``skeleton extract | check | show | zoom | trace | refresh | blind-pack | blind-compare``；
 - HTTP：``GET /api/papers/{pid}/skeleton?doc=main``，``GET /api/papers/{pid}/skeleton/blind?doc=main[&lang=en]``（最近一次盲读对照）；
 - 前端：应用“骨架”、段头的段作用徽标与段首的骨架主张（页边对照）（static/shell/apps/skeleton.js、static/skeleton.css）。
 
@@ -44,10 +44,10 @@ def payload(doc, filename: str, state_dir: Path) -> dict:
 
 def add_parser(sub, add_common) -> None:
     p = sub.add_parser("skeleton", help="论证骨架：extract 生成空骨架、check 检查、show 打印大纲 / 按问题 / 主张索引、"
-                                        "zoom 按层级逐块看、refresh 刷新句级骨架、"
+                                        "zoom 按层级逐块看、trace 从段与句追到主场、refresh 刷新句级骨架、"
                                         "blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架")
     add_common(p)
-    p.add_argument("action", choices=("extract", "check", "show", "zoom", "refresh", "blind-pack", "blind-compare"))
+    p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh", "blind-pack", "blind-compare"))
     p.add_argument("--paper", required=True)
     p.add_argument("--doc", default="main")
     p.add_argument("--section", default=None,
@@ -55,13 +55,14 @@ def add_parser(sub, add_common) -> None:
     p.add_argument("--level", type=int, choices=(0, 1, 2, 3), default=0,
                    help="zoom：0 全文、1 一节、2 一段、3 一段原文（逐句核对）")
     p.add_argument("--block", default=None, help="zoom：块编号（节 ref 或段编号）；不给时列出该层全部块与字数")
+    p.add_argument("--ends", action="store_true", help="zoom --level 3：每句超过 28 字时只显示首尾各 14 字")
     p.add_argument("--out", default=None, help="blind-pack：分块导出到这个目录（每块一个文件，便于每块单独派读者）")
     p.add_argument("--reader", action="append", default=None,
                    help="blind-compare：读者按阅读包模板写的 reader.json；分块派读时可给多次，作答合并后对照")
     p.add_argument("--lang", choices=("zh", "en"), default="zh",
                    help="blind-pack / blind-compare：读哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
     p.add_argument("--sentences", action="store_true", help="extract：每段切句，每句给原文前 20 字作提示")
-    p.add_argument("--para", help="refresh：要查看或刷新的段编号")
+    p.add_argument("--para", help="trace / refresh：要追踪或刷新的段编号")
     p.add_argument("--write", action="store_true", help="refresh：更新该段指纹，句数变动时重建句级骨架")
     p.add_argument("--json", action="store_true", help="check：输出 JSON")
     view = p.add_mutually_exclusive_group()
@@ -112,7 +113,12 @@ def setup(ctx: PluginContext) -> None:
             print(blind.report(res), end="")
             return 0
         if args.action == "zoom":
-            print(zoom.zoom(sk.load(path), sk.parse_doc(doc), args.level, args.block), end="")
+            print(zoom.zoom(sk.load(path), sk.parse_doc(doc), args.level, args.block, ends=args.ends), end="")
+            return 0
+        if args.action == "trace":
+            if not args.para:
+                raise ValueError("trace 需要 --para ID")
+            print(sk.trace(sk.load(path), sk.parse_doc(doc), args.para), end="")
             return 0
         if args.action == "show":
             print(sk.show(sk.load(path), args.view or "tree"), end="")

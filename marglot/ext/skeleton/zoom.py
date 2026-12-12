@@ -70,7 +70,7 @@ def _split(bid: str, head: str, items: list[str], tail: str) -> list[tuple[str, 
             for k, g in enumerate(groups, 1)]
 
 
-def blocks(skel: dict, sections: list[Section], level: int) -> list[tuple[str, str]]:
+def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = False) -> list[tuple[str, str]]:
     """该层全部块 [(编号, 文本)]。level 0 只有一块“全文”，1 以节 ref 编号，2、3 以段编号。"""
     nodes = _nodes(skel)
     labels = part_labels(skel)
@@ -121,16 +121,19 @@ def blocks(skel: dict, sections: list[Section], level: int) -> list[tuple[str, s
             if p.get("planned"):
                 text += "（待写，尚无正文）\n"
             for k, raw in enumerate(real[pid].sentences() if pid in real and not p.get("planned") else [], 1):
-                text += f"〔{k}〕{plain(raw)}\n"
+                sentence = plain(raw)
+                if ends and len(sentence) > 28:
+                    sentence = f"{sentence[:14]}…{sentence[-14:]}"
+                text += f"〔{k}〕{sentence}\n"
                 if k <= len(sents):
                     text += f"    骨架：[{tag(sents[k - 1])}] {sents[k - 1].get('gist') or '—'}{link_text(sents[k - 1], labels)}\n"
         out.append((pid, text))
     return out
 
 
-def zoom(skel: dict, sections: list[Section], level: int, block: str | None = None) -> str:
+def zoom(skel: dict, sections: list[Section], level: int, block: str | None = None, *, ends: bool = False) -> str:
     """有 block 时输出该块；否则列出该层全部块的编号与字数（按块逐个派读）。"""
-    items = blocks(skel, sections, level)
+    items = blocks(skel, sections, level, ends=ends and block is not None)
     if block is None and level == 0:
         return items[0][1]
     if block is None:

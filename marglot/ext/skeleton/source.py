@@ -72,6 +72,11 @@ def normalized(text: str) -> str:
     return re.sub(r"\s+", " ", uncomment(text)).strip()
 
 
+def ref_keys(tex: str) -> list[str]:
+    """原始 TeX 中显式的 ref / eqref 键，按首次出现顺序去重。"""
+    return list(dict.fromkeys(re.findall(r"(?<!\\)(?:\\\\)*\\(?:ref|eqref)\s*\{([^{}]+)\}", uncomment(tex))))
+
+
 def fingerprint(text: str) -> str:
     return hashlib.sha256(normalized(text).encode("utf-8")).hexdigest()[:8]
 

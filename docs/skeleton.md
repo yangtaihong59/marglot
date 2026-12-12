@@ -163,6 +163,8 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 | 命令 | 说明 |
 |---|---|
+| `skeleton trace --paper my-paper --para intro-01` | 按原文句序对照段与句的 `cites`、主场及正文的 `\ref` / `\eqref`。主场所在节的问题归属和该段所引各自列出。句级计划过期或句数不齐时显示现稿与段级映射 |
+| `skeleton zoom --paper my-paper --level 3 --block intro-01 --ends` | 保留原有句序、编号和骨架对照。纯文本不超过 28 字的句子完整显示，长句显示前 14 字…后 14 字 |
 | `skeleton refresh --paper my-paper --para intro-01 [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹，段列表 `paras` 采用块格式。句数变动时，保留提示相同的旧句的 `role`、`rel`、`gist`、`cites`、`link` |
 
 `PYTHONPATH` 若带有无关路径，用 `env -u PYTHONPATH python -m marglot …`。
@@ -189,6 +191,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | warn | `sentence_count` | 骨架的句数与正文切出的句数不一致 |
 | warn | `missing_rel` | 非首句缺 rel |
 | warn | `stale` | 骨架过期：段指纹与正文不一致 |
+| info | `section_ref_drift` | 成文论证段在骨架与正文中的所属节 ref 不一致时，按骨架节与正文节的组合定位首段，供核对节标签 |
 | info | `sentences_stale` | 有句级计划，`sentences_zh` 缺失或与正文指纹不符。改写本段前先刷新 |
 | info | `part_alias` | 节的 `parts` / `supports` 自由文本与某个全局编号的框架、答案或问题文字的字符二元组重叠 ≥ 0.6，可考虑改用编号 |
 | warn | `missing_question` | 直接含段落的节缺 question |

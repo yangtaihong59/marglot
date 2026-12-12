@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from itertools import zip_longest
 from pathlib import Path
 from unicodedata import east_asian_width
@@ -11,7 +11,7 @@ from unicodedata import east_asian_width
 import yaml
 
 from .source import LEVELS as SECTION_LEVELS
-from .source import Para, Section, parse, plain
+from .source import FRONT, Para, Section, parse, plain, ref_keys
 
 SCHEMA = "marglot.skeleton.v1"
 SENTENCE_ROLES = ("主张", "证据", "解释", "举例", "限定", "过渡", "框架", "定义", "小结")
@@ -54,10 +54,28 @@ def homes_of(p: dict) -> list[str]:
     return as_list(p.get("home"))
 
 
+class _Loader(yaml.SafeLoader):
+    """段指纹（zh / sentences_zh）按原文读成字符串：全是数字的指纹不加引号时，YAML 会把它当整数。"""
+
+
+def _mapping(loader: _Loader, node: yaml.MappingNode) -> dict:
+    for key, value in node.value:
+        if key.value in ("zh", "sentences_zh") and isinstance(value, yaml.ScalarNode):
+            value.tag = "tag:yaml.org,2002:str"
+    return loader.construct_mapping(node)
+
+
+_Loader.add_constructor("tag:yaml.org,2002:map", _mapping)
+
+
+def parse_yaml(source: str) -> dict:
+    return yaml.load(source, Loader=_Loader) or {}
+
+
 def load(path: Path) -> dict | None:
     if not path.is_file():
         return None
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return parse_yaml(path.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------- extract
@@ -104,7 +122,7 @@ def extract(sections: list[Section], doc: str, only: str | None = None, sentence
 def refresh(path: Path, real: Para, write: bool) -> str:
     """并排展示旧句级计划和当前切句；写回时只替换目标段的 YAML。"""
     source = path.read_text(encoding="utf-8")
-    skel = yaml.safe_load(source)
+    skel = parse_yaml(source)
     for sec_index, sec in enumerate(skel.get("sections") or []):
         for para_index, p in enumerate(sec.get("paras") or []):
             if str(p.get("id")) == real.id:
@@ -345,12 +363,19 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
           blind: dict | None = None) -> list[dict]:
     """检查骨架，附英文句数对照（en）与最近一次中文盲读的问题（blind）。"""
     issues: list[dict] = []
-    actual = {p.id: p for s in sections for p in s.paras}
+    actual, owners = {}, {}
+    counts: Counter[str] = Counter()
+    for s in sections:
+        for p in s.paras:
+            actual[p.id] = p
+            owners[p.id] = s.ref
+            counts[p.id] += 1
     qids = set((skel.get("questions") or {}).keys())
     if skel.get("schema") != SCHEMA:
         issues.append(issue("error", "schema", f"schema 应为 {SCHEMA}"))
     seen: set[str] = set()
     stale_sents: set[str] = set()
+    drifts: set[tuple[str, str]] = set()
     for sec in skel.get("sections") or []:
         ref = sec.get("ref", "")
         if sec.get("level") and sec["level"] not in SECTION_LEVELS:
@@ -377,6 +402,12 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
                 add("error", "unknown_para", "骨架里的段在正文中不存在")
             elif p.get("zh") != real.sha:
                 add("warn", "stale", f"骨架过期：段指纹 {p.get('zh') or '（无）'}，正文现为 {real.sha}")
+            if real and counts[pid] == 1 and p.get("role") not in NO_CLAIM and not real.is_float:
+                owner = owners[pid]
+                pair = (ref, owner)
+                if ref and owner and FRONT not in pair and ref != owner and pair not in drifts:
+                    add("info", "section_ref_drift", f"骨架节「{ref}」，正文节「{owner}」，请核对定位")
+                    drifts.add(pair)
             if p.get("role") and p["role"] not in PARA_ROLES:
                 add("error", "unknown_role", f"段 role “{p['role']}”不在词表内")
             if not p.get("claim") and p.get("role") not in NO_CLAIM:
@@ -660,7 +691,7 @@ def para_status(issues: list[dict]) -> dict:
     return out
 
 
-# ---------------------------------------------------------------------------- show
+# ---------------------------------------------------------------------------- show / trace
 
 def _name(title: str, ref: str) -> str:
     """节名：标题（\\label）；没有 label 时 ref 就是标题，不重复。"""
@@ -677,6 +708,87 @@ def _cites(keys: list[str], labels: dict[str, str]) -> str:
 
 def _qs(qs: list[str]) -> str:
     return f" ({','.join(qs)})" if qs else ""
+
+
+def _trace_refs(tex: str) -> str:
+    return "、".join(f"`{key}`" for key in ref_keys(tex)) or "未见直接 ref/eqref"
+
+
+def trace(skel: dict, sections: list[Section], pid: str) -> str:
+    """按原文句序对照段与句的 cites、主场和 TeX 中的直接引用。"""
+    target = next(((sec, p) for sec in skel.get("sections") or [] for p in sec.get("paras") or []
+                   if str(p.get("id", "")) == pid), None)
+    if target is None:
+        raise KeyError(f"骨架里没有段 {pid}")
+    sec, para = target
+    records = places(skel)
+    record = next(r for r in records if r["para"] == pid and r["sentence"] is None)
+    homes = {c["key"]: c["homes"] for c in claims(skel, records)}
+    actual = {p.id: p for s in sections for p in s.paras}
+
+    def cite_lines(keys: list[str], label: str) -> list[str]:
+        lines = [f"- {label}：" + ("、".join(f"`{key}`" for key in keys) or "—")]
+        for key in keys:
+            if not homes[key]:
+                lines.append(f"  - `{key}` 主场未定位")
+            for h in homes[key]:
+                summary = "，总结性节" if h["summary"] else ""
+                scope = "、".join(h["scope"]) or "—"
+                lines.append(f"  - `{key}` 主场 {h['para']}（{h['path']}{summary}）：{h['text'] or '—'}")
+                lines.append(f"    - 主场所在节服务：{scope}")
+                home = actual.get(h["para"])
+                lines.append("    - 该段所引：" + (_trace_refs(home.body) if home else "正文缺段"))
+        return lines
+
+    summary = "，总结性节" if record["summary"] else ""
+    lines = [f"# {pid}（{record['path']}{summary}）", "", f"- 节问：{sec.get('question') or '—'}",
+             f"- claim：{record['text'] or '—'}"]
+    if record["scope"]:
+        lines.append(f"- 所在节服务：{'、'.join(record['scope'])}")
+    if record["answers"]:
+        lines.append(f"- 段 answers：{'、'.join(record['answers'])}")
+    if record["homes"]:
+        lines.append("- 段 home：" + "、".join(f"`{key}`" for key in record["homes"]))
+    points = as_list(para.get("points"))
+    if points:
+        lines.append("- 要点：" + "；".join(f"{i} {point}" for i, point in enumerate(points, 1)))
+    lines += cite_lines(record["cites"], "段 cites")
+
+    real = actual.get(pid)
+    planned = para.get("planned")
+    plan = para.get("sentences") or []
+    raw = []
+    if planned:
+        lines.append("\n（待写，仅列计划）")
+    elif real is None:
+        lines.append("\n（正文缺段）")
+        plan = []
+    else:
+        sha = real.sha
+        if para.get("zh") != sha:
+            lines.append("\n（段计划待核）")
+        if not plan:
+            lines.append(f"- 段正文引用：{_trace_refs(real.body)}")
+        else:
+            raw = real.sentences()
+            if para.get("sentences_zh") != sha or len(plan) != len(raw):
+                lines.append("\n（句级计划与现稿未配对）")
+                plan = []
+
+    for k, (sentence, s) in enumerate(zip_longest(raw, plan), 1):
+        refs = _trace_refs(sentence) if sentence is not None else None
+        shown = plain(sentence) if sentence is not None else s.get("gist") or s.get("hint") or "—"
+        lines.append(f"\n## 〔{k}〕{shown}")
+        if s is not None:
+            point = _point_index(points, s.get("point"))
+            if point is not None:
+                lines.append(f"- 要点：{point + 1} {points[point]}")
+            lines.append("- 显式 answers：" + ("、".join(s.get("answers") or []) or "—"))
+        if refs is not None:
+            lines.append(f"- 本句正文引用：{refs}")
+        if s is not None and s.get("cites"):
+            lines += cite_lines(s["cites"], "句 cites")
+    return "\n".join(lines) + "\n"
 
 
 def link_text(x: dict, labels: dict[str, str]) -> str:
