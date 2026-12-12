@@ -22,7 +22,12 @@ def blind_file(state_dir, doc_id: str, lang: str = "zh"):
     return state_dir / "skeleton" / f"blind-{doc_id}{'-en' if lang == 'en' else ''}.json"
 
 
-def payload(doc, filename: str) -> dict:
+def read_blind(state_dir: Path, doc_id: str, lang: str = "zh") -> dict | None:
+    path = blind_file(state_dir, doc_id, lang)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def payload(doc, filename: str, state_dir: Path) -> dict:
     """接口与 check --json 共用：骨架、逐段状态、全部问题与视图数据（读稿、论证地图、排好序的问题、按问题、主张索引）。
     没有骨架文件时 skeleton 为 null。"""
     path = sk.skeleton_path(doc, filename)
@@ -30,7 +35,8 @@ def payload(doc, filename: str) -> dict:
     if skel is None:
         return {"skeleton": None, "file": path.name, "paras": {}, "issues": [], "views": None}
     sections = sk.parse_doc(doc)
-    issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if doc.en else None)
+    issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if doc.en else None,
+                      blind=read_blind(state_dir, doc.id))
     views = {**sk.views(skel), "reading": reading.reading(skel), "map": reading.argument_map(skel),
              "issues": reading.ordered_issues(skel, issues, sections)}
     return {"skeleton": skel, "file": path.name, "paras": sk.para_status(issues), "issues": issues, "views": views}
@@ -100,7 +106,7 @@ def setup(ctx: PluginContext) -> None:
         if args.action == "show":
             print(sk.show(sk.load(path), args.view or "tree"), end="")
             return 0
-        res = payload(doc, filename)
+        res = payload(doc, filename, paper.state_dir(args.state_dir))
         if args.json:
             print(json.dumps({"file": str(path), "issues": res["issues"]}, ensure_ascii=False, indent=1))
         else:
@@ -116,12 +122,11 @@ def setup(ctx: PluginContext) -> None:
 
         @app.get("/api/papers/{pid}/skeleton")
         def skeleton(pid: str, doc: str | None = None) -> dict:
-            return payload(registry.doc(pid, doc), filename)
+            return payload(registry.doc(pid, doc), filename, registry.state_dir(pid))
 
         @app.get("/api/papers/{pid}/skeleton/blind")
         def skeleton_blind(pid: str, doc: str | None = None, lang: str = "zh") -> dict:
-            path = blind_file(registry.state_dir(pid), registry.doc(pid, doc).id, lang)
-            return {"report": json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None}
+            return {"report": read_blind(registry.state_dir(pid), registry.doc(pid, doc).id, lang)}
 
     ctx.add_command("skeleton", add_parser, run)
     ctx.add_routes(routes)

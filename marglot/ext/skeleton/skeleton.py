@@ -9,7 +9,7 @@ import re
 import yaml
 
 from .source import LEVELS as SECTION_LEVELS
-from .source import Section, parse, plain
+from .source import Para, Section, parse, plain
 
 SCHEMA = "marglot.skeleton.v1"
 SENTENCE_ROLES = ("主张", "证据", "解释", "举例", "限定", "过渡", "框架", "定义", "小结")
@@ -212,8 +212,25 @@ def _hint_sentences(sents: list[dict], add) -> None:
         k += 1
 
 
-def check(skel: dict, sections: list[Section], en: list[Section] | None = None) -> list[dict]:
-    """问题列表（error / warn / info），见 docs/skeleton.md 的“检查项”一节；en 为英文稿的节列表（有英文稿时比句数）。"""
+def _check_blind(report: dict, actual: dict[str, Para], issues: list[dict]) -> None:
+    fingerprints = report.get("fingerprints", {})
+
+    def add(item, code, message, **where):
+        pid = item["id"]
+        changed = pid in fingerprints and pid in actual and fingerprints[pid] != actual[pid].sha
+        level, prefix = ("info", "盲读（已改，待重新盲读）：") if changed else ("warn", "盲读：")
+        issues.append(issue(level, code, f"{prefix}{message}——{item['why']}", para=pid, **where))
+
+    for item in report["loose"]:
+        add(item, "blind_loose", "读着散")
+    for item in report["breaks"]:
+        k = item["sentence"]
+        add(item, "blind_break", f"第 {k - 1}→{k} 句接不上", sentence=k)
+
+
+def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
+          blind: dict | None = None) -> list[dict]:
+    """检查骨架，附英文句数对照（en）与最近一次中文盲读的问题（blind）。"""
     issues: list[dict] = []
     actual = {p.id: p for s in sections for p in s.paras}
     qids = set((skel.get("questions") or {}).keys())
@@ -291,6 +308,8 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None) 
     for pid, real in actual.items():
         if pid not in seen and not real.is_float:
             issues.append(issue("info", "uncovered", "正文段落未写入骨架", para=pid))
+    if blind is not None:
+        _check_blind(blind, actual, issues)
     issues.sort(key=lambda x: LEVELS.index(x["level"]))
     return issues
 

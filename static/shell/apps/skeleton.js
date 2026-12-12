@@ -408,7 +408,8 @@
         const tip = reading ? [`骨架：${text}`, reading.reader && `读者：${reading.reader}`,
           overlap && `重叠 ${reading.overlap}`, reading.loose && `读着散：${reading.loose.why}`, ...breaks.flatMap(breakLines)] : [];
         return { key: `p:${p.id}`, kind: 'para', para: p.id, badge: p.role || '?', text, tip: tip.filter(Boolean).join('\n'),
-          own: paraIssues(p.id).filter((i) => !i.sentence), kids, dflt: false, overlap, flags, blindIssue: flags.length };
+          own: paraIssues(p.id).filter((i) => !i.sentence || i.sentence > kids.length),
+          kids, dflt: false, overlap, flags, blindIssue: flags.length };
       };
       const sec = (n) => ({ key: `s:${n.sec.ref}`, kind: 'sec', text: n.sec.title || n.sec.ref, tip: sectionMindTip(n.sec), own: secIssues(n.sec.ref),
         dflt: n.sec.level === 'section', kids: [...(n.sec.paras || []).map(para), ...n.children.map(sec)] });

@@ -1,32 +1,33 @@
+<p align="center"><strong>中文</strong> | <a href="README.en.md">English</a></p>
+
 <p align="center">
-  <img src="docs/public/seal.svg" width="56" height="56" alt="朱批印章">
+  <img src="docs/public/seal.svg" width="72" height="72" alt="朱批印章">
 </p>
 
 <h1 align="center">Marglot · 朱批</h1>
 
-<p align="center"><strong>中英双语 LaTeX 论文的本地审阅工作台</strong></p>
+<p align="center">在本地逐段对照中英 LaTeX 论文，写批注，按轮复核改稿。</p>
 
 <p align="center">
-  逐段对照中英稿，把批注留在原文上，下一轮直接查看改了哪里。
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-a83226" alt="License MPL-2.0"></a>
+  <img src="https://img.shields.io/badge/Python-%E2%89%A53.11-385c7d" alt="Python ≥3.11">
+  <img src="https://img.shields.io/badge/%E5%89%8D%E7%AB%AF-%E6%97%A0%E9%9C%80%E6%9E%84%E5%BB%BA-57606a" alt="前端无需构建">
 </p>
 
-<p align="center">
-  <a href="#快速体验">快速体验</a> ·
-  <a href="#接入自己的稿件">接入自己的稿件</a> ·
-  <a href="https://yangtaihong59.github.io/marglot/">完整文档</a> ·
-  <a href="LICENSE">MPL-2.0</a>
-</p>
+## 快速开始
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/public/review-dark.webp">
-  <img src="docs/public/review-light.webp" width="2304" height="1440" alt="Marglot 的平铺审阅工作台，左侧是章节目录，正文窗口并排显示中英文、段内修改和批注">
-</picture>
+准备 Python 3.11+、Git 和 pipx。在论文仓库内运行：
 
-<p align="center"><sub>虚构示例稿件中的逐段对照、行内差异和批注。</sub></p>
+```bash
+pipx install "git+https://github.com/yangtaihong59/marglot.git"
+marglot doctor
+marglot serve
+```
 
-## 快速体验
+打开 [127.0.0.1:8790](http://127.0.0.1:8790/)。在正文窗口切到「双」，选中文字写第一条批注。[安装说明](docs/guide/quick-start.md)
 
-需要 **Python 3.11 或更新版本**和 **Git**。仓库自带一篇虚构的示例论文，启动网页无需前端构建。
+<details>
+<summary>从源码运行虚构示例</summary>
 
 ```bash
 git clone https://github.com/yangtaihong59/marglot.git
@@ -37,29 +38,69 @@ python -m pip install -r requirements.txt
 python -m marglot serve --paper example
 ```
 
-打开 [localhost:8790](http://127.0.0.1:8790/)。默认版面左侧是目录，右侧是正文。切到「双」即可对照中英稿，选中文字就能写第一条批注。端口已占用或需要从另一台机器访问时，见[快速开始](docs/guide/quick-start.md)。
+</details>
 
-如需把 Marglot 安装为命令，在克隆的仓库根目录运行 `pipx install .` 或 `uv tool install .`。安装后运行 `marglot doctor` 检查环境，进入自己的论文仓库后可直接运行 `marglot serve`。更多安装方式见[快速开始](docs/guide/quick-start.md#install)。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/review-dark.webp">
+  <img src="docs/public/review-light.webp" width="2304" alt="虚构稿件的审阅界面，章节目录、双语正文、行内差异和批注并排显示">
+</picture>
 
-## 一轮审阅怎么走
+## 功能
 
-1. **读稿与批注。** 中文主稿和英文稿用稳定的段落编号对齐。选中文字写批注，后续讨论接在同一条批注下面。
-2. **提交一轮。** 确认批注清单后，Marglot 锁定本轮并保存当时的稿件快照，包括尚未提交到 Git 的稿件改动。
-3. **改稿与回复。** 合作者可以导出 Markdown 批注清单，也可以让 AI 助手通过 MCP 读取批注并写回处理结果。
-4. **复核修改。** 把上一轮设为对比基准，在原段落查看中英增删，逐条接受或追问。标过已读的段落再次变动后，会回到未读并显示读过的版本与当前版本的差异。
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/public/readme/bilingual.webp" width="400" alt="同一段的中英文并排，段下批注对应高亮的引文"><br>
+      <strong>双语对照与批注</strong><br>
+      逐段对照中英稿，把批注留在引文旁。
+    </td>
+    <td width="50%">
+      <img src="docs/public/readme/round-diff.webp" width="400" alt="相对上一轮的行内增删"><br>
+      <strong>轮次差异</strong><br>
+      以上一轮快照为基准，在段落里看增删。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/public/readme/pdf-synctex.webp" width="400" alt="正文和 PDF 高亮同一句"><br>
+      <strong>PDF 与 SyncTeX</strong><br>
+      在网页正文与编译出的 PDF 之间按句定位。
+    </td>
+    <td width="50%">
+      <img src="docs/public/readme/skeleton.webp" width="400" alt="论证骨架导图叠加盲读结果，红线连起断裂的相邻句"><br>
+      <strong>论证骨架与盲读</strong><br>
+      展开全文、节、段、句，叠加盲读者发现的衔接问题。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/public/readme/workspaces.webp" width="400" alt="工作区面板的编号、关闭按钮和撤销提示"><br>
+      <strong>平铺窗口与工作区</strong><br>
+      把目录、正文、PDF 和批注按任务摆在一起。
+    </td>
+    <td width="50%">
+      <img src="docs/public/readme/block-edit.webp" width="400" alt="正文段落内打开 LaTeX 编辑器和即时预览"><br>
+      <strong>按块编辑源码</strong><br>
+      启用插件后，在原位改一段 LaTeX 并预览。
+    </td>
+  </tr>
+</table>
 
-[看完整审阅流程](docs/guide/workflow.md) · [命令行与 MCP](docs/guide/mcp.md)
+## 一轮审阅
 
-## 把稿件、PDF 和批注放在一起
+```mermaid
+flowchart LR
+  A["批注"] --> B["提交一轮并保存快照"]
+  B --> C["改稿／AI 经 MCP 回复"]
+  C --> D["对比复核"]
+  D --> E["下一轮"]
+```
 
-- **按论文组织文档。** 在同一篇论文下登记正文、补充材料和审稿回复。每份文档各自记录已读进度、批注和对比基准。支持单语文档。
-- **按任务安排窗口。** 在桌面把正文、PDF、目录和批注平铺在一起。平板可两格并排，手机可全屏阅读当前文档，布局随设备调整。工作区可一键关闭并撤销，也可以运行 `marglot ui close-workspace 2`。
-- **对照定稿版面。** 打开 LaTeX 编译出的 PDF。编译时开启 SyncTeX 后，可以在 PDF 和正文之间定位到句子。
-- **检查中英同步。** 启用同步插件后，逐段查看中文改动后英文是否跟上。按块保存 LaTeX 后，可自动重编改动侧的 PDF 并在窗口里更新。论证骨架可在文本和导图中叠加中英文盲读对照，证据核实也可以按需使用。
+[审阅流程](docs/guide/workflow.md) · [命令行与 MCP](docs/guide/mcp.md)
 
 ## 接入自己的稿件
 
-复制根目录的 `config.toml` 为 `config.local.toml`，把内容改成自己的路径。下面以 `../my-papers/my-paper/manuscript/` 下的稿件为例。
+以下配置读取 `../my-papers/my-paper/manuscript/`。将它保存为 `config.local.toml`：
 
 ```toml
 repo = "../my-papers"
@@ -68,42 +109,53 @@ repo = "../my-papers"
 id = "my-paper"
 dir = "my-paper"
 manuscript = "manuscript"
-title = "我的论文"
-default_base = "last-round"
 ```
 
 ```bash
-python -m marglot serve --config config.local.toml --paper my-paper
+marglot serve --config config.local.toml --paper my-paper
 ```
 
-在中英稿里给对应的段落使用同一个 `%%¶` 编号。如果一篇论文有多份文档，可以用 `paper-review.toml` 指定每份文档的主文件和构建产物。
+中英对应段落用同一个 `%%¶` 编号。多文档论文可用 `paper-review.toml` 声明正文、补充材料和审稿回复。
 
-[配置参考](docs/guide/configuration.md) · [段落编号与文档清单](docs/guide/manuscript.md) · [Marglot 使用 skill 与旧稿接入脚本](skills/marglot/SKILL.md)
+[配置参考](docs/guide/configuration.md) · [段落编号与文档清单](docs/guide/manuscript.md) · [Marglot skill](skills/marglot/SKILL.md) · [旧稿接入脚本](skills/marglot/scripts/onboard_paper.py)
 
-## 本地部署与数据
+<details>
+<summary>本地部署与数据</summary>
 
-服务监听本机回环地址，网页所用的 KaTeX 和 PDF 阅读器随仓库分发。批注、已读状态和轮次记录保存在每篇论文的 `paper-session/review/`。远程使用可通过 SSH 转发访问。按块编辑和运行稿件编译命令需要显式启用相应插件。
+服务默认监听回环地址。KaTeX 和 PDF 阅读器随包分发。批注、已读状态和轮次记录保存在每篇论文的 `paper-session/review/`。可通过 SSH 端口转发远程访问。源码编辑和稿件编译需要启用相应插件。
 
 [安全与访问](docs/guide/security.md) · [按块编辑源码](docs/guide/block-edit.md)
 
-## 扩展与开发
+</details>
 
-Marglot 的内置功能和第三方插件使用同一套接口。插件可以添加页面功能、注册命令或订阅审阅事件。插件注册的命令也会自动成为 MCP 工具。
+<details>
+<summary>扩展与开发</summary>
 
-- [插件总览](docs/plugins/index.md)、[插件开发指南](PLUGINS.md)和[最小示例](examples/marglot-hello/)
-- [论证骨架](docs/skeleton.md)与[自定义 LaTeX 渲染规则](docs/guide/render-rules.md)
-- [从 paper-review 升级](docs/guide/upgrade.md)和[更新日志](CHANGELOG.md)
+插件可添加界面、命令和审阅事件处理。插件命令也可通过 MCP 调用。
 
-测试使用虚拟环境中的开发依赖。
+- [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/)
+- [论证骨架](docs/skeleton.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
+- [从 paper-review 升级](docs/guide/upgrade.md) · [更新日志](CHANGELOG.md)
+
+</details>
+
+<details>
+<summary>运行测试</summary>
+
+在虚拟环境中执行：
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -e ".[dev]"
 python -m playwright install chromium
 python -m pytest
+ruff check .
 ```
 
-## 许可证
+</details>
 
-Marglot 自有代码采用 [Mozilla Public License 2.0](LICENSE)（`MPL-2.0`）。
+<details>
+<summary>许可证</summary>
 
-随项目分发的 [KaTeX](static/vendor/katex/LICENSE) 和 [CodeMirror 6](static/vendor/codemirror/LICENSE) 使用 MIT 许可证。[PDF.js](static/vendor/pdfjs/LICENSE) 使用 Apache-2.0。
+Marglot 采用 [Mozilla Public License 2.0](LICENSE)。随包分发的 [KaTeX](static/vendor/katex/LICENSE) 和 [CodeMirror 6](static/vendor/codemirror/LICENSE) 使用 MIT 许可证。[PDF.js](static/vendor/pdfjs/LICENSE) 使用 Apache-2.0。
+
+</details>

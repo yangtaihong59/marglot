@@ -188,7 +188,38 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     assert page.evaluate("localStorage.getItem('paper-review:plugin:skeleton:blind')") == "true"
     expect(text.locator(".skel-thesis + .skel-reader")).to_be_visible()
     page.uncheck(BLIND)
-    expect(text.locator(".skel-para")).to_have_count(0)
+    assert text.locator(".skel-para > summary").evaluate_all("(els) => els.map((e) => e.dataset.para)") == [
+        "blind-02", "blind-03",
+    ]
+
+
+def test_blind_issue_marks_in_both_views(blind_demo):
+    page, url, output = blind_demo
+    report = json.loads(BLIND_FIXTURE.read_text(encoding="utf-8"))
+    report["breaks"].append({**report["breaks"][0], "id": "blind-04", "why": "旧报告标出的衔接。"})
+    output.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    launch_blind_demo(page, url)
+    expect(page.locator(BLIND)).not_to_be_checked()
+
+    text = page.locator(f"{APP} .skel-tree")
+    expect(text.locator('summary[data-para="blind-01"] .skel-dot')).to_have_count(0)
+    for pid, message in (("blind-02", "读着散"), ("blind-03", "第 1→2 句接不上"), ("blind-04", "旧报告标出的衔接")):
+        dot = text.locator(f'summary[data-para="{pid}"] .skel-dot.warn')
+        expect(dot).to_be_visible()
+        assert message in dot.get_attribute("title")
+    text.locator('summary[data-para="blind-03"] .skel-rb').click()
+    expect(text.locator('li[data-para="blind-03"][data-sent="1"] .skel-dot')).to_have_count(0)
+    expect(text.locator('li[data-para="blind-03"][data-sent="2"] .skel-dot.warn')).to_be_visible()
+
+    page.click(f"{APP} [data-tab=mind]")
+    mind = page.locator(f"{APP} .skel-mind")
+    for pid in ("blind-02", "blind-03", "blind-04"):
+        expect(mind.locator(f'[data-key="p:{pid}"] .skel-mdot.warn')).to_be_visible()
+    mind.locator('[data-key="p:blind-03"] .skel-mt').click()
+    expect(mind.locator('[data-key="t:blind-03:1"] .skel-mdot')).to_have_count(0)
+    expect(mind.locator('[data-key="t:blind-03:2"] .skel-mdot.warn')).to_be_visible()
+    mind.locator('[data-key="p:blind-04"] .skel-mt').click()
+    expect(mind.locator('[data-key="p:blind-04"] .skel-mdot.warn')).to_be_visible()
 
 
 def test_blind_language_and_unaligned_english_break(blind_demo):

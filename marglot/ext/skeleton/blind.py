@@ -201,10 +201,12 @@ def compare(skel: dict, sections: list[Section], reader: dict, lang: str = "zh")
             loose.append({"id": pid, "section": where, "why": r["loose"], "claim": p.get("claim", ""),
                           "rels": [s.get("rel", "") for s in skel_sents[1:]]})
     paras.sort(key=lambda x: x["overlap"])
+    reported = {p["id"] for group in (paras, breaks, loose) for p in group}
+    fingerprints = {pid: p.sha for pid, p in real.items() if pid in reported}
     return {"doc": skel.get("doc", ""), "lang": lang,
             "thesis": {"reader": reader.get("thesis", ""), "skeleton": skel.get("thesis", ""),
                        "overlap": overlap(reader.get("thesis", ""), skel.get("thesis", ""))},
-            "sections": secs, "paras": paras, "breaks": breaks, "loose": loose}
+            "sections": secs, "paras": paras, "breaks": breaks, "loose": loose, "fingerprints": fingerprints}
 
 
 def _cell(s: str) -> str:

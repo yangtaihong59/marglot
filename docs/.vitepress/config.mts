@@ -39,7 +39,7 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: false,
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/marglot/seal.svg' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/marglot/favicon.svg' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
     [

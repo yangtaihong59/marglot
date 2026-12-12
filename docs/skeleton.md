@@ -169,6 +169,8 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | warn | `missing_rel` | 非首句缺 rel |
 | warn | `stale` | 骨架过期：段指纹与正文不一致 |
 | warn | `missing_question` | 直接含段落的节缺 question |
+| warn / info | `blind_loose` | 最近一次中文盲读中读着散的段，附读者理由。正文指纹已变时降为 info，等重新盲读 |
+| warn / info | `blind_break` | 最近一次中文盲读中接不上的相邻句，附读者理由与后一句的编号。正文指纹已变时降为 info，等重新盲读 |
 | info | `uncovered` | 正文段落未写入骨架（图表块不报） |
 | info | `list_only` | 疑点：≥4 句的句子级段落，已填的句间 rel 只有展开 / 并列，没有因此、因为、对比、让步、递进——可能只有罗列、没有推理 |
 | info | `unframed_parallel` | 疑点：连续 ≥3 项并列（首项后接 rel=并列），首项及其前没有框架或主张句——可能缺一句点明这些并列项是什么 |
@@ -187,7 +189,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | info | `takes_gives` | 疑点：节写了 `takes`，而来源（`takes_from`；不写时为同一父节下的上一个非旁支节）没写 `gives`，或两者文字互不包含——请对照两者；旁支节不比对 |
 | info | `question_lead` | 疑点：节的 `takes_from` 写了它所回答的问题编号（“这一问”的入口节，接的是引言提出的问题；总结性节除外；依赖链上的方法、设置小节不报），而第一个子节之前没有自己的段，或首段既没标 `answers`、role 也不是路标 / 引入、首句也不是框架句：这一节可能缺一句点明它回答哪个问题的开头 |
 
-`list_only`、`unframed_parallel`、`takes_gives`、`question_lead` 及上表其余 info 是“疑点提示”：只提醒“这里可能衔接得不好”，不是规则。读过觉得没问题就不用改，更不要为了消掉提示把段落改写成八股。段的 `from` 只检查是否在词表内（不在则报 `unknown_rel`），它与上一段是否真的接得上无法由机器判断，交给盲读对照。
+`list_only`、`unframed_parallel`、`takes_gives`、`question_lead` 等 info 提醒读者复核衔接。盲读的 warn 也只记录读者的阅读感受。是否改稿由读者结合上下文判断，觉得衔接自然即可保留原文。段的 `from` 由检查程序核对词表（词表外报 `unknown_rel`），实际承接由盲读核对。
 
 ## 金字塔逐级审读（zoom）
 
@@ -211,6 +213,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 1. `blind-pack`：阅读包 Markdown，依次是作答说明、正文（节编号 `§0` 为前置，其余按层级 `1`、`1.2`、`1.2.3`；段编号 `[intro-01]`；句号 〔1〕〔2〕… 与 check 的切句一致；引用写成 `[文献]` / `[编号]`，链接写成〔代码链接〕（`\codeurl`）/〔链接〕（`\url{…}`、`\resultsurl` 等无参数链接宏），`\href` 只留文字，其余格式命令去掉只留文字，数学原样；跳过图表块）和 JSON 作答模板。读者要答：全文在回答什么（`thesis`）；每节接住上一节什么、交出什么（`sections[].takes/gives`）；每段一句话要点（`gist`）与上一段的关系（`from`）；段内哪些相邻句读不出衔接（`breaks: [{sentence: 后一句号码, why}]`）；读着散的段（`loose`：理由）。
 2. 派一个没看过骨架、也不读 skeleton.yaml 的代理（或人）读阅读包，写 reader.json。大稿用 `--out` 分块导出：每节自身的段为一块（无段的父节不成块），超过约 2000 字按段拆成 `2.1@1`、`2.1@2`…；块头只给节路径（标题取自正文）与上文末句，不给任何骨架内容；分块模板不问 thesis，拆开的节首块答 takes、末块答 gives。每块派一个读者，各自的作答一并交给 `blind-compare`（多次 `--reader`，按节合并 takes / gives，段依次连接）。
 3. `blind-compare`：报告按“全文 → 节间 → 段间 → 段内”排列：全文主旨对照；读者填了承接的节，与骨架的 takes / gives（没写时给 question / answer）并排；每段读者要点与骨架 claim 并排，按字符二元组重叠升序（只作排序参考，越靠前越可能不同），附读者与骨架的“承上”关系；读者标为断裂的相邻句（附前后句原文、骨架该句的 rel 与 link）；读者说读得散的段（附骨架 claim 与句间 rel）。报告写入状态目录后，在网页重新载入即可通过“盲读对照”叠加显示。
+4. `skeleton check` 和网页共用最近一次中文盲读的问题。报告的 `fingerprints` 按段编号记录正文指纹，取自生成报告时的稿件。指纹相同或旧报告缺少指纹时，读着散和句间断裂报 warn。指纹变动后，问题降为 info，显示“盲读（已改，待重新盲读）”。改稿后重新出阅读包、盲读并运行 `blind-compare`，覆盖旧报告后按新作答更新清单。断裂圆点可标在后一句上，缺对应的逐句骨架时标在段上。词面重叠只用于对照排序与叠加提示。
 
 **英文盲读（`--lang en`，只在里程碑跑）**：骨架只按中文写，英文由同步代理逐段翻译；同步或压页时删掉衔接句、合并句子，骨架在英文侧就失效了。`check` 的 `en_sentence_drop` 每轮都能低成本地点出可疑段；英文盲读贵，只在里程碑跑：投稿前、大改后整体同步英文之后。不每轮跑。
 
@@ -221,7 +224,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 ## 网页
 
 - 接口：`GET /api/papers/{pid}/skeleton/blind?doc=main[&lang=en]` → `{report}`：最近一次 blind-compare 的结果（没有时为 `null`；`lang=en` 为英文盲读）。
-- 接口：`GET /api/papers/{pid}/skeleton?doc=main` → `{skeleton, file, paras: {段落编号: {status, issues}}, issues, views: {by_question, claims, labels, reading, map, issues}}`；`by_question` / `claims` 与 `show --by-question` / `--claims` 同一份数据，`labels` 为 key 的可读形式，`reading` / `map` / `issues` 由 `marglot/ext/skeleton/reading.py` 生成（网页前端已不再使用）；没有骨架文件时 `skeleton` 与 `views` 为 `null`。
+- 接口：`GET /api/papers/{pid}/skeleton?doc=main` → `{skeleton, file, paras: {段落编号: {status, issues}}, issues, views: {by_question, claims, labels, reading, map, issues}}`。顶层 `issues` 与 `skeleton check --json` 一致。`by_question` / `claims` 与 `show --by-question` / `--claims` 同一份数据，`labels` 为 key 的可读形式，`reading` / `map` / `issues` 由 `marglot/ext/skeleton/reading.py` 生成（网页前端已不再使用）。没有骨架文件时 `skeleton` 与 `views` 为 `null`。
 - 应用“骨架”（启动器）：跟随焦点文档窗口。文本 / 导图两个视图共用同一棵树（全文主张 → 节 → 段 → 句）与头部的“盲读对照”开关，默认打开文本视图，浏览器记住上次的视图和开关偏好。
   - 文本：顶部是全文主张、`parts` 与问题列表；其下按层级缩进列出节（标题 + 一句答，展开后有问 / 接 / 交），节下是段（段作用小标签，按角色着色 + 主张一句），段可再展开到逐句骨架（句作用 + 要点）。默认节展开、段折叠，节和段都可单独折叠 / 展开，状态按论文与文档记在本浏览器。角色之外的标注（关系、key、问题归属、承接与要点、引用）默认隐藏，勾“显示标注”打开；引用显示为“→主场 res-06：…”，悬停看完整 claim，点它跳到主场段，超过两个时折叠为“引用 N 个主场”；待写段（planned）带虚线“待写”标记、claim 变淡；
   - 导图：横向树，左边是全文主张（根），往右依次是节、段主张、句；段与句前的小字是作用，按角色着色。默认只展开根和顶层节（其余折叠，折叠的节点右缘圆里写着子节点数），点节点右缘的小圆（节与根也可直接点节点）展开 / 收起，点段或句节点跳到正文窗口里的该段并闪烁。拖动平移、滚轮或“＋ / －”缩放、“适应窗口”回到整棵树入框；“全部展开”展开所有节点，“默认折叠”恢复默认。节点文字过长时截断，悬停看全文（段、节另附该节的答）。导图是手写 SVG，颜色取主题变量，深浅色都清楚；

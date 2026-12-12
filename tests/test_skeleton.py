@@ -459,6 +459,68 @@ def test_blind_pack_and_compare(paper, capsys, tmp_path):
         assert c.get("/api/papers/x/skeleton/blind").json() == {"report": None}
 
 
+def test_check_blind_issues(paper, capsys, tmp_path):
+    config, ms = paper
+    skel = filled(ms)
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    state = tmp_path / "state"
+    args = ("--config", str(config), "--paper", "x", "--state-dir", str(state))
+    report_path = state / "x" / "skeleton" / "blind-main.json"
+    reader_path = tmp_path / "reader.json"
+    reader = {"paras": [
+        {"id": "intro-01", "gist": "代价高昂"},
+        {"id": "intro-02", "breaks": [{"sentence": 2, "why": "少了过渡"}]},
+        {"id": "res-01", "loose": "主张不集中"},
+    ]}
+    reader_path.write_text(json.dumps(reader, ensure_ascii=False), encoding="utf-8")
+
+    def check(blind_only=False):
+        code, out = run(capsys, "skeleton", "check", *args, "--json")
+        assert code == 0
+        issues = json.loads(out)["issues"]
+        if blind_only:
+            return [i for i in issues if i["code"].startswith("blind_")]
+        return issues
+
+    main_tex = ms / "zh" / "main.tex"
+    sections = parse(main_tex)
+    assert check() == sk.check(skel, sections) == []
+    assert run(capsys, "skeleton", "blind-compare", *args, "--reader", str(reader_path))[0] == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["lang"] == "zh"
+    reported = {"intro-01", "intro-02", "res-01"}
+    assert report["fingerprints"] == {p.id: p.sha for s in sections for p in s.paras if p.id in reported}
+
+    warnings = [
+        {"level": "warn", "code": "blind_loose", "message": "盲读：读着散——主张不集中", "para": "res-01"},
+        {"level": "warn", "code": "blind_break", "message": "盲读：第 1→2 句接不上——少了过渡",
+         "para": "intro-02", "sentence": 2},
+    ]
+    assert check() == warnings
+    app = create_app(configmod.load(config), "x", state)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        payload = client.get("/api/papers/x/skeleton").raise_for_status().json()
+    assert payload["issues"] == warnings
+    assert all(payload["paras"][i["para"]] == {"status": "warn", "issues": [i]} for i in warnings)
+
+    intro = ms / "zh" / "sections" / "intro.tex"
+    intro.write_text(INTRO.replace("它更快", "它的计算更快").replace("结果一。", "结果一很快。"), encoding="utf-8")
+    assert check(blind_only=True) == [
+        {**i, "level": "info", "message": i["message"].replace("盲读：", "盲读（已改，待重新盲读）：")}
+        for i in warnings
+    ]
+
+    del report["fingerprints"]
+    del report["lang"]
+    report_path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    assert check(blind_only=True) == warnings
+
+    reader["paras"] = [reader["paras"][0]]
+    reader_path.write_text(json.dumps(reader, ensure_ascii=False), encoding="utf-8")
+    assert run(capsys, "skeleton", "blind-compare", *args, "--reader", str(reader_path))[0] == 0
+    assert check() == sk.check(skel, parse(main_tex))
+
+
 def test_blind_pack_blocks_and_merge(paper, capsys, tmp_path, monkeypatch):
     config, _ = paper
     out = tmp_path / "blocks"
@@ -865,7 +927,12 @@ def test_blind_pack_and_compare_en(paper, capsys, tmp_path):
             "- 后句：See Section [编号].\n\n") in out
     saved = json.loads((state / "x" / "skeleton" / "blind-main-en.json").read_text(encoding="utf-8"))
     assert saved["lang"] == "en" and not (state / "x" / "skeleton" / "blind-main.json").exists()
+    body = r"We propose a new method, and it is faster. See Section~\ref{sec:intro}."
+    assert saved["fingerprints"] == {"intro-02": fingerprint(body)}
+    code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--state-dir", str(state), "--json")
+    assert code == 0 and [i["code"] for i in json.loads(out)["issues"]] == ["en_sentence_drop"]
     app = create_app(configmod.load(config), "x", state)
     with TestClient(app, base_url="http://127.0.0.1:8790") as c:
         assert c.get("/api/papers/x/skeleton/blind?doc=main&lang=en").json()["report"] == saved
         assert c.get("/api/papers/x/skeleton/blind?doc=main").json() == {"report": None}
+        assert [i["code"] for i in c.get("/api/papers/x/skeleton").json()["issues"]] == ["en_sentence_drop"]
