@@ -83,14 +83,13 @@
 
     // ---------------------------------------------------------------- 卡片
     function replyHtml(note) {
-      const by = note.reply_by ? esc(note.reply_by) : '';
-      if (note.reply) {
-        const long = note.reply.length > 140;
-        return `<div class="note-reply${long ? ' clamp' : ''}"><span class="who">${by ? `${by} 回复` : '回复'}</span>${esc(note.reply)}</div>` +
-          (long ? '<button class="link reply-more" type="button">展开回复</button>' : '');
-      }
-      if (note.status !== 'open') return `<div class="note-reply">${by ? `<span class="who">${by}</span>` : ''}标记为${STATUS_NAME[note.status]}</div>`;
-      return '';
+      if (!note.reply && !note.declined) return '';
+      const by = note.reply_by ? esc(note.reply_by) + ' ' : '';
+      const label = note.declined ? '<span class="tagchip">未采纳</span>' : '';
+      const reply = note.reply || '';
+      const long = reply.length > 140;
+      return `<div class="note-reply${long ? ' clamp' : ''}"><span class="who">${by}回复</span>${label}${esc(reply)}</div>` +
+        (long ? '<button class="link reply-more" type="button">展开回复</button>' : '');
     }
     const aiAuthorHtml = (note) => note.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(note.author)}</span>`;
     function threadHtml(note) {
@@ -103,12 +102,8 @@
     }
     // 卡片底行：左边是标签与提示，右边是接受 / 再改与其他部分的按钮（如“改前 / 改后”）。
     function threadActionsHtml(note, extras) {
-      const kids = childrenOf.get(note.id) || [];
-      const last = kids.length ? kids[kids.length - 1] : note;
-      const canJudge = note.awaiting_human || (note.status !== 'closed' && last.reply && ['addressed', 'declined'].includes(last.status));
-      const acceptTitle = note.awaiting_human ? '接受这条批注，整串标为已接受' : '接受统筹的处理，这条批注标为已接受';
-      const judge = canJudge
-        ? `<button class="btn small act-accept" type="button" title="${acceptTitle}">接受</button>` +
+      const judge = displayStatus(note) === 'replied'
+        ? '<button class="btn small act-accept" type="button" title="接受并完结整串批注">接受</button>' +
           '<button class="btn small act-redo" type="button" title="追问或要求再改：作为这条批注的子回复，状态回到待处理">再改</button>' : '';
       const more = win.parts().map((p) => (p.noteActions ? p.noteActions(note) : '')).join('');
       return `<div class="note-actions">${extras}<span class="grow"></span>${judge}${more}</div>`;
@@ -124,7 +119,7 @@
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
       const status = displayStatus(note);
-      return `<article class="note st-${note.status}${hist ? ' hist' : ''}${note.author !== 'user' ? ' ai-note' : ''}" data-id="${note.id}">` +
+      return `<article class="note st-${status}${hist ? ' hist' : ''}${note.author !== 'user' ? ' ai-note' : ''}" data-id="${note.id}">` +
         `<div class="note-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>` +
         aiAuthorHtml(note) +
         (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
@@ -304,7 +299,7 @@
       if (el && el.hidden) { env.toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
       win.reveal(el);
       revealNote(n.id, false);
-      if (status === 'awaiting-human' && document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
+      if (status === 'replied' && document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
       env.toast(`${label} ${k + 1}/${list.length}：#${n.id}`);
       focusNote(n.id);
     }
@@ -423,7 +418,7 @@
       } catch (err) { env.toast(err.message, true); }
     }
     const deleteNote = (id) => { if (window.confirm(`删除批注 #${id}？`)) act(String(id), 'DELETE', '批注已删除'); };
-    const acceptThread = (id) => act(`${id}/accept`, 'POST', '已接受，这条批注标为已接受');
+    const acceptThread = (id) => act(`${id}/accept`, 'POST', '批注已完结');
 
     // 再改：追问作为子回复挂在原批注下，原批注回到待处理。
     function openFollowup(art, note) {
@@ -612,7 +607,7 @@
         notes: {
           visible: noteVisible,
           marksFor,
-          jumpAwaitingHuman: () => jumpNotes(1, 'awaiting-human'),
+          jumpReplied: () => jumpNotes(1, 'replied'),
           show(id) {
             const n = findNote(id);
             const el = n && rowElOfNote(n);

@@ -823,8 +823,16 @@ def test_check_blind_issues(paper, capsys, tmp_path):
     assert payload["issues"] == warnings
     assert all(payload["paras"][i["para"]] == {"status": "warn", "issues": [i]} for i in warnings)
 
+    dismiss = ("skeleton", "dismiss", *args, "--para", "intro-02/2", "--reason", "前句已经给出条件")
+    assert run(capsys, *dismiss)[0] == 0
+    assert check() == [
+        warnings[0],
+        {**warnings[1], "level": "info", "message": "盲读（误报：前句已经给出条件）：第 1→2 句接不上——少了过渡"},
+    ]
+    assert "[info] intro-02/2 盲读（误报：前句已经给出条件）" in run(capsys, "skeleton", "check", *args)[1]
     intro = ms / "zh" / "sections" / "intro.tex"
     intro.write_text(INTRO.replace("它更快", "它的计算更快").replace("结果一。", "结果一很快。"), encoding="utf-8")
+    assert run(capsys, *dismiss)[0] == 2
     assert check(blind_only=True) == [
         {**i, "level": "info", "message": i["message"].replace("盲读：", "盲读（已改，待重新盲读）：")}
         for i in warnings
@@ -834,11 +842,39 @@ def test_check_blind_issues(paper, capsys, tmp_path):
     del report["lang"]
     report_path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     assert check(blind_only=True) == warnings
+    assert run(capsys, "skeleton", "dismiss", *args, "--para", "res-01", "--reason", "同一主张")[0] == 0
+    assert json.loads(report_path.read_text())["fingerprints"] == {"res-01": fingerprint("结果一很快。")}
+    assert "误报：同一主张" in check(blind_only=True)[1]["message"]
 
     reader["paras"] = [reader["paras"][0]]
     reader_path.write_text(json.dumps(reader, ensure_ascii=False), encoding="utf-8")
     assert run(capsys, "skeleton", "blind-compare", *args, "--reader", str(reader_path))[0] == 0
     assert check() == sk.check(skel, parse(main_tex))
+
+
+def test_dismiss_only_matching_blind_warning(paper, capsys, tmp_path):
+    config, ms = paper
+    skel = filled(ms)
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel), encoding="utf-8")
+    args = ("skeleton", "dismiss", "--config", str(config), "--paper", "x", "--state-dir", str(tmp_path))
+    assert run(capsys, *args, "--para", "intro-02/2", "--reason", "已说明")[0] == 2
+    sections = parse(ms / "zh" / "main.tex")
+    reader = {"paras": [{"id": "intro-02", "loose": "散", "breaks": [
+        {"sentence": 2, "why": "甲"}, {"sentence": 3, "why": "乙"},
+    ]}]}
+    report = blind.compare(skel, sections, reader)
+    path = tmp_path / "x" / "skeleton" / "blind-main.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(report))
+    for extra in (("--reason", "理由"), ("--para", "intro-02/2"), ("--para", "intro-02/2", "--reason", "  "),
+                  ("--para", "intro-02/4", "--reason", "理由"), ("--para", "intro-02", "--reason", "理由", "--lang", "en")):
+        assert run(capsys, *args, *extra)[0] == 2
+    assert json.loads(path.read_text()) == report
+    assert run(capsys, *args, "--para", "intro-02/2", "--reason", " 已说明 ")[0] == 0
+    report["breaks"][0]["dismissed"] = "已说明"
+    assert json.loads(path.read_text()) == report
+    assert [(i["level"], i.get("sentence")) for i in sk.check(skel, sections, blind=report)] == [
+        ("warn", None), ("warn", 3), ("info", 2)]
 
 
 def test_blind_pack_blocks_and_merge(paper, capsys, tmp_path, monkeypatch):

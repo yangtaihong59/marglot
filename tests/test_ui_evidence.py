@@ -76,6 +76,7 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     page.click(f'{EV} [data-act="confirm"]')
     wait_until(page, f"document.querySelector('{EV} .ev-head').innerText.includes('已核实')")
     assert store.attestations()[-1]["kind"] == "author"
+    wait_until(page, "document.querySelector('#ev-chip').title.includes('待作者确认 0')")  # 正文窗口异步重载后再按 e
     page.click(f"{W1} .win-title")
     page.keyboard.press("e")
     wait_until(page, "document.querySelector('#toast').textContent.includes('没有待作者确认的证据')")

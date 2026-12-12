@@ -228,14 +228,17 @@ def test_thread_followup_accept_and_note_diff(live, browser):
     assert store.get(old)["status"] == "open"
     child = store.list(para_id=pid)[-1]
     assert child["parent_id"] == old
-    store.reply(child["id"], "addressed", "已压缩")
+    store.reply(child["id"], "replied", "保留原句", declined=True)
     page.reload(wait_until="networkidle")
     page.wait_for_selector(f"{W1} .doc-root > .row")
     center(page, card)
+    expect(page.locator(f"{card} .note-meta .st-replied")).to_have_text("待确认")
+    expect(page.locator(f"{card} .note-child .note-reply .tagchip")).to_have_text("未采纳")
     page.wait_for_selector(f"{card} .act-accept")
     page.click(f"{card} .act-accept")
     page.wait_for_selector(f"{card}.st-closed")
-    assert store.get(old)["status"] == "closed" and "已接受" in page.inner_text(card)
+    expect(page.locator(f"{card} .note-child .note-reply .tagchip")).to_have_text("未采纳")
+    assert store.get(old)["status"] == "closed" and "已完结" in page.inner_text(card)
     assert errors == []
     ctx.close()
 
@@ -261,16 +264,16 @@ def test_ai_notes_badges_filters_and_awaiting_human_jump(demo_cfg, tmp_path, bro
         page.goto(url)
         first_card = page.locator(f'{W1} .note[data-id="{first["id"]}"]')
         second_card = page.locator(f'{W1} .note[data-id="{second["id"]}"]')
-        awaiting = page.locator("#awaiting-human-next")
+        awaiting = page.locator("#replied-next")
         expect(first_card.locator(".note-meta .ai-author")).to_have_text("AI · Model A")
-        expect(first_card.locator(".note-meta .st-awaiting-human")).to_have_text("待你看")
+        expect(first_card.locator(".note-meta .st-replied")).to_have_text("待确认")
         expect(first_card.get_by_role("button", name="再改")).to_be_visible()
         expect(second_card.locator(".note-child .ai-author")).to_have_text("AI · Model C")
         expect(page.locator("#nv-chip")).to_have_text("待处理 1")
         expect(page.locator(f'{row(W1, "intro-01")} .note-count')).to_have_attribute(
             "title", "1 条批注（待处理 0）；点击展开或收起本段批注",
         )
-        expect(awaiting).to_have_text("待你看 2")
+        expect(awaiting).to_have_text("待确认 2")
 
         page.click("#pending-next")
         expect(page.locator(f'{W1} .note.active')).to_have_attribute("data-id", str(human["id"]))
@@ -280,12 +283,17 @@ def test_ai_notes_badges_filters_and_awaiting_human_jump(demo_cfg, tmp_path, bro
             expect(page.locator(f'{W1} .note.active')).to_have_attribute("data-id", str(note["id"]))
 
         second_card.get_by_role("button", name="接受").click()
-        expect(awaiting).to_have_text("待你看 1")
+        expect(awaiting).to_have_text("待确认 1")
         expect(second_card.locator(".note-child.st-closed")).to_be_visible()
         expect(page.locator("#nv-chip")).to_have_text("待处理 1")
 
         launch(page, "批注", keyboard=False)
-        page.select_option(".nl-status", label="待你看")
+        expect(page.locator('.nl-status option:not([value=""])')).to_have_text(["待处理", "待确认", "已完结"])
+        page.select_option(".nl-round", "all")
+        for label in ("待处理", "已完结", "待确认"):
+            page.select_option(".nl-status", label=label)
+            expect(page.locator(".nl-count")).to_have_text("1 条")
+            expect(page.locator(".nl-item .chip").first).to_have_text(label)
         expect(page.locator(".nl-item")).to_have_count(1)
         expect(page.locator(".nl-item .ai-author")).to_have_text("AI · Model A")
         page.locator(".nl-item").click()

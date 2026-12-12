@@ -171,8 +171,8 @@ def test_notes_list_jumps_to_window_and_paragraph(live_url, browser):
     # 段落滚入窗口可见区（平滑滚动）
     wait_until(page, f"""(() => {{ const r = document.querySelector('{ROWS}[data-pid="intro-03"]').getBoundingClientRect();
         const b = document.querySelector('{W1} .win-body').getBoundingClientRect(); return r.bottom > b.top && r.top < b.bottom; }})()""")
-    # 状态筛选：已处理的没有这条
-    page.select_option(".win .notes-pane .nl-status", "addressed")
+    # 状态筛选：待确认的没有这条
+    page.select_option(".win .notes-pane .nl-status", "replied")
     assert page.locator(item).count() == 0
     page.select_option(".win .notes-pane .nl-status", "")
     assert page.locator(item).count() == 1

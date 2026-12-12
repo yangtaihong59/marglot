@@ -17,7 +17,7 @@
   function notesWindow(host) {
     const { env } = host;
     const esc = env.esc;
-    const view = { round: host.state.round || 'focus', status: host.state.status || '' };
+    const view = { round: host.state.round || 'focus', status: STATUS_NAME[host.state.status] ? host.state.status : '' };
     host.body.innerHTML = '<div class="app-pane notes-pane"><div class="nl-tools">' +
       `<select class="nl-round" aria-label="轮次">${ROUNDS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` +
       `<select class="nl-status" aria-label="状态"><option value="">全部状态</option>${Object.entries(STATUS_NAME).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` +
@@ -72,11 +72,13 @@
     function itemHtml(n, replies) {
       const status = displayStatus(n);
       const author = n.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(n.author)}</span>`;
-      return `<button type="button" class="nl-item st-${n.status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
+      return `<button type="button" class="nl-item st-${status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
         `<span class="nl-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>${author}` +
         `<span class="nl-para">${esc(n.para_id)}</span><span class="muted">#${n.id} · 第 ${n.round} 轮${replies ? ` · 追问 ${replies}` : ''}</span></span>` +
         (n.quote ? `<span class="nl-quote">“${esc(clip(n.quote, 60))}”</span>` : '') +
-        `<span class="nl-text">${esc(clip(n.text, 120))}</span></button>`;
+        `<span class="nl-text">${esc(clip(n.text, 120))}</span>` +
+        (n.declined ? `<span class="nl-quote"><span class="tagchip">未采纳</span> ${esc(clip(n.reply, 120))}</span>` : '') +
+        '</button>';
     }
 
     // ---------------------------------------------------------------- 点条目：到文档窗口里显示这条批注

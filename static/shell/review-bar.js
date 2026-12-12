@@ -1,4 +1,4 @@
-// 顶栏的审阅部分：待处理与待你看的批注、阅读进度与未读跳转（u / p）、“N 段读后有改动”（i）、提交批注。
+// 顶栏的审阅部分：待处理与待确认的批注、阅读进度与未读跳转（u / p）、“N 段读后有改动”（i）、提交批注。
 // 进度与跳转跟随焦点文档窗口（焦点不在文档窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
 // “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有文档窗口也照常显示）。
 'use strict';
@@ -41,18 +41,18 @@
     stale.title = `${p.stale} 段在标为已读之后被改过（按未读计）。点击或按 i 逐段跳过去并展开“标为已读时 → 现在”的差异，看完点“重新标为已读”`;
   }
 
-  // 待处理计已提交批注，待你看也计本轮批注。
+  // 待处理计已提交批注，待确认也计本轮批注。
   function updatePending(i) {
     const store = i && env.review(i.pid);
-    const notes = store ? store.notesOf(i.doc) : [];
+    const notes = store ? store.notesOf(i.doc).filter((n) => !n.parent_id) : [];
     const open = notes.filter((n) => displayStatus(n) === 'open' && !store.editable(n)).length;
     $('#pending-group').hidden = open === 0;
     $('#nv-chip').textContent = `待处理 ${open}`;
     $('#nv-chip').title = `已提交且待统筹处理 ${open} 条；j / k 在焦点窗口里逐条跳转`;
-    const awaiting = notes.filter((n) => n.awaiting_human).length;
-    const chip = $('#awaiting-human-next');
-    chip.hidden = awaiting === 0;
-    chip.textContent = `待你看 ${awaiting}`;
+    const replied = notes.filter((n) => displayStatus(n) === 'replied').length;
+    const chip = $('#replied-next');
+    chip.hidden = replied === 0;
+    chip.textContent = `待确认 ${replied}`;
   }
 
   function updateSubmit(store) {
@@ -167,7 +167,7 @@
     $('#submit-list').addEventListener('click', onListClick);
     $('#pending-prev').addEventListener('click', () => press('KeyK'));
     $('#pending-next').addEventListener('click', () => press('KeyJ'));
-    $('#awaiting-human-next').addEventListener('click', () => target()?.inst.win.part('notes').jumpAwaitingHuman());
+    $('#replied-next').addEventListener('click', () => target()?.inst.win.part('notes').jumpReplied());
     $('#unread-prev').addEventListener('click', () => press('KeyP'));
     $('#unread-next').addEventListener('click', () => press('KeyU'));
     $('#stale-next').addEventListener('click', () => press('KeyI'));

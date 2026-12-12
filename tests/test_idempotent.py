@@ -69,7 +69,7 @@ def test_migration_adds_column_and_keeps_data(tmp_path):
     path = tmp_path / "annotations.sqlite"
     old = Store(path, "demo-paper")
     old.create(para_id="p1", quote="q", text="旧批注")
-    old.reply(1, "addressed", "好")
+    old.reply(1, "replied", "好")
     with sqlite3.connect(path) as conn:  # 退回到没有 client_request_id 的旧结构
         conn.execute("DROP INDEX annotations_client_request")
         conn.execute("ALTER TABLE annotations DROP COLUMN client_request_id")

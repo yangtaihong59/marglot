@@ -24,7 +24,7 @@ def demo(demo_cfg, tmp_path):
         "a": store.create(para_id="intro-01", text="同段第一条")["id"],
         "b": store.create(para_id="intro-01", lang="zh", quote="并排阅读", text="同段第二条")["id"],
     }
-    store.reply(ids["a"], "addressed", "已改")
+    store.reply(ids["a"], "replied", "已改")
     server, thread, url = serve(app)
     yield url, ids
     server.should_exit = True

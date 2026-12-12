@@ -60,8 +60,8 @@
       if (!paras.has(key)) paras.set(key, { breaks: [] });
       return paras.get(key);
     };
-    for (const b of report.breaks) para(b.id).breaks.push(b);
-    for (const l of report.loose) para(l.id).loose = l;
+    for (const b of report.breaks) if (!b.dismissed) para(b.id).breaks.push(b);
+    for (const l of report.loose) if (!l.dismissed) para(l.id).loose = l;
     return { thesis: report.thesis.reader, sections: new Map(report.sections.map((s) => [s.ref, s])), paras };
   }
   env.on('reload', (e) => {
@@ -231,7 +231,7 @@
         loadId += 1;
         data = null;
         clearStory();
-        head.innerHTML = '';
+        head.innerHTML = ''; host.tools.innerHTML = '';
         tree.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>';
         return;
       }
@@ -243,7 +243,7 @@
         mindView = null;
         data = null;
         clearStory();
-        head.innerHTML = '';
+        head.innerHTML = ''; host.tools.innerHTML = '';
         tree.innerHTML = '';
       }
       const { pid, doc } = src;
@@ -340,27 +340,34 @@
       const storyView = tab === 'story' && !!data.skeleton;
       card.hidden = !story || (!!data.skeleton && !storyView);
       tree.hidden = storyView;
-      if (data.error) { head.innerHTML = ''; tree.innerHTML = `<p class="doc-error">载入失败：${esc(data.error)}</p>`; return; }
+      if (data.error) { head.innerHTML = ''; host.tools.innerHTML = ''; tree.innerHTML = `<p class="doc-error">载入失败：${esc(data.error)}</p>`; return; }
       if (!data.skeleton) {
-        head.innerHTML = '';
+        head.innerHTML = ''; host.tools.innerHTML = '';
         tree.innerHTML = `<p class="muted skel-empty">这个文档还没有骨架文件（${esc(data.file)}）。用命令生成空骨架：<br>` +
           `<code>python -m marglot skeleton extract --paper ${esc(src.pid)} --doc ${esc(src.doc)} [--sentences] &gt; ${esc(data.file)}</code></p>`;
         return;
       }
       const counts = { error: 0, warn: 0, info: 0 };
       for (const i of data.issues) counts[i.level] += 1;
-      head.innerHTML = `<div class="seg skel-tabs" role="group" aria-label="视图">` +
+      // 视图切换放在窗口标题栏（同文档窗口的中 / 双 / 英），下面一行只留问题计数、筛选与导图工具
+      host.tools.innerHTML = `<div class="seg skel-tabs" role="group" aria-label="视图">` +
         TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}` +
-          (k === 'story' && storyStale() ? '<span class="skel-tab-stale" title="骨架待对齐">●</span>' : '') + '</button>').join('') + '</div>' +
-        Object.entries(counts).filter(([, c]) => c).map(([lv, c]) => `<span class="badge ${statusCls(lv) || 'plain'}">${LEVEL_NAME[lv]} ${c}</span>`).join('');
+          (k === 'story' && storyStale() ? '<span class="skel-tab-stale" title="骨架待对齐">●</span>' : '') + '</button>').join('') + '</div>';
+      head.innerHTML = Object.entries(counts).filter(([, c]) => c).map(([lv, c]) => `<span class="badge ${statusCls(lv) || 'plain'}">${LEVEL_NAME[lv]} ${c}</span>`).join('');
       if (storyView) return;
       head.innerHTML +=
         `<label class="skel-opt"><input type="checkbox" data-opt="only"${onlyIssues ? ' checked' : ''}> 只看有问题的</label>` +
         (tab === 'text' ? `<label class="skel-opt"><input type="checkbox" data-opt="ann"${showAnn ? ' checked' : ''}> 显示标注</label>` : '') +
-        blindControls();
+        blindControls() + (tab === 'mind' ? mindTools() : '');
       app.classList.toggle('ann', showAnn);
       if (tab === 'mind') { tree.innerHTML = mindShell(); drawMind(); }
       else tree.innerHTML = introHtml() + sectionTree(data.skeleton.sections).map(nodeHtml).join('');
+    }
+
+    function mindTools() {
+      const btn = (act, label, tip) => `<button type="button" data-mind="${act}" title="${tip}">${label}</button>`;
+      return '<div class="skel-mind-tools">' + btn('in', '＋', '放大') + btn('out', '－', '缩小') + btn('fit', '适应窗口', '适应窗口') +
+        btn('all', '全部展开', '展开全部节点') + btn('reset', '默认折叠', '恢复默认的展开状态') + '</div>';
     }
 
     function blindControls() {
@@ -568,10 +575,7 @@
     }
 
     function mindShell() {
-      const btn = (act, label, tip) => `<button type="button" data-mind="${act}" title="${tip}">${label}</button>`;
-      return '<div class="skel-mind"><svg class="skel-mind-svg"><g class="skel-mind-g"></g></svg>' +
-        '<div class="skel-mind-tools">' + btn('in', '＋', '放大') + btn('out', '－', '缩小') + btn('fit', '适应窗口', '适应窗口') +
-        btn('all', '全部展开', '展开全部节点') + btn('reset', '默认折叠', '恢复默认的展开状态') + '</div></div>';
+      return '<div class="skel-mind"><svg class="skel-mind-svg"><g class="skel-mind-g"></g></svg></div>';
     }
 
     function drawMind() {
@@ -747,9 +751,11 @@
         drawMind();
       } else jump(node.dataset.para);
     }
-    host.body.addEventListener('click', (ev) => {
+    host.tools.addEventListener('click', (ev) => {
       const b = ev.target.closest('.skel-tabs button');
-      if (b) { setTab(b.dataset.tab); return; }
+      if (b) setTab(b.dataset.tab);
+    });
+    host.body.addEventListener('click', (ev) => {
       const tool = ev.target.closest('[data-mind]');
       if (tool) { mindAction(tool.dataset.mind); return; }
       const node = ev.target.closest('.skel-mn');

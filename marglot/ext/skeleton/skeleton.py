@@ -352,7 +352,12 @@ def _check_blind(report: dict, actual: dict[str, Para], issues: list[dict]) -> N
     def add(item, code, message, **where):
         pid = item["id"]
         changed = pid in fingerprints and pid in actual and fingerprints[pid] != actual[pid].sha
-        level, prefix = ("info", "盲读（已改，待重新盲读）：") if changed else ("warn", "盲读：")
+        if changed:
+            level, prefix = "info", "盲读（已改，待重新盲读）："
+        elif reason := item.get("dismissed"):
+            level, prefix = "info", f"盲读（误报：{reason}）："
+        else:
+            level, prefix = "warn", "盲读："
         issues.append(issue(level, code, f"{prefix}{message}——{item['why']}", para=pid, **where))
 
     for item in report["loose"]:

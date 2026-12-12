@@ -4,8 +4,8 @@
 'use strict';
 (function () {
   const stores = new Map();
-  const statusNames = Object.freeze({ open: '待处理', 'awaiting-human': '待你看', addressed: '已处理', declined: '不采纳', closed: '已接受' });
-  const displayStatus = (note) => note.awaiting_human ? 'awaiting-human' : note.status;
+  const statusNames = Object.freeze({ open: '待处理', replied: '待确认', closed: '已完结' });
+  const displayStatus = (note) => note.awaiting_human ? 'replied' : note.status;
 
   function of(pid, env) {
     if (!stores.has(pid)) stores.set(pid, createStore(pid, env));

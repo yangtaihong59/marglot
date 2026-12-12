@@ -14,6 +14,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 from conftest import serve, single_doc_layout, wait_until  # noqa: E402
 from test_ui_shell import launch, open_shell  # noqa: E402
+from marglot.cli import main  # noqa: E402
 from marglot.ext.skeleton import blind_file, skeleton as sk, story  # noqa: E402
 from marglot.server import create_app  # noqa: E402
 
@@ -30,7 +31,7 @@ def open_skeleton(browser, skeleton_url, prefs: dict | None = None):
     for key, value in (prefs or {}).items():
         page.evaluate("([k, v]) => localStorage.setItem('paper-review:' + k, v)", [key, value])
     launch(page, "骨架")
-    page.wait_for_selector(f"{APP} .skel-tabs")
+    page.wait_for_selector(".win-tools .skel-tabs")
     return ctx, page, errors
 
 
@@ -125,15 +126,15 @@ def launch_blind_demo(page, url):
     page.goto(url, wait_until="networkidle")
     page.wait_for_selector(".win[data-id=w1] .row")
     launch(page, "骨架")
-    page.wait_for_selector(f"{APP} .skel-tabs")
+    page.wait_for_selector(".win-tools .skel-tabs")
 
 
 def test_only_two_tabs_without_blind_report(blind_demo):
     page, url, _ = blind_demo
     launch_blind_demo(page, url)
-    tabs = page.eval_on_selector_all(f"{APP} .skel-tabs button", "els => els.map((e) => e.textContent)")
+    tabs = page.eval_on_selector_all(".win-tools .skel-tabs button", "els => els.map((e) => e.textContent)")
     assert tabs == ["主旨", "文本", "导图"]
-    assert page.get_attribute(f"{APP} [data-tab=text]", "aria-pressed") == "true"
+    assert page.get_attribute(".win-tools .skel-tabs [data-tab=text]", "aria-pressed") == "true"
     expect(page.locator(BLIND)).to_be_disabled()
     assert "skeleton blind-compare" in page.locator(BLIND).get_attribute("title")
     expect(page.get_by_role("button", name="盲读", exact=True)).to_have_count(0)
@@ -146,7 +147,7 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     path = skeleton.with_name("story.md")
     card = page.get_by_role("region", name="主旨", exact=True)
     expect(card).to_be_hidden()  # 主旨与文本、导图并列，是一个视图，不再压在文本上方
-    page.locator(f"{APP} [data-tab=story]").click()
+    page.locator(".win-tools .skel-tabs [data-tab=story]").click()
     expect(page.locator(f"{APP} .skel-tree")).to_be_hidden()
     expect(card.get_by_text("还没有主旨文件")).to_be_visible()
     card.get_by_role("button", name="新建", exact=True).click()
@@ -165,7 +166,7 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     expect(card.get_by_text("复测采用同一设置。")).to_be_visible()
     expect(card.get_by_text("骨架待对齐")).to_be_visible()
     expect(card.get_by_role("listitem")).to_have_count(6)
-    expect(page.locator(f"{APP} [data-tab=story] .skel-tab-stale")).to_have_count(1)
+    expect(page.locator(".win-tools .skel-tabs [data-tab=story] .skel-tab-stale")).to_have_count(1)
     assert path.read_text(encoding="utf-8") == text
 
     story.ack(skeleton, text)
@@ -173,7 +174,7 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     expect(card.get_by_text("复测采用同一设置。")).to_be_visible()
     expect(card.get_by_text("骨架待对齐")).to_have_count(0)
     expect(page.locator(f"{APP} .skel-tab-stale")).to_have_count(0)
-    page.locator(f"{APP} [data-tab=mind]").click()
+    page.locator(".win-tools .skel-tabs [data-tab=mind]").click()
     expect(card).to_be_hidden()
     expect(page.locator(f"{APP} .skel-tree")).to_be_visible()
 
@@ -195,7 +196,7 @@ def test_part_labels_and_stale_sentences_in_both_views(blind_demo):
     fresh.locator("summary .skel-rb").click()
     expect(fresh.locator(".skel-sents li")).to_have_css("opacity", "1")
 
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     expect(page.locator(f'{APP} [data-key="root"] > title')).to_contain_text("分：F 统一测量 · Q1 同一设置 · Q2 怎样比较")
     para = page.locator(f'{APP} [data-key="p:blind-02"]')
     expect(para.locator("title")).to_contain_text("支撑：Q1 同一设置")
@@ -229,7 +230,7 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     for line in ("两次观测之间少了比较条件。", "前句：先取得复测值。", "后句：然后与基准比较。"):
         expect(gap.get_by_text(line, exact=True)).to_be_visible()
 
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     mind = page.locator(f"{APP} .skel-mind")
     node = mind.locator('[data-key="p:blind-01"]')
     expect(node).to_have_class("skel-mn k-para blind-low")
@@ -248,7 +249,7 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     page.check(FILTER)
     expect(mind.locator(".skel-mn.k-para")).to_have_count(3)
     expect(mind.locator('[data-para="blind-03"].k-sent')).to_have_count(2)
-    page.click(f"{APP} [data-tab=text]")
+    page.click(".win-tools .skel-tabs [data-tab=text]")
     assert text.locator(".skel-para > summary").evaluate_all("(els) => els.map((e) => e.dataset.para)") == [
         "blind-01", "blind-02", "blind-03",
     ]
@@ -281,7 +282,7 @@ def test_blind_issue_marks_in_both_views(blind_demo):
     expect(text.locator('li[data-para="blind-03"][data-sent="1"] .skel-dot')).to_have_count(0)
     expect(text.locator('li[data-para="blind-03"][data-sent="2"] .skel-dot.warn')).to_be_visible()
 
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     mind = page.locator(f"{APP} .skel-mind")
     for pid in ("blind-02", "blind-03", "blind-04"):
         expect(mind.locator(f'[data-key="p:{pid}"] .skel-mdot.warn')).to_be_visible()
@@ -290,6 +291,30 @@ def test_blind_issue_marks_in_both_views(blind_demo):
     expect(mind.locator('[data-key="t:blind-03:2"] .skel-mdot.warn')).to_be_visible()
     mind.locator('[data-key="p:blind-04"] .skel-mt').click()
     expect(mind.locator('[data-key="p:blind-04"] .skel-mdot.warn')).to_be_visible()
+
+
+def test_dismissed_blind_marks_in_both_views(blind_demo, demo_cfg, tmp_path):
+    page, url, output = blind_demo
+    output.write_bytes(BLIND_FIXTURE.read_bytes())
+    for target in ("blind-02", "blind-03/2"):
+        assert main(["skeleton", "dismiss", "--config", str(demo_cfg.path), "--paper", "demo",
+                     "--state-dir", str(tmp_path / "state"), "--para", target, "--reason", "前文已说明"]) == 0
+    launch_blind_demo(page, url)
+    page.check(BLIND)
+    text = page.locator(f"{APP} .skel-tree")
+    for pid in ("blind-02", "blind-03"):
+        summary = text.locator(f'summary[data-para="{pid}"]')
+        assert "误报：前文已说明" in summary.locator(".skel-dot.info").get_attribute("title")
+        summary.locator(".skel-rb").click()
+    expect(text.locator('li[data-sent="2"] .skel-dot.info')).to_be_visible()
+    expect(text.locator(".skel-blind-loose, .skel-blind-break, .skel-blind-gap")).to_have_count(0)
+
+    page.click(".win-tools [data-tab=mind]")
+    mind = page.locator(f"{APP} .skel-mind")
+    expect(mind.locator('[data-key="p:blind-02"] .skel-mdot.info')).to_be_visible()
+    mind.locator('[data-key="p:blind-03"] .skel-mt').click()
+    expect(mind.locator('[data-key="t:blind-03:2"] .skel-mdot.info')).to_be_visible()
+    expect(mind.locator(".skel-blind-loose, .skel-blind-break, .skel-mbreak, [data-para] .skel-mdot.warn")).to_have_count(0)
 
 
 def test_blind_language_and_unaligned_english_break(blind_demo):
@@ -310,7 +335,7 @@ def test_blind_language_and_unaligned_english_break(blind_demo):
     detail.locator("summary").click()
     expect(detail.get_by_text("前句：Measure again.")).to_be_visible()
     expect(page.locator(f"{APP} .skel-blind-gap")).to_have_count(0)
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     broken = page.locator(f'{APP} .skel-mn[data-key="p:blind-03"]')
     expect(broken.locator(".skel-mblind.skel-blind-break")).to_have_count(1)
     broken.locator(".skel-mt").click()
@@ -320,7 +345,7 @@ def test_blind_language_and_unaligned_english_break(blind_demo):
 @pytest.mark.parametrize("old", ["read", "tree", "map", "issues", "question", "claims", "blind"])
 def test_old_view_pref_maps_to_text(browser, skeleton_url, old):
     ctx, page, _ = open_skeleton(browser, skeleton_url, {"plugin:skeleton:view": f'"{old}"'})
-    assert page.get_attribute(f"{APP} [data-tab=text]", "aria-pressed") == "true"
+    assert page.get_attribute(".win-tools .skel-tabs [data-tab=text]", "aria-pressed") == "true"
     assert page.locator(f"{APP} .skel-mind").count() == 0
     ctx.close()
 
@@ -359,7 +384,7 @@ def test_issue_marks_in_both_views(browser, skeleton_url):
     page.check(f"{APP} [data-opt=only]")
     wait_until(page, f"document.querySelectorAll('{APP} .skel-issue').length > 0")
     assert 0 < page.locator(f"{APP} .skel-para").count() < 5
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     page.wait_for_selector(f"{APP} .skel-mn")
     assert page.locator(f"{APP} .skel-mdot").count() > 0
     assert page.locator(f"{APP} .skel-mn.has-info, {APP} .skel-mn.has-warn, {APP} .skel-mn.has-error").count() > 0
@@ -368,7 +393,7 @@ def test_issue_marks_in_both_views(browser, skeleton_url):
 
 def test_mind_map_render_toggle_and_jump(browser, skeleton_url):
     ctx, page, errors = open_skeleton(browser, skeleton_url)
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     page.wait_for_selector(f"{APP} .skel-mn")
     assert page.locator(f"{APP} .skel-mn.k-root").count() == 1
     sections = page.locator(f"{APP} .skel-mn.k-sec").count()
@@ -395,7 +420,7 @@ def test_mind_map_render_toggle_and_jump(browser, skeleton_url):
 
 def test_mind_map_pan_and_zoom(browser, skeleton_url):
     ctx, page, _ = open_skeleton(browser, skeleton_url)
-    page.click(f"{APP} [data-tab=mind]")
+    page.click(".win-tools .skel-tabs [data-tab=mind]")
     page.wait_for_selector(f"{APP} .skel-mn")
     g = f"{APP} .skel-mind-g"
     before = page.get_attribute(g, "transform")
@@ -423,5 +448,5 @@ def test_margin_click_opens_text_view_at_para(browser, skeleton_url):
     page.wait_for_selector(f"{APP} .skel-mn")
     page.click(f'.win[data-id=w1] .skel-margin[data-skel-para="{PARA}"]')
     page.wait_for_selector(f'{APP} .skel-para > summary[data-para="{PARA}"].skel-flash, {APP} .skel-para[data-para="{PARA}"].skel-flash')
-    assert page.get_attribute(f"{APP} [data-tab=text]", "aria-pressed") == "true"
+    assert page.get_attribute(".win-tools .skel-tabs [data-tab=text]", "aria-pressed") == "true"
     ctx.close()

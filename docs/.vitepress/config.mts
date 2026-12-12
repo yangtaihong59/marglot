@@ -34,7 +34,7 @@ const sidebar = [
 export default defineConfig({
   lang: 'zh-CN',
   title: 'Marglot · 朱批',
-  description: '中英双语 LaTeX 论文的本地对照审阅工具：逐段并排阅读、页边批注、按轮修改与回复。',
+  description: '人与 AI 共同写作 LaTeX 论文的本地工作台：作者读稿、批注、定方向，AI 经命令行与 MCP 改稿、编译、回复。',
   base: '/marglot/',
   cleanUrls: true,
   lastUpdated: false,

@@ -10,7 +10,7 @@ from pathlib import Path
 from ...store import STATUSES, Store, StoreError
 
 LANG_NAME = {"zh": "中文", "en": "英文", "both": "中英", "auto": "自动"}
-STATUS_NAME = {"open": "待处理", "addressed": "已处理", "declined": "不采纳", "closed": "已接受"}
+STATUS_NAME = {"open": "待处理", "replied": "待确认", "closed": "已完结"}
 UTC8 = timezone(timedelta(hours=8))
 
 
@@ -185,7 +185,7 @@ def markdown(payload: dict) -> str:
         lines.append(f"本轮提交于 {local_time(info['submitted_at'])}（UTC+8）。")
     elif payload["round"] != "all":
         lines.append("本轮尚未提交（用户可能仍在批注）。")
-    lines += ["", "回复：`python -m marglot reply --paper <论文> --id <编号> --status addressed|declined --reply \"…\"`。", ""]
+    lines += ["", "回复：`python -m marglot reply --paper <论文> --id <编号> --status replied [--declined] --reply \"…\"`。", ""]
     if not payload["annotations"]:
         lines += ["（没有符合条件的批注。）", ""]
         return "\n".join(lines)
@@ -250,9 +250,10 @@ def note_lines(note: dict, followup: bool = False, context: bool = False) -> lis
             lines.append(f"{indent}> {quote_line}")
     for text_line in note["text"].splitlines():
         lines.append(f"{indent}{text_line}" if text_line.strip() else "")
-    if note.get("reply"):
+    if note["reply"] or note["declined"]:
         who = f"{note['reply_by']} 回复" if note.get("reply_by") else "回复"
-        lines.append(f"{indent}- {who}（{status}，{local_time(note.get('replied_at'))}）：{note['reply']}")
+        label = "未采纳，" if note["declined"] else ""
+        lines.append(f"{indent}- {who}（{label}{local_time(note.get('replied_at'))}）：{note['reply'] or ''}")
     return lines
 
 
@@ -270,7 +271,7 @@ def write_export(payload: dict, md: str, out_dir: Path) -> tuple[Path, Path]:
 
 
 def load_batch(path: Path) -> list[dict]:
-    """批量回复文件：[{"id": 3, "status": "addressed", "reply": "…"}, …] 或 {"replies": [...]}。"""
+    """批量回复文件：[{"id": 3, "reply": "…"}, …] 或 {"replies": [...]}。"""
     data = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
         data = data.get("replies", data.get("annotations"))

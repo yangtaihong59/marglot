@@ -222,6 +222,25 @@ def compare(skel: dict, sections: list[Section], reader: dict, lang: str = "zh",
             "sections": secs, "paras": paras, "breaks": breaks, "loose": loose, "fingerprints": fingerprints}
 
 
+def dismiss(report: dict, sections: list[Section], target: str, reason: str) -> None:
+    """按 check 的位置标记单条误报。没有指纹的旧报告从本次标记起跟踪该段。"""
+    pid, sep, sentence = target.partition("/")
+    items = report["breaks"] if sep else report["loose"]
+    matches = [i for i in items if i["id"] == pid and (not sep or str(i["sentence"]) == sentence)]
+    if not matches:
+        raise ValueError(f"{target} 没有对应的盲读警告")
+    if len(matches) > 1:
+        raise ValueError(f"{target} 有多条盲读警告，无法唯一定位")
+    para = next((p for s in sections for p in s.paras if p.id == pid), None)
+    if para is None:
+        raise ValueError(f"正文里没有段 {pid}")
+    fingerprints = report.setdefault("fingerprints", {})
+    current = para.sha
+    if fingerprints.setdefault(pid, current) != current:
+        raise ValueError(f"{pid} 已改，待重新盲读")
+    matches[0]["dismissed"] = reason
+
+
 def _cell(s: str) -> str:
     return (s or "—").replace("|", "\\|").replace("\n", " ")
 

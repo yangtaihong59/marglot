@@ -92,7 +92,7 @@ def test_pages_off(cfg, tmp_path):
 
 
 @pytest.mark.parametrize("name,argv", [("export-md", ["export", "--paper", "example", "--no-locations"]),
-                                       ("export-md", ["reply", "--paper", "example", "--id", "1", "--status", "addressed"]),
+                                       ("export-md", ["reply", "--paper", "example", "--id", "1", "--status", "replied"]),
                                        ("export-md", ["dedupe", "--paper", "example"]),
                                        ("init-docs", ["init-docs", "--paper", "example"])])
 def test_cli_plugin_commands_off(tmp_path, plugins_off, capsys, name, argv):

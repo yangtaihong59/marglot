@@ -291,13 +291,13 @@ button.bar-chip:hover { background: var(--fill-2); color: var(--text); }
   font-variant-numeric: tabular-nums;
 }
 .nv-chip:hover { color: var(--text); background: var(--fill-2); }
-.awaiting-human-chip, .awaiting-human-chip:hover {
-  color: var(--ai-note);
-  background: color-mix(in srgb, var(--ai-note) var(--soft), transparent);
+.replied-chip, .replied-chip:hover {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) var(--soft), transparent);
   padding-inline: var(--s-2);
   flex-shrink: 0;
 }
-.awaiting-human-chip:hover { background: color-mix(in srgb, var(--ai-note) calc(var(--soft) + 6%), transparent); }
+.replied-chip:hover { background: color-mix(in srgb, var(--green) calc(var(--soft) + 6%), transparent); }
 /* “N 段读后有改动”：标为已读后又被改过的段，橙色提示；手机上用短文字 */
 .stale-chip, .stale-chip:hover { margin-left: var(--s-1); color: var(--orange); background: color-mix(in srgb, var(--orange) var(--soft), transparent); }
 .stale-chip .lbl-short { display: none; }
@@ -801,7 +801,7 @@ table.tex-table .table-wrap { margin: 0; }
 .note:hover { background: var(--fill-2); }
 .note.ai-note { background: color-mix(in srgb, var(--ai-note) var(--soft), var(--surface)); }
 .note.ai-note:hover { background: color-mix(in srgb, var(--ai-note) calc(var(--soft) + 4%), var(--surface)); }
-.note.st-addressed, .note.st-declined, .note.st-closed { color: var(--text-2); }
+.note.st-replied, .note.st-closed { color: var(--text-2); }
 .note.active { box-shadow: 0 0 0 2px var(--accent); }
 /* 段下批注卡与段落共用内容边界 */
 .row > .notes > .note { margin-inline: calc(-1 * var(--bleed)); padding-inline: var(--bleed); }
@@ -820,14 +820,12 @@ table.tex-table .table-wrap { margin: 0; }
   padding: 0;
   white-space: nowrap;
 }
-.chip.st-open, .chip.st-awaiting-human, .chip.st-addressed, .chip.st-declined, .chip.st-closed { color: color-mix(in srgb, var(--badge-c) 88%, var(--text)); font-weight: 600; }
-.chip.st-open::before, .chip.st-awaiting-human::before, .chip.st-addressed::before, .chip.st-declined::before, .chip.st-closed::before {
+.chip.st-open, .chip.st-replied, .chip.st-closed { color: color-mix(in srgb, var(--badge-c) 88%, var(--text)); font-weight: 600; }
+.chip.st-open::before, .chip.st-replied::before, .chip.st-closed::before {
   content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--badge-dot, var(--badge-c));
 }
 .chip.st-open { --badge-c: var(--orange); --badge-dot: var(--dot-orange); }
-.chip.st-awaiting-human { --badge-c: var(--ai-note); }
-.chip.st-addressed { --badge-c: var(--green); --badge-dot: var(--dot-green); }
-.chip.st-declined { --badge-c: var(--gray); --badge-dot: var(--dot-gray); }
+.chip.st-replied { --badge-c: var(--green); --badge-dot: var(--dot-green); }
 .chip.st-closed { --badge-c: var(--gray); --badge-dot: var(--dot-gray); }
 
 .chip.locked { color: var(--faint); }
@@ -864,6 +862,7 @@ table.tex-table .table-wrap { margin: 0; }
   white-space: pre-wrap;
 }
 .note .note-reply { background: color-mix(in srgb, var(--surface) 72%, transparent); }
+.note-reply .tagchip { margin-right: .5em; }
 .note-reply .who { font-weight: 600; margin-right: .5em; color: var(--text); }
 .note .link { color: var(--link); padding: 0 2px; font-size: var(--t-12); }
 .note .link.danger, .link.danger { color: var(--red); }
@@ -1046,7 +1045,7 @@ dialog p { margin: 0 0 var(--s-2); }
 .sl-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sl-status { font-size: var(--t-11); color: var(--faint); }
 .sl-status.st-open { color: var(--orange); }
-.sl-status.st-awaiting-human { color: var(--ai-note); }
+.sl-status.st-replied { color: var(--green); }
 .sl-doc h4 { margin: var(--s-3) 0 var(--s-1); font-size: var(--t-13); font-weight: 600; }
 .block-label { display: grid; gap: var(--s-2); font-size: var(--t-13); color: var(--muted); margin-top: var(--s-4); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-5); }

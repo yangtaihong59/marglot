@@ -2,7 +2,7 @@
 
 <h1 align="center"><img src="docs/public/seal.svg" width="40" alt="朱批印章" align="top"> Marglot · 朱批</h1>
 
-<p align="center">在本地浏览器里并排审阅中英双语 LaTeX 论文，对照每条批注核查回复和改动。</p>
+<p align="center">人与 AI 共同写作 LaTeX 论文的本地工作台：作者读稿、批注、定方向，AI 经命令行与 MCP 改稿、编译、回复。</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-a83226" alt="License MPL-2.0"></a>
@@ -21,6 +21,14 @@
 </picture>
 
 引言第二段的批注要求补上误差值。红色删除线标出原文，中英文都用蓝色标出了新增的 **1.8 °C**。
+
+## 目标
+
+Marglot 让人与 AI 高效地共同写一篇 LaTeX 论文。作者负责判断与取舍，AI 负责起草、改稿与检查。Marglot 把双方接在同一份稿件上，让每一轮往返更快、信息不丢：
+
+- **作者一侧**：读稿、批注、看本轮改动、核对论证骨架都在同一页面完成，一眼看出 AI 改了什么、有没有照批注改。
+- **AI 一侧**：网页能做的，命令行与 MCP 都能做，包括导出批注、改稿、编译、逐条回复、写 AI 批注，以及让作者的页面跳到某一句。
+- **共同依据**：段落编号、轮次快照、论证骨架与主旨文件，让双方指着同一段、同一句、同一个论点说话。
 
 ## 用示例稿试一轮
 

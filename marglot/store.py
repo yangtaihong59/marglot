@@ -21,7 +21,7 @@ CATEGORIES = ("措辞", "内容", "数字", "图表", "引用", "删改", "其�
 LANGS = ("zh", "en", "both", "auto")
 DEFAULT_LANG = "auto"
 DEFAULT_CATEGORY = "其他"
-STATUSES = ("open", "addressed", "declined", "closed")  # closed：用户接受统筹的处理
+STATUSES = ("open", "replied", "closed")  # closed：用户接受统筹的处理
 TAGS = ("措辞", "逻辑", "数据核对", "删减", "引用")
 MAX_PARAS = 60
 MAX_TEXT = 20000
@@ -42,8 +42,9 @@ CREATE TABLE IF NOT EXISTS annotations (
     category TEXT NOT NULL DEFAULT '其他' CHECK (category IN ('措辞', '内容', '数字', '图表', '引用', '删改', '其他')),
     quote TEXT,
     text TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'addressed', 'declined', 'closed')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'replied', 'closed')),
     reply TEXT,
+    declined INTEGER NOT NULL DEFAULT 0 CHECK (declined IN (0, 1)),
     round INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     reply_by TEXT
 );
 """
-COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, status, reply, round, created_at, updated_at, author, "
+COPY_COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, reply, round, created_at, updated_at, author, "
            "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids, reply_by")
 
 SELECT_NOTES = """
@@ -116,6 +117,7 @@ class StoreError(ValueError):
 def note_from_row(row) -> dict:
     """行 → 批注字典：tags / para_ids 存成 JSON 文本，读出时还原成列表（para_ids 含 para_id 自己）。"""
     note = dict(row)
+    note["declined"] = bool(note["declined"])
     awaiting_human = note.pop("awaiting_human", None)
     if awaiting_human is not None:
         note["awaiting_human"] = bool(awaiting_human)
@@ -142,7 +144,7 @@ class Store:
         with self.connect() as conn:
             self._migrate(conn)
             conn.executescript(SCHEMA)
-            conn.execute("INSERT INTO meta (key, value) VALUES ('schema', 'paper_review.annotations.v2') "
+            conn.execute("INSERT INTO meta (key, value) VALUES ('schema', 'paper_review.annotations.v3') "
                          "ON CONFLICT (key) DO UPDATE SET value = excluded.value")
 
     @contextmanager
@@ -168,8 +170,8 @@ class Store:
                 raise
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
-        """旧库先备份再迁移：缺列（含 doc）、lang 约束不含 auto 或 status 约束不含 closed 的，在一个事务内重建表
-        （数据原样保留，新列为空；doc 记为 main）；reads 缺 doc 列的同样重建，主键改为 (paper, doc, para_id)。"""
+        """旧库先备份再迁移：缺列（含 doc）、lang 约束不含 auto 或 status 约束不含 replied 的，在一个事务内重建表
+        （旧回复归入 replied，未采纳单独标记；缺 doc 时记为 main）；reads 缺 doc 列的同样重建，主键改为 (paper, doc, para_id)。"""
         def table_sql(name: str) -> str | None:
             row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
             return row[0] if row else None
@@ -178,8 +180,8 @@ class Store:
             sql = table_sql("annotations")
             if not sql:
                 return False
-            return "'auto'" not in sql or "'closed'" not in sql or any(
-                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids", "doc TEXT"))
+            return "'auto'" not in sql or "'replied'" not in sql or any(
+                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids", "doc TEXT", "declined INTEGER"))
 
         def reads_outdated() -> bool:
             sql = table_sql("reads")
@@ -214,10 +216,13 @@ class Store:
         try:
             if annotations_outdated():  # 其他进程可能已经迁移过
                 old_cols = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
-                common = ", ".join(c for c in COLUMNS.split(", ") if c in old_cols)
+                common = ", ".join(c for c in COPY_COLUMNS.split(", ") if c in old_cols)
                 conn.execute("ALTER TABLE annotations RENAME TO annotations_old")
                 conn.execute(ANNOTATIONS_TABLE)
-                conn.execute(f"INSERT INTO annotations ({common}) SELECT {common} FROM annotations_old")
+                declined = "declined" if "declined" in old_cols else "status = 'declined'"
+                conn.execute(f"INSERT INTO annotations ({common}, status, declined) "
+                             f"SELECT {common}, CASE WHEN status IN ('addressed', 'declined') THEN 'replied' ELSE status END, "
+                             f"{declined} FROM annotations_old")
                 conn.execute("DROP TABLE annotations_old")
             if reads_outdated():
                 conn.execute("ALTER TABLE reads RENAME TO reads_old")
@@ -520,9 +525,7 @@ class Store:
             root = self._root(conn, self._get(conn, annotation_id))
             stamp = now()
             conn.execute("UPDATE annotations SET status = 'closed', updated_at = ? WHERE paper = ? "
-                         "AND (id = ? OR parent_id = ?) AND status != 'declined'", (stamp, self.paper, root["id"], root["id"]))
-            conn.execute("UPDATE annotations SET status = 'closed', updated_at = ? WHERE paper = ? AND id = ?",
-                         (stamp, self.paper, root["id"]))
+                         "AND (id = ? OR parent_id = ?)", (stamp, self.paper, root["id"], root["id"]))
             rows = conn.execute("SELECT * FROM annotations WHERE paper = ? AND (id = ? OR parent_id = ?) ORDER BY id",
                                 (self.paper, root["id"], root["id"])).fetchall()
             return [note_from_row(r) for r in rows]
@@ -543,47 +546,46 @@ class Store:
                              (now(), self.paper, root["id"]))
         return note
 
-    def reply(self, annotation_id: int, status: str, reply: str | None, reply_by: str | None = None) -> dict:
-        if status not in STATUSES:
-            raise StoreError(f"status 必须是 {'/'.join(STATUSES)}")
-        by = (str(reply_by).strip() if reply_by else None) or None
-        with self.transaction() as conn:
-            self._get(conn, annotation_id)
-            stamp = now()
-            conn.execute(
-                "UPDATE annotations SET status = ?, reply = ?, reply_by = ?, replied_at = ?, updated_at = ? "
-                "WHERE paper = ? AND id = ?",
-                (status, (reply or "").strip() or None, by, stamp, stamp, self.paper, annotation_id),
-            )
-            return self._get(conn, annotation_id)
+    def reply(self, annotation_id: int, status: str, reply: str, reply_by: str | None = None, *, declined: bool = False) -> dict:
+        if status != "replied":
+            raise StoreError("回复状态必须是 replied")
+        return self.reply_many([{"id": annotation_id, "reply": reply, "declined": declined}], default_by=reply_by)[0]
 
     def reply_many(self, items: list[dict], default_by: str | None = None) -> list[dict]:
         """批量回复：先全部校验，再在一个事务内写入（全有或全无）。条目里的 by 优先于 default_by。"""
         fallback = (str(default_by).strip() if default_by else None) or None
         parsed = []
-        for index, item in enumerate(items):
+        for index, item in enumerate(items, 1):
             try:
                 annotation_id = int(item["id"])
             except (KeyError, TypeError, ValueError):
-                raise StoreError(f"第 {index + 1} 条缺少整数 id") from None
-            status = item.get("status")
-            if status not in STATUSES:
-                raise StoreError(f"第 {index + 1} 条（#{annotation_id}）的 status 必须是 {'/'.join(STATUSES)}")
-            raw_by = item.get("by")
-            by = (str(raw_by).strip() if raw_by else None) or fallback
-            parsed.append((annotation_id, status, item.get("reply"), by))
+                raise StoreError(f"第 {index} 条缺少整数 id") from None
+            if "status" in item:
+                raise StoreError(f"第 {index} 条不接受 status，未采纳请用 declined")
+            reply = item.get("reply")
+            if not isinstance(reply, str) or not reply.strip():
+                raise StoreError(f"第 {index} 条缺少回复内容")
+            declined = item.get("declined", False)
+            if not isinstance(declined, bool):
+                raise StoreError(f"第 {index} 条的 declined 必须是布尔值")
+            by = str(item.get("by") or "").strip() or fallback
+            parsed.append((annotation_id, reply.strip(), declined, by))
         results = []
         with self.transaction() as conn:
-            for annotation_id, _, _, _ in parsed:
-                self._get(conn, annotation_id)
             stamp = now()
-            for annotation_id, status, reply, by in parsed:
+            for annotation_id, reply, declined, by in parsed:
                 conn.execute(
-                    "UPDATE annotations SET status = ?, reply = ?, reply_by = ?, replied_at = ?, updated_at = ? "
-                    "WHERE paper = ? AND id = ?",
-                    (status, (str(reply).strip() if reply else None) or None, by, stamp, stamp, self.paper, annotation_id),
+                    "UPDATE annotations SET status = 'replied', reply = ?, declined = ?, reply_by = ?, replied_at = ?, "
+                    "updated_at = ? WHERE paper = ? AND id = ?",
+                    (reply, declined, by, stamp, stamp, self.paper, annotation_id),
                 )
-                results.append(self._get(conn, annotation_id))
+                note = self._get(conn, annotation_id)
+                # 网页按根批注筛选整串。回复最新追问时更新根状态，保留原回复和未采纳标记。
+                if note["parent_id"]:
+                    conn.execute("UPDATE annotations SET status = 'replied', updated_at = ? WHERE paper = ? AND id = ? "
+                                 "AND NOT EXISTS (SELECT 1 FROM annotations WHERE parent_id = ? AND id > ?)",
+                                 (stamp, self.paper, note["parent_id"], note["parent_id"], annotation_id))
+                results.append(note)
         return results
 
     # -- 已读 ----------------------------------------------------------------
@@ -613,12 +615,13 @@ class Store:
 
     # -- 按文档统计 ------------------------------------------------------------
     def doc_counts(self) -> dict[str, dict]:
-        """每个文档的批注数：总数、本轮（当前未提交轮）条数、待处理（open）条数。"""
+        """总数、本轮和 open 按条计。网页的 pending 只数已提交且待处理的对话串。"""
         with self.transaction() as conn:
             current = self._current_round(conn)["round"]
             rows = conn.execute(
                 "SELECT doc, COUNT(*) AS total, SUM(round = ?) AS current, SUM(status = 'open') AS open, "
-                "SUM(status = 'open' AND round != ?) AS pending FROM annotations WHERE paper = ? GROUP BY doc",
+                "SUM(status = 'open' AND round != ? AND parent_id IS NULL AND NOT awaiting_human) AS pending "
+                f"FROM ({SELECT_NOTES}) GROUP BY doc",
                 (current, current, self.paper)).fetchall()
             return {row["doc"]: {"total": row["total"], "current": row["current"] or 0, "open": row["open"] or 0,
                                  "pending": row["pending"] or 0} for row in rows}
@@ -638,7 +641,7 @@ def open_store(paper, state_dir: Path | None) -> "AnnotationStore":
 class AnnotationStore(Protocol):
     """批注库协议（存储插件经钩子 store.open 提供）。默认实现是本模块的 SQLite ``Store``。
 
-    任何实现都必须读写同一 schema ``paper_review.annotations.v2``（或自带迁移），批注 id、轮次、已读、
+    任何实现都必须读写同一 schema ``paper_review.annotations.v3``（或自带迁移），批注 id、轮次、已读、
     meta 键（如 ``pages_r<n>[:doc]``）的语义与 SQLite 实现相同。
     """
 
@@ -658,7 +661,7 @@ class AnnotationStore(Protocol):
     def thread(self, annotation_id: int) -> list[dict]: ...
     def accept(self, annotation_id: int) -> list[dict]: ...
     def followup(self, annotation_id: int, text: str, client_request_id=None) -> dict: ...
-    def reply(self, annotation_id: int, status: str, reply, reply_by=None) -> dict: ...
+    def reply(self, annotation_id: int, status: str, reply, reply_by=None, *, declined: bool = False) -> dict: ...
     def reply_many(self, items: list[dict], default_by=None) -> list[dict]: ...
     def reads(self, doc: str = DEFAULT_DOC) -> dict: ...
     def set_read(self, para_id: str, read: bool, zh_sha=None, en_sha=None, doc: str = DEFAULT_DOC,

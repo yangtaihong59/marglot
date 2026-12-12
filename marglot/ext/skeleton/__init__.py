@@ -1,6 +1,6 @@
 """内置插件 skeleton：论文的论证骨架（全文 → 节 → 段 → 句），存于稿件目录的 skeleton.yaml（只对中文主稿）。
 
-- 命令行（也是 MCP 工具）：``skeleton extract | check | show | story | zoom | trace | refresh | blind-pack | blind-compare``；
+- 命令行（也是 MCP 工具）：``skeleton extract | check | show | story | zoom | trace | refresh | blind-pack | blind-compare | dismiss``；
 - HTTP：``GET /api/papers/{pid}/skeleton``、``GET /api/papers/{pid}/skeleton/blind``、``GET/POST/PUT /api/papers/{pid}/skeleton/story``；
 - 前端：应用“骨架”、段头的段作用徽标与段首的骨架主张（页边对照）（static/shell/apps/skeleton.js、static/skeleton.css）。
 
@@ -32,6 +32,11 @@ def read_blind(state_dir: Path, doc_id: str, lang: str = "zh") -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
+def write_blind(path: Path, report: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str) -> dict:
     """接口与 check --json 共用：骨架、逐段状态、全部问题与视图数据（读稿、论证地图、排好序的问题、按问题、主张索引）。
     没有骨架文件时 skeleton 为 null。"""
@@ -53,9 +58,9 @@ def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str) -> dict
 def add_parser(sub, add_common) -> None:
     p = sub.add_parser("skeleton", help="论证骨架：extract 生成空骨架、check 检查、show 打印大纲 / 按问题 / 主张索引、"
                                         "zoom 按层级逐块看、trace 从段与句追到主场、refresh 刷新句级骨架、"
-                                        "blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架、story 查看主旨")
+                                        "blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架、dismiss 标记盲读误报、story 查看主旨")
     add_common(p)
-    p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh", "blind-pack", "blind-compare", "story"))
+    p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh", "blind-pack", "blind-compare", "dismiss", "story"))
     p.add_argument("--paper", required=True)
     p.add_argument("--doc", default="main")
     p.add_argument("--section", default=None,
@@ -72,7 +77,8 @@ def add_parser(sub, add_common) -> None:
     p.add_argument("--lang", choices=("zh", "en"), default="zh",
                    help="blind-pack / blind-compare：读哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
     p.add_argument("--sentences", action="store_true", help="extract：每段切句，每句给原文前 20 字作提示")
-    p.add_argument("--para", help="trace / refresh：要追踪或刷新的段编号")
+    p.add_argument("--para", help="trace / refresh：段编号；dismiss：读着散用段编号，断裂用段编号/后一句编号")
+    p.add_argument("--reason", help="dismiss：判定为误报的理由")
     p.add_argument("--write", action="store_true", help="refresh：更新该段指纹，句数变动时重建句级骨架")
     p.add_argument("--json", action="store_true", help="check：输出 JSON")
     story_opts = p.add_mutually_exclusive_group()
@@ -161,10 +167,22 @@ def setup(ctx: PluginContext) -> None:
             text = story.read(path.with_name("story.md"))
             res = blind.compare(sk.load(path), sk.parse_doc(doc, args.lang), reader, args.lang,
                                 story_thesis=story.thesis(text) if text is not None else None)
-            out = blind_file(paper.state_dir(args.state_dir), doc.id, args.lang)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+            write_blind(blind_file(paper.state_dir(args.state_dir), doc.id, args.lang), res)
             print(blind.report(res), end="")
+            return 0
+        if args.action == "dismiss":
+            if args.lang != "zh":
+                raise ValueError("dismiss 只用于 check 的中文盲读警告")
+            reason = (args.reason or "").strip()
+            if not args.para or not reason:
+                raise ValueError("dismiss 需要 --para 段编号[/后一句编号] 和非空的 --reason 理由")
+            state = paper.state_dir(args.state_dir)
+            report = read_blind(state, doc.id)
+            if report is None:
+                raise FileNotFoundError("没有中文盲读报告，先用 skeleton blind-compare 生成")
+            blind.dismiss(report, sk.parse_doc(doc), args.para, reason)
+            write_blind(blind_file(state, doc.id), report)
+            print(f"{args.para} 误报：{reason}")
             return 0
         if args.action == "zoom":
             text = story.read(path.with_name("story.md")) if args.level == 0 else None

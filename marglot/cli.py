@@ -3,7 +3,7 @@
 用法（在源码仓库根目录，安装后也可直接使用 marglot）：
   python -m marglot serve   --paper my-paper --port 8790
   python -m marglot export  --paper my-paper [--round N|latest|current|all] [--status open|...|all]
-  python -m marglot reply   --paper my-paper --id 3 --status addressed --reply "已改"
+  python -m marglot reply   --paper my-paper --id 3 --status replied --reply "已改"
   python -m marglot reply   --paper my-paper --batch replies.json
   python -m marglot rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
   python -m marglot rebuild --all-papers                     # 全部论文的全部文档

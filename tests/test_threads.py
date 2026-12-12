@@ -18,21 +18,23 @@ def store(tmp_path):
 
 def test_accept_closes_thread_and_keeps_reply(store):
     a = store.create(para_id="p1", text="改一下")
-    store.reply(a["id"], "addressed", "已改")
+    store.reply(a["id"], "replied", "已改")
     closed = store.accept(a["id"])
     assert closed[0]["status"] == "closed" and closed[0]["reply"] == "已改"
-    assert store.reply(a["id"], "closed", "ok")["status"] == "closed"  # 命令行可直接写 closed
+    with pytest.raises(StoreError):
+        store.reply(a["id"], "closed", "ok")
 
 
 def test_followup_reopens_and_threads(store):
     a = store.create(para_id="p1", quote="q", text="第一问")
-    store.reply(a["id"], "addressed", "第一次回复")
+    store.reply(a["id"], "replied", "第一次回复")
     store.submit_round()
     child = store.followup(a["id"], "还不够，再改")
     assert child["parent_id"] == a["id"] and child["round"] == 2 and child["status"] == "open"
     assert store.get(a["id"])["status"] == "open" and store.get(a["id"])["reply"] == "第一次回复"
     # 对追问再追问仍挂在根下
-    store.reply(child["id"], "addressed", "第二次回复")
+    store.reply(child["id"], "replied", "第二次回复", declined=True)
+    assert store.get(a["id"])["status"] == "replied"
     grandchild = store.followup(child["id"], "再来一次")
     assert grandchild["parent_id"] == a["id"]
     assert [n["id"] for n in store.thread(child["id"])] == [a["id"], child["id"], grandchild["id"]]
@@ -43,6 +45,7 @@ def test_followup_reopens_and_threads(store):
     assert again["id"] == grandchild["id"]  # 60 s 窗口兜底
     closed = store.accept(grandchild["id"])
     assert {n["status"] for n in closed} == {"closed"}
+    assert [n["declined"] for n in closed] == [False, True, False]
 
 
 def test_awaiting_human_uses_root_author_status_and_cross_round_followups(store):
@@ -57,7 +60,10 @@ def test_awaiting_human_uses_root_author_status_and_cross_round_followups(store)
         ai["id"]: True, human["id"]: False,
     }
     store.submit_round()
+    assert store.doc_counts()["main"]["pending"] == 1
     child = store.followup(ai["id"], ai_child["text"])
+    store.submit_round()
+    assert store.doc_counts()["main"]["pending"] == 2
     assert child["author"] == "user" and child["round"] == 2
     root = store.list(round=1, status="open", doc="main", para_id="p1")[0]
     assert root["id"] == ai["id"] and root["awaiting_human"] is False
@@ -117,7 +123,7 @@ def test_migration_to_closed_keeps_data(tmp_path):
 
 def test_export_threads_tags_and_paragraph_list(store):
     a = store.create(para_id="p1", quote="q", text="问", tags=["逻辑"], para_ids=["p1", "p2"])
-    store.reply(a["id"], "addressed", "答一")
+    store.reply(a["id"], "replied", "答一")
     store.submit_round()
     child = store.followup(a["id"], "再改")
     payload, md = export(store, None, "all", "open")

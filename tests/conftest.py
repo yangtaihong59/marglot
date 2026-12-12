@@ -249,7 +249,7 @@ def sentence_quotes(url: str, need: int, exclude: set[str]) -> tuple[str, list[s
 
 @pytest.fixture(scope="module")
 def live(cfg, tmp_path_factory):
-    """演示稿件：一条上一轮已处理并提交的批注（旧轮）+ 一条本轮批注，同一段内两句引文。"""
+    """演示稿件：一条上一轮待确认并提交的批注（旧轮）+ 一条本轮批注，同一段内两句引文。"""
     from marglot import gitinfo
     from marglot.ext import diff_rounds
     from marglot.server import create_app
@@ -259,8 +259,8 @@ def live(cfg, tmp_path_factory):
     tags = [tag for tag in diff_rounds.sync_tags_for(cfg.paper("example").manuscript) if gitinfo.resolve(cfg.repo, tag)]
     server, thread, url = serve(app)
     pid, quotes = sentence_quotes(url, 2, set())
-    old = store.create(para_id=pid, lang="zh", quote=quotes[0], text="旧轮次已处理批注", tags=["措辞"])
-    store.reply(old["id"], "addressed", "已改")
+    old = store.create(para_id=pid, lang="zh", quote=quotes[0], text="旧轮次待确认批注", tags=["措辞"])
+    store.reply(old["id"], "replied", "已改")
     store.submit_round(commit=gitinfo.resolve(cfg.repo, tags[-2]), sync_tag=tags[-2])
     new = store.create(para_id=pid, lang="zh", quote=quotes[1], text="本轮批注")
     yield url, pid, old["id"], new["id"], store

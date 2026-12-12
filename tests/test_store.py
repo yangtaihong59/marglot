@@ -131,22 +131,24 @@ def test_export_reply_round_trip(store, tmp_path):
     assert md.index("## intro-01") < md.index("## res-02")
     assert "  > 13.77" in md and "建议拆成两句" in md
     # 单条回复与批量回复（原子：任何一条不合法则全部不写）。
-    store.reply(n1["id"], "addressed", "已与表 III 核对，改为 13.77")
+    store.reply(n1["id"], "replied", "已与表 III 核对，改为 13.77")
     batch = tmp_path / "replies.json"
-    batch.write_text(json.dumps([{"id": n2["id"], "status": "declined", "reply": "保留原句"},
-                                 {"id": n3["id"], "status": "bogus"}], ensure_ascii=False), encoding="utf-8")
+    batch.write_text(json.dumps([{"id": n2["id"], "declined": True, "reply": "保留原句"},
+                                 {"id": n3["id"], "reply": "已改", "declined": "false"}], ensure_ascii=False), encoding="utf-8")
     with pytest.raises(StoreError):
         store.reply_many(load_batch(batch))
     assert store.get(n2["id"])["status"] == "open"
-    batch.write_text(json.dumps({"replies": [{"id": n2["id"], "status": "declined", "reply": "保留原句"},
-                                             {"id": n3["id"], "status": "addressed"}]}, ensure_ascii=False), encoding="utf-8")
+    batch.write_text(json.dumps({"replies": [{"id": n2["id"], "declined": True, "reply": "保留原句"},
+                                             {"id": n3["id"], "reply": "已补单位"}]}, ensure_ascii=False), encoding="utf-8")
     store.reply_many(load_batch(batch))
     payload, md = export(store, doc, 1, "all")
     statuses = {a["id"]: (a["status"], a["reply"]) for a in payload["annotations"]}
-    assert statuses[n1["id"]] == ("addressed", "已与表 III 核对，改为 13.77")
-    assert statuses[n2["id"]] == ("declined", "保留原句")
-    assert statuses[n3["id"]][0] == "addressed"
-    assert "回复（已处理" in md and "保留原句" in md
+    assert statuses[n1["id"]] == ("replied", "已与表 III 核对，改为 13.77")
+    assert statuses[n2["id"]] == ("replied", "保留原句")
+    assert statuses[n3["id"]][0] == "replied"
+    assert md.count("回复（未采纳，") == 1 and "保留原句" in md
+    assert [a["id"] for a in payload["annotations"] if a["declined"]] == [n2["id"]]
+    assert store.reply(n2["id"], "replied", "已拆句")["declined"] is False
     assert export(store, doc, "latest", "open")[0]["count"] == 0
     assert markdown(export(store, None, "all", None)[0]).startswith("# 批注汇总")
 
@@ -157,10 +159,17 @@ def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
     store = Store(paper.state_dir(tmp_path) / "annotations.sqlite", paper.name)
     note = store.create(para_id="res-01", lang="en", category="措辞", quote="beats", text="用 outperforms")
     assert cli.main(["reply", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path), "--id", str(note["id"]),
-                     "--status", "addressed", "--reply", "已改"]) == 0
-    capsys.readouterr()
+                     "--status", "replied", "--reply", "已改"]) == 0
+    assert json.loads(capsys.readouterr().out)["declined"] is False
+    for old in ("addressed", "declined"):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["reply", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path), "--id", str(note["id"]),
+                      "--status", old, "--reply", "保留"])
+        assert exc.value.code == 2
+        with pytest.raises(StoreError):
+            store.reply_many([{"id": note["id"], "reply": "保留", "status": old}])
     assert cli.main(["export", "--config", str(cfg_path), "--paper", "example", "--state-dir", str(tmp_path), "--round", "all",
-                     "--status", "addressed", "--out", str(tmp_path / "exports")]) == 0
+                     "--status", "replied", "--out", str(tmp_path / "exports")]) == 0
     info = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert info["count"] == 1
     data = json.loads(open(info["json"], encoding="utf-8").read())
@@ -168,7 +177,7 @@ def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
     assert data["annotations"][0]["location"]["en"]["file"].startswith("sections/")
     text = open(info["markdown"], encoding="utf-8").read()
     assert "## res-01" in text and "> beats" in text
-    assert cli.main(["reply", "--config", str(cfg_path), "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "open"]) == 2
+    assert cli.main(["reply", "--config", str(cfg_path), "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "replied"]) == 2
 
 
 def test_rounds_gain_snapshot_column_and_keep_old_rows(tmp_path):

@@ -1,6 +1,6 @@
 ---
 name: marglot
-description: 使用 Marglot（朱批，中英双语论文审阅网页，python -m marglot）的全部日常操作：启动/重启/检查服务、遥控已打开的页面（ui open/goto/layout/workspace/close）、处理用户提交的一轮批注（export→改稿→rebuild→reply→打开批注框）、论证骨架（skeleton）、改稿后的解析问题自查、把写了一半的旧论文（可能是别人的、不在 git 里、单语或双语）接入 Marglot。用户说“朱批”“Marglot”“批注”“导出这一轮”“回复批注”“打开批注框”“看一下页面”“接入这篇论文”时使用。
+description: 使用 Marglot（朱批，人与 AI 共同写作 LaTeX 论文的工作台，python -m marglot）的全部日常操作：启动/重启/检查服务、遥控已打开的页面（ui open/goto/layout/workspace/close）、处理用户提交的一轮批注（export→改稿→rebuild→reply→打开批注框）、论证骨架（skeleton）、改稿后的解析问题自查、把写了一半的旧论文（可能是别人的、不在 git 里、单语或双语）接入 Marglot。用户说“朱批”“Marglot”“批注”“导出这一轮”“回复批注”“打开批注框”“看一下页面”“接入这篇论文”时使用。
 ---
 
 # Marglot 使用

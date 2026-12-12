@@ -29,7 +29,6 @@
 .skel-qs { margin: 0 0 var(--s-3); padding-left: var(--s-4); color: var(--text-2); }
 .skel-qs b { color: var(--accent); font-weight: 600; margin-right: var(--s-1); }
 
-.skel-tabs button { min-width: 56px; }
 
 /* 文本视图：节按层级嵌套，子节缩进、标题逐级变轻 */
 .skel-sec { border-top: 1px solid var(--sep); padding: var(--s-2) 0; }
@@ -158,8 +157,7 @@ div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { backgrou
 .skel-mind { position: relative; height: 100%; min-height: 240px; border: 1px solid var(--sep); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
 .skel-mind-svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
 .skel-mind-svg:active { cursor: grabbing; }
-.skel-mind-tools { position: absolute; top: var(--s-2); right: var(--s-2); display: flex; gap: 2px; padding: 2px; border: 1px solid var(--sep);
-  border-radius: var(--r-sm); background: var(--surface); }
+.skel-mind-tools { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--sep); border-radius: var(--r-sm); background: var(--surface); }
 .skel-mind-tools button { padding: 0 8px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-2); font: var(--t-12)/22px var(--ui); cursor: pointer; }
 .skel-mind-tools button:hover { background: var(--fill-2); }
 .skel-ml { fill: none; stroke: var(--sep-strong); stroke-width: 1.5; }

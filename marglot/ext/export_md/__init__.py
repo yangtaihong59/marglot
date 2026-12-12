@@ -19,8 +19,8 @@ def add_export(sub, add_common) -> None:
     export.add_argument("--paper", required=True)
     export.add_argument("--doc", default="all", help="只导出某个文档（main/supp/…），默认全部文档")
     export.add_argument("--round", default="latest", help="轮次：整数、latest（默认，最近提交的一轮）、current、all")
-    export.add_argument("--status", default="all", help="open / addressed / declined / all（默认）")
-    export.add_argument("--include-ai-notes", action="store_true", help="同时导出「待你看」的批注（默认跳过）")
+    export.add_argument("--status", choices=(*storemod.STATUSES, "all"), default="all")
+    export.add_argument("--include-ai-notes", action="store_true", help="同时导出请作者确认的 AI 批注（默认跳过）")
     export.add_argument("--out", type=Path, default=None, help="输出目录（默认 <state>/exports/）")
     export.add_argument("--print", dest="print_format", choices=("md", "json", "none"), default="none",
                         help="同时把 Markdown 或 JSON 打到标准输出")
@@ -32,10 +32,11 @@ def add_reply(sub, add_common) -> None:
     add_common(reply)
     reply.add_argument("--paper", required=True)
     reply.add_argument("--id", type=int, help="批注编号")
-    reply.add_argument("--status", choices=("open", "addressed", "declined", "closed"))
+    reply.add_argument("--status", choices=("replied",))
+    reply.add_argument("--declined", action="store_true", help="标注这条回复未采纳建议")
     reply.add_argument("--reply", default=None, help="回复内容（显示在网页批注下方）")
     reply.add_argument("--by", default=None, help="回复署名（如模型名；未给时取配置的 reply_by，否则留空）")
-    reply.add_argument("--batch", type=Path, help='批量文件：[{"id": 3, "status": "addressed", "reply": "…", "by": "…"}, …]')
+    reply.add_argument("--batch", type=Path, help='批量文件：[{"id": 3, "reply": "…", "declined": true, "by": "…"}, …]')
 
 
 def add_dedupe(sub, add_common) -> None:
@@ -101,9 +102,9 @@ def reply(cfg, paper, args) -> int:
     if args.id is None or args.status is None:
         print("错误：单条回复需要 --id 与 --status（或用 --batch 文件）", file=sys.stderr)
         return 2
-    result = store.reply(args.id, args.status, args.reply, reply_by=by)
+    result = store.reply(args.id, args.status, args.reply, reply_by=by, declined=args.declined)
     print(json.dumps({"id": result["id"], "status": result["status"], "reply": result["reply"],
-                      "reply_by": result["reply_by"]}, ensure_ascii=False))
+                      "declined": result["declined"], "reply_by": result["reply_by"]}, ensure_ascii=False))
     return 0
 
 

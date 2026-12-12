@@ -8,7 +8,7 @@ access-loopback：经钩子 ``http.guard`` 给每个请求把关——
 安全响应头（CSP、nosniff、no-referrer、DENY）由核心中间件统一加，不属于任何插件。
 
 store-sqlite：经钩子 ``store.open`` 提供批注库 ``<state>/annotations.sqlite``（``marglot.store.Store``，
-schema ``paper_review.annotations.v2`` 不变）。换存储后端的插件须实现 ``store.AnnotationStore`` 协议，
+schema ``paper_review.annotations.v3``）。换存储后端的插件须实现 ``store.AnnotationStore`` 协议，
 并读写同一 schema（或自带迁移）。
 """
 
@@ -63,6 +63,6 @@ ACCESS_LOOPBACK = Plugin(
     setup=_setup_access, essential=True,
 )
 STORE_SQLITE = Plugin(
-    name="store-sqlite", version="1", summary="批注库：SQLite（paper-session/review/annotations.sqlite，schema paper_review.annotations.v2）",
+    name="store-sqlite", version="1", summary="批注库：SQLite（paper-session/review/annotations.sqlite，schema paper_review.annotations.v3）",
     setup=_setup_store, capabilities=("write:<论文>/paper-session/review/annotations.sqlite",),
 )

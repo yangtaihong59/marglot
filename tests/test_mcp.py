@@ -106,8 +106,8 @@ def test_tools_call_runs_the_cli(demo_config, tmp_path):
     assert submitted["submitted"]["round"] == 1 and submitted["current"]["round"] == 2
     _, exported = call(box, "export", paper="demo", print_format="json", no_locations=True)
     assert exported["count"] == 1 and exported["round"] == 1
-    _, replied = call(box, "reply", paper="demo", id=1, status="addressed", reply="已改", by="tester")
-    assert replied == {"id": 1, "status": "addressed", "reply": "已改", "reply_by": "tester"}
+    _, replied = call(box, "reply", paper="demo", id=1, status="replied", reply="已改", by="tester")
+    assert replied == {"id": 1, "status": "replied", "reply": "已改", "reply_by": "tester", "declined": False}
     _, followed = call(box, "note_followup", paper="demo", id=1, text="还要再短")
     assert [n["status"] for n in followed["thread"]] == ["open", "open"]
     _, accepted = call(box, "note_accept", paper="demo", id=1)

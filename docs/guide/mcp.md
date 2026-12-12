@@ -57,7 +57,7 @@ env = { PYTHONPATH = "/path/to/marglot" }
 | `note edit` / `note delete` | `note_edit` / `note_delete` | 修改或删除本轮未提交的批注 |
 | `note accept` / `note followup` | `note_accept` / `note_followup` | 接受处理（整串 closed）/ 追问（根批注回到 open） |
 | `round list` / `round submit` | `round_list` / `round_submit` | 列出各轮 / 提交当前一轮（与网页“提交”相同：记快照、发出事件） |
-| `export` | `export` | 导出批注，默认跳过“待你看”，`--include-ai-notes` 可一并导出（MCP 中为 `include_ai_notes: true`） |
+| `export` | `export` | 导出批注，默认跳过请作者确认的 AI 批注，`--include-ai-notes` 可一并导出（MCP 中为 `include_ai_notes: true`） |
 | `reply` | `reply` | 写回处理状态、回复与署名（单条或批量文件） |
 | `rebuild` | `rebuild` | 重新解析（`json: true` 返回统计与同步检查） |
 | `dedupe`、`init-docs` | `dedupe`、`init_docs` | 重复批注、生成文档清单 |
@@ -73,7 +73,7 @@ env = { PYTHONPATH = "/path/to/marglot" }
 | `plugins` | `plugins` | 插件、启用状态与外部命令声明（同 `GET /api/plugins`） |
 | 插件命令（如 `evidence`） | 同名工具 | 插件启用时自动出现 |
 
-`note_list` 和 `note_show` 的根批注带布尔字段 `awaiting_human`。AI 写的根批注处于 `open` 且没有人写的追问时，该字段为 `true`，网页显示“待你看”。导出工具可用 `print_format: "json"` 直接返回 JSON。
+`note_list` 和 `note_show` 的根批注带布尔字段 `awaiting_human`。AI 写的根批注处于 `open` 且没有人写的追问时，该字段为 `true`，网页显示“待确认”。导出工具可用 `print_format: "json"` 直接返回 JSON。
 
 转换规则：
 

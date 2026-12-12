@@ -139,8 +139,9 @@ body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: 
 .win-tools { display: flex; align-items: center; gap: var(--s-2); min-width: 0; flex: 1; }
 .win-tools .picker { position: relative; display: inline-flex; align-items: center; color: var(--text); }
 .win-tools .picker-label::after { content: " ▾"; color: var(--faint); font-size: 10px; }
-.win-tools .seg { margin-left: auto; }
-.win-tools .seg button { height: 20px; min-width: 26px; font-size: var(--t-11); }
+/* 标题栏 30 px：按钮组约 22 px，上下各留 4 px，不贴边（.seg button 的 min-height 24 px 在这里取消） */
+.win-tools .seg { margin-left: auto; padding: 1px; }
+.win-tools .seg button { height: 20px; min-height: 0; min-width: 26px; font-size: var(--t-11); }
 .win-ctl { display: flex; gap: 0; opacity: .55; transition: opacity var(--dur-1) var(--ease); }
 .win:hover .win-ctl, .win.focused .win-ctl { opacity: 1; }
 .win-ctl .ib { width: 22px; height: 22px; }

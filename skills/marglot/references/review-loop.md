@@ -11,8 +11,8 @@
    ```
 
    - `--round`：整数、`latest`（最近提交的一轮，默认）、`current`（尚未提交的当前轮）、`all`。
-   - `--status`：`open`、`addressed`、`declined`、`all`（默认）。`--doc <id>` 只导出某份文档（默认全部）。
-   - JSON 与 Markdown 默认跳过“待你看”的批注。加 `--include-ai-notes` 可一并导出。
+   - `--status`：`open`、`replied`、`closed`、`all`（默认）。`--doc <id>` 只导出某份文档（默认全部）。
+   - JSON 与 Markdown 默认跳过请作者确认的 AI 批注。加 `--include-ai-notes` 可一并导出。
    - 不加 `--print` 时写 JSON 与 Markdown 到 `<论文>/paper-session/review/exports/`（`--out` 改目录），标准输出打印路径；`--print json` 直接打 JSON（每条批注带 `doc`、所在段摘录、批注后段落是否又改过）。
    - Markdown 按文档、按段落分组：所在章节、中英文件与行号、引文、批注内容、已有回复。批注编号 `#12` 就是回复时的 `--id`。
 
@@ -34,7 +34,7 @@
 5. **回复**：单条与批量。
 
    ```bash
-   python -m marglot reply --paper P --id 12 --status addressed --reply "已改为具体数字，英文同步。" --by "Review Assistant"
+   python -m marglot reply --paper P --id 12 --status replied --reply "已改为具体数字，英文同步。" --by "Review Assistant"
    python -m marglot reply --paper P --batch replies.json --by "Review Assistant"
    ```
 
@@ -42,16 +42,16 @@
 
    ```json
    [
-     { "id": 12, "status": "addressed", "reply": "已改为具体数字，英文同步。" },
-     { "id": 13, "status": "declined", "reply": "这里保留原表述，理由是……", "by": "Review Assistant" }
+     { "id": 12, "reply": "已改为具体数字，英文同步。" },
+     { "id": 13, "declined": true, "reply": "这里保留原表述，理由是……", "by": "Review Assistant" }
    ]
    ```
 
-   批量先校验全部条目，任何一条不合法整批不写。`status`：`addressed` 已处理、`declined` 不采纳（写清理由）、`open` 待处理、`closed` 已接受（通常由作者点“接受”）。回复立即显示在网页上。
+   批量先校验全部条目，任何一条不合法整批不写。回复后，批注从 `open`（待处理）变为 `replied`（待确认）。未采纳时写清理由，单条加 `--declined`，批量在对应条目写 `"declined": true`。网页和 Markdown 会在回复旁标注“未采纳”。
 
-6. **打开批注框**给用户看：`python -m marglot ui open --app notes --round all --status addressed`（见 `ui.md`）。
+6. **打开批注框**给用户看：`python -m marglot ui open --app notes --round all --status replied`（见 `ui.md`）。
 
-作者在页面上对回复点“接受”（整串 closed）或“再改”（追问，根批注回到 open，随下一轮提交）。下一轮从第 1 步重来。
+作者在页面上对回复点“接受”（整串变为 `closed`，已完结）或“再改”（追问，根批注回到 open，随下一轮提交）。下一轮从第 1 步重来。
 
 ## AI 改完稿写批注给人看
 
@@ -60,10 +60,10 @@ AI 主动改动实验、数字或结论，需要作者拍板取舍，或发现�
 ```bash
 python -m marglot note add --paper P --para exp-02 --quote "对照组使用相同的训练集" \
   --text "新增对照组只统一了训练集。请确认是否也要统一采样次数，这会影响附录表格的比较口径。" \
-  --by "Claude Sonnet"
+  --by "Review Assistant"
 ```
 
-卡片会显示署名和“待你看”。作者点“再改”写下追问后，按普通待办处理这串批注。
+卡片会显示署名和“待确认”。作者点“再改”写下追问后，按普通待办处理这串批注。
 
 ## 其他批注命令
 

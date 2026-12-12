@@ -17,7 +17,7 @@ APP_NAME = "Marglot"               # 英文名：margin（页边）+ polyglot（
 APP_NAME_ZH = "朱批"                # 中文名：古人以朱笔在页边批注
 APP_TITLE = f"{APP_NAME} · {APP_NAME_ZH}"   # 页面加载前的 <title>
 APP_SHORT = APP_NAME_ZH             # 浏览器标签后缀：“<论文> · 朱批”
-APP_TAGLINE = "中英双语论文审阅工具"
+APP_TAGLINE = "人与 AI 共同写作 LaTeX 论文的工作台"
 PACKAGE = "marglot"                 # 包名与命令名（python -m marglot）
 LEGACY_PACKAGE = "paper_review"     # 原名 paper-review，旧入口 python -m paper_review 仍转发到这里
 

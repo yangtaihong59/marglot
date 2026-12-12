@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "marglot"
 dynamic = ["version"]
-description = "Marglot · 朱批：本机中英双语论文审阅网页工具"
+description = "Marglot · 朱批：人与 AI 共同写作 LaTeX 论文的本机工作台"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MPL-2.0"

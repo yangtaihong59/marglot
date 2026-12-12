@@ -2,7 +2,7 @@
 
 <h1 align="center"><img src="docs/public/seal.svg" width="40" alt="Zhupi seal" align="top"> Marglot · 朱批</h1>
 
-<p align="center">Review Chinese and English LaTeX drafts side by side in your browser. Check comments, replies, and edits locally.</p>
+<p align="center">A local workbench where people and AI write LaTeX papers together. The author reads, comments, and sets direction. AI revises, compiles, and replies through the CLI and MCP.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-a83226" alt="License MPL-2.0"></a>
@@ -21,6 +21,14 @@
 </picture>
 
 The comment on the second paragraph asks for the size of the error. Red strikethrough marks the old wording. Both drafts now show **1.8 °C** in blue.
+
+## Goal
+
+Marglot helps a person and an AI write one LaTeX paper together. The author makes the judgment calls. The AI drafts, revises, and checks. Marglot connects both sides to the same manuscript so that each round trip is faster and nothing gets lost:
+
+- **For the author**: read, comment, see this round's edits, and check the argument skeleton on one page. You can see at a glance what the AI changed and whether it followed your comments.
+- **For the AI**: anything the web page can do, the CLI and MCP can do too. This includes exporting comments, revising, compiling, replying to each comment, leaving AI comments, and jumping the author's page to a given sentence.
+- **Shared ground**: paragraph IDs, round snapshots, the argument skeleton, and the story file let both sides point at the same paragraph, sentence, or claim.
 
 ## Try a review round
 

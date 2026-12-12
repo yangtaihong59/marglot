@@ -1,4 +1,4 @@
-"""回复署名（reply_by）：store 只加列迁移、CLI --by / batch by / 配置默认值、导出，以及前端显示。"""
+"""回复署名（reply_by）：旧库迁移、CLI --by / batch by / 配置默认值、导出，以及前端显示。"""
 
 from __future__ import annotations
 
@@ -44,8 +44,9 @@ def test_reply_by_migration_cli_batch_config_and_export(demo_cfg, tmp_path, caps
         conn.execute("DROP TABLE annotations_old")
 
     store = Store(db, paper.name)
-    assert not list(db.parent.glob("annotations.backup-*.sqlite")), "只加列迁移不应触发重建备份"
+    assert len(list(db.parent.glob("annotations.backup-*.sqlite"))) == 1
     old_note = store.get(1)
+    assert old_note["status"] == "replied" and old_note["declined"] is False
     assert old_note["reply"] == "旧回复内容" and old_note["reply_by"] is None
 
     n2 = store.create(para_id="intro-01", text="未署名回复测试")
@@ -57,11 +58,11 @@ def test_reply_by_migration_cli_batch_config_and_export(demo_cfg, tmp_path, caps
     base_args = ["--config", str(demo_cfg.path), "--state-dir", str(state_dir), "--paper", "demo"]
 
     # 1. 不传 --by 且未配置 reply_by → 留空，不猜默认模型名
-    assert cli.main(["reply", *base_args, "--id", str(n2["id"]), "--status", "addressed", "--reply", "未署名"]) == 0
-    assert store.get(n2["id"])["reply_by"] is None
+    assert cli.main(["reply", *base_args, "--id", str(n2["id"]), "--status", "replied", "--reply", "未署名", "--declined"]) == 0
+    assert store.get(n2["id"])["reply_by"] is None and store.get(n2["id"])["declined"] is True
 
     # 2. 单条 --by
-    assert cli.main(["reply", *base_args, "--id", str(n3["id"]), "--status", "addressed",
+    assert cli.main(["reply", *base_args, "--id", str(n3["id"]), "--status", "replied",
                      "--reply", "已按意见修改", "--by", "Model A"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["reply_by"] == "Model A"
@@ -70,8 +71,8 @@ def test_reply_by_migration_cli_batch_config_and_export(demo_cfg, tmp_path, caps
     # 3. --batch + --by：条目里的 by 优先于 --by
     batch = tmp_path / "replies.json"
     batch.write_text(json.dumps([
-        {"id": n4["id"], "status": "addressed", "reply": "逐条署名", "by": "Model B"},
-        {"id": n5["id"], "status": "declined", "reply": "整批署名"},
+        {"id": n4["id"], "reply": "逐条署名", "by": "Model B"},
+        {"id": n5["id"], "declined": True, "reply": "整批署名"},
     ], ensure_ascii=False), encoding="utf-8")
     assert cli.main(["reply", *base_args, "--batch", str(batch), "--by", "Model A"]) == 0
     assert store.get(n4["id"])["reply_by"] == "Model B"
@@ -84,7 +85,7 @@ def test_reply_by_migration_cli_batch_config_and_export(demo_cfg, tmp_path, caps
         encoding="utf-8",
     )
     assert cli.main(["reply", "--config", str(cfg_with_by), "--state-dir", str(state_dir), "--paper", "demo",
-                     "--id", str(n6["id"]), "--status", "addressed", "--reply", "来自配置"]) == 0
+                     "--id", str(n6["id"]), "--status", "replied", "--reply", "来自配置"]) == 0
     assert store.get(n6["id"])["reply_by"] == "Model A"
 
     # 5. 导出：JSON 与 Markdown 都带 reply_by
@@ -93,16 +94,17 @@ def test_reply_by_migration_cli_batch_config_and_export(demo_cfg, tmp_path, caps
     assert by_id[1]["reply_by"] is None
     assert by_id[n3["id"]]["reply_by"] == "Model A"
     assert by_id[n4["id"]]["reply_by"] == "Model B"
-    assert "- 回复（已处理" in md
-    assert "- Model A 回复（已处理" in md
-    assert "- Model B 回复（已处理" in md
+    assert md.count("回复（未采纳，") == 2
+    assert "- 回复（" in md
+    assert "- Model A 回复（" in md
+    assert "- Model B 回复（" in md
 
 
 def test_ui_reply_by_label_and_escape(demo_cfg, tmp_path, browser):
     """前端卡片：有 reply_by 显示“<reply_by> 回复”（且转义 HTML），旧回复（无 reply_by）只显示“回复”。"""
     pytest.importorskip("playwright.sync_api")
-    from conftest import tbl
-    from conftest import serve
+    from conftest import serve, tbl
+    from test_ui_shell import launch
 
     from marglot.server import create_app
 
@@ -111,9 +113,11 @@ def test_ui_reply_by_label_and_escape(demo_cfg, tmp_path, browser):
     a = store.create(para_id="intro-01", text="第一条批注")
     b = store.create(para_id="intro-01", text="第二条批注")
     c = store.create(para_id="intro-01", text="第三条批注")
-    store.reply(a["id"], "addressed", "已按意见补充说明", reply_by="Model A")
-    store.reply(b["id"], "addressed", "已同步英文", reply_by="Model <4> B")
-    store.reply(c["id"], "addressed", "旧回复没有署名")
+    store.reply(a["id"], "replied", "已按意见补充说明", reply_by="Model A")
+    store.reply(b["id"], "replied", "已同步英文", reply_by="Model <4> B")
+    store.reply(c["id"], "replied", "旧回复没有署名")
+    removed = store.create(para_id="deleted", text="原段落已删")
+    store.reply(removed["id"], "replied", "保留 <原句>", declined=True)
 
     server, thread, url = serve(app)
     try:
@@ -129,6 +133,11 @@ def test_ui_reply_by_label_and_escape(demo_cfg, tmp_path, browser):
         assert page.inner_text(f'.note[data-id="{c["id"]}"] .note-reply .who') == "回复"
         # 确认模型名经过 esc，没有注入标签
         assert page.locator(f'.note[data-id="{b["id"]}"] .note-reply .who *').count() == 0
+        # 原段落已删除时，仍能在总览看到回复标记和摘要。
+        launch(page, "批注", keyboard=False)
+        item = page.locator(f'.nl-item[data-id="{removed["id"]}"]')
+        assert item.locator(".tagchip").inner_text() == "未采纳"
+        assert "保留 <原句>" in item.inner_text()
         assert not errors, errors
         ctx.close()
     finally:
