@@ -25,17 +25,15 @@ def test_emit_boundary(size, code, monkeypatch, capsys):
     else:
         assert result == (code or 3) and stream.getvalue() == ""
         assert len(err.splitlines()) == 1
-        assert all(s in err for s in ("32769", "32768", "--limit", "--full", "full=true", "重定向"))
+        assert all(s in err for s in ("32769", "32768", "--limit", "重定向"))
 
 
-def test_emit_pipe_file_and_full(tmp_path):
+def test_emit_pipe_file(tmp_path):
     command = [sys.executable, "-c",
-               "import sys; from marglot.output import emit; sys.exit(emit(sys.stdin.read(), full='--full' in sys.argv))"]
+               "import sys; from marglot.output import emit; sys.exit(emit(sys.stdin.read()))"]
     data = ('{"text":"' + '文' * 12000 + '"}\n').encode()
     pipe = subprocess.run(command, input=data, capture_output=True)
     assert pipe.returncode == 3 and pipe.stdout == b"" and str(len(data)).encode() in pipe.stderr
-    full = subprocess.run([*command, "--full"], input=data, capture_output=True)
-    assert full.returncode == 0 and full.stdout == data and full.stderr == b""
     path = tmp_path / "out.json"
     with path.open("wb") as file:
         saved = subprocess.run(command, input=data, stdout=file, stderr=subprocess.PIPE)
@@ -44,7 +42,6 @@ def test_emit_pipe_file_and_full(tmp_path):
 
 def test_page():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--full", action="store_true")
     add_page_args(parser)
     items = list(range(23))
 
@@ -55,8 +52,8 @@ def test_page():
     assert get() == items[:20]
     assert get("--offset", "20") == items[20:]
     assert get("--offset", "30") == []
-    assert get("--full", "--offset", "1") == items[1:]
-    assert get("--full", "--offset", "2", "--limit", "3") == items[2:5]
+    assert get("--offset", "1") == items[1:21]
+    assert get("--offset", "2", "--limit", "3") == items[2:5]
     for option, value in [("--offset", "-1"), ("--limit", "-1"), ("--limit", "0")]:
         with pytest.raises(ValueError, match=option):
             get(option, value)

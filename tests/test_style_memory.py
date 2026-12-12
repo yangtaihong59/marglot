@@ -164,6 +164,8 @@ def test_http_and_disable(sample, demo_cfg):
     assert client.get(url + "/sources?round=latest&para=intro-01&limit=2").json()["matched"] == 3
     assert client.get(url + "/sources?id=1&round=2").status_code == 422
     assert client.get(url + "/sources?id=1").json()["reply"] == "已补"
+    assert "reply" not in client.get(url + "/sources?round=latest").json()["items"][0]
+    assert client.get(url + "/sources?round=latest&full=true").json()["items"][0]["reply"] == "已补"
     demo_cfg.path.write_text(demo_cfg.path.read_text().replace('["style-memory"]', '[]'))
     box = mcp.Toolbox(demo_cfg.path, state_dir=root, paper=p.id)
     assert "style" not in box.groups and memory.RULES not in box.instructions()
@@ -219,12 +221,11 @@ def test_reminders(sample, demo_cfg, capsys):
     assert "全局习惯 5" in receipt["writingStyle"]
     for key in ("markdown", "json"):
         assert memory.RULES not in Path(receipt[key]).read_text()
-    for flags in (["--full"], ["--round", "all"], ["--round", "current"], ["--doc", "main"],
+    for flags in (["--round", "all"], ["--round", "current"], ["--doc", "main"],
                   ["--include-ai-notes"], ["--print", "json"], ["--print", "md"], ["--status", "all"]):
         assert memory.RULES.splitlines()[0] not in invoke(*export, *flags)
     rebuilt = json.loads(invoke("rebuild", "--json"))
     assert "writingStyle" not in rebuilt and rebuilt["nextSteps"][0]["arguments"]["action"] == "show"
-    assert "nextSteps" not in json.loads(invoke("rebuild", "--json", "--full"))
 
 
 def test_export_hard_limit_and_receipts(sample, demo_cfg, capsys):
@@ -238,9 +239,12 @@ def test_export_hard_limit_and_receipts(sample, demo_cfg, capsys):
     assert cli.main(["export", "--status", "open", "--no-locations", *flags]) == 3
     out = capsys.readouterr()
     assert not out.out and ".json" in out.err and ".md" in out.err and "勿重新导出" in out.err
-    assert cli.main(["style", "show", "--full", *flags]) == 0
-    text = json.loads(capsys.readouterr().out)["writingStyle"]
-    assert text.count("🌊"*197) == 60
+    assert cli.main(["style", "show", *flags]) == 3
+    refused = capsys.readouterr()
+    assert not refused.out and "32768" in refused.err
+    assert memory.render(p, root).count("🌊"*197) == 60
+    assert cli.main(["style", "show", "--scope", "paper", "--id", "1", *flags]) == 0
+    assert json.loads(capsys.readouterr().out)["item"]["text"] == "p01" + "🌊"*197
     path.write_text(path.read_text().replace("rev: 30", "rev: null"))
     box = mcp.Toolbox(demo_cfg.path, state_dir=root, paper=p.id)
     assert "全局" in mcp.handle(box, {"method": "initialize", "id": 1})["error"]["message"]

@@ -161,14 +161,11 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
 
 
 def zoom(skel: dict, sections: list[Section], level: int, block: str | None = None, *, ends: bool = False,
-         story_text: str | None = None, leads: bool = False, merged: dict[str, list[str]] | None = None,
-         full: bool = False) -> tuple[str, dict]:
+         story_text: str | None = None, leads: bool = False, merged: dict[str, list[str]] | None = None) -> tuple[str, dict]:
     """返回正文和下一块的选择器。目录使用实际拆块号。"""
-    if level == 0 and block is None and not full:
+    if level == 0 and block is None:
         level = 1
     items = blocks(skel, sections, level, ends=ends and block is not None, story_text=story_text, leads=leads, merged=merged)
-    if block is None and level == 0:
-        return items[0][1], {}
     if block is None:
         text = f"level {level}：{len(items)} 块（编号 字数）\n" + "".join(f"{b} {len(t)}\n" for b, t, _ in items)
         return text, dict(level=level, block=items[0][0], ends=ends or None, leads=leads or None) if items else {}

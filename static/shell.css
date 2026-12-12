@@ -136,15 +136,18 @@ body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: 
 .win-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: transparent; transition: background var(--dur-3) var(--ease); }
 .win.focused .win-title::before { background: var(--accent); }
 .win-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-2); }
-.win-tools { display: flex; align-items: center; gap: var(--s-2); min-width: 0; flex: 1; }
+.win-tools { display: flex; overflow: hidden; align-items: center; gap: var(--s-2); min-width: 0; flex: 1; }
 .win-tools .picker { position: relative; display: inline-flex; align-items: center; color: var(--text); }
 .win-tools .picker-label::after { content: " ▾"; color: var(--faint); font-size: 10px; }
 /* 标题栏 30 px：按钮组约 22 px，上下各留 4 px，不贴边（.seg button 的 min-height 24 px 在这里取消） */
 .win-tools .seg { margin-left: auto; padding: 1px; }
 .win-tools .seg button { height: 20px; min-height: 0; min-width: 26px; font-size: var(--t-11); }
-.win-ctl { display: flex; gap: 0; opacity: .55; transition: opacity var(--dur-1) var(--ease); }
+.win-ctl { display: flex; flex: none; gap: 0; opacity: .55; transition: opacity var(--dur-1) var(--ease); }
 .win:hover .win-ctl, .win.focused .win-ctl { opacity: 1; }
-.win-ctl .ib { width: 22px; height: 22px; }
+.win-ctl .ib { width: 24px; height: 24px; font-size: var(--t-17); }
+.win:not(.sheet) .win-ctl [data-sheet-close], .win.sheet .win-ctl [data-wm="close"] { display: none; }
+.win-tools .picker { min-width: 0; }
+
 
 .win-body {
   position: relative;
@@ -156,8 +159,6 @@ body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: 
   border-radius: 0 0 calc(var(--wm-r) - var(--wm-border)) calc(var(--wm-r) - var(--wm-border));
 }
 .win-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--mono); font-size: var(--t-11); }
-.win-ctl .win-ws { width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font-size: var(--t-12); text-align: center; cursor: pointer; -webkit-appearance: none; appearance: none; }
-.win-ctl .win-ws:hover { background: var(--fill-2); }
 
 /* 浮动窗的边与角：拖动缩放（平铺窗不显示） */
 .win-edge { position: absolute; z-index: 3; display: none; }
@@ -183,14 +184,16 @@ body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: 
 }
 .dock-preview.swap { background: color-mix(in srgb, var(--dot-purple) 14%, transparent); box-shadow: inset 0 0 0 2px var(--dot-purple); }
 
-/* 窗口菜单（标题栏右键） */
-#win-menu { position: fixed; z-index: 95; min-width: 200px; padding: var(--s-1); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-2); font: var(--t-13)/1.3 var(--ui); }
-#win-menu button { display: block; width: 100%; padding: 6px var(--s-3); border: 0; border-radius: var(--r-sm); background: none; text-align: left; cursor: pointer; }
-#win-menu button:hover { background: var(--accent-soft); }
+/* 窗口菜单（▾ 或标题栏右键），高于全屏窗口的 100 */
+#win-menu { position: fixed; z-index: 110; min-width: 200px; max-width: min(360px, 100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: var(--s-1); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-2); font: var(--t-13)/1.3 var(--ui); }
+#win-menu .menu-info { color: var(--muted); padding: var(--s-2); overflow-wrap: anywhere; }
+#win-menu label { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s-3); }
+#win-menu :is(button, a) { display: flex; align-items: center; color: inherit; text-decoration: none; font: inherit; width: 100%; padding: 6px var(--s-3); border: 0; border-radius: var(--r-sm); background: none; text-align: left; cursor: pointer; }
+#win-menu :is(button, a):hover { background: var(--accent-soft); }
 #win-menu hr { border: 0; height: .5px; background: var(--sep); margin: var(--s-1) 0; }
 #win-menu .menu-ws { display: flex; align-items: center; gap: 2px; padding: 2px var(--s-3); color: var(--muted); }
 #win-menu .menu-ws span { flex: 1; }
-#win-menu .menu-ws button { width: 22px; padding: 4px 0; text-align: center; color: var(--text); }
+#win-menu .menu-ws button { justify-content: center; width: 22px; padding: 4px 0; text-align: center; color: var(--text); }
 
 /* 拖动 */
 body.wm-dragging { user-select: none; }
@@ -323,6 +326,8 @@ body:not(.legend-hidden) .toc-app .legend-show { display: none; }
 .nl-quote { color: var(--muted); }
 
 /* ============================================================ 证据（样式沿用 evidence.css 的类） */
+.ev-error { margin: var(--s-3); padding: var(--s-3); border-radius: var(--r-md); background: var(--fill-1); overflow-wrap: anywhere; }
+body.wm-touch .ev-retry { min-height: 44px; }
 .ev-pane { font-family: var(--ui); color: var(--text); }
 .ev-pane .ev-head .link { flex: none; }
 .ev-pane.ev-overview { width: auto; max-height: none; }
@@ -345,12 +350,10 @@ body:not(.legend-hidden) .toc-app .legend-show { display: none; }
 #launcher-list .li-hint { color: var(--muted); font-size: var(--t-12); }
 
 /* ============================================================ 窄窗口（容器查询）
-   标题栏放不下时，窗口按钮收进“⋯”菜单，副标题让位；更窄时标题也让位（文档切换框里有文档名）。
+   右端始终留出 ▾ ×，窗窄时副标题让位；更窄时标题也让位（文档切换框里有文档名）。
    正文双栏在窄窗口里上下堆叠（见上“文档应用”）。 */
-.win-more, .win-sheet-ctl { display: none; }
 @container win (max-width: 560px) {
-  .win-ctl, .win-sub { display: none; }
-  .win-more { display: inline-flex; flex: none; width: 24px; height: 24px; }
+  .win-sub { display: none; }
   .win-tools { gap: var(--s-1); }
   .doc-root { padding-left: 12px; padding-right: 12px; }
 }
@@ -360,15 +363,27 @@ body:not(.legend-hidden) .toc-app .legend-show { display: none; }
 }
 
 /* ============================================================ 触屏共用（手机与平板，§7）：底部栏、窗口与工作区面板、段落操作条、批注编辑框 */
-body.wm-touch { --wm-head: 40px; }
+body.wm-touch { --wm-head: 46px; }
 body.wm-touch .win-head { gap: var(--s-1); padding-left: var(--s-3); font-size: var(--t-13); }
-body.wm-touch .win-ctl .ib, body.wm-touch .win-more { width: 36px; height: 36px; }
-body.wm-touch .win-ctl .win-ws { width: 36px; height: 36px; }
-body.wm-touch .win-tools .seg button { height: 30px; min-width: 36px; font-size: var(--t-13); }
-body.wm-touch .win-tools .f-btn { width: 34px; height: 34px; }
-body.wm-touch #win-menu button { min-height: 44px; }
-body.wm-touch #win-menu .menu-ws button { width: 32px; min-height: 40px; }
-body.wm-touch .win-ctl [data-wm="float"] { display: none; }   /* 触屏不浮动 */
+body.wm-touch .win-ctl .ib, body.wm-touch .win-tools .f-btn { width: 44px; height: 44px; }
+body.wm-touch .win-tools .picker { height: 44px; min-width: 44px; }
+body.wm-touch .win-tools .seg button { height: 44px; min-width: 44px; font-size: var(--t-13); }
+body.wm-touch #win-menu :is(button, a, select) { min-height: 44px; }
+body.wm-touch #win-menu select { max-width: 65%; font-size: 16px; }
+body.wm-touch #win-menu .menu-ws { display: grid; grid-template-columns: repeat(5, 44px); }
+body.wm-touch #win-menu .menu-ws span { grid-column: 1 / -1; }
+body.wm-touch #win-menu .menu-ws button { justify-content: center; width: 44px; }
+@container win (max-width: 370px) {
+  body.wm-touch .win-tools .seg { display: none; }
+}
+@container win (max-width: 235px) {
+  .win-tools .seg { display: none; }
+}
+
+@container win (max-width: 210px) {
+  body.wm-touch .win-head { gap: 0; padding-inline: 2px; }
+  body.wm-touch .win-tools .f-btn { display: none; }
+}
 
 #mbar { display: none; }
 body.wm-touch #mbar {
@@ -514,7 +529,7 @@ body.wm-phone.header-away #mbar { margin-bottom: calc(-1 * (var(--m-bar) + var(-
 body.wm-phone .win:not(.sheet) { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; border: 0; border-radius: 0; box-shadow: none; }
 body.wm-phone .win::before, body.wm-phone .win::after { display: none; }
 body.wm-phone .win-head, body.wm-phone .win-body { border-radius: 0; }
-body.wm-phone .win-ctl, body.wm-phone .win-more, body.wm-phone .win-sub { display: none; }
+body.wm-phone .win-sub { display: none; }
 body.wm-phone .win:has(.doc-picker) .win-title { display: none; }   /* 论文名已在顶栏 */
 body.wm-phone .win-head { background: var(--bg); }
 body.wm-phone .doc-root { padding-left: max(20px, var(--safe-left)); padding-right: max(20px, var(--safe-right)); }
@@ -536,9 +551,7 @@ body.wm-phone .win.sheet {
   box-shadow: var(--shadow-3);
 }
 body.wm-phone .win.sheet:has(.pdf-app) { height: min(88dvh, calc(var(--vvh, 100dvh) - var(--safe-top) - 12px)); }
-body.wm-phone .win.sheet .win-head { position: relative; height: 52px; padding-top: 12px; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); }
-body.wm-phone .win.sheet .win-sheet-ctl { display: inline-flex; align-items: center; gap: var(--s-1); margin-left: auto; flex: none; }
-body.wm-phone .win.sheet .win-sheet-ctl .ib { width: 32px; height: 32px; border-radius: 50%; background: var(--fill-2); }
+body.wm-phone .win.sheet .win-head { position: relative; height: 56px; padding-top: 12px; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); }
 body.wm-phone .win.sheet .win-body { background: var(--bg); }
 .sheet-enter { animation: sheet-in var(--dur-3) var(--ease); }
 .sheet-leave { animation: sheet-out 200ms var(--ease) forwards; pointer-events: none; }
@@ -555,7 +568,24 @@ body.wm-touch #launcher-input { font-size: 17px; }
 body.wm-touch .toc-app .toc-head { position: static; margin: 0; padding: 0 var(--s-2) var(--s-2); font: var(--t-13)/1.3 var(--ui); color: var(--muted); }
 
 /* ============================================================ 平板（§7）：最多两格（横屏左右、竖屏上下），触屏控件，底部栏 */
+.tablet-label, .doc-pending { display: none; }
 body.wm-tablet { --m-bar: 60px; }
+body.wm-tablet :is(#launch-btn, #pending-group, #replied-next) { display: none; }
+body.wm-tablet .doc-root { padding-bottom: calc(50vh + var(--pbar-space, 0px)); }
+body.wm-tablet .doc-pending:not(:empty) { display: flex; align-items: center; white-space: nowrap; margin-left: auto; flex: none; }
+body.wm-tablet .doc-pending .ib { width: auto; min-width: 44px; height: 44px; color: var(--accent); font-size: var(--t-15); }
+body.wm-tablet .doc-pending:not(:empty) + .seg { margin-left: 0; }
+body.wm-tablet .win-head:has(.doc-picker) .win-title { max-width: min(20%, 10em); }
+@container win (max-width: 960px) {
+  body.wm-tablet .win-head:has(.doc-picker) .win-sub { display: none; }
+}
+@container win (max-width: 780px) {
+  body.wm-tablet .win-head:has(.doc-picker) .win-title { display: none; }
+}
+@container win (max-width: 680px) {
+  body.wm-tablet .win-tools .doc-pending:not(:empty) { display: none; }
+  body.wm-tablet .win-tools .doc-pending:not(:empty) + .seg { margin-left: auto; }
+}
 body.wm-tablet #wbar { --wm-bar: 48px; height: calc(var(--wm-bar) + var(--safe-top)); padding-top: var(--safe-top); }
 body.wm-tablet .ws-dot { min-width: 34px; height: 34px; line-height: 34px; }
 body.wm-tablet #wbar .ib { width: 40px; height: 40px; }
@@ -568,11 +598,34 @@ body.wm-tablet #paper-picker, body.wm-tablet #wbar .bar-chip, body.wm-tablet #wb
   body.wm-tablet .ws-dot .ws-paper { display: none; }
   body.wm-tablet #wbar { gap: var(--s-1); }
 }
-/* 底部栏：窗口、目录靠左成组，阅读进度居中，启动器靠右 */
+/* 手机底部栏：窗口、目录靠左成组，阅读进度居中，启动器靠右 */
 body.wm-touch #mbar { justify-content: flex-start; }
-body.wm-touch #mbar #unread-group { margin-inline: auto; }
-body.wm-touch #mbar #m-toc:not([hidden]) + .mb-slot + #m-launch, body.wm-touch #mbar #m-launch { margin-left: auto; }
-body.wm-touch #mbar #unread-group:not([hidden]) ~ #m-launch { margin-left: 0; }
+body.wm-phone #mbar #unread-group { margin-inline: auto; }
+body.wm-phone #mbar #m-launch { margin-left: auto; }
+body.wm-phone #mbar #unread-group:not([hidden]) ~ #m-launch { margin-left: 0; }
+/* 底栏的容器宽度扣除了安全区。键宽仅随可用宽度变化。 */
+body.wm-tablet #mbar { container: mbar / inline-size; padding-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right)); }
+body.wm-tablet #mbar #unread-group { margin-inline: auto 0; gap: 8px; min-width: 0; flex-shrink: 1; }
+body.wm-tablet #mbar #progress { min-width: 0; flex-shrink: 1; gap: 3px; font-size: var(--t-14); }
+body.wm-tablet #progress-doc { min-width: 2em; max-width: 7em; overflow: hidden; text-overflow: ellipsis; }
+body.wm-tablet #progress-state:not(:empty) { margin-left: 5px; color: var(--muted); }
+body.wm-tablet #mbar :is(.tablet-label:not(:empty), #progress-text, .lbl-short) { display: inline; }
+body.wm-tablet #mbar :is(svg.ring, #unread-group .ib svg, .lbl-long) { display: none; }
+body.wm-tablet #mbar #unread-group .ib {
+  order: 1; width: 112px; flex: none; border-radius: var(--r-md); background: var(--accent-soft); font: 500 var(--t-15)/1 var(--ui);
+}
+body.wm-tablet #mbar #unread-group .ib:disabled { color: var(--muted); background: var(--fill-1); cursor: default; }
+body.wm-tablet #mbar #stale-next { height: 44px; }
+@container mbar (max-width: 700px) {
+  #mbar #stale-next { display: none; }
+}
+@container mbar (max-width: 635px) {
+  body.wm-tablet #mbar #unread-group .ib { width: 80px; }
+  body.wm-tablet #mbar #unread-group .ib span span { display: none; }
+  body.wm-tablet #mbar #progress-doc { max-width: 3em; }
+  body.wm-tablet #mbar #progress { font-size: var(--t-13); gap: 2px; }
+  body.wm-tablet #mbar #progress-state:not(:empty) { margin-left: 1px; }
+}
 body.wm-tablet .doc-root .row > .notes > .note-editor { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
 body.wm-tablet .m-sheet { left: max(0px, calc(50% - 300px)); right: max(0px, calc(50% - 300px)); }
 

@@ -1,6 +1,6 @@
 # 命令行与 MCP
 
-`system(action="plugins")` → 加 `id` 查单插件 → 加 `full=true` 看权限。`paper(action="rebuild",paper=P,json=true)` 每文档一行，按 cache.stats 和 cache.document 取缓存。需要完整插件回执时首次传 full=true。
+`system(action="plugins")` → 加 `id` 查单插件及其权限和外部命令。`paper(action="rebuild",paper=P,json=true)` 每文档一行，从 `cache.stats`、`cache.document`、`cache.report` 分别读取统计、文档、含编译和插件字段的回执。
 
 Marglot 的一条设计原则：**网页能做的事，命令行和 MCP 都能做**。读批注、写批注、追问与接受、提交一轮、导出、回复、重建、标已读，以及遥控已打开的页面（开窗、跳到某一句并高亮、切工作区），既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
 
@@ -77,7 +77,8 @@ author 预设有 9 个领域、61 个业务动作，basic 少 evidence 和 style
 结果内如有 `nextSteps`，数组每项都是可回放的 params。局部读取不能判断全篇缺项。AI 新建批注传
 `by`（至多 40 字），省略记为 user。根批注的 `awaiting_human` 表示等待作者确认，导出默认跳过这些串。
 看 `isError` 判断业务失败，`content[0].text` 是 stdout，非空 stderr 在第二段。带导航的文本查询返回
-`{text,nextSteps}`。超限时 stdout 为空，写入可能已完成，按路径核对，勿自动重试。
+`{text,nextSteps}`。超出 32 KiB 时 stdout 为空，写入可能已完成，按路径核对，勿自动重试。
+用 `limit`、`offset` 翻页。按编号看详情，例如 `reads(action="list",paper=P,paras=["intro-01"])` 取时间和版本指纹，`skeleton(action="show",paper=P,para="intro-01")` 取句级计划。单条仍超限时，用 CLI 直接重定向到普通文件，例如 `python -m marglot note show --paper P --id 241 > thread.json`。
 用 `python scripts/mcp_initial_cost.py --config C` 实测工具数、指引、清单和总 UTF-8 字节。
 
 ## 写作倾向 {#style}
@@ -94,7 +95,7 @@ python -m marglot ui open --app style --paper P
 ```
 
 - 每次连接从文件读取，`--paper P` 指定启动稿，不代替业务动作的 `paper`。未指定时只取全局。两层合计最多注入前 8 条，超出提示余数。首次选稿、换稿、作者编辑后或有余项时，用 `style(action="show",paper="P")` 取全部。
-- `export --paper P --round latest --status open` 的默认路径回执附完整 `writingStyle`。也可指定已提交轮号。必须是全部文档、排除待确认 AI 批注。回退到当前轮、`--print md/json`、`--full` 和两个导出文件都不附倾向。重建有倾向就给 `nextSteps` 读取入口。没有条目时没有提醒。
+- `export --paper P --round latest --status open` 的默认路径回执附完整 `writingStyle`。也可指定已提交轮号。必须是全部文档、排除待确认 AI 批注。回退到当前轮、`--print md/json` 和两个导出文件都不附倾向。重建有倾向就给 `nextSteps` 读取入口。没有条目时没有提醒。
 - 论文文件为 `<论文>/writing-style.yaml`，全局为 `$XDG_CONFIG_HOME/marglot/writing-style.yaml`，默认 `~/.config/marglot/writing-style.yaml`。使用 `--state-dir D` 时只读写 `D/P/writing-style.yaml` 与 `D/global-writing-style.yaml`。直接编辑文件须相应增加 `rev`，建议在窗口操作。
 
 先用 `style(action="help",topic="add")` 查参数。按 `list` 查版本和重复项，按 `sources` 核对作者原文、回复及是否还有追问。向作者提议并获得明确授权后才写。例如下面的命令与 MCP 参数等价。
@@ -113,7 +114,7 @@ python -m marglot style add --paper P --scope paper --rev 0 --text "比较时先
 
 ## 证据核验
 
-从 `evidence(action="list",paper=P,doc="main",blind=true,unsigned_by=M,json=true)` 的 paras 选段，传 para 后从 claims 选编号。回放 nextSteps 读证据位置，再用同一 doc、claim、blind 加 full 查全文。按原 PDF 核验并复查完整哈希再签。附录显式传 doc="supp"。来源预览不带 write 或 pdf_search。笔记按键只读取 `action="refnote",op="list",key=K`，默认 show 在缺篇时会写模板。
+从 `evidence(action="list",paper=P,doc="main",blind=true,unsigned_by=M,json=true)` 的 paras 选段，传 para 后从 claims 选编号。回放 nextSteps，用相同的 doc 和 blind 按 claim 读原件。按原 PDF 核验并复查完整哈希再签。附录显式传 doc="supp"。来源预览不带 write 或 pdf_search。笔记按键只读取 `action="refnote",op="list",key=K`，默认 show 在缺篇时会写模板。
 
 ## 遥控页面 {#ui}
 

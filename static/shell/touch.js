@@ -35,7 +35,8 @@
   const unreadHome = { parent: unread.parentElement, next: unread.nextElementSibling };
   // 阅读进度与未读上下：触屏在底部栏（拇指区），桌面放回顶栏原处。
   function placeChrome() {
-    if (isTouch()) $('#mbar').insertBefore(unread, $('#mbar .mb-slot'));
+    if (T.mode === 'tablet') $('#mbar').append(unread);
+    else if (isTouch()) $('#mbar').insertBefore(unread, $('#mbar .mb-slot'));
     else unreadHome.parent.insertBefore(unread, unreadHome.next);
     $('#m-toc').hidden = !T.apps().some((a) => a.name === 'toc');
     setAway(false);
@@ -123,7 +124,7 @@
     list.addEventListener('touchend', () => {
       if (!s) return;
       if (s.dx < -96) T.run('close', null, s.li.dataset.id);
-      else s.li.style.transform = '';
+      s.li.style.transform = '';
       s = null;
     });
   }
@@ -144,7 +145,10 @@
   }
 
   function select(row) {
-    if (sel) sel.classList.remove('p-selected');
+    if (sel) {
+      sel.classList.remove('p-selected');
+      sel.parentElement?.style.removeProperty('--pbar-space');
+    }
     sel = row;
     body.classList.toggle('p-active', !!row);
     bar.hidden = !row;
@@ -152,6 +156,20 @@
     row.classList.add('p-selected');
     setAway(false);
     fillBar();
+    if (T.mode === 'tablet') requestAnimationFrame(() => avoidBar(row));
+  }
+
+  function avoidBar(row) {
+    if (row !== sel || !row.isConnected || !bar.offsetHeight) return;
+    const r = row.getBoundingClientRect();
+    const top = bar.offsetTop; // 忽略入场动画的 transform
+    const left = (innerWidth - bar.offsetWidth) / 2;
+    if (r.right <= left || r.left >= left + bar.offsetWidth || r.top >= top + bar.offsetHeight || r.bottom <= top) return;
+    const { scroller, root } = instOf(row).win;
+    const dy = Math.ceil(r.bottom - top);
+    const missing = dy - (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight);
+    if (missing > 0) root.style.setProperty('--pbar-space', Math.ceil(missing) + 'px');
+    scroller.scrollTop += dy;
   }
 
   // 操作条的按钮：段头操作的代理（点了就点原按钮，行为与桌面完全相同）+ 对照另一语言 + PDF 定位。
@@ -199,7 +217,7 @@
     // 已读、批注变了：按钮文字跟着变；窗口切走、关掉：取消选中。
     // （等文档窗口先按同一事件更新段头按钮，再照着刷新）
     env.on('review', () => setTimeout(() => { if (sel) fillBar(); }, 0));
-    env.on('wm', () => { if (sel && (!sel.isConnected || winOf(sel).classList.contains('behind'))) select(null); });
+    env.on('wm', () => { if (sel && (!sel.isConnected || !env.isVisible(winOf(sel).dataset.id))) select(null); });
   }
 
   // ---------------------------------------------------------------- 底部面板：下拉关闭

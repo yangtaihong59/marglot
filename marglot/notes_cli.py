@@ -1,14 +1,14 @@
 """核心命令 note 与 round：网页上对批注与轮次做的操作，在命令行（因而也在 MCP）里同样能做。
 
   python -m marglot note list     --paper P [--doc main] [--round all|current|latest|N] [--status open] [--para ID]
-                                  [--limit N] [--offset M] [--full]
+                                  [--limit N] [--offset M]
   python -m marglot note show     --paper P --id 3                 # 整个对话串（根批注与追问）
   python -m marglot note add      --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--category 措辞] [--by NAME]
   python -m marglot note edit     --paper P --id 3 [--text "…"] [--quote "…"] [--category …] [--lang …] [--tag …]
   python -m marglot note delete   --paper P --id 3
   python -m marglot note accept   --paper P --id 3                 # 接受处理，整串标为 closed
   python -m marglot note followup --paper P --id 3 --text "…"      # “再改”：追问，根批注回到 open
-  python -m marglot round list    --paper P [--full]
+  python -m marglot round list    --paper P [--round N]
   python -m marglot round submit  --paper P [--note "…"]           # 与网页“提交”相同：记快照、结束当前轮
 
 输出一律是 JSON。写回处理状态与回复用 ``reply`` 命令。
@@ -46,10 +46,8 @@ def add_note(sub, add_common) -> None:
     p.add_argument("--status", default=None, choices=STATUSES)
     p.add_argument("--para", default=None, help="只列某个段落编号")
     add_page_args(p)
-    p.add_argument("--full", action="store_true", help="含完整批注与轮次历史，免输出上限")
     p = _paper(actions.add_parser("show", help="查看一条批注所在的对话串"), add_common)
     _note_id(p)
-    p.add_argument("--full", action="store_true", help="整串免输出上限")
     p = _paper(actions.add_parser("add", help="新建批注（可用 --by 署名）"), add_common)
     p.add_argument("--para", required=True, help="段落编号")
     p.add_argument("--text", required=True, help="批注内容")
@@ -79,7 +77,6 @@ def add_round(sub, add_common) -> None:
     actions = rnd.add_subparsers(dest="action", required=True)
     p = _paper(actions.add_parser("list", help="列出轮次、提交时间、批注数与待处理数"), add_common)
     p.add_argument("--round", default="all", help="整数、current、latest 或 all（默认）")
-    p.add_argument("--full", action="store_true", help="含备注、快照和同步点等完整轮次信息，免输出上限")
     p = _paper(actions.add_parser("submit", help="提交当前一轮：记 HEAD、同步点与稿件快照，开始新一轮"), add_common)
     p.add_argument("--note", default=None, help="本轮备注")
 
@@ -139,25 +136,21 @@ def run_note(cfg, paper, args) -> int:
         number = _round_filter(store, args.round)
         doc = paper.doc(args.doc).id if args.doc else None
         filters = dict(doc=doc, status=args.status, para=args.para)
-        if not args.full and number is None:
+        if number is None:
             return _round_index(store, args, filters=filters, instructions=paper_instructions(cfg, paper, args))
         notes = store.list(round=number, status=args.status, para_id=args.para, doc=doc)
         items = page(notes, args)
         current = store.current_round()
-        if args.full:
-            out = {"annotations": items, "current": current, "rounds": store.rounds(), "doc_counts": store.doc_counts()}
-            text = json.dumps(out, ensure_ascii=False, indent=2)
-        else:
-            out = {"current": {"round": current["round"]}, "doc_counts": store.doc_counts(),
-                   "matched": len(notes), "offset": args.offset, "annotations": [_summary(n) for n in items]}
-            step = (read_step(args, "note", "show", id=items[0]["id"]) if items
-                    else read_step(args, "note", "list", **filters))
-            out["nextSteps"] = [step, *continuation(args, "note", items, len(notes), round=str(number), **filters)]
-            text = compact(out)
-        return emit(text + "\n", full=args.full, hint="用 --round/--status/--doc/--para 筛选或用 --limit/--offset 分页。")
+        out = {"current": {"round": current["round"]}, "doc_counts": store.doc_counts(),
+               "matched": len(notes), "offset": args.offset, "annotations": [_summary(n) for n in items]}
+        step = (read_step(args, "note", "show", id=items[0]["id"]) if items
+                else read_step(args, "note", "list", **filters))
+        out["nextSteps"] = [step, *continuation(args, "note", items, len(notes), round=str(number), **filters)]
+        text = compact(out)
+        return emit(text + "\n", hint="用 --round/--status/--doc/--para 筛选或用 --limit/--offset 分页。")
     elif args.action == "show":
         out = {"thread": store.thread(args.id)}
-        return emit(json.dumps(out, ensure_ascii=False, indent=2) + "\n", full=args.full, hint="已选单串。")
+        return emit(json.dumps(out, ensure_ascii=False, indent=2) + "\n", hint="已选单串。")
     elif args.action == "add":
         fields = {"doc": paper.doc(args.doc).id, "para_id": args.para, "text": args.text}
         for key in ("lang", "category", "quote", "tags", "para_ids"):
@@ -185,14 +178,13 @@ def run_round(cfg, paper, args, host) -> int:
     store = storemod.open_store(paper, args.state_dir)
     if args.action == "list":
         number = _round_filter(store, args.round)
-        if number is None and not args.full:
+        if number is None:
             return _round_index(store, args)
-        rows = [r for r in store.rounds() if number is None or r["round"] == number]
+        rows = [r for r in store.rounds() if r["round"] == number]
         out = {"rounds": rows, "current": store.current_round()}
-        if not args.full:
-            out["nextSteps"] = [read_step(args, "note", "list", round=str(number)) if rows
-                                else read_step(args, "round", "list")]
-        return emit(json.dumps(out, ensure_ascii=False, indent=2) + "\n", full=args.full,
+        out["nextSteps"] = [read_step(args, "note", "list", round=str(number)) if rows
+                            else read_step(args, "round", "list")]
+        return emit(json.dumps(out, ensure_ascii=False, indent=2) + "\n",
                     hint="用 --round N 只看一轮。")
     else:
         out = roundsmod.submit(cfg, paper, store, host, args.note, paper.state_dir(args.state_dir))

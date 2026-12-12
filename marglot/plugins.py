@@ -41,7 +41,7 @@ CORE_EVENTS = frozenset({"round.submitted"})
 #   doc.rows(pipe, rows, item_of) -> (rows, warnings)       行变换，按插件依赖顺序串联（如浮动体重排）
 #   doc.finish(pipe, envs, payload) -> None                 收尾：给 /document 响应补字段（如公式宏表）
 #   doc.signature(paper, repo, state_dir, ext) -> [str]     页面版本指纹的附加部分（如图片源文件、默认基准）
-#   doc.rebuilt(state, built, args) -> {fields, lines}      命令行 rebuild 的附加输出（JSON 字段与文字行）
+#   doc.rebuilt(state, built, args) -> {fields, lines}      rebuild 的附加输出（缓存回执字段与文字行）
 #   round.sync_tag(paper) -> str|None                       提交一轮时记下的同步点
 #   store.open(paper, path) -> AnnotationStore              批注库后端（必须恰有一个提供者；协议见 store.AnnotationStore）
 #   http.guard(request) -> Response|None                    访问守卫，按插件依赖顺序串联，任何一个返回响应即拒绝；

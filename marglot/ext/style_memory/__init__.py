@@ -45,7 +45,7 @@ def routes(app, services):
               para: str | None = None, limit: int | None = None, offset: int = 0, full: bool = False):
         with request_errors():
             return sources.select(registry.store(pid), Namespace(id=id, round=round, doc=doc, para=para,
-                                                                  limit=limit, offset=offset, full=full))
+                                                                  limit=limit, offset=offset), include_replies=full)
 
 
 def receipt(command, paper, args, round_info):

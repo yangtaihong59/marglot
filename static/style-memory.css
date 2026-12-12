@@ -1,9 +1,6 @@
 /* 壳自带的窗口菜单保留分割、移动与浮动，右端只留 ▾ ×。 */
-.win .style-head .win-ctl { display: flex; order: 1; opacity: 1; }
-.win .style-head .win-ctl > :not([data-wm="close"]) { display: none; }
-.win .style-head .win-more, .win .style-head .sm-add { display: inline-flex; flex: none; width: 24px; height: 24px; font-size: var(--t-15); }
+.win .style-head .sm-add { display: inline-flex; flex: none; width: 24px; height: 24px; font-size: var(--t-15); }
 .win .style-head { gap: var(--s-1); }
-.win .style-head .win-tools { flex: 1 0 auto; white-space: nowrap; }
 .style-head .sm-add { color: var(--link); }
 .style-pane { overflow-wrap: anywhere; }
 .style-pane p { margin: 0 0 var(--s-3); font-size: var(--t-13); }
@@ -36,7 +33,6 @@
   .style-head .win-title { display: none; }
 }
 body.wm-touch .win .style-head { height: var(--tap); }
-body.wm-touch .win .style-head .win-ctl, body.wm-touch .win .style-head .win-more { display: inline-flex; }
 body.wm-touch .win .style-head button, body.wm-touch .style-pane :is(button,summary) { min-height: var(--tap); min-width: var(--tap); }
 body.wm-touch .sm-edit :is(input,textarea) { font-size: 16px; }
 .sm-path { display: block; }

@@ -349,9 +349,11 @@ def drag(page, src: str, x: float, y: float):
 def test_mouse_paths(browser, rich_url):
     ctx, page, errors = open_shell(browser, rich_url, paper="demo")
     # 标题栏“左右切开新开” → 启动器点选；“上下切开新开”
-    page.click('.win[data-id=w1] [data-wm="split-h"]')
+    page.click('.win[data-id=w1] .win-more')
+    page.click('#win-menu [data-wm="split-h"]')
     page.click('#launcher-list li:has-text("补充材料")')
-    page.click('.win[data-id=w2] [data-wm="split-v"]')
+    page.click('.win[data-id=w2] .win-more')
+    page.click('#win-menu [data-wm="split-v"]')
     page.click('#launcher-list li:has-text("扩展结果")')
     page.wait_for_selector(".win[data-id=w3]")
     assert ws_state(page)["tree"]["b"] == {"split": "v", "ratio": 0.5, "a": {"win": "w2"}, "b": {"win": "w3"}}
@@ -398,7 +400,8 @@ def test_mouse_paths(browser, rich_url):
     assert ws_state(page)["tree"]["a"]["split"] == "v"
     page.dblclick(".win[data-id=w1] .win-title")  # 双击标题栏全屏
     assert ws_state(page)["fullscreen"] == "w1"
-    page.click('.win[data-id=w1] [data-wm="fullscreen"]')
+    page.click('.win[data-id=w1] .win-more')
+    page.click('#win-menu [data-wm="fullscreen"]')
     assert ws_state(page)["fullscreen"] is None
 
     # 拖到空处（顶栏空白）→ 浮动；浮动窗拖角缩放、拖标题栏移动
@@ -423,8 +426,9 @@ def test_mouse_paths(browser, rich_url):
     assert page.evaluate("Tiling.state.active") == 5 and [x["id"] for x in ws_state(page, 5)["floats"]] == ["w2"]
     assert page.inner_text('#ws-list [data-ws="1"] .ws-count') == "2"
     page.click('#ws-list [data-ws="1"]')
-    # 标题栏“移到工作区”下拉
-    page.select_option('.win[data-id=w3] .win-ws', "7")
+    # 标题栏菜单移到工作区
+    page.click('.win[data-id=w3] .win-more')
+    page.click('#win-menu [data-wm=movetows][data-arg="7"]')
     assert page.evaluate("Tiling.state.active") == 7 and ws_state(page, 7)["tree"] == {"win": "w3"}
     page.click('.win[data-id=w3] [data-wm="close"]')
     assert "w3" not in page.evaluate("Object.keys(Tiling.state.windows)")

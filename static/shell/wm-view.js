@@ -20,6 +20,8 @@
     const last = new Map();     // 窗口 → 上次的矩形
     const recent = new Map();   // 工作区 → 窗口按最近获得焦点排序（平板取前两个并排显示）
     let shownWs = null;
+    let visible = new Set();    // 当前工作区实际显示的格子，供跨窗导航复核
+    let tabletSides = '';
     let state = null;
     let liveTablet = null;       // 拖平板分隔条期间的比例（松手才交给 onTabletRatio）
 
@@ -112,6 +114,9 @@
       const changed = [];
       const layer = layerOf(n);
       const sheet = handlers.sheet();
+      visible = plan.shown;
+      if (sheet) visible.add(sheet);
+      tabletSides = mode === 'tablet' && visible.size === 2 ? (a.w >= a.h ? '左右' : '上下') : '';
 
       for (const id of C.allIds(ws)) {
         if (id === sheet) { placeSheet(id, layer); continue; }
@@ -119,7 +124,7 @@
       }
       for (const el of layer.querySelectorAll(':scope > .win')) {
         const id = el.dataset.id;
-        const shown = plan.shown.has(id) || id === sheet;
+        const shown = visible.has(id);
         // 手机、平板上新露出来的窗口淡入（不移动位置，不重排正文）。
         if (shown && el.classList.contains('behind') && anim) replay(el, 'win-show');
         el.classList.toggle('behind', !shown);
@@ -390,7 +395,10 @@
       for (const [n, el] of layers) el.dataset.ws = String(n);
     }
 
-    return { render, remove, area, gap: GAP_IN, layerOf, renumber };
+    return { render, remove, area, gap: GAP_IN, layerOf, renumber,
+      isVisible: (id) => visible.has(id),
+      side: (id) => tabletSides.charAt([...visible].indexOf(id)) || '',
+    };
   }
 
   root.WmView = Object.freeze({ mount });

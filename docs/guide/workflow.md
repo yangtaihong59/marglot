@@ -1,6 +1,6 @@
 # 一轮审阅
 
-重建时用 `--json` 逐文档看统计，按 cache.stats 查异常。需要完整插件回执时首次加 `--full`。
+重建时用 `--json` 逐文档看统计，按 `cache.stats` 查异常，按 `cache.report` 查插件字段、编译详情与基准。
 
 Marglot 的工作单位是“轮”。作者在页面上读稿、写批注，然后提交一轮；处理方（合作者，或者一个 AI 代理）用命令行导出这一轮的批注，改稿，逐条回复；作者下一次打开时，页面以上一轮提交时的稿件为基准，标出这一轮改了什么。
 
@@ -44,7 +44,7 @@ python -m marglot export --paper my-paper --round latest --status open
 - `--status`：`open`、`replied`、`closed`、`all`（默认）。
 - `--doc <id>` 只导出某份文档；默认全部文档。
 - JSON 和 Markdown 默认跳过请作者确认的 AI 批注串。加 `--include-ai-notes` 可一并导出。
-- 默认写出 JSON 与 Markdown 两个文件到 `<论文>/paper-session/review/exports/`，标准输出打印路径；`--print md` 直接把 Markdown 打到标准输出。
+- 默认写出 JSON 与 Markdown 两个文件到 `<论文>/paper-session/review/exports/`，标准输出打印路径；`--print md` 会额外打印 Markdown。打印超过 32 KiB 时终端和管道收不到正文，命令退出 3。请按提示读取已写好的文件，勿重复导出。
 
 Markdown 按文档、按段落分组，列出所在章节、中英文件与行号、引文、批注内容和已有回复，适合直接交给处理方；JSON 另含每段摘录与“批注后段落是否又改过”，适合程序处理。
 

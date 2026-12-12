@@ -162,7 +162,7 @@
         const left = total - read;
         const un = a.querySelector('.tun');
         un.className = 'tun' + (left > 0 ? ' cnt cnt-unread' : '');
-        un.textContent = left > 0 ? String(left) : '';
+        un.textContent = left > 0 ? (env.mode() === 'tablet' ? `未读 ${left}` : String(left)) : '';
         un.title = left > 0 ? `本节还有 ${left} 段未读` : '';
         const note = structNote(e, lang);
         a.querySelector('.cnts').innerHTML = (changed ? `<span class="cnt cnt-chg" title="本轮修改 ${changed} 段">改 ${changed}</span>` : '') +
@@ -204,7 +204,7 @@
     // ---------------------------------------------------------------- 点击：跳转、目录语言、图例
     // 标题行在文档窗口当前视图下看得见时跳到它；看不见（如目录选了英文、视图是中文，而该标题只在英文稿里）时跳到本节第一行看得见的内容。
     function jump(e, href) {
-      if (!src.win) { env.showDoc(src.pid, src.doc, href.slice(1)); return; }
+      if (!src.win || !env.isVisible(src.id)) { env.showDoc(src.pid, src.doc, href.slice(1)); return; }
       const els = src.win.rowEls();
       let el = els[e.index < 0 ? 0 : e.index];
       if (!visibleEl(el)) el = e.rows.map((i) => els[i]).find(visibleEl) || src.win.reveal(el);
@@ -235,6 +235,7 @@
     // ---------------------------------------------------------------- 跟随：焦点变化、文档窗口重画 / 换视图 / 滚动 / 筛选
     const offs = [
       env.on('focus', () => follow()),
+      env.on('mode', () => follow()),
       env.on('doc', (e) => {
         if (e.id !== (env.focusedDoc() || {}).id) return;
         if (src && src.id === e.id && e.kind === 'scroll') spy();

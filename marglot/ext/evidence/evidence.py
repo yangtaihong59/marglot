@@ -612,6 +612,27 @@ def summarize(claim: dict, records: list[dict], texts: dict[str, dict[str, str]]
     }
 
 
+def select_claims(data, store, *, status=None, claim=None, para=None, unsigned_by=None):
+    """对 payload 筛选，供列表投影和独立核验共用。"""
+    items = data["claims"]
+    if status == "unanchored":
+        items = [c for c in items if c["check"]["unanchored"]]
+    elif status:
+        items = [c for c in items if c["check"]["status"] == status]
+    if claim:
+        ids = set(claim.split(","))
+        items = [c for c in items if c["id"] in ids]
+    if para:
+        paras = set(para.split(","))
+        items = [c for c in items if c["anchor"]["para"] in paras]
+    if unsigned_by:
+        records = store.attestations()
+        items = [c for c in items if not any(r.get("claim") == c["id"] and r.get("kind") == "ai" and
+                                             r.get("model") == unsigned_by and r.get("hash") in c["check"]["accepted"]
+                                             for r in records)]
+    return items
+
+
 def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = None, blind: bool = False) -> dict:
     claims, errors = store.claims()
     records = store.attestations()

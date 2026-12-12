@@ -36,7 +36,8 @@
     const isStale = (row) => readState(row) === 'stale';
     // 计入进度 / 未读的段：当前视图下可阅读的正文段。
     const countable = (row) => window.ReadScope.readable(row, win.view);
-    const progress = () => ({ ...window.ReadScope.progress(win.data.rows, win.view, isRead),
+    let filteredOut = false;
+    const progress = () => ({ filteredOut, ...window.ReadScope.progress(win.data.rows, win.view, isRead),
       stale: window.ReadScope.count(win.data.rows, win.view, isStale) });
     const paraDiff = () => win.part('paraDiff');
 
@@ -66,7 +67,6 @@
     }
     function updateAll() {
       for (const el of win.rowEls()) if (el.classList.contains('block')) updateReadState(el);
-      env.emit('progress', win.id);
     }
 
     // ---------------------------------------------------------------- 跳到未读
@@ -85,6 +85,7 @@
     }
     // 跳到沿 dir 下一个 want 为真的段：跳过读不到的缺失段与被筛选隐藏的段，到头循环；没有时返回 null。
     function jumpWhere(want, dir, fromIndex) {
+      if (!env.isVisible(win.id)) return null;
       const els = win.rowEls();
       const from = fromIndex != null ? fromIndex : currentRowIndex(dir);
       const i = window.ReadScope.nextWhere(win.data.rows, win.view, want, from, dir, (row, k) => els[k].hidden);
@@ -98,9 +99,7 @@
     function jumpUnread(dir, fromIndex) {
       if (!win.data) return null;
       const el = jumpWhere((row) => !isRead(row), dir, fromIndex);
-      const p = progress();
-      if (!el) env.toast(p.read >= p.total ? '本视图下的段落已全部读完' : '没有可跳转的未读段落（可能被筛选隐藏）');
-      else env.toast(`未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`);
+      if (!el) env.toast(filteredOut ? '筛选内无未读' : '本视图下的段落已全部读完');
       return el;
     }
     // 逐段过读后有改动的段：跳到下一段，原位展开“标为已读时 → 现在”的差异。
@@ -166,6 +165,17 @@
     return {
       provides: { reading: { countable, isRead, isStale, readState, toggleReadDiff, setReadDiff, progress } },
       load: () => store().loadReads(win.doc),
+      afterFilter(visible, active) {
+        const rows = win.data.rows;
+        filteredOut = active && rows.some((r) => countable(r) && !isRead(r)) &&
+          window.ReadScope.nextUnread(rows, win.view, isRead, -1, 1, (_, i) => !visible[i]) < 0;
+        if (filteredOut) scroller.querySelector('.f-summary').append(' · 筛选内无未读');
+      },
+      menuItems() {
+        if (!win.data || env.mode() !== 'tablet' || getComputedStyle(document.getElementById('stale-next')).display !== 'none') return [];
+        const n = progress().stale;
+        return n ? [{ label: `读后改 ${n} · 下一段读后有改动`, run: jumpStale }] : [];
+      },
       rowBadges: () => (paraDiff() ? READ_MARK_BTN : READ_MARK),
       rowActions: () => READ_BTN,
       clicks: { '.act-read': (el) => toggleRead(el), '.act-reread': (el) => toggleRead(el, true), '.act-readdiff': (el) => toggleReadDiff(el) },

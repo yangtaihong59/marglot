@@ -3,7 +3,7 @@
 - 钩子 ``doc.assets``：渲染前按稿件的 \\graphicspath 配好图片登记表（存在 ``PaperState.ext["figures"]``，跨构建保留），
   渲染器据此给 \\includegraphics 生成 <img>；
 - 钩子 ``doc.signature``：登记过的图片源文件改动时更新页面版本；
-- 钩子 ``doc.rebuilt``：命令行 rebuild 输出 ``figures``（登记的图）与“插图 n 张（PDF n）”；
+- 钩子 ``doc.rebuilt``：rebuild 缓存回执含 ``figures``（登记的图），文字模式给出“插图 n 张（PDF n）”；
 - HTTP：``GET /api/papers/{pid}/figures/{fid}.{pdf|png|jpg|jpeg}``（只按登记过的编号与扩展名提供源文件）。
 关闭后渲染器拿不到图片登记表，正文中的图片显示为“图片插件未启用”占位，图片接口不存在。
 """

@@ -1,5 +1,5 @@
 """浏览器端：应用“PDF”（插件 pdf-view，本地 pdf.js）。控件都在标题栏一行里；文字层、搜索条、缩放（下拉、+ / -、Ctrl + 滚轮、
-双指）、翻到末页、文档下拉（中 / 英 × 正文 / 补充材料）、单键、“更多”菜单，窗口状态随布局保存；与焦点文档窗口同步滚动两向跟随、
+双指）、翻到末页、文档下拉（中 / 英 × 正文 / 补充材料）、单键、窗口菜单，窗口状态随布局保存；与焦点文档窗口同步滚动两向跟随、
 ⌥ / Alt 或 ⌘ / Ctrl + 单击、触屏长按按句互相定位（两种语言的对应句一起高亮，没有文档窗口时新开）；平板上 PDF 是下半格。
 用 demo 稿件（pdflatex -synctex=1 现编译，撑到多页；中文稿只写段落，PDF 用占位）。"""
 
@@ -70,7 +70,7 @@ def test_reader_text_search_zoom_and_pages(demo_url, browser):
     # 标题栏一行：标题只写“PDF”（论文名在顶栏），文件名、页数等不常驻
     assert page.inner_text(f"{PDF} .win-title") == "PDF"
     assert page.evaluate(f"document.querySelector('{PDF} .win-head').offsetHeight") <= 32
-    assert page.is_hidden(f"{PDF} .pdf-findbar") and page.is_hidden(f"{PDF} .pdf-menu")
+    assert page.is_hidden(f"{PDF} .pdf-findbar") and page.is_hidden("#win-menu")
     first = page.evaluate(f"document.querySelector('{PDF} .page[data-page-number=\"1\"] .textLayer').textContent")
     assert "paragraph00openshere" in first.replace(" ", "").lower()
     n = page.evaluate(f"document.querySelectorAll('{PDF} .pdfViewer .page').length")
@@ -79,10 +79,10 @@ def test_reader_text_search_zoom_and_pages(demo_url, browser):
     page.click(f"{PDF} .pdf-find-btn")
     page.fill(f"{PDF} .pdf-find-q", "adjustments")
     count = f"document.querySelector('{PDF} .pdf-find-n').textContent"
-    wait_until(page, f"/^\\d+\\/\\d+$/.test({count}) && +{count}.split('/')[1] >= 12")
+    wait_until(page, f"/^匹配 \\d+\\/\\d+$/.test({count}) && +{count}.split('/')[1] >= 12")
     wait_until(page, f"document.querySelectorAll('{PDF} .textLayer .highlight').length > 0")
     page.keyboard.press("Enter")
-    wait_until(page, f"{count}.startsWith('2/')")
+    wait_until(page, f"{count}.startsWith('匹配 2/')")
     page.keyboard.press("Escape")
     assert page.is_hidden(f"{PDF} .pdf-findbar")
     wait_until(page, f"document.querySelectorAll('{PDF} .textLayer .highlight').length === 0")
@@ -98,12 +98,12 @@ def test_reader_text_search_zoom_and_pages(demo_url, browser):
     assert int(page.input_value(f"{PDF} .pdf-page")) == n
     page.click(f"{PDF} .pdf-outline-btn")
     assert "没有书签目录" in page.inner_text(f"{PDF} .pdf-outline")
-    # “更多”菜单：文件信息与原 PDF 链接
-    page.click(f"{PDF} .pdf-more")
-    assert "main.pdf" in page.inner_text(f"{PDF} .pdf-menu-info")
-    assert "/pdf/en.pdf?doc=main" in page.get_attribute(f"{PDF} .pdf-menu a", "href")
+    # 窗口菜单：文件信息与原 PDF 链接
+    page.click(f"{PDF} .win-more")
+    assert "main.pdf" in page.inner_text("#win-menu .menu-info")
+    assert "/pdf/en.pdf?doc=main" in page.get_attribute("#win-menu a", "href")
     page.keyboard.press("Escape")
-    assert page.is_hidden(f"{PDF} .pdf-menu")
+    assert page.is_hidden("#win-menu")
     # 补充材料：与文档窗口不是同一文档时不能同步
     page.select_option(PICK, "en|supp")
     wait_until(page, f"document.querySelectorAll('{PDF} .pdfViewer .page').length === 2")
@@ -418,4 +418,36 @@ def test_download_button_saves_current_pdf(demo_url, browser):
     assert dl.suggested_filename == "demo-main-en.pdf"
     assert open(dl.path(), "rb").read(5) == b"%PDF-"
     assert not errors
+    ctx.close()
+
+
+def test_tablet_pdf_header_and_search(demo_url, browser):
+    """横屏半窗原先的下载和更多会与窗口控件重叠。逐个核对实际点击目标。"""
+    from test_ui_mobile import assert_hit
+
+    size = {"width": 1180, "height": 820}
+    ctx = browser.new_context(viewport=size, screen=size, is_mobile=True, has_touch=True, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    page.goto(demo_url, wait_until="networkidle")
+    open_reader(page)
+    assert page.is_hidden(f"{PDF} .pdf-findbar") and page.is_hidden(f"{PDF} .pdf-dl")
+    page.tap(f"{PDF} .pdf-find-btn")
+    for sel in (".pdf-page", ".pdf-file select", ".pdf-find-btn", ".pdf-sync", ".pdf-find-q",
+                ".pdf-find-prev", ".pdf-find-next", ".pdf-find-close", ".win-more", "[data-wm=close]"):
+        assert_hit(page, f"{PDF} {sel}")
+    page.tap(f"{PDF} .win-more")
+    items = page.inner_text("#win-menu")
+    assert items.index("下载 PDF") < items.index("全屏") and "浮动" not in items
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 820, "height": 1180})
+    for sel in (".pdf-dl", ".win-more", "[data-wm=close]"):
+        assert_hit(page, f"{PDF} {sel}")
+    # 600 px 横屏下拖到 1/4，窗口宽约 143 px，保留页码和两枚窗口键。
+    page.eval_on_selector(PDF, "el => el.style.width = '143px'")
+    for sel in (".pdf-page", ".win-more", "[data-wm=close]"):
+        assert_hit(page, f"{PDF} {sel}")
+    page.tap(f"{PDF} .win-more")
+    page.select_option('#win-menu select:has(option[value="en|supp"])', 'en|supp')
+    assert page.input_value(PICK) == "en|supp"
     ctx.close()

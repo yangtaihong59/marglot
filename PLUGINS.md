@@ -78,7 +78,7 @@ greeting = "你好"
 | `doc.finish` (many) | `(pipe, envs, payload) -> None` | 给 `/document` 响应补字段（按插件顺序排在核心字段 `bib` 之后、`sync_global` 之前） |
 | `doc.signature` (many) | `(paper, repo, state_dir, ext) -> [str]` | 页面版本指纹的附加部分（如图片源文件的修改时间） |
 | `cli.receipt` (many) | `(command, paper, args, round_info) -> dict` | 默认导出路径和重建回执的附加字段。`nextSteps` 按加载顺序追加，其他字段用独立名称。重建的 `round_info` 为 None |
-| `doc.rebuilt` (many) | `(state, built, args) -> {fields, lines}` | 命令行 `rebuild` 的附加输出：`--json` 里的字段与文字行 |
+| `doc.rebuilt` (many) | `(state, built, args) -> {fields, lines}` | `rebuild` 将 fields 存到 `cache.report` 指向的 JSON 文件，文字模式附加 lines |
 | `doc.status` (many) | `(paper, doc, state_dir, parsed) -> dict` | 文档清单项的附加字段 |
 | `doc.compile` (one) | `(paper, doc, state_dir) -> dict` | 编译 |
 | `document.payload` (many) | `(paper, doc, store, payload) -> dict` | `/document` 的附加字段 |
@@ -168,6 +168,8 @@ ctx.add_mcp_instructions("用 hello.greet 测试问候。")
 `McpAction` 可用 `path` 元组指定子路径，`choice` 指定位置 action 值，`fields` 限定适用 dest，`required` 补充必填。
 未标注时用顶层命令作组，子路径用连字符连接，位置 action 沿用 choices，单叶动作名 run。长驻命令传 `mcp=False`。
 用 `action="help",topic="greet"` 取动作帮助。导航只指向已启用的只读动作或帮助。
+
+列表先返回目录或分页摘要，用 `read_step` 引导按 ID 读取详情。将含末尾换行的整份结果一次交给 `emit`，用 `hint` 写明如何缩小范围或从哪里读取已生成的文件。终端、管道与 MCP 超过 32 KiB 时整份拒发，返回 3（原失败码优先）。仅直接重定向到普通文件时免字节上限。内部批处理请调用 Python 函数或读文件。插件权限与外部命令用 `plugins --id NAME` 核对。
 
 每插件静态指引合计最多 256 UTF-8 字节。动态内容另用 `ctx.add_hook("mcp.instructions", fn)`，
 `fn(cfg, paper)` 返回带作用域的原文，无内容返回空串。paper 为 None 时只取全局，给 PaperConfig 时只取该篇。

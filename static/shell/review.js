@@ -42,6 +42,14 @@
     store.currentRound = () => store.rounds.find((r) => !r.submitted_at) || null;
     store.editable = (note) => { const r = store.roundOf(note.round); return !r || !r.submitted_at; };
 
+    store.pending = (doc) => {
+      const roots = store.notesOf(doc).filter((n) => !n.parent_id);
+      return {
+        open: roots.filter((n) => displayStatus(n) === 'open' && !store.editable(n)).length,
+        replied: roots.filter((n) => displayStatus(n) === 'replied').length,
+      };
+    };
+
     // ---- 已读（按文档）
     store.loadReads = (doc) => {
       if (!readsLoad.has(doc)) {

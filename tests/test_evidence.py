@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import redirect_stdout
 
 import pytest
 from fastapi.testclient import TestClient
@@ -509,20 +510,13 @@ def test_cli_list_pages_and_blind(demo_cfg, tmp_path, capsys, monkeypatch):
     assert filtered["counts"] == start["counts"] and filtered["matched"] == 1
     assert filtered["claims"][0]["id"] == ids[1]
     assert [c["id"] for c in read("--doc", "supp", "--para", "rel-02")["claims"]] == ids[-1:]
-    full = read("--full")
-    assert set(full) == {"claims", "counts", "errors"} and len(full["claims"]) == 21
-    item = full["claims"][0]
+    item = ev.payload(store, [], "main")["claims"][0]
     assert item["anchor"] == first["anchor"] and item["evidence"] == first["evidence"]
     assert old["hash"] in item["check"]["accepted"] and item["check"]["ai"] == [old]
-    assert read("--full", "--limit", "1", "--offset", "20")["claims"] == full["claims"][20:]
-    for flags in ([], ["--full"]):
-        blind = read("--blind", "--claim", ids[0], *flags)
-        assert blind["counts"] == {"unanchored": 21}
-        row = blind["claims"][0]
-        check = row["check"] if flags else row
-        assert check["status"] == "blind" and not check["ai"]
-        if flags:
-            assert not check["author"] and not check["author_history"] and not check["ai_latest"]
+    blind = read("--blind", "--claim", ids[0])
+    assert blind["counts"] == {"unanchored": 21}
+    assert blind["claims"][0]["status"] == "blind" and not blind["claims"][0]["ai"]
+    assert blind["nextSteps"][0]["arguments"]["blind"]
     assert cli.main(cmd) == 0
     toc = capsys.readouterr()
     assert toc.out == "rel-02\t21\n" and "main" in toc.err
@@ -530,16 +524,20 @@ def test_cli_list_pages_and_blind(demo_cfg, tmp_path, capsys, monkeypatch):
     tsv = capsys.readouterr()
     assert len(tsv.out.splitlines()) == 20 and all(len(line.split("\t")) == 6 for line in tsv.out.splitlines())
     assert "21 条" in tsv.err
-    assert cli.main([*cmd, "--full"]) == 0
-    assert len(capsys.readouterr().out.splitlines()) == 21
     cmd[1] = "show"
-    assert cli.main([*cmd, "--claim", ids[0], "--blind"]) == 0
-    brief = json.loads(capsys.readouterr().out)
-    assert not brief["ai"] and brief["status"] == "blind" and "original" not in brief["evidence"][0]
-    assert brief["evidence_count"] == 1 and brief["evidence"][0]["index"] == 1
-    assert brief["nextSteps"][0]["arguments"]["blind"] and brief["nextSteps"][0]["arguments"]["full"]
-    assert cli.main([*cmd, "--claim", ids[0], "--blind", "--full"]) == 0
-    details = capsys.readouterr().out
+    assert cli.main([*cmd, "--claim", ids[1]]) == 0
+    assert json.loads(capsys.readouterr().out)["evidence"] == claim()["evidence"]
+    query = [*cmd, "--claim", ids[0], "--blind"]
+    assert cli.main(query) == 3
+    refused = capsys.readouterr()
+    assert refused.out == "" and "32768" in refused.err and "--claim" in refused.err
+    dest = tmp_path / "claim.json"
+    with dest.open("w") as stream, redirect_stdout(stream):
+        assert cli.main(query) == 0
+    details = dest.read_text()
+    check = json.loads(details)["check"]
+    assert check["status"] == "blind" and not check["ai"]
+    assert not check["author"] and not check["author_history"] and not check["ai_latest"]
     assert "保密" not in details and "confirm" not in details and "excerpt" * 5000 in details
 
 
@@ -558,13 +556,17 @@ def test_cli_check_overflow_keeps_failure_and_writes(cfg, cfg_path, tmp_path, ca
     total = "共 2 条：通过 1，未通过 1"
     assert refused.out == "" and total in refused.err and "--failed-only" in refused.err and "已写入 2" in refused.err
     assert [r["claim"] for r in store.attestations()] == [good, bad]
-    assert cli.main([*cmd, "--full"]) == 1
-    lines = capsys.readouterr().out.splitlines()
+
+    def saved(*flags):
+        dest = tmp_path / "results.tsv"
+        with dest.open("w") as stream, redirect_stdout(stream):
+            assert cli.main([*cmd, *flags]) == 1
+        return dest.read_text().splitlines()
+
+    lines = saved()
     assert lines[0].startswith(good) and lines[1].startswith(bad) and lines[2] == total
-    assert cli.main([*cmd, "--failed-only", "--full"]) == 1
-    assert capsys.readouterr().out.splitlines() == lines[1:]
-    assert cli.main([*cmd, "--failed-only", "--full", "--write"]) == 1
-    filtered = capsys.readouterr().out.splitlines()
+    assert saved("--failed-only") == lines[1:]
+    filtered = saved("--failed-only", "--write")
     assert filtered[0] == lines[1] and filtered[-1] == total
     assert [r["claim"] for r in store.attestations()] == [good, bad, good, bad]
 
@@ -634,9 +636,9 @@ def test_refnote_read_only_directory(demo_cfg, tmp_path, capsys):
     meta = read("--key", "b")
     assert meta["notes"][0]["reader"] == "reader" and meta["notes"][0]["excerpts"] == "1"
     assert "secret" not in str(meta) and meta["nextSteps"][0]["arguments"]["action"] == "help"
-    assert read("--full") == notes.listing()
-    assert cli.main([*cmd, "--op", "list", "--full"]) == 0
-    assert len(capsys.readouterr().out.splitlines()) == 4
+    assert meta["notes"] == [r for r in notes.listing() if r["bib"] == "b"]
+    assert cli.main([*cmd, "--op", "list", "--key", "b"]) == 0
+    assert capsys.readouterr().out.startswith("b\treading\treader")
 
 
 def test_sources_project_after_lookup(demo_cfg, capsys, monkeypatch):
@@ -666,8 +668,7 @@ def test_sources_project_after_lookup(demo_cfg, capsys, monkeypatch):
     assert cli.main([*cmd, "--claim", second]) == 0
     item = json.loads(capsys.readouterr().out)
     assert "缺 PDF" in item["text"] and item["nextSteps"][0]["arguments"]["doc"] == "supp"
-    assert cli.main([*cmd, "--full"]) == 0
-    assert len(capsys.readouterr().out.splitlines()) == 2 and len(calls) == 5
+    assert item["nextSteps"][0]["arguments"]["action"] == "show" and len(calls) == 3
 
 
 def test_sources_search_copy_and_recheck(demo_cfg, tmp_path, monkeypatch, capsys):

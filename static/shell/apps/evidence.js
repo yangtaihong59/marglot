@@ -29,9 +29,10 @@
     const E = { claims: [], byPara: new Map(), byId: new Map(), statuses: {}, counts: {}, ignore: null };
     try {
       const data = await env.api(`papers/${encodeURIComponent(pid)}/evidence?doc=${encodeURIComponent(doc)}`);
-      Object.assign(E, { claims: data.claims || [], statuses: data.statuses || {}, counts: data.counts || {}, ignore: data.layout_rules || null });
-      if (data.errors && data.errors.length) env.toast(`证据库有 ${data.errors.length} 个文件读不了：${data.errors[0]}`, true);
-    } catch { /* 没有证据库：当作没有主张 */ }
+      if (!Array.isArray(data.claims)) throw new Error('未返回主张列表');
+      Object.assign(E, { claims: data.claims, hasStore: data.has_store, statuses: data.statuses || {}, counts: data.counts || {}, ignore: data.layout_rules || null });
+      if (data.errors?.length) E.error = `${data.errors.length} 个文件读不了，${data.errors[0]}`;
+    } catch (err) { E.error = err.message || String(err); }
     for (const c of E.claims) {
       E.byId.set(c.id, c);
       if (!E.byPara.has(c.anchor.para)) E.byPara.set(c.anchor.para, []);
@@ -39,6 +40,7 @@
     }
     return E;
   }
+  const failure = (error) => `<div class="doc-error ev-error" role="alert">证据载入失败，${esc(error)} <button type="button" class="btn ev-retry">重试</button></div>`;
   const statusOf = (c) => c.check.status;
   const isProblem = (c) => c.check.status === 'stale' || c.check.unanchored;
   function matches(c, filter) {
@@ -58,6 +60,11 @@
   function evidencePart(win) {
     let E = { claims: [], byPara: new Map(), byId: new Map(), counts: {}, ignore: null };
 
+    const warning = document.createElement('div');
+    win.root.before(warning);
+    warning.onclick = (ev) => {
+      if (ev.target.closest('.ev-retry')) env.emit('reload', { pid: win.pid, doc: win.doc });
+    };
     // 用 <span class="ev-mark"> 包住找到的引文；公式整体加类名。
     function wrap(found, claim) {
       const nodes = [];
@@ -125,12 +132,17 @@
       const chip = document.getElementById('ev-chip');
       const waiting = E.counts['awaiting-author'] || 0;
       const disputed = (E.counts.disputed || 0) + (E.counts['author-rejected'] || 0);
-      chip.hidden = !E.claims.length;
+      chip.hidden = !E.error && !E.claims.length;
+      if (E.error) {
+        chip.classList.add('attn');
+        chip.textContent = '证据载入失败';
+        chip.title = E.error;
+        return;
+      }
       chip.classList.toggle('attn', waiting + disputed > 0);
       chip.textContent = `证据 ${waiting + disputed || E.claims.length}`;
       chip.title = `证据 ${E.claims.length} 条：待作者确认 ${waiting}，有分歧或存疑 ${disputed}` +
         (E.counts.unverified ? `，未核实 ${E.counts.unverified}` : '') + (E.counts.unanchored ? `，失锚 ${E.counts.unanchored}` : '') + '。点开总览';
-      chip.dataset.win = win.id;
     }
 
     // 打开应用“证据”显示一条主张（同一工作区只有一个证据窗口）；正文里对应标记标为当前。
@@ -156,7 +168,7 @@
         const c = E.byId.get(b.dataset.claim);
         return c && ATTENTION.includes(statusOf(c)) && !b.closest('.row[hidden]') && b.getClientRects().length;
       });
-      if (!marks.length) { env.toast('没有待作者确认的证据'); return; }
+      if (!marks.length) { env.toast(E.error ? `证据载入失败，${E.error}` : '没有待作者确认的证据', !!E.error); return; }
       const box = win.scroller.getBoundingClientRect();
       const mid = box.top + box.height * 0.35;
       const pos = marks.map((m) => m.getBoundingClientRect().top - mid);
@@ -170,11 +182,15 @@
       const hit = (ev.key === 'Enter' || ev.key === ' ') && ev.target.closest('.ev-badge[data-claim]');
       if (hit) { ev.preventDefault(); openClaim(hit.dataset.claim); }
     });
-    const off = env.on('focus', updateChip);
+    const off = env.on('wm', updateChip);
 
     return {
       async load() { E = await fetchEvidence(win.pid, win.doc); },
-      rendered() { win.rowEls().forEach(decorate); updateChip(); },
+      rendered() {
+        warning.innerHTML = E.error ? failure(E.error) : '';
+        win.rowEls().forEach(decorate);
+        updateChip();
+      },
       // 返回 false：同处的批注高亮照常响应（点一下既打开证据也聚焦批注）。
       onClick(ev, t) {
         const hit = t.closest('.ev-badge[data-claim], .ev-mark[data-claim], .ev-math[data-claim]');
@@ -183,8 +199,8 @@
       },
       filters: [{
         key: 'evidence', order: 35, control: { type: 'select', label: '证据', options: FILTERS },
-        test: (row, value) => (E.byPara.get(row.id) || []).some((c) => matches(c, value)),
-        chip: (value) => `证据 ${(FILTERS.find(([v]) => v === value) || [0, value])[1]}`,
+        test: (row, value) => !!E.error || (E.byPara.get(row.id) || []).some((c) => matches(c, value)),
+        chip: (value) => E.error ? '证据筛选暂停' : `证据 ${(FILTERS.find(([v]) => v === value) || [0, value])[1]}`,
       }],
       panel: () => ({
         order: 60,
@@ -200,9 +216,10 @@
   // 顶栏胶囊：打开证据总览（跟随写它的那个文档窗口）。
   document.addEventListener('DOMContentLoaded', () => {
     const chip = document.getElementById('ev-chip');
+    env.on('wm', () => { if (!env.focusedDoc()) chip.hidden = true; });
     chip.addEventListener('click', () => {
-      const inst = env.instance(chip.dataset.win);
-      env.showApp('evidence', {}, { doc: inst.info().doc, claim: null }, chip.dataset.win);
+      const f = env.focusedDoc();
+      if (f) env.showApp('evidence', {}, { doc: f.inst.info().doc, claim: null }, f.id);
     });
   });
 
@@ -221,17 +238,30 @@
     let data = null;     // 文档载入结果（按节分组用）
 
     // 跟随：传入目标时用目标的文档，否则用焦点文档窗口的文档。
+    let request = 0;
     async function load() {
+      const seq = ++request;
+      E = null;
       st.pid = env.paper();
       if (!st.pid) { host.body.innerHTML = '<div class="app-pane muted">先在这个工作区打开一篇论文。</div>'; return; }
       const doc = st.doc;
-      const got = await Promise.all([fetchEvidence(st.pid, doc), env.loadDocument(st.pid, doc)]);
-      if (doc !== st.doc) return;   // 载入期间又换了文档：以后一次为准
-      [E, data] = got;
       host.setTitle(`证据 · ${env.paperName(st.pid)}`);
-      draw();
+      host.body.innerHTML = '<div class="app-pane muted">正在载入证据…</div>';
+      try {
+        const got = await Promise.all([fetchEvidence(st.pid, doc), env.loadDocument(st.pid, doc)]);
+        if (seq !== request) return;
+        [E, data] = got;
+        draw();
+      } catch (err) {
+        if (seq === request) host.body.innerHTML = failure(err.message);
+      }
     }
-    const draw = () => { host.body.innerHTML = st.claim && E.byId.has(st.claim) ? claimHtml(E.byId.get(st.claim)) : overviewHtml(); host.save(); };
+    function draw() {
+      const warning = E.error ? failure(E.error) : '';
+      if (E.error && !E.claims.length) { host.body.innerHTML = warning; return; }
+      host.body.innerHTML = warning + (st.claim && E.byId.has(st.claim) ? claimHtml(E.byId.get(st.claim)) : overviewHtml());
+      host.save();
+    }
 
     // ---------------------------------------------------------------- 总览
     // 段落 → 所在节与正文顺序（按文档的行与目录）。
@@ -281,14 +311,14 @@
           `<span class="ev-meta">${g.items.length} 条${detail ? ' · ' + esc(detail) : ''}</span></th></tr>${g.items.map(rowHtml).join('')}</tbody>`;
       }
       const opts = FILTERS.filter(([v]) => v !== 'any').map(([v, name]) => `<option value="${v}"${v === ov.filter ? ' selected' : ''}>${esc(name)}</option>`).join('');
-      return `<div class="ev-overview ev-pane"><header class="ev-head"><div class="ev-title">证据总览（${E.claims.length} 条）</div></header>` +
+      return `<div class="ev-overview ev-pane"><header class="ev-head"><div class="ev-title">证据总览（${E.error ? '已载入 ' : ''}${E.claims.length} 条）</div></header>` +
         '<div class="ev-tools"><div class="seg" role="group" aria-label="分组">' +
         ['section', 'status'].map((g) => `<button type="button" data-group="${g}" aria-pressed="${g === ov.group}">${g === 'section' ? '按节' : '按状态'}</button>`).join('') +
         `</div><select class="ev-filter" aria-label="按状态筛选">${opts}</select><span class="ev-meta ev-shown">${ov.filter ? `显示 ${list.length} 条` : ''}</span></div>` +
         '<div class="ev-scroll">' + (list.length
         ? '<table class="ev-table"><thead><tr><th class="ev-col-st">状态</th><th class="ev-col-id">编号</th><th class="ev-col-para">段落</th>' +
           '<th class="ev-col-cite">引用</th><th class="num ev-col-pdf">PDF</th><th>引文</th><th class="num ev-col-ai">AI 签名</th></tr></thead>' + body + '</table>'
-        : '<p class="ev-meta ev-empty">没有符合筛选的主张</p>') + '</div></div>';
+        : `<p class="ev-meta ev-empty">${E.claims.length ? '没有符合筛选的主张' : E.hasStore ? '本文档暂无主张' : '尚未建立证据库'}</p>`) + '</div></div>';
     }
 
     // ---------------------------------------------------------------- 单条主张
@@ -397,6 +427,12 @@
 
     host.body.addEventListener('click', (ev) => {
       const t = ev.target;
+      if (t.closest('.ev-retry')) {
+        load();
+        env.emit('reload', { pid: st.pid, doc: st.doc });
+        return;
+      }
+      if (!E) return;
       const act = t.closest('[data-act]');
       const claim = st.claim && E.byId.get(st.claim);
       if (act) {
@@ -426,10 +462,11 @@
     const off = env.on('focus', () => { if (env.paper() !== st.pid) { st.doc = 'main'; st.claim = null; load(); } });
     load();
     return {
+      dirty: () => !!host.body.querySelector('.ev-reject:not([hidden]) textarea')?.value,
       serialize: () => ({ doc: st.doc, claim: st.claim }),
       // 目标 { doc, claim }：claim 为空时显示总览。
       open(target) {
-        const sameDoc = target.doc === st.doc && E;
+        const sameDoc = target.doc === st.doc && E && !E.error;
         st.doc = target.doc;
         st.claim = target.claim;
         if (sameDoc) draw(); else load();

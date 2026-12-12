@@ -1,6 +1,6 @@
 # 启动与服务
 
-环境先查 `doctor`，需要详情再查 `doctor --json`。插件先查 `plugins`，按名用 `plugins --id NAME`，需要权限与外部命令时再加 `--full`。
+环境先查 `doctor`，需要详情再查 `doctor --json`。插件先查 `plugins`，按名用 `plugins --id NAME` 查权限与外部命令。
 
 ## 启动
 

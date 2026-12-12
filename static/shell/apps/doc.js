@@ -6,7 +6,7 @@
 // 批注（DocNotes）、旁注（DocRail）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
 //   rowBadges / rowActions / headingActions / rowPrefix / foldMarks（渲染段头）、clicks（选择器 → 处理函数）、
 //   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / panel（筛选面板）、afterFilter、load、rendered、viewChanged、
-//   resized（窗口尺寸变了，拖分隔条松手后）、dirty（有未保存的修改，关整个工作区前确认）、destroy、provides；批注部件另发 notesChanged / noteFocus。
+//   resized（窗口尺寸变了，拖分隔条松手后）、menuItems（收纳项）、dirty（关窗前确认）、destroy、provides；批注部件另发 notesChanged / noteFocus。
 // 段落 DOM id 在同一文档的多个窗口里会重复，所以一律在本窗口的 root 内查找，不用 document.getElementById。
 'use strict';
 (function () {
@@ -116,7 +116,10 @@
 
     const notes = window.DocNotes(win);
     // 最后一个部件只负责告诉配套应用（目录等）筛选结果变了。
-    const notify = { afterFilter: () => env.emit('doc', { id: host.id, kind: 'filter' }) };
+    const notify = { afterFilter() {
+      env.emit('progress', host.id);
+      env.emit('doc', { id: host.id, kind: 'filter' });
+    } };
     const parts = [...env.exts.map((x) => (x.attach ? x.attach(win) : x)), notes, window.DocRail(win), notify];
     const filter = window.DocFilter(win, parts);
     const provided = Object.assign({}, ...parts.map((p) => p.provides || {}));
@@ -233,7 +236,6 @@
       watchMath();
       each('rendered');
       filter.apply();
-      env.emit('progress', host.id);  // 顶栏（进度、提交计数）跟着刷新
       if (target) { jump(target); target = null; } else restoreAnchor();
       env.emit('doc', { id: host.id, kind: 'render' });
     }
@@ -411,7 +413,9 @@
     const zoom = (src) => window.Zoom.open({ src, touch: env.mode() !== 'desk' });
 
     // ---------------------------------------------------------------- 标题栏：文档切换、视图
+    const dirty = () => parts.some((p) => p.dirty?.());
     host.tools.querySelector('select').addEventListener('change', (ev) => {
+      if (dirty() && !confirm('切换文档将丢失未保存的修改，仍要切换？')) { ev.target.value = st.doc; return; }
       st.doc = ev.target.value;
       st.anchor = null;
       host.save();
@@ -430,6 +434,7 @@
       env.prefs.set('view', st.view);  // 新开的窗口沿用最近一次选的视图
       applyView();
       each('viewChanged');
+      if (data) filter.apply();
       restoreAnchor();
       host.save();
       env.emit('doc', { id: host.id, kind: 'view' });
@@ -449,13 +454,19 @@
         if (data) jump(id); else target = id;
       },
       resized: () => { each('resized'); restoreAnchor(); },
-      dirty: () => parts.some((p) => p.dirty && p.dirty()),
+      dirty,
+      menuItems() {
+        const items = parts.flatMap((p) => p.menuItems?.() || []);
+        const btn = host.tools.querySelector('.f-btn');
+        if (!btn.offsetWidth) items.push({ label: '显示与筛选', run: () => btn.click() });
+        return items;
+      },
       setView,
       win,
       showBanner,
       keys: Object.assign({}, ...parts.map((p) => p.keys || {})),
       // 顶栏用：本窗口的论文、文档、行与阅读进度（没有已读扩展或未载入时为 null）。
-      info: () => ({ pid: st.pid, doc: st.doc, base: st.base, data, rows: data ? data.rows : [],
+      info: () => ({ pid: st.pid, doc: st.doc, name: host.tools.querySelector('.picker-label').textContent, base: st.base, data, rows: data ? data.rows : [],
         progress: provided.reading && data ? provided.reading.progress() : null }),
       destroy() { closeUnkMenu(); if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
     };

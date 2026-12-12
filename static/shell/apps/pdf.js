@@ -1,6 +1,6 @@
 // 应用“PDF”（插件 pdf-view）：当前工作区论文构建出的 PDF。每个窗口一份阅读器
 // （本地 pdf.js，首次打开时才加载；只渲染可见页附近、按设备像素比出图）。控件都在标题栏一行里：目录侧栏开关、
-// 文档下拉（中 / 英 × 正文 / 补充材料……）、页码、缩放、搜索（点按钮或 ⌘/Ctrl+F 才出搜索条）、同步滚动、“更多”菜单
+// 文档下拉（中 / 英 × 正文 / 补充材料……）、页码、缩放、搜索（点按钮或 ⌘/Ctrl+F 才出搜索条）、同步滚动、窗口菜单
 // （文件信息、重新读取、打开原 PDF）。语言、文档、缩放与页码随窗口记住；PDF 重建后重新读取，留在原位置。
 // 缩放：Ctrl/⌘ + 滚轮、触控板捏合、触屏双指，以指针 / 两指中点为不动点。单键：j / k、空格 / Shift+空格、+ / - / 0、g 跳页、G 末页。
 // 与文档窗口同步（SyncTeX，后端 /pdf/{lang}/sync 给出每段在 PDF 上的范围），对象是本工作区的焦点文档窗口（§5.3）：
@@ -23,7 +23,6 @@
     toc: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M7 5.5h9M7 10h9M7 14.5h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="4" cy="5.5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="14.5" r="1" fill="currentColor"/></svg>',
     up: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     search: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 10.2 13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
-    more: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="5.2" cy="8" r=".95" fill="currentColor"/><circle cx="8" cy="8" r=".95" fill="currentColor"/><circle cx="10.8" cy="8" r=".95" fill="currentColor"/></svg>',
     close: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     down: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
@@ -98,7 +97,7 @@
     };
     let buildTimer = 0;
     let V = null;     // { lib, viewer, eventBus, link, find, pdf, task }
-    // 控件都在标题栏里（与文档窗口一样），窗口内只有阅读区：目录侧栏、页面、按需出现的搜索条与“更多”菜单。
+    // 控件都在标题栏里（与文档窗口一样），窗口内只有阅读区：目录侧栏、页面、按需出现的搜索条。
     const btn = (cls, icon, label) => `<button type="button" class="ib ${cls}" title="${label}" aria-label="${label}">${icon}</button>`;
     host.setTitle('PDF');
     host.tools.innerHTML = btn('pdf-outline-btn', ICON.toc, '目录（PDF 书签）') +
@@ -106,15 +105,13 @@
       '<span class="pdf-pageno"><input class="pdf-page" type="text" inputmode="numeric" aria-label="页码（g）" value="–"><span class="pdf-npages">/–</span></span>' +
       '<span class="spacer"></span>' +
       `<span class="picker pdf-zoom"><span class="picker-label"></span><select class="picker-native" aria-label="缩放">${ZOOMS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></span>` +
-      btn('pdf-find-btn', ICON.search, '搜索（⌘ / Ctrl + F）') + btn('pdf-sync', ICON.sync, '同步滚动') + btn('pdf-dl', ICON.download, '下载 PDF') +
-      btn('pdf-more', ICON.more, '更多').replace('<button', '<button aria-haspopup="menu" aria-expanded="false"');
+      btn('pdf-find-btn', ICON.search, '搜索（⌘ / Ctrl + F）') + btn('pdf-sync', ICON.sync, '同步滚动') + btn('pdf-dl', ICON.download, '下载 PDF');
     host.body.innerHTML = '<div class="pdf-app"><nav class="pdf-outline" aria-label="PDF 目录" hidden></nav>' +
       '<div class="pdf-main"><div class="pdf-scroll" tabindex="0"><div class="pdfViewer"></div></div>' +
       '<div class="pdf-status muted" hidden></div><div class="pdf-build" role="status" hidden></div>' +
       '<div class="pdf-findbar" hidden><input class="pdf-find-q" type="search" placeholder="搜索" aria-label="在 PDF 中搜索" enterkeyhint="search">' +
       '<span class="pdf-find-n"></span>' + btn('pdf-find-prev', ICON.up, '上一处（Shift+Enter）') + btn('pdf-find-next', ICON.down, '下一处（Enter）') +
-      btn('pdf-find-close', ICON.close, '关闭搜索（Esc）') + '</div></div>' +
-      '<div class="pdf-menu" role="menu" hidden></div></div>';
+      btn('pdf-find-close', ICON.close, '关闭搜索（Esc）') + '</div></div></div>';
     const $ = (sel) => host.tools.querySelector(sel) || host.body.querySelector(sel);
     const scroll = $('.pdf-scroll');
 
@@ -127,7 +124,7 @@
       return i && i.data && i.pid === P.pid ? f.inst : null;
     }
     const followedDoc = () => { const d = followed(); return d ? d.info().doc : null; };
-    const canSync = () => P.sync && V && V.pdf && P.map && current() && current().doc === followedDoc();
+    const canSync = () => P.sync && env.isVisible(host.id) && V && V.pdf && P.map && current() && current().doc === followedDoc();
     // 阅读区中央的提示（没有论文、没有 PDF、载入中、读取失败）；空串时隐藏。
     function setStatus(text) {
       const el = $('.pdf-status');
@@ -269,9 +266,8 @@
     $('.pdf-find-prev').addEventListener('click', () => runFind('again', true));
     $('.pdf-find-next').addEventListener('click', () => runFind('again', false));
     $('.pdf-find-close').addEventListener('click', closeFind);
-    // ⌘ / Ctrl + F：指针在本窗口上或焦点在本窗口里时，改为窗口内搜索。Esc 关“更多”菜单。
+    // ⌘ / Ctrl + F：指针在本窗口上或焦点在本窗口里时，改为窗口内搜索。
     function onDocKey(ev) {
-      if (ev.key === 'Escape' && !menu.hidden) { toggleMenu(false); return; }
       if (!(ev.metaKey || ev.ctrlKey) || ev.key.toLowerCase() !== 'f') return;
       const win = host.body.parentElement;
       if (!win.contains(document.activeElement) && !win.matches(':hover')) return;
@@ -280,19 +276,24 @@
     }
     document.addEventListener('keydown', onDocKey);
 
-    // ---------------------------------------------------------------- “更多”菜单：文件信息、重新读取、打开原 PDF
-    const menu = $('.pdf-menu');
-    const moreBtn = $('.pdf-more');
-    function toggleMenu(open) {
-      menu.hidden = !open;
-      moreBtn.setAttribute('aria-expanded', String(open));
-      if (!open) return;
+    // 随窗口宽度收起的控件与文件命令统一放进 ▾。
+    function menuItems() {
       const f = current();
-      menu.innerHTML = (f ? `<div class="pdf-menu-info">${esc(fileInfo(f))}</div>` : '') +
-        '<button type="button" role="menuitem" data-act="refresh">重新读取 PDF</button>' +
-        (f ? `<a role="menuitem" href="${esc(rawUrl(f))}" target="_blank" rel="noopener">在新标签页打开原 PDF</a>` : '');
+      const items = f ? [{ info: fileInfo(f) }] : [];
+      function collapsed(selector, label) {
+        const b = $(selector);
+        if (!b.offsetWidth) items.push({ label, disabled: b.disabled, run: () => b.click() });
+      }
+      collapsed('.pdf-outline-btn', '目录（PDF 书签）');
+      if (!$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select') });
+      if (!zoomSel.offsetWidth) items.push({ label: '缩放', select: zoomSel });
+      collapsed('.pdf-find-btn', '查找 PDF');
+      collapsed('.pdf-sync', $('.pdf-sync').title);
+      if (f) collapsed('.pdf-dl', '下载 PDF');
+      items.push({ label: '重新读取 PDF', run: refresh });
+      if (f) items.push({ label: '在新标签页打开原 PDF', href: rawUrl(f) });
+      return items;
     }
-    moreBtn.addEventListener('click', () => toggleMenu(menu.hidden));
     // 下载当前显示的 PDF，文件名取论文、文档与语言
     $('.pdf-dl').addEventListener('click', () => {
       const f = current();
@@ -301,15 +302,6 @@
       a.href = rawUrl(f) + '&download=1';
       a.click();
     });
-    menu.addEventListener('click', (ev) => {
-      const item = ev.target.closest('[role=menuitem]');
-      if (!item) return;
-      toggleMenu(false);
-      if (item.dataset.act === 'refresh') refresh();
-    });
-    const onOutside = (ev) => { if (!menu.hidden && !menu.contains(ev.target) && !moreBtn.contains(ev.target)) toggleMenu(false); };
-    document.addEventListener('pointerdown', onOutside, true);
-
     scroll.addEventListener('scroll', onPdfScroll, { passive: true });
     // 按句定位：⌘ / Ctrl（或 ⌥ / Alt）+ 单击；PDF 里的链接照常。触屏上长按（手指不动 HOLD_MS），长按的系统菜单与选字让给它。
     scroll.addEventListener('click', (ev) => {
@@ -392,7 +384,7 @@
       });
       const counts = ({ matchesCount }) => {
         const n = matchesCount || { current: 0, total: 0 };
-        $('.pdf-find-n').textContent = findInput.value ? `${n.current || 0}/${n.total || 0}` : '';
+        $('.pdf-find-n').textContent = findInput.value ? `匹配 ${n.current || 0}/${n.total || 0}` : '';
       };
       eventBus.on('updatefindmatchescount', counts);
       eventBus.on('updatefindcontrolstate', counts);
@@ -782,6 +774,7 @@
         else loadMap();
       }),
       env.on('focus', () => { if (env.paper() !== P.pid) refresh(); else loadMap(); }),
+      env.on('wm', syncButton),
       // 按块编辑保存后的自动编译（ext/block-edit.js 发）：本窗口显示的文档在编译时给一行轻量状态。
       env.on('compile', (e) => {
         if (e.pid !== P.pid || e.doc !== P.doc) return;
@@ -798,7 +791,7 @@
     const ready = refresh();
     return {
       serialize: () => ({ lang: P.lang, doc: P.doc, zoom: P.zoom, page: P.page }),
-      resized: fit,
+      menuItems, resized: fit,
       // 文档窗口里 ⌘ / Ctrl + 单击一句：{ para, doc, lang, text }
       open: (target) => ready.then(() => locateInPdf(target)),
       keys,
@@ -806,7 +799,6 @@
         offs.forEach((off) => off());
         clearTimeout(buildTimer);
         document.removeEventListener('keydown', onDocKey);
-        document.removeEventListener('pointerdown', onOutside, true);
         resizeObs.disconnect();
         if (V && V.task) V.task.destroy();
       },

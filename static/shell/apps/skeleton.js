@@ -220,6 +220,10 @@
       env.prefs.set(foldKey(view), [...set]);
     }
 
+    function dirty() {
+      const editor = card.querySelector('textarea');
+      return !!editor && editor.value !== editor.defaultValue;
+    }
     async function follow(refresh = false) {
       const f = env.focusedDoc();
       const info = f && f.inst && f.inst.info();
@@ -227,6 +231,8 @@
       if (info) src = { win: f.inst.win, pid: info.pid, doc: info.doc };
       else if (env.paper()) src = { win: null, pid: env.paper(), doc: 'main' };
       else src = null;
+      // 工作区切换或其他窗口换文档时，未保存的主旨留在原文档上。
+      if (dirty() && (previous.pid !== src?.pid || previous.doc !== src.doc)) { src = previous; return; }
       if (!src) {
         loadId += 1;
         data = null;
@@ -292,7 +298,7 @@
         '<div class="skel-story-actions"><button type="submit">保存</button><button type="button" data-story="cancel">取消</button></div>' +
         '<p class="doc-error skel-story-status" role="status" hidden></p></form>';
       const input = card.querySelector('textarea');
-      input.value = story.text;
+      input.defaultValue = story.text;
       input.focus();
     }
 
@@ -324,8 +330,10 @@
       if (action === 'new') writeStory('POST');
       if (action === 'edit') editStory();
       if (action === 'cancel') {
+        if (dirty() && !confirm('放弃未保存的主旨修改？')) return;
         renderStory();
         card.querySelector('[data-story="edit"]').focus();
+        follow();
       }
     });
     card.addEventListener('submit', (ev) => {
@@ -737,7 +745,7 @@
 
     // 点段 / 句：跳到焦点文档窗口里的该段并闪烁（没有文档窗口时打开正文）
     function jump(pid) {
-      if (!src.win) { env.showDoc(src.pid, src.doc, 'p-' + pid); return; }
+      if (!src.win || !env.isVisible(src.win.id)) { env.showDoc(src.pid, src.doc, 'p-' + pid); return; }
       let el = src.win.rowElOf(pid);
       if (!el) { env.toast(`正文当前视图里没有段落 ${pid}`); return; }
       if (el.hidden || !el.offsetParent) el = src.win.reveal(el) || el;
@@ -803,7 +811,7 @@
     ];
     follow();
     return {
-      serialize: () => ({}),
+      dirty, serialize: () => ({}),
       open: (target) => { if (target && target.para) reveal(target); },
       resized: () => { if (tree.querySelector('.skel-mind-svg')) mindFit(); },
       destroy: () => { loadId += 1; src = null; offs.forEach((off) => off()); },

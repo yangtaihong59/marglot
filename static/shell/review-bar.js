@@ -9,7 +9,7 @@
   const esc = (s) => env.esc(s);
   const pidOf = (row) => row.id || row.key;
   const target = () => env.focusedDoc();   // { id, inst } 或 null
-  const info = () => { const t = target(); return t && t.inst ? t.inst.info() : null; };
+  const info = () => { const t = target(); return t?.inst ? { ...t.inst.info(), side: t.side } : null; };
   const press = (code) => { const t = target(); if (t && t.inst) t.inst.keys[code](); };
 
   // ---------------------------------------------------------------- 刷新
@@ -28,12 +28,22 @@
     const p = i && i.progress;
     group.hidden = !p;
     if (!p) return;
+    const done = p.read === p.total;
+    const empty = done || p.filteredOut;
+    const reason = done ? '已全部读完' : (empty ? '筛选内无未读' : '');
+    for (const b of [$('#unread-prev'), $('#unread-next')]) {
+      b.disabled = empty;
+      b.title = [b.getAttribute('aria-label'), reason].filter(Boolean).join(' · ');
+    }
+    $('#progress-doc').textContent = i.name;
+    $('#progress-side').textContent = i.side;
+    $('#progress-state').textContent = done ? '已全部读完' : '';
     const pct = p.total ? (100 * p.read / p.total) : 0;
     $('#progress-text').textContent = `${p.read}/${p.total}`;
     $('#progress').title = `已读 ${p.read} 段，共 ${p.total} 段（不含当前视图下读不到的缺失段）`;
     $('#progress-ring').setAttribute('stroke-dasharray', `${pct.toFixed(1)} 100`);
     $('#progress-ring').style.opacity = p.read ? '' : '0';  // 0% 时圆头线帽会画出一个点
-    group.title = `未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`;
+    group.title = [i.name, `未读 ${p.total - p.read} 段 · 已读 ${p.read}/${p.total}`, reason].filter(Boolean).join(' · ');
     // 标为已读之后又被改过的段（按未读计）单独列出，免得像是已读丢了；点了逐段看差异
     const stale = $('#stale-next');
     stale.hidden = !p.stale;
@@ -43,13 +53,10 @@
 
   // 待处理计已提交批注，待确认也计本轮批注。
   function updatePending(i) {
-    const store = i && env.review(i.pid);
-    const notes = store ? store.notesOf(i.doc).filter((n) => !n.parent_id) : [];
-    const open = notes.filter((n) => displayStatus(n) === 'open' && !store.editable(n)).length;
+    const { open, replied } = i ? env.review(i.pid).pending(i.doc) : { open: 0, replied: 0 };
     $('#pending-group').hidden = open === 0;
     $('#nv-chip').textContent = `待处理 ${open}`;
     $('#nv-chip').title = `已提交且待统筹处理 ${open} 条；j / k 在焦点窗口里逐条跳转`;
-    const replied = notes.filter((n) => displayStatus(n) === 'replied').length;
     const chip = $('#replied-next');
     chip.hidden = replied === 0;
     chip.textContent = `待确认 ${replied}`;
@@ -158,8 +165,10 @@
   }
 
   // ---------------------------------------------------------------- 绑定
-  env.on('focus', update);
-  env.on('progress', (id) => { const t = target(); if (t && t.id === id) update(); });
+  env.on('wm', update);
+  env.on('doc', (e) => { if (e.kind === 'render' && target()?.id === e.id) updatePending(info()); });
+  window.addEventListener('resize', () => updateProgress(info()));
+  env.on('progress', (id) => { const t = target(); if (t && t.id === id) updateProgress(info()); });
   env.on('review', update);
   document.addEventListener('DOMContentLoaded', () => {
     $('#submit-round').addEventListener('click', submitRound);

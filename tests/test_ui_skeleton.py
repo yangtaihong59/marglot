@@ -162,6 +162,19 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     text = ("## 一句话主旨\n\n复测采用同一设置。\n\n## 故事怎么展开\n\n"
             "- 保存原始测量\n- 保留复测记录\n- 比较两次结果\n- 报告差异\n- 说明限度\n- 复核结论\n")
     editor.fill(text)
+    asked = []
+
+    def dismiss(dialog):
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    page.on("dialog", dismiss)
+    page.keyboard.press("Alt+q")
+    page.click(".win:has(.skel-story) [data-wm=close]")
+    card.get_by_role("button", name="取消", exact=True).click()
+    assert len(asked) == 3 and all("未保存" in msg for msg in asked)
+    expect(editor).to_have_value(text)
+    page.remove_listener("dialog", dismiss)
     card.get_by_role("button", name="保存", exact=True).click()
     expect(card.get_by_text("复测采用同一设置。")).to_be_visible()
     expect(card.get_by_text("骨架待对齐")).to_be_visible()

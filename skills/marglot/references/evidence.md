@@ -8,12 +8,11 @@
 python -m marglot evidence list --paper P --doc main --blind --unsigned-by M --json
 python -m marglot evidence list --paper P --doc main --blind --unsigned-by M --json --para rel-01
 python -m marglot evidence show --paper P --doc main --claim c0001 --blind
-python -m marglot evidence show --paper P --doc main --claim c0001 --blind --full
 ```
 
 1. 用 paras 选段，再用 claims 选主张。可直接复用 nextSteps，保留 blind。批量筛查先收齐 ID 再签，避免集合变化导致翻页漏项。
-2. show 的 evidence 序号从 1 开始，与机械检查一致。按条对照原 PDF 和完整摘录，核对页码、上下文、译文与主张范围。摘要、未读页和空页都不能证明原件缺项。
-3. 签名前再次读取该条 `--blind --full`，确认 check.hash 与核验时一致。变动则重核。禁止凭摘要或 TSV 短哈希签名。确需签名才传 `--claim C --hash H --model M --verdict V --reason "理由"` 给 `evidence sign --paper P`。写后只读复查。
+2. show 直接返回单条原件。按 evidence 数组顺序从 1 起计数，对应机械检查序号。按条对照原 PDF 和完整摘录，核对页码、上下文、译文与主张范围。摘要、未读页和空页都不能证明原件缺项。
+3. 签名前用 `show --blind` 再读该条，确认 check.hash 与核验时一致。变动则重核。禁止凭摘要或 TSV 短哈希签名。确需签名才传 `--claim C --hash H --model M --verdict V --reason "理由"` 给 `evidence sign --paper P`。写后只读复查。
 
 ## 查来源和共享笔记
 

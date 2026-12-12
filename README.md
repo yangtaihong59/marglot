@@ -150,6 +150,8 @@ marglot serve --config config.local.toml --paper my-paper --next-free
   </tr>
 </table>
 
+在平板上，底栏显示当前文档的阅读进度，右侧两键可跳到上一段或下一段未读。每个窗口右上角的 ▾ 打开菜单，× 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
+
 启用 [`block-edit` 插件](docs/guide/block-edit.md)后，可以按块编辑并预览 LaTeX，保存时写回 `.tex` 文件。
 
 <details>
@@ -166,7 +168,7 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 
 插件可添加界面、命令和审阅事件处理。插件命令也可通过 MCP 调用。`author` 预设提供 9 个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
 
-- [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/)
+- [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/) · [窗口设计规范](skills/marglot-ui-design/SKILL.md)
 - [命令行与 MCP](docs/guide/mcp.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
 - [从 paper-review 升级](docs/guide/upgrade.md) · [更新日志](CHANGELOG.md)
 

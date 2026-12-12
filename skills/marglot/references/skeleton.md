@@ -18,10 +18,10 @@
 
 以下链中省略重复的 `python -m marglot skeleton` 和 `--paper P`。MCP 可直接回放 `nextSteps`，已知定位符可直达。
 
-- 写改审前先读 `story` 全文，再用 `show` → `show --section sec:intro` → `zoom --level 3 --block intro-01`。要看句级计划用 `show --section sec:intro --full`，追主场用 `trace --para intro-01`。MCP 的 `view="question"` 和 `view="claims"` 对应两个索引。
-- `check --json` → `check --section sec:intro --json` → `check --para intro-01 --json`。核对 `merged_para`、`many_points`、`reread`，按段读原消息。全篇有 error 即退出 1，即使选区没命中。旧解析器用 `check --json --full`。
+- 写改审前先读 `story` 全文，再用 `show` → `show --section sec:intro` → `zoom --level 3 --block intro-01`。要看句级计划用 `show --para intro-01`，追主场用 `trace --para intro-01`。MCP 的 `view="question"` 和 `view="claims"` 对应两个索引。
+- `check --json` → `check --section sec:intro --json` → `check --para intro-01 --json`。核对 `merged_para`、`many_points`、`reread`，按段读原消息。全篇有 error 即退出 1，即使选区没命中。
 - 建模板用 MCP `skeleton(action="extract",paper="P")` 看正文目录，同动作加 `section="sec:intro"` 取本节 YAML，或用 `para="intro-01",sentences=true` 取该段指纹和句提示。保存全稿用 `python -m marglot skeleton extract --paper P --sentences > draft.yaml`，勿覆盖人工骨架。
-- 统筹用 `blind-pack --out DIR` 分发文件，独立读者只读分配的包。统筹收齐后用一次 `blind-compare --reader R`，多份重复传 `--reader`，MCP 传数组。复查用 `blind-compare --section sec:intro` 或 `blind-compare --para intro-01 --full`，省略 reader 只读已存报告。英文从出包到复查都加 `--lang en`。
+- 统筹用 `blind-pack --out DIR` 分发文件，独立读者只读分配的包。统筹收齐后用一次 `blind-compare --reader R`，多份重复传 `--reader`，MCP 传数组。复查用 `blind-compare --section sec:intro` 或 `blind-compare --para intro-01`，省略 reader 只读已存报告。英文从出包到复查都加 `--lang en`。
 
 ## 命令
 
@@ -34,7 +34,7 @@ python -m marglot skeleton zoom    --paper P --level 0|1|2|3 [--block <节ref或
 python -m marglot skeleton trace   --paper P --para ID      # 从段与句的 cites 追到主场，同时查看正文直接引用
 python -m marglot skeleton refresh --paper P --para ID [--write]  # 并排看现有句级计划和当前切句
 python -m marglot skeleton blind-pack    --paper P [--section sec:x] [--lang en] [--out <目录>]   # 只含正文的阅读包
-python -m marglot skeleton blind-compare --paper P [--reader reader.json …] [--lang en] [--para ID] [--full]
+python -m marglot skeleton blind-compare --paper P [--reader reader.json …] [--lang en] [--para ID]
 python -m marglot skeleton dismiss --paper P --para meth-01/2 --reason "前句已给出比较条件"
 ```
 

@@ -1,6 +1,6 @@
 # 渲染调校：先调好，再给用户看
 
-先用 `list` 定位，再用 `rebuild --paper P --doc D --json` 看异常数。按 cache.stats 路径查 render.zh 或 render.en。审计脚本逐文档直接用 `--json --full`，缓存不含插件回执。
+先用 `list` 定位，再用 `rebuild --paper P --doc D --json` 看异常数。按 cache.stats 路径查 render.zh 或 render.en。审计脚本逐文档读取统计文件。插件字段和编译详情见 `cache.report`。
 
 Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的标签、解析失败的表格都会悄悄降级显示。**接入新论文或大改稿件之后，交给用户看之前，必须先跑完下面的闭环**，让用户看到的是调好的页面，而不是由他发现“这里有个宏没认出来”。
 
@@ -70,7 +70,7 @@ Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的�
 | `unmarked`（未编号文字） | 有文字没有 `%%¶` | 新稿用 `onboard.md` 的 number；零星几段手写编号行（id 唯一、定下后不改） |
 | 同步检查“不可用” | 找不到同步脚本或没启用 `zh-en-sync` | 单语稿或未启用同步时可忽略 |
 
-`rebuild --json` 的 `stats.render.<语言>` 有明细：`unknown_macro_names`、`unknown_envs`（名字:次数）、`unresolved_refs`、`unresolved_cites`、`refs_from_source`、`ref_mismatch`、`table_fallbacks`。页面文档窗口顶部的“解析问题”点“定位”会依次跳到这些位置。
+`cache.stats` 指向的文件中，`render.<语言>` 有明细：`unknown_macro_names`、`unknown_envs`（名字:次数）、`unresolved_refs`、`unresolved_cites`、`refs_from_source`、`ref_mismatch`、`table_fallbacks`。页面文档窗口顶部的“解析问题”点“定位”会依次跳到这些位置。
 
 ## 习惯
 

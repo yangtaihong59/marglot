@@ -34,7 +34,7 @@ def register(app: FastAPI, registry, evidence_repo: Path | None, get_built) -> N
         store = store_for(pid)
         did = registry.doc(pid, doc).id
         built = get_built(registry.state(pid, did), None, False, False)
-        return payload(store, built.doc["rows"], did)
+        return {**payload(store, built.doc["rows"], did), "has_store": store.root.is_dir()}
 
     @app.post("/api/papers/{pid}/evidence/{cid}/author")
     async def author(pid: str, cid: str, request: Request) -> dict:

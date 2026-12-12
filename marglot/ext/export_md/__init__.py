@@ -25,7 +25,6 @@ def add_export(sub, add_common) -> None:
     export.add_argument("--out", type=Path, default=None, help="输出目录（默认 <state>/exports/）")
     export.add_argument("--print", dest="print_format", choices=("md", "json", "none"), default="none",
                         help="同时把 Markdown 或 JSON 打到标准输出")
-    export.add_argument("--full", action="store_true", help="--print 免输出上限")
     export.add_argument("--no-locations", action="store_true", help="不渲染稿件（导出不带段落位置与摘录）")
 
 
@@ -76,21 +75,20 @@ def export(cfg, paper, args) -> int:
     json_path, md_path = write_export(payload, md, out_dir)
     if args.print_format != "none":
         text = md if args.print_format == "md" else json.dumps(payload, ensure_ascii=False, indent=2)
-        return emit(text + "\n", full=args.full,
+        return emit(text + "\n",
                     hint=f"已导出，仅打印超限。count={payload['count']}，请直接读取 {json_path} 或 {md_path}。"
                          "可用 --round/--status/--doc 缩小范围。")
     out = {"count": payload["count"], "round": payload["round"], "status": payload["status"],
            "json": str(json_path), "markdown": str(md_path)}
-    if not args.full:
-        try:
-            out.update(paper_instructions(cfg, paper, args))
-            out.update(args.receipt("export", paper, args, payload["round_info"]))
-        except (ValueError, OSError) as exc:
-            raise ValueError(f"{exc}。已导出 {json_path} 和 {md_path}，勿重新导出。") from exc
-        out.setdefault("nextSteps", []).insert(0, read_step(
-            args, "note", "list", round=str(payload["round"]), doc=doc_filter,
-            status=None if args.status == "all" else args.status))
-    return emit(json.dumps(out, ensure_ascii=False) + "\n", full=args.full,
+    try:
+        out.update(paper_instructions(cfg, paper, args))
+        out.update(args.receipt("export", paper, args, payload["round_info"]))
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"{exc}。已导出 {json_path} 和 {md_path}，勿重新导出。") from exc
+    out.setdefault("nextSteps", []).insert(0, read_step(
+        args, "note", "list", round=str(payload["round"]), doc=doc_filter,
+        status=None if args.status == "all" else args.status))
+    return emit(json.dumps(out, ensure_ascii=False) + "\n",
                 hint=f"已导出 count={payload['count']}，请读取 {json_path} 或 {md_path}，勿重新导出。")
 
 

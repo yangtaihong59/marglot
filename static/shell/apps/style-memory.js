@@ -15,7 +15,6 @@
       const { esc } = env;
       const head = tools.closest('.win-head');
       head.classList.add('style-head');
-      head.querySelector('.win-more').textContent = '▾';
       body.innerHTML = '<div class="app-pane style-pane"></div>';
       const pane = body.firstChild;
       const drafts = new Map();

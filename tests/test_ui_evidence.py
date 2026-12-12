@@ -74,7 +74,7 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     assert "待作者确认" in page.inner_text(f"{EV} .ev-head")
     assert "m1" in page.inner_text(EV) and "调整权重" in page.inner_text(EV)
     page.click(f'{EV} [data-act="confirm"]')
-    wait_until(page, f"document.querySelector('{EV} .ev-head').innerText.includes('已核实')")
+    wait_until(page, f"document.querySelector('{EV} .ev-head')?.innerText.includes('已核实')")
     assert store.attestations()[-1]["kind"] == "author"
     wait_until(page, "document.querySelector('#ev-chip').title.includes('待作者确认 0')")  # 正文窗口异步重载后再按 e
     page.click(f"{W1} .win-title")
@@ -171,4 +171,26 @@ def test_phone_evidence_overview_cards(ev_url, browser):
     text = page.inner_text(".win:not(.behind) .ev-pane")
     assert "被引文献" in text and "没有本地 PDF" in text
     assert errors == []
+    ctx.close()
+
+
+def test_evidence_error_and_retry(ev_url, browser):
+    url, _, _, _ = ev_url
+    ctx, page, errors = open_shell(browser, url)
+    route = "**/api/papers/*/evidence?*"
+    page.route(route, lambda r: r.fulfill(status=503, json={"detail": "测试读取失败"}))
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(f"{W1} .ev-error")
+    assert page.is_visible(f"{W1} .row") and page.inner_text("#ev-chip") == "证据载入失败"
+    page.click("#ev-chip")
+    pane = page.locator(".win.focused .win-body")
+    pane.locator(".ev-error").wait_for()
+    assert "测试读取失败" in pane.inner_text()
+    assert "0 条" not in pane.inner_text() and "没有符合" not in pane.inner_text()
+    page.unroute(route)
+    pane.locator(".ev-retry").click()
+    pane.locator(".ev-overview").wait_for()
+    assert "2 条" in pane.inner_text()
+    page.wait_for_selector(f"{W1} .ev-badge")
+    assert not errors
     ctx.close()

@@ -16,7 +16,7 @@ python -m marglot note show --paper P --id ID
 
 未指定轮次或选 all 时，筛选只返回命中轮，默认目录含空轮、轮号倒序。`doc_counts` 是全库统计，`open_count` 含 open 追问与待确认项。网页 pending 只数已提交且无需等作者确认的 open 根串。`round list --round N` 查看单轮备注和快照。待确认事项先用 `note list --para P` 选轮核对已有串，需要时才署名新建，按返回 ID 核对并开批注框。
 
-已读用 `reads list --doc main` → `reads list --para rel-01` → 加 `--full` 核对版本。mark/unmark 后只读复核，MCP 的 paras 为数组。
+已读用 `reads list --doc main` → `reads list --para rel-01` 核对时间和版本。mark/unmark 后只读复核，MCP 的 paras 为数组。
 
 ## 处理整轮
 
@@ -31,7 +31,7 @@ python -m marglot note show --paper P --id ID
    - 启用 `style-memory` 时，整轮路径回执的 `writingStyle` 含全部倾向。先读主旨，再核对这些写法。没走整轮导出或切稿时用 `style show --paper P`。未启用就继续原流程。
    - 先看回执的 `count` 和两个路径。文件写到 `<论文>/paper-session/review/exports/`（`--out` 改目录）。小轮直接读 Markdown，大轮按段分批读，最后按编号和总数核对。JSON 另含文档、所在段摘录和批注后段落是否又改过。
    - `note list --paper P --round latest --status open` 包含待作者确认的 AI 批注（`awaiting_human=true`）。导出默认跳过这类批注，加 `--include-ai-notes` 可一并导出。
-   - `--print md` 或 `--print json` 在写完文件后打印。超过 32,768 字节时，终端和管道收到空 stdout，退出码为 3。直接按 stderr 中的路径读文件，不要重复导出。脚本需要大管道时预先加 `--full`。
+   - `--print md` 或 `--print json` 在写完文件后打印。超过 32,768 字节时，终端和管道收到空 stdout，退出码为 3。直接按 stderr 中的路径读文件，不要重复导出。
    - Markdown 按文档、按段落分组：所在章节、中英文件与行号、引文、批注内容、已有回复。批注编号 `#12` 就是回复时的 `--id`。
 
 2. 先读 `skeleton story`，核对骨架。**改稿**：改中文主稿（`zh/…`）为准，英文同步：数字、引用、公式照源头核对；英文编号行的 `zh=<指纹>` 由同步脚本维护，不要手改（`docs/guide/manuscript.md` 的“同步英文”）。小改动也可在页面“源码”里按块编辑（需启用 `block-edit` 插件）。
@@ -88,25 +88,25 @@ python -m marglot note add --paper P --para exp-02 --quote "对照组使用相�
 ## 其他批注命令
 
 ```bash
-python -m marglot note list   --paper P [--doc main] [--round all|current|latest|N] [--status open] [--para ID] [--limit N] [--offset M] [--full]
+python -m marglot note list   --paper P [--doc main] [--round all|current|latest|N] [--status open] [--para ID] [--limit N] [--offset M]
 python -m marglot note show   --paper P --id 12                    # 对话串（根批注与追问）
 python -m marglot note add    --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--by NAME] [--category 措辞] [--tag 逻辑] [--also-para ID …]
 python -m marglot note edit   --paper P --id 12 [--text "…"] [--quote "…"]     # 只能改本轮未提交的
 python -m marglot note delete --paper P --id 12                    # 只能删本轮未提交的
 python -m marglot note accept --paper P --id 12                    # 接受处理，整串 closed
 python -m marglot note followup --paper P --id 12 --text "…"       # 追问，根批注回到 open
-python -m marglot round list  --paper P [--round N] [--full]
+python -m marglot round list  --paper P [--round N]
 python -m marglot round submit --paper P [--note "…"]              # 与网页“提交”相同：记 HEAD、同步点与稿件快照，开始新一轮
 python -m marglot reads list|mark|unmark --paper P [--doc main] [--para ID …]   # 已读（与网页“标为已读”同一份记录）
 python -m marglot dedupe --paper P                                 # 只读：列出疑似重复批注
 python -m marglot dedupe --paper P --apply --yes                   # 用户确认后才合并：每组保留最小编号，先备份
 ```
 
-- `note list` 指定轮号、`latest` 或 `current` 后，默认每页列 20 条摘要，正文只留前 60 字。继续处理时保持筛选条件，用 `offset` 加本页 `annotations` 条数作为下一页 `--offset`，直到达到 `matched` 或遇空页。先收齐编号再改状态，避免翻页漏项。需要原始字段和轮次历史时加 `--full`。
+- `note list` 指定轮号、`latest` 或 `current` 后，默认每页列 20 条摘要，正文只留前 60 字。继续处理时保持筛选条件，用 `offset` 加本页 `annotations` 条数作为下一页 `--offset`，直到达到 `matched` 或遇空页。先收齐编号再改状态，避免翻页漏项。用 `note show --id ID` 读整串，用 `round list --round N` 查该轮快照。
 - `note add --tag` 可选：措辞、逻辑、数据核对、删减、引用；`--category` 可选：措辞、内容、数字、图表、引用、删改、其他。
 - 批注的轮次按论文计，一次提交覆盖这篇论文的全部文档。
 - 对比基准默认 `last-round`（上一轮提交时的稿件）：页面上“本轮修改”恰好是上一轮批注之后的改动。
 
 ## 经 MCP
 
-批注用 note，提交用 round.submit，重建用 paper.rebuild，遥控用 ui。导出、回复和去重分别用 note.export、note.reply、note.dedupe。按动作授权，仅能按组授权时保留确认。先看 `isError` 和第二段 stderr，超限时写入可能已完成。用 `full=true` 取全，导出打印用 `print_format`。
+批注用 note，提交用 round.submit，重建用 paper.rebuild，遥控用 ui。导出、回复和去重分别用 note.export、note.reply、note.dedupe。按动作授权，仅能按组授权时保留确认。先看 `isError` 和第二段 stderr，超限时写入可能已完成。超长单串用 CLI 重定向到普通文件。导出打印用 `print_format`。

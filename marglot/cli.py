@@ -80,8 +80,7 @@ def add_rebuild(sub, add_common) -> None:
     rebuild.add_argument("--compile", action="store_true", help="先按 paper-review.toml 的 build 命令编译")
     rebuild.add_argument("--base", default=None, help="对比基准 ref（默认：本稿上一个同步 tag）")
     rebuild.add_argument("--supp", action="store_true", help="正文后接补充材料一起解析（旧用法；也可用 --doc supp）")
-    rebuild.add_argument("--json", action="store_true", help="每文档一行统计与缓存路径")
-    rebuild.add_argument("--full", action="store_true", help="免输出上限，JSON 保留完整统计、编译与插件回执")
+    rebuild.add_argument("--json", action="store_true", help="每文档一行摘要，cache 下的 stats、document、report 分别指向统计、文档和回执文件")
 
 
 def add_list(sub, add_common) -> None:
@@ -93,8 +92,7 @@ def add_list(sub, add_common) -> None:
 def add_plugins(sub, add_common) -> None:
     plugins = sub.add_parser("plugins", help="列出插件、启用状态与命令")
     add_common(plugins)
-    plugins.add_argument("--id", help="按插件名查版本、简介、依赖和钩子")
-    plugins.add_argument("--full", action="store_true", help="含权限与外部命令，免输出上限")
+    plugins.add_argument("--id", help="按插件名查版本、简介、依赖、钩子、权限和外部命令")
 
 
 def add_mcp(sub, add_common) -> None:
@@ -334,19 +332,12 @@ def list_plugins(host, args) -> int:
         plugin = next((p for p in plugins if p["name"] == args.id), None)
         if not plugin:
             raise ValueError(f"没有插件 {args.id}")
-        if args.full:
-            out = {**plugin, "tools": tools.declared().get(args.id, [])}
-        else:
-            out = {k: plugin[k] for k in ("name", "enabled", "commands", "version", "summary", "requires", "hooks")}
-            out["nextSteps"] = [read_step(args, "system", "plugins", id=args.id, full=True)]
-    elif args.full:
-        out = {"plugins": plugins, "enabled": host.enabled, "tools": tools.declared()}
+        out = {**plugin, "tools": tools.declared().get(args.id, [])}
     else:
         out = {"enabled": host.enabled,
                "plugins": [{k: p[k] for k in ("name", "enabled", "commands")} for p in plugins]}
         out["nextSteps"] = [read_step(args, "system", "plugins", id=plugins[0]["name"])]
-    text = json.dumps(out, ensure_ascii=False, indent=2) if args.full else compact(out)
-    return emit(text + "\n", full=args.full, hint="用 --id NAME 查看单插件。")
+    return emit(compact(out) + "\n", hint="用 --id NAME 查看单插件。")
 
 
 def rebuild(cfg, paper, args, host: PluginHost) -> int:
@@ -367,7 +358,7 @@ def rebuild_batch(cfg, targets, args, host) -> int:
     hint = (f"已重建 {len(completed)} 份（{', '.join(completed)}），请读取所列缓存目录下的统计和文档。"
             "单份可用 --paper 和 --doc 定位，勿自动重试。")
     text = navigated("".join(line + "\n" for line in lines), steps, args)
-    return emit(text, full=args.full, code=int(len(completed) != len(targets)), hint=hint)
+    return emit(text, code=int(len(completed) != len(targets)), hint=hint)
 
 
 def compile_summary(compiled):
@@ -403,10 +394,10 @@ def rebuild_one(cfg, paper, did: str, args, host: PluginHost, lines: list[str], 
         state, built = build_doc(cfg, paper, args.state_dir, args.base, supp, did)
     except Exception as exc:  # noqa: BLE001
         print(f"错误：{paper.name}/{did} 解析失败：{type(exc).__name__}: {exc}", file=sys.stderr)
-        if args.json and not args.full:
+        if args.json:
             lines.append(compact({"paper": paper.id, "doc": did, "error": str(exc), "compile": compile_summary(compiled)}))
         return 1
-    # 插件的附加输出（钩子 doc.rebuilt，如预先生成图片预览）：JSON 字段与文字行。
+    # 插件字段写入缓存，文字说明只用于非 JSON 输出。
     reports = [report(state, built, args) for report in state.plugins.hooks("doc.rebuilt")]
     extra_fields = {k: v for r in reports for k, v in (r.get("fields") or {}).items()}
     extra_lines = [line for r in reports for line in (r.get("lines") or [])]
@@ -418,21 +409,21 @@ def rebuild_one(cfg, paper, did: str, args, host: PluginHost, lines: list[str], 
     document_path.write_text(json.dumps(built.doc, ensure_ascii=False), encoding="utf-8")
     stats = built.stats
     stats_path.write_text(json.dumps(stats, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    notified = notify_server(state_dir, paper.id, args.base, supp, did)
     base = built.doc["header"]["base"]
+    report_path = cache / f"report{suffix}.json"
+    report = {**extra_fields, "compile": compiled, "base": base}
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    notified = notify_server(state_dir, paper.id, args.base, supp, did)
     sync = stats["sync_check"]
-    receipt = {} if args.full else host.receipt("rebuild", paper, args)
+    receipt = host.receipt("rebuild", paper, args)
     if args.json:
         result = {"paper": paper.id, "doc": did, "summary": summary(stats)}
-        if args.full:
-            lines.append(json.dumps({**result, "stats": stats, **extra_fields, "notified": notified,
-                                     "compile": compiled, "base": base}, ensure_ascii=False, indent=2, default=str))
-        else:
-            lines.append(compact({**result, "base": {"short": base["short"]}, "notified": notified,
-                                  "compile": compile_summary(compiled),
-                                  "sync": {"ok": sync["ok"], "warnings": sum(sync["warnings"].values())},
-                                  "render": {lang: render_counts(stats["render"][lang]) for lang in ("zh", "en")},
-                                  "cache": {"stats": str(stats_path), "document": str(document_path)}, **receipt}))
+        lines.append(compact({**result, "base": {"short": base["short"]}, "notified": notified,
+                              "compile": compile_summary(compiled),
+                              "sync": {"ok": sync["ok"], "warnings": sum(sync["warnings"].values())},
+                              "render": {lang: render_counts(stats["render"][lang]) for lang in ("zh", "en")},
+                              "cache": {"stats": str(stats_path), "document": str(document_path),
+                                        "report": str(report_path)}, **receipt}))
         return 0
     steps.extend(step for step in receipt.get("nextSteps", []) if step not in steps)
     label = paper.name if did == "main" else f"{paper.name}/{did}"

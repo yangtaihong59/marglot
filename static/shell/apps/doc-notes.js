@@ -161,8 +161,37 @@
       tell('notesChanged');
     }
 
+    // 平板两格各自的批注导航，不借用顶栏的焦点目标。
+    const nav = document.createElement('span');
+    nav.className = 'doc-pending';
+    win.host.tools.querySelector('.seg').before(nav);
+    function noteCommands() {
+      const { open, replied } = store().pending(win.doc);
+      const items = [];
+      if (open) {
+        items.push({ label: `上一条待处理批注（共 ${open} 条）`, short: '↑', count: open, run: () => jumpNotes(-1, 'open') },
+          { label: `下一条待处理批注（共 ${open} 条）`, short: '↓', run: () => jumpNotes(1, 'open') });
+      }
+      if (replied) items.push({ label: `下一条待确认批注（共 ${replied} 条）`, short: `待确认 ${replied}`, run: () => jumpNotes(1, 'replied') });
+      return items;
+    }
+    function renderNav() {
+      nav.replaceChildren();
+      for (const item of noteCommands()) {
+        if (item.count) nav.append(`待处理批注 ${item.count}`);
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ib';
+        b.setAttribute('aria-label', item.label);
+        b.textContent = item.short;
+        b.onclick = item.run;
+        nav.append(b);
+      }
+    }
+
     function rerenderAll() {
       index();
+      renderNav();
       for (const el of win.rowEls()) renderNotes(el);
       win.applyFilters();
       if (sticky != null && !noteEl(sticky)) setActive(null, { force: true });
@@ -280,6 +309,7 @@
 
     // 按正文顺序跳转：从粘住的批注（没有时从窗口顶部）出发，到头循环。
     function jumpNotes(dir, status) {
+      if (!win.data || !env.isVisible(win.id)) return;
       const label = STATUS_NAME[status];
       const order = new Map(win.data.rows.map((r, i) => [pidOf(r), i]));
       const list = docNotes.filter((n) => !n.parent_id && displayStatus(n) === status && order.has(n.para_id)
@@ -602,6 +632,8 @@
     const addHtml = '<button class="btn ghost act-note" type="button">+ 批注</button>';
     return {
       load: () => store().loadNotes(),
+      dirty: () => [...root.querySelectorAll('.note-editor textarea, .followup-form textarea')].some((t) => t.value !== t.defaultValue),
+      menuItems: () => env.mode() === 'tablet' && !nav.offsetWidth ? noteCommands() : [],
       // 给批注列表、目录用：本窗口的批注显示筛选与“跳到某条批注”。
       provides: {
         notes: {

@@ -2,16 +2,22 @@
 
 ## 2026-12-13
 
-- **骨架按节和段读取**。`show`、`check`、`zoom` 默认列目录。终端和 MCP 的 `extract`、`blind-pack` 先列节或块，重定向仍输出完整制品。`blind-compare` 省略 reader 只读存档，传 reader 才覆盖。原完整输出加 `--full`。见[论证骨架](./skeleton)。
+- **窗口设计规范**。新增 `skills/marglot-ui-design`，供开发和审查前端时核对单行标题栏、固定的 ▾ 与 ×、窄窗收纳和平板底栏的未读导航。
+- **平板阅读**。底栏右端固定上一段和下一段未读，常显文档名与已读段数。跳转只作用于可见文档，读完或筛选内无未读时说明原因并停用两键。待处理批注回到各自窗头，选段时正文会让开操作条。
+- **窗口与 PDF**。右上角固定 ▾ 和 ×，窄窗的应用操作收入 ▾。PDF 查找按需展开，触屏页码与查找键扩大到 44 px。关窗或用快捷键关闭前检查源码、主旨等未保存修改。
+- **证据**。载入失败显示原因并可重试。未建库、文档暂无主张和筛选无结果分别提示。
+- **移除 CLI 和 MCP 的整份输出开关**。旧参数会报错，请更新脚本并重连 MCP。先按轮、段或编号定位，单条直接读详情。超长结果请缩小范围或用 CLI 直接重定向到普通文件。网页 HTTP 接口不变。
+
+- **骨架按节和段读取**。`show`、`check`、`zoom` 默认列目录。终端和 MCP 的 `extract`、`blind-pack` 先列节或块，重定向仍输出完整制品。`blind-compare` 省略 reader 只读存档，传 reader 才覆盖。`show --para ID` 看句级计划，`blind-compare --para ID` 直接给误报理由和指纹。见[论证骨架](./skeleton)。
 - **写作倾向**。author 新增 `style-memory`，basic 保持关闭。用已回复的批注整理写法，按论文和全局分层维护，窗口可锁定或提升。连接只取前 8 条，整轮待处理导出给全部，重建只给读取入口。见[写作倾向](./guide/mcp#style)。
 
-- **重建和插件目录**。`rebuild --json` 逐文档给异常数和缓存路径，`plugins --id NAME` 查单个插件。需要原结构时加 `--full`，渲染审计脚本已同步。
+- **重建和插件目录**。`rebuild --json` 逐文档给异常数和缓存路径，`plugins --id NAME` 查单个插件的权限与外部命令。渲染审计从 `cache.stats` 读取统计，插件字段和编译详情见 `cache.report`。
 
 - **MCP 改为领域工具**。author 预设 9 组，新增动作帮助、插件指引和成本测试。移除旧名，按[迁移表](./guide/mcp)更新白名单与模板，重连后按动作授权。
 
-- **证据先按段定位**。`evidence list` 默认完整段目录，选段或主张后才分页。`show` 按证据序号列位置，`sources` 汇总缺 PDF 主张，`refnote --op list` 按状态分组并支持按键只读查询。需要旧结构加 `--full`。机械检查仍默认列全部行，`--failed-only` 仅筛显示，末行保留汇总。
+- **证据先按段定位**。`evidence list` 默认完整段目录，选段或主张后才分页。`show` 直接返回单条主张和证据原文，`sources` 汇总缺 PDF 主张，`refnote --op list` 按状态分组并支持按键只读查询。机械检查仍默认列全部行，`--failed-only` 仅筛显示，末行保留汇总。
 - **起步预设与教学 skill**。用 `marglot init-config` 预览配置，选 `basic` 从基础开始或选 `author` 开启作者日常用的八个插件。加 `--write` 写入论文仓库根的 `marglot.toml`，普通安装后自动读取。新增 `skills/marglot-tutor`，代理在安装前先问你选哪种工作流，再分六课带你上手。见[快速开始](./guide/quick-start#presets)。
-- **批注先看轮次索引，再按轮查看**。`note list` 和 `round list` 默认列当前轮号和每轮统计。按文档、状态、段落筛选只列命中轮，`note list --round N` 才列批注摘要。open_count 含追问和待确认项。轮次、批注、已读与导出回执提供 nextSteps。已读按段查时间，加 --full 取版本，`note show --id N` 读全文。批注摘要保留前 60 字，`evidence list --json` 的主张摘要保留前 48 字。两种摘要默认每页 20 条，用 `--limit`、`--offset` 翻页。`--full` 恢复原结构。证据命令、批注与轮次列表、`export --print` 超过 32 KiB 时整份不打印，退出 3（已有非零码优先）。导出文件仍完整，stderr 给出条数和路径。普通文件重定向、`--full` 和 MCP 的 `full=true` 免上限。
+- **批注先看轮次索引，再按轮查看**。`note list` 和 `round list` 默认列当前轮号和每轮统计。按文档、状态、段落筛选只列命中轮，`note list --round N` 才列批注摘要。open_count 含追问和待确认项。轮次、批注、已读与导出回执提供 nextSteps。已读按段查时间和版本，`note show --id N` 读全文。批注摘要保留前 60 字，`evidence list --json` 的主张摘要保留前 48 字。两种摘要默认每页 20 条，用 `--limit`、`--offset` 翻页。证据命令、批注与轮次列表、`export --print` 超过 32 KiB 时整份不打印，退出 3（已有非零码优先）。导出文件仍完整，stderr 给出条数和路径。直接重定向到普通文件时免字节上限，分页不变。
 
 ## 2026-12-12
 

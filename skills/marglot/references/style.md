@@ -26,7 +26,7 @@ python -m marglot style sources --paper P --id 23
 python -m marglot note show --paper P --id 12
 ```
 
-先查重，再核对来源原文与回复，必要时用最后一条命令读整串。`sources` 只列自身轮次已提交、已有回复的作者发言。`closed` 看根串是否已接受，`revised` 看后面是否还有作者追问（含未提交的），`declined` 看本条是否未采纳。优先选 `true/false/false`。负例只用来找适用边界。轮内默认每页 20 条，可用 `--para` 缩小范围，按 `nextSteps` 续读。`--full` 给选轮原文和回复或指定层完整记录。全局来源按目录和批注号回原仓库核对。
+先查重，再核对来源原文与回复，必要时用最后一条命令读整串。`sources` 只列自身轮次已提交、已有回复的作者发言。`closed` 看根串是否已接受，`revised` 看后面是否还有作者追问（含未提交的），`declined` 看本条是否未采纳。优先选 `true/false/false`。负例只用来找适用边界。轮内默认每页 20 条，可用 `--para` 缩小范围，按 `nextSteps` 续读。`sources --id N` 查原文与回复，`show --scope paper --id N` 查论文层单条。全局来源按目录和批注号回原仓库核对。
 
 ## 先提议，获授权再写入
 

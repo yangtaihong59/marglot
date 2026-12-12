@@ -141,21 +141,20 @@ def test_tools_call_runs_the_cli(demo_config, tmp_path):
     assert rounds["rounds"] == index["rounds"]
     history_one = replay(rounds["nextSteps"][0])
     assert len(history_one["rounds"]) == 1 and replay(history_one["nextSteps"][0]) == latest
-    _, history = call(box, "round", action="list", paper="demo", full=True)
-    assert history["rounds"][0]["note"] == "第一轮"
+    assert history_one["rounds"][0]["note"] == "第一轮"
     _, first = call(box, "note", action="list", paper="demo", doc="main", round="current")
     second = replay(first["nextSteps"][1])
     assert len(second["nextSteps"]) == 1
     assert first["matched"] == second["matched"] == 21 and second["offset"] == 20
     assert [n["id"] for n in first["annotations"] + second["annotations"]] == list(range(2, 23))
-    _, full = call(box, "note", action="list", paper="demo", full=True)
-    assert len(full["annotations"]) == 22 and "rounds" in full
     args = dict(paper="demo", round="all", print_format="json", no_locations=True)
     refused, _ = call(box, "note", action="export", **args)
     assert refused["isError"] and refused["content"][0]["text"] == ""
-    assert all(s in refused["content"][1]["text"] for s in ("已导出", "count=22", "32768", "full=true"))
-    _, complete = call(box, "note", action="export", **args, full=True)
-    assert complete["count"] == 22
+    assert all(s in refused["content"][1]["text"] for s in ("已导出", "count=22", "32768", "普通文件"))
+    (saved,) = (tmp_path / "state/demo/exports").glob("annotations-all-*.json")
+    assert str(saved) in refused["content"][1]["text"]
+    complete = json.loads(saved.read_text())
+    assert complete["round"] == "all" and complete["count"] == 22
 
 
 def test_note_edit_delete_cli(demo_cfg, tmp_path, capsys):
@@ -204,9 +203,9 @@ def test_ai_notes_cli(demo_config, tmp_path, capsys):
     assert listed["annotations"][0] == {"id": ai["id"], "round": 1, "doc": "main", "author": "Model A",
                                         "para_id": "intro-01", "parent_id": None, "status": "open",
                                         "text": text[:60] + "…", "awaiting_human": True}
-    full = run("note", "list", options=("--full", "--offset", "1", "--limit", "1"))
-    assert set(full) == {"annotations", "current", "rounds", "doc_counts"}
-    assert full["annotations"][0]["text"] == text and full["annotations"][0]["id"] == human["id"]
+    row = run("note", "list", options=("--round", "1", "--offset", "1", "--limit", "1"))
+    assert row["annotations"][0]["id"] == human["id"]
+    assert run("note", "show", options=("--id", str(human["id"])))["thread"][0]["text"] == text
     by_id = ("--id", str(ai["id"]))
     assert run("note", "show", options=by_id)["thread"][0]["awaiting_human"] is True
 
@@ -284,7 +283,7 @@ def test_evidence_replay_and_help(demo_config, demo_cfg, tmp_path):
         box.argv("evidence", {"action": "list", "paper": "demo", "write": True})
     result, data = call(box, "evidence", action="list", paper="demo", blind=True, evidence_repo=str(repo))
     assert len(result["content"]) == 2 and data["text"] == "rel-02\t1\n"
-    for action in ("list", "show", "show"):
+    for action in ("list", "show"):
         step = data["nextSteps"][0]
         args = step["arguments"]
         assert args["blind"] and args["action"] == action and args["doc"] == "main"
@@ -309,3 +308,35 @@ def test_skeleton_help_and_views(demo_config):
     for view, flag in (("question", "--by-question"), ("claims", "--claims")):
         argv = box.argv("skeleton", dict(action="show", paper="demo", view=view))
         assert flag in argv and view not in argv and cli.build_parser().parse_args(argv).view == view
+
+
+def test_no_output_override(demo_config, tmp_path):
+    demo_config.write_text(demo_config.read_text() + '\n[plugins]\nenable=["evidence", "style-memory"]\n')
+    box = mcp.Toolbox(demo_config, state_dir=tmp_path / "state")
+    assert "full" not in box.instructions()
+    assert "full" not in json.dumps(box.list())
+    for group, routes in box.groups.items():
+        for action, route in routes.items():
+            assert "full" not in json.dumps(box.help(group, action))
+            assert "--full" not in route.parser._option_string_actions
+            response = rpc(box, 1, "tools/call", name=group, arguments={"action": action, "full": True})
+            assert response["error"]["code"] == -32602 and "full" in response["error"]["message"]
+
+
+def test_oversize_thread_requires_regular_file(demo_config, tmp_path, capsys):
+    from contextlib import redirect_stdout
+
+    state = tmp_path / "state"
+    store = Store(state / "demo/annotations.sqlite", "2026-demo-paper")
+    note = store.create(para_id="intro-01", text="长" * 12000)
+    box = mcp.Toolbox(demo_config, state_dir=state)
+    query = dict(action="show", paper="demo", id=note["id"])
+    response = box.call("note", query)
+    assert response["isError"] and response["content"][0]["text"] == ""
+    assert "普通文件" in response["content"][1]["text"] and "full" not in response["content"][1]["text"]
+    args = box.argv("note", query)
+    assert cli.main(args) == 3 and not capsys.readouterr().out
+    dest = tmp_path / "thread.json"
+    with dest.open("w") as stream, redirect_stdout(stream):
+        assert cli.main(args) == 0
+    assert json.loads(dest.read_text())["thread"] == store.thread(note["id"])

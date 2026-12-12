@@ -150,6 +150,8 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
   </tr>
 </table>
 
+On tablets, the bottom bar shows your reading progress. Use the two buttons on the right to jump to the previous or next unread paragraph. Each window has a ▾ menu and a × close button. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
+
 Enable the [`block-edit` plugin](docs/guide/block-edit.md) to edit and preview LaTeX one block at a time and save changes to the `.tex` file.
 
 <details>
@@ -166,7 +168,7 @@ The server listens on loopback by default. KaTeX and the PDF reader come with th
 
 Plugins can add UI, commands, and review event handlers. Plugin commands are also available through MCP. The `author` preset groups actions into nine tools. Use `action="help"` to check parameters and follow `nextSteps` to explore review rounds, evidence, and the argument outline.
 
-- [Plugin overview](docs/plugins/index.md) · [Development guide](PLUGINS.md) · [Minimal plugin](examples/marglot-hello/)
+- [Plugin overview](docs/plugins/index.md) · [Development guide](PLUGINS.md) · [Minimal plugin](examples/marglot-hello/) · [Window design guidelines](skills/marglot-ui-design/SKILL.md)
 - [CLI and MCP](docs/guide/mcp.md) · [LaTeX rendering rules](docs/guide/render-rules.md)
 - [Upgrade from paper-review](docs/guide/upgrade.md) · [Changelog](CHANGELOG.md)
 

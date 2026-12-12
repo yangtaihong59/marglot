@@ -150,10 +150,10 @@ sections:
 
 写改审前先读 `skeleton story` 全文。MCP 调用 `skeleton(action="help",topic="show")` 查参数。带导航的结果可直接回放一项 `nextSteps`，已知节或段可直达。
 
-- `show` 列各层节和直属段数。加 `--section S` 看节问答、承接和直属段，加 `--full` 展开句级。问题和主张目录用 MCP 的 `view="question"`、`view="claims"`，按节查看时保留跨节主场段号。三种视图不选节加 `--full` 可读完整大纲。
-- `check --json` 列全篇分级和各 code 数、按节计数及无法归节的问题。`--section S` 看位置和节级消息，`--para P` 看原问题，两者取交集。选区有独立命中数，退出码看全篇。整份原始结构用 `--json --full`。
-- `extract` 和 `blind-pack` 在终端与 MCP 默认列目录，管道与文件默认取完整 YAML 或 Markdown。前者选节只含直属段，可加 `--para P`。后者选节含子节，可用 `--block B` 取一份分块原件。普通输出超过 32,768 B 整份拒发，缩小选区、加 `--full` 或直接写到普通文件。勿覆盖手写骨架。
-- `blind-compare` 带 `--reader` 才合并作答并覆盖报告，MCP 的 `reader` 为路径数组。回读省略 reader，无需现稿或骨架文件。默认索引的 `paragraphs` 按 `columns` 列每段作答、断裂、松散数。`--section S` 按 ref 查接交，`--para P` 独立按 ID 查段，段上只有标题，不能据此归节。按段加 `--full` 查原句、误报理由和指纹，不选区加 `--full` 取完整 Markdown。
+- `show` 列各层节和直属段数。加 `--section S` 看节问答、承接和直属段，用 `--para P` 读一段的句级计划。问题和主张目录用 MCP 的 `view="question"`、`view="claims"`，按节查看时保留跨节主场段号。三种视图都能按段查，节和段同时指定时取交集。
+- `check --json` 列全篇分级和各 code 数、按节计数及无法归节的问题。`--section S` 看位置和节级消息，`--para P` 看原问题，两者取交集。选区有独立命中数，退出码看全篇。
+- `extract` 和 `blind-pack` 在终端与 MCP 默认列目录，管道与文件默认取完整 YAML 或 Markdown。前者选节只含直属段，可加 `--para P`。后者选节含子节，可用 `--block B` 取一份分块原件。普通输出超过 32,768 B 整份拒发，缩小选区或直接写到普通文件。勿覆盖手写骨架。
+- `blind-compare` 带 `--reader` 才合并作答并覆盖报告，MCP 的 `reader` 为路径数组。回读省略 reader，无需现稿或骨架文件。默认索引的 `paragraphs` 按 `columns` 列每段作答、断裂、松散数。`--section S` 按 ref 查接交，`--para P` 独立按 ID 查段，段上只有标题，不能据此归节。单段结果包含原句、误报理由和指纹。完整 JSON 报告见 `file` 路径。
 
 ```bash
 # 生成空骨架（节结构、段编号与指纹）；--section 只出一节，--sentences 每段切句并给原文前 20 字作提示
@@ -161,7 +161,7 @@ python -m marglot skeleton extract --paper my-paper [--doc main] [--section sec:
 # 检查；有 error 时退出码为 1，没有骨架文件时为 2
 python -m marglot skeleton check --paper my-paper [--doc main] [--json]
 # 节树 → 直属段 → 句级计划
-python -m marglot skeleton show --paper my-paper [--doc main] [--section sec:intro] [--full]
+python -m marglot skeleton show --paper my-paper [--doc main] [--section sec:intro] [--para intro-01]
 # 按问题：每个 Q 下服务它的节、主场（段自身或所在节标了 Q 的主场段）、引用处（其余自身标了 Q 的段 / 句）
 python -m marglot skeleton show --paper my-paper --by-question
 # 主张索引：每个 home key 的主场段（编号、所在节、claim）与全部引用处（段 / 句编号与所在节）
@@ -176,7 +176,7 @@ python -m marglot skeleton blind-pack --paper my-paper [--section sec:method] > 
 python -m marglot skeleton blind-pack --paper my-paper --out paper-session/blind/pack
 # 读者（没看过骨架的人或代理）按模板写 reader.json 后对照；打印索引，报告存到 paper-session/review/skeleton/blind-<doc>.json 供网页叠加显示
 python -m marglot skeleton blind-compare --paper my-paper --reader reader.json [--reader reader-2.json …]
-python -m marglot skeleton blind-compare --paper my-paper --para intro-01 --full
+python -m marglot skeleton blind-compare --paper my-paper --para intro-01
 # 里程碑英文盲读：阅读包取英文稿（同样的段编号），对照仍用中文骨架；结果存 blind-<doc>-en.json
 python -m marglot skeleton blind-pack --paper my-paper --lang en --section sec:results > pack-en.md
 python -m marglot skeleton blind-compare --paper my-paper --lang en --reader reader-en.json
@@ -260,7 +260,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 | level | 块 | 内容 |
 |---|---|---|
-| 0 | 默认列 1 层目录，用 `--block 全文` 或 `--full` 读全文 | `story.md` 全文、thesis 与 parts、问题列表、各顶层节的 question / answer / takes / gives / parts / supports；自身无问答、只有子节的顶层节（如“实验结果”）列出其子节的问答 |
+| 0 | 默认列 1 层目录，用 `--block 全文` 读顶层问答 | `story.md` 全文、thesis 与 parts、问题列表、各顶层节的 question / answer / takes / gives / parts / supports；自身无问答、只有子节的顶层节（如“实验结果”）列出其子节的问答 |
 | 1 | 一节（节 ref） | 问答与承接、接自（takes_from 来源，默认上一个非旁支节）交出的东西、旁支标记、各段 role + claim + 承上 / 接 / 支撑、子节 answer、下一节接过（takes） |
 | 2 | 一段（段编号） | 本段 claim、上一段与下一段的 claim、每句 role / rel / link / gist |
 | 3 | 一段原文（段编号；待写段只标“待写，尚无正文”） | 逐句原文（与 blind-pack 同样去 LaTeX 噪声）配句号，每句下附骨架的 role / rel / gist，核对骨架与文字是否一致 |
@@ -289,7 +289,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 ## 网页
 
 - 接口：`GET /api/papers/{pid}/skeleton/blind?doc=main[&lang=en]` → `{report}`：最近一次 blind-compare 的结果（没有时为 `null`；`lang=en` 为英文盲读）。
-- 接口：`GET /api/papers/{pid}/skeleton?doc=main` → `{skeleton, file, paras: {段落编号: {status, issues}}, issues, views: {by_question, claims, labels, reading, map, issues}}`。顶层 `issues` 与 `skeleton check --json --full` 一致。`by_question` / `claims` 与 `show --by-question` / `--claims` 同一份数据，`labels` 为 key 的可读形式，`reading` / `map` / `issues` 由 `marglot/ext/skeleton/reading.py` 生成（网页前端已不再使用）。没有骨架文件时 `skeleton` 与 `views` 为 `null`。
+- 接口：`GET /api/papers/{pid}/skeleton?doc=main` → `{skeleton, file, paras: {段落编号: {status, issues}}, issues, views: {by_question, claims, labels, reading, map, issues}}`。顶层 `issues` 包含所有问题，`skeleton check --json` 对它们分组计数。`by_question` / `claims` 与 `show --by-question` / `--claims` 同一份数据，`labels` 为 key 的可读形式，`reading` / `map` / `issues` 由 `marglot/ext/skeleton/reading.py` 生成（网页前端已不再使用）。没有骨架文件时 `skeleton` 与 `views` 为 `null`。
 - 应用“骨架”（启动器）：跟随焦点文档窗口。文本 / 导图两个视图共用同一棵树（全文主张 → 节 → 段 → 句）与头部的“盲读对照”开关，默认打开文本视图，浏览器记住上次的视图和开关偏好。
   - 文本：顶部是全文主张、`parts` 与问题列表；其下按层级缩进列出节（标题 + 一句答，展开后有问 / 接 / 交），节下是段（段作用小标签，按角色着色 + 主张一句），段可再展开到逐句骨架（句作用 + 要点）。默认节展开、段折叠，节和段都可单独折叠 / 展开，状态按论文与文档记在本浏览器。角色之外的标注（关系、key、问题归属、承接与要点、引用）默认隐藏，勾“显示标注”打开；引用显示为“→主场 res-06：…”，悬停看完整 claim，点它跳到主场段，超过两个时折叠为“引用 N 个主场”；待写段（planned）带虚线“待写”标记、claim 变淡；
   - 导图：横向树，左边是全文主张（根），往右依次是节、段主张、句；段与句前的小字是作用，按角色着色。默认只展开根和顶层节（其余折叠，折叠的节点右缘圆里写着子节点数），点节点右缘的小圆（节与根也可直接点节点）展开 / 收起，点段或句节点跳到正文窗口里的该段并闪烁。拖动平移、滚轮或“＋ / －”缩放、“适应窗口”回到整棵树入框；“全部展开”展开所有节点，“默认折叠”恢复默认。节点文字过长时截断，悬停看全文（段、节另附该节的答）。导图是手写 SVG，颜色取主题变量，深浅色都清楚；

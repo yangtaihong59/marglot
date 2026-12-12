@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import redirect_stdout
 
 import pytest
 
@@ -193,7 +194,7 @@ def test_cli_round_index_and_note_filters(demo_cfg, tmp_path, capsys, monkeypatc
     assert sliced["matched"] == 2 and sliced["nextSteps"][1]["arguments"]["offset"] == 1
     assert read("note", "--offset", "2")[0]["rounds"] == []
     assert len(output.out.splitlines()) == len(rounds["rounds"]) + 2
-    assert read("round", "--full")[0] == {"current": store.current_round(), "rounds": store.rounds()}
+    assert read("round", "--round", "current")[0]["rounds"] == [{**store.current_round(), "count": 1, "open_count": 1}]
     for options, expected in [(("--round", "latest"), first), (("--round", "1"), first),
                               (("--round", "current"), second), (("--round", "1", "--para", "intro-01"), first),
                               (("--round", "current", "--status", "open"), second)]:
@@ -242,9 +243,11 @@ def test_cli_export_and_reply(cfg, cfg_path, tmp_path, capsys):
         md = paths[1].read_text(encoding="utf-8")
         assert [n["id"] for n in data["annotations"]] == expected
         assert all(f"**#{nid}**" in md for nid in expected)
-        assert cli.main([*cmd, "--full", "--out", str(out / "full")]) == 0
-        printed = capsys.readouterr().out
-        saved = next((out / "full").glob(f"*.{fmt}")).read_text(encoding="utf-8")
+        target = out / "stdout"
+        with target.open("w") as stream, redirect_stdout(stream):
+            assert cli.main([*cmd, "--out", str(out / "redirect")]) == 0
+        printed = target.read_text()
+        saved = next((out / "redirect").glob(f"*.{fmt}")).read_text(encoding="utf-8")
         assert printed == saved + ("\n" if fmt == "md" else "")
     assert cli.main(["reply", "--config", str(cfg_path), "--paper", "/etc", "--state-dir", str(tmp_path), "--id", "1", "--status", "replied"]) == 2
 
@@ -294,4 +297,4 @@ def test_round_directory_40(demo_cfg, tmp_path, capsys):
     assert picked["doc_counts"]["main"]["pending"] == 1
     latest = read("--round", "latest")
     assert latest["annotations"][0]["parent_id"] == root["id"]
-    assert latest["annotations"][0]["id"] == follow["id"] == read("--round", "39", "--full")["annotations"][0]["id"]
+    assert latest["annotations"][0]["id"] == follow["id"] == read("--round", "39")["annotations"][0]["id"]

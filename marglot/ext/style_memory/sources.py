@@ -50,7 +50,7 @@ def index_rounds(items):
     return [rounds[k] for k in sorted(rounds, reverse=True)]
 
 
-def select(store, args):
+def select(store, args, *, include_replies=False):
     if args.id is not None:
         if args.round or args.doc or args.para:
             raise ValueError("--id 不能和 --round、--doc、--para 同用")
@@ -70,8 +70,9 @@ def select(store, args):
     else:
         number = int(args.round)
     matches = sorted((i for i in items if i["round"] == number), key=lambda i: i["id"])
-    rows = page(matches, args)
-    if not args.full:
+    # HTTP 可请求整轮原文，命令行和 MCP 按页提供预览。
+    rows = matches[args.offset:] if include_replies and args.limit is None and args.offset >= 0 else page(matches, args)
+    if not include_replies:
         for row in rows:
             row["preview"] = row.pop("text")[:24]
             del row["reply"]

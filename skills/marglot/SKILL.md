@@ -7,7 +7,7 @@ description: 使用 Marglot（朱批，人与 AI 共同写作 LaTeX 论文的工
 
 Marglot 的原则：网页能做的事，命令行与 MCP 都能做。安装后运行 `marglot <命令>`，或在源码仓库根目录运行 `python -m marglot <命令>`。`--config/--repo/--state-dir` 写在子命令之后。
 
-先查目录，锁定一份，按 ID 取全文。已知目标可直达，查到即停。MCP 优先复用 `nextSteps` 的 name 和 arguments，陌生动作先用 `action="help",topic="动作名"`。摘要和首屏不能证明缺失。写前核对，写后只读复查。
+先查目录，锁定一份，按 ID 取全文。已知目标可直达，查到即停。MCP 优先复用 `nextSteps` 的 name 和 arguments，陌生动作先用 `action="help",topic="动作名"`。摘要和首屏不能证明缺失。写前核对，写后只读复查。超过 32 KiB 时缩小范围或直接重定向到普通文件，已写入的结果按回执路径读。
 
 ## 遇到什么事，读哪份
 
@@ -15,6 +15,7 @@ Marglot 的原则：网页能做的事，命令行与 MCP 都能做。安装后�
 |---|---|
 | 启动、重启、服务是否活着、远程查看、隔离实例 | `references/serve.md` |
 | 打开窗口、跳到某一句、切工作区、关窗口 | `references/ui.md` |
+| 新增、修改或审查前端窗口、按钮、菜单、弹窗与触屏布局 | [marglot-ui-design](../marglot-ui-design/SKILL.md) |
 | 用户提交了一轮批注，要处理并回复 | `references/review-loop.md` |
 | AI 改完稿，请作者核对或拍板（`note add --by NAME --quote "…"`） | `references/review-loop.md` |
 | 写改审前核对倾向、从已处理批注整理写法、锁定或提升 | `references/style.md` |

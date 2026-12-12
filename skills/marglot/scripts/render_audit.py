@@ -3,7 +3,7 @@
 
 """渲染调校辅助：列出 Marglot 没认出的宏与环境，并找出它们在稿件里的用法与定义，给出 [render] 归类建议。
 
-只用标准库。解析统计取自 `python -m marglot rebuild --json --full`（不重写解析器），位置与定义由本脚本在源文件里查。
+只用标准库。解析统计读自 `python -m marglot rebuild --json` 返回的 cache.stats 文件（不重写解析器），位置与定义由本脚本在源文件里查。
   audit --paper P [--compile] [--repo R] [--state-dir D] [--config C] [--json]   列出问题与建议（只读稿件）
   apply --paper P 名字=处理方式 ...                                             把条目写进论文 paper-review.toml 的 [render]
 
@@ -144,8 +144,9 @@ def audit(args: argparse.Namespace) -> int:
     all_defs = tex_files(paper_dir, exts=(".tex", ".cls", ".sty", ".cfg"))
     report = {"paper": paper["id"], "docs": [], "missing_templates": [], "unknown_total": 0}
     for doc in paper["docs"]:
-        extra = ("--json", "--full", "--doc", doc["id"], *(("--compile",) if args.compile else ()))
-        stats = json_of(marglot(args, "rebuild", "--paper", paper["id"], extra=extra))["stats"]
+        extra = ("--json", "--doc", doc["id"], *(("--compile",) if args.compile else ()))
+        receipt = json_of(marglot(args, "rebuild", "--paper", paper["id"], extra=extra))
+        stats = json.loads((TOOL / receipt["cache"]["stats"]).read_text(encoding="utf-8"))
         root = base_repo / doc["root"]
         entry: dict = {"doc": doc["id"], "langs": {}}
         for lang in doc["langs"]:

@@ -73,8 +73,10 @@ def test_phone_bar_pbar_and_editor_sheet(live_url, browser):
         b = box(page, sel)
         assert b["height"] >= 44 and b["y"] + b["height"] <= 844, (sel, b)
     assert box(page, "#mbar")["y"] + box(page, "#mbar")["height"] == pytest.approx(844, abs=1)
-    for sel in ("#ws-list", "#pending-group", "#pages-chip", "#ev-chip", f"{W1} .win-ctl"):
+    for sel in ("#ws-list", "#pending-group", "#pages-chip", "#ev-chip"):
         assert not page.is_visible(sel), sel
+    for sel in (".win-more", "[data-wm=close]"):
+        assert_hit(page, f"{W1} {sel}")
     # 不平铺：窗口占满顶栏与底栏之间
     w = box(page, W1)
     assert w["x"] == 0 and w["width"] == 390 and w["y"] == pytest.approx(box(page, "#wbar")["height"], abs=1), w
@@ -194,7 +196,8 @@ def test_phone_xref_sheet_window_list_and_launcher(rich_url, browser):
     # 再开一次，“在新窗口打开”：成为焦点窗口、占满屏
     page.click(f'{W1} .doc-root a.xref[href^="#L-zh-fig:"] >> nth=0')
     page.wait_for_selector(".win.sheet .doc-root .row")
-    page.click('.win.sheet [data-wm="promote"]')
+    page.click(".win.sheet .win-more")
+    page.click('#win-menu [data-wm="promote"]')
     page.wait_for_function("() => !document.querySelector('.win.sheet') && Tiling.state.workspaces[1].focus === 'w3'")
     assert box(page, ".win[data-id=w3]")["width"] == 390 and not page.is_visible(W1)
 
@@ -272,7 +275,7 @@ def test_tablet_two_panes(rich_url, browser):
 
 
 def test_tablet_portrait_bars_not_crowded(live_url, browser):
-    """平板竖屏：顶栏只留用着的、当前的和一个空位编号，编号不折行、论文名不截断；底部栏窗口与目录靠左、启动器靠右。"""
+    """平板竖屏：顶栏只留用着的、当前的和一个空位编号，编号不折行、论文名不截断；底部栏窗口、目录与启动器靠左，未读键靠右。"""
     ctx, page, errors = open_shell(browser, live_url, **TABLET)
     visible = page.evaluate("[...document.querySelectorAll('#ws-list .ws-dot')].filter((b) => b.offsetParent).map((b) => +b.dataset.ws)")
     assert visible == [1, 2], visible
@@ -280,7 +283,7 @@ def test_tablet_portrait_bars_not_crowded(live_url, browser):
     assert dot["height"] <= 36, dot
     assert page.evaluate("(() => { const l = document.querySelector('#paper-name'); return l.scrollWidth <= l.clientWidth + 1; })()")
     wins, launch = box(page, "#m-wins"), box(page, "#m-launch")
-    assert wins["x"] < 60 and launch["x"] + launch["width"] > 820 - 60, (wins, launch)
+    assert wins["x"] < 60 and launch["x"] < 150 and page.is_hidden("#launch-btn"), (wins, launch)
     no_hscroll(page)
     assert errors == []
     ctx.close()
@@ -301,4 +304,103 @@ def test_phone_workspace_grid_close_button(live_url, browser):
     page.click("#toast button")
     assert page.evaluate("Tiling.state.workspaces[1].paper") == "example" and page.evaluate("Object.keys(Tiling.state.windows).length") == 1
     assert errors == []
+    ctx.close()
+
+
+def assert_hit(page, selector):
+    assert page.locator(selector).evaluate("""b => {
+        const r = b.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    }"""), selector
+
+
+def test_tablet_reading_bar(live_url, browser):
+    """读后改动、筛选与读完只换提示，保留全文分母和跳转键位置。"""
+    ctx, page, errors = open_shell(browser, live_url, **TABLET, reduced_motion="reduce")
+    page.set_viewport_size({"width": 744, "height": 1133})
+    buttons = ["#unread-prev", "#unread-next"]
+
+    def centers():
+        return [box(page, sel)["x"] + box(page, sel)["width"] / 2 for sel in buttons]
+
+    def reads(state):
+        page.evaluate("""state => {
+          const {env} = Tiling, {win} = env.focusedDoc().inst, reading = win.part('reading');
+          const rows = win.data.rows.filter(reading.countable), marks = {};
+          for (const r of rows) marks[r.id || r.key] = {zh_sha: r.zh?.sha, en_sha: r.en?.sha};
+          const row = rows.find(r => r.zh?.sha && !win.rowElOf(r.id || r.key).querySelector('.note'));
+          if (state === 'stale') marks[row.id || row.key].zh_sha = 'changed';
+          env.review(win.pid).reads.set(win.doc, marks);
+          env.emit('review', {pid:win.pid, kind:'reads', doc:win.doc});
+        }""", state)
+
+    assert centers() == [552, 672]
+    assert page.is_visible("#progress-text") and page.inner_text("#progress-doc") == "正文"
+    for sel in buttons + [".win-more", "[data-wm=close]", ".doc-pending button:last-child"]:
+        assert_hit(page, sel)
+    reads("stale")
+    assert page.is_visible("#stale-next") and centers() == [552, 672]
+    progress = page.inner_text("#progress-text")
+    page.evaluate("Tiling.env.focusedDoc().inst.win.setFilter('notes', true)")
+    assert "筛选内无未读" in page.inner_text(".f-summary")
+    assert all(page.is_disabled(b) for b in buttons) and page.inner_text("#progress-text") == progress
+    page.click(".chip-f button")
+    assert all(page.is_enabled(b) for b in buttons)
+    reads("all")
+    assert "已全部读完" in page.inner_text("#progress")
+    assert all(page.is_disabled(b) for b in buttons) and centers() == [552, 672]
+    reads("stale")
+    page.set_viewport_size({"width": 700, "height": 1024})
+    assert page.is_hidden("#stale-next") and "下一段未读" in page.inner_text("#unread-next")
+    page.set_viewport_size({"width": 600, "height": 1024})
+    assert page.is_hidden("#stale-next") and page.inner_text("#unread-next") == "↓ 未读"
+    assert "下一段未读" in page.get_attribute("#unread-next", "aria-label")
+    page.tap(".win-more")
+    items = page.inner_text("#win-menu")
+    assert items.index("读后改 1") < items.index("全屏") and "下一条待处理批注" in items
+    assert "浮动" not in items
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.activeElement.matches('.win-more')")
+    page.tap(".win-more")
+    page.locator("#win-menu button", has_text="下一条待处理批注").tap()
+    page.wait_for_selector(".row.flash")
+    assert not errors
+    ctx.close()
+
+
+def test_tablet_visible_target_and_pbar(live_url, browser):
+    ctx, page, errors = open_shell(browser, live_url, **TABLET, reduced_motion="reduce")
+    page.evaluate("Tiling.open({app:'doc', state:{pid:'example',doc:'main'}})")
+    page.wait_for_selector(".win[data-id=w2] .row")
+    assert page.inner_text("#progress-side") == "下"
+    page.set_viewport_size({"width": 1180, "height": 820})
+    page.wait_for_function("document.querySelector('#progress-side').textContent === '右'")
+    page.tap(f"{W1} .f-btn")
+    assert page.inner_text("#progress-side") == "左"
+    page.tap(f"{W1} .f-btn")
+    # 选中贴近下沿的段，仅左格向上让开操作条。
+    row = page.evaluate("""() => {
+      const {win} = Tiling.env.focusedDoc().inst, {scroller} = win;
+      const r = win.rowEls().find(e => e.offsetTop > 900 && e.offsetHeight > 95 && e.offsetHeight < 350 && e.querySelector('.row-head'));
+      scroller.scrollTop += r.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom + 1;
+      return r.dataset.pid;
+    }""")
+    page.tap(f'{W1} [data-pid="{row}"] .row-head')
+    page.wait_for_function("""() => document.querySelector('.p-selected')?.getBoundingClientRect().bottom <=
+        document.querySelector('#pbar').getBoundingClientRect().top + 1""")
+    assert page.eval_on_selector(".win[data-id=w2] .win-body", "e => e.scrollTop") == 0
+    page.evaluate("Tiling.open({app:'help',state:{}})")
+    assert page.text_content("#progress-side") == ""
+    page.evaluate("Tiling.run('fullscreen')")
+    assert page.is_hidden("#unread-group")
+    page.evaluate("Tiling.run('fullscreen')")
+    assert page.is_visible("#unread-group")
+    page.evaluate("Tiling.open({app:'settings',state:{}})")
+    assert page.is_hidden("#unread-group") and page.evaluate("Tiling.env.focusedDoc()") is None
+    assert page.evaluate("""() => {
+        const w = Tiling.env.instance('w1').win, y = w.scroller.scrollTop;
+        for (const id of ['unread-next', 'pending-next']) document.getElementById(id).click();
+        return w.scroller.scrollTop === y && !w.root.querySelector('.flash');
+    }""")
+    assert not errors
     ctx.close()

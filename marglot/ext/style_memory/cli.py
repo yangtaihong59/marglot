@@ -7,7 +7,7 @@ from ...plugins import McpAction
 from . import memory, sources
 
 ACTIONS = {
-    "list": McpAction("写作倾向，业务需 paper。list([scope])", "先看两层版本与条数，按层看预览。full 读完整条目。"),
+    "list": McpAction("写作倾向，业务需 paper。list([scope])", "先看两层版本与条数，按层看预览。用 show 指定 scope 和 id 读单条。"),
     "show": McpAction("show([scope,id])", "默认论文优先的完整提醒。scope 和 id 一起给出可查单条依据。"),
     "sources": McpAction("批注依据 sources([round/id])", "按轮看统计，再按号核对原文和回复。优先已接受、未再改且已采纳的独立串。"
                          "id 与 round、doc、para 互斥。", {"round": "latest"}),
@@ -31,9 +31,7 @@ def add_parser(sub, add_common):
         add_common(cmd)
         cmd.add_argument("--paper", required=True)
         read = name in ("sources", "list", "show")
-        if read:
-            cmd.add_argument("--full", action="store_true", help="完整读取，不加导航，不限输出字节")
-        else:
+        if not read:
             cmd.add_argument("--rev", type=int, required=True, help="目标层当前版本，提升用论文版本")
             cmd.add_argument("--over-limit", action="store_true", help=memory.ADVICE + "。仅作者明确坚持时用")
         if name not in ("sources", "promote"):
@@ -57,7 +55,7 @@ def add_parser(sub, add_common):
 
 def source_query(paper, args):
     result = sources.select(store.open_store(paper, args.state_dir), args)
-    if args.full or args.id is not None:
+    if args.id is not None:
         return result
     filters = dict(doc=args.doc, para=args.para)
     steps = []
@@ -82,20 +80,18 @@ def source_query(paper, args):
 def query(paper, args):
     if args.action == "sources":
         return source_query(paper, args)
-    full = args.full
     scope = args.scope
     if args.action == "show":
         if bool(scope) != (args.id is not None):
             raise ValueError("--scope 和 --id 需要一起指定")
         if not scope:
             result = {"writingStyle": memory.render(paper, args.state_dir)}
-            if not full:
-                result["nextSteps"] = [output.read_step(args, "style", "list", scope="paper")]
+            result["nextSteps"] = [output.read_step(args, "style", "list", scope="paper")]
             return result
         layer = memory.load(memory.paths(paper, args.state_dir)[scope], scope)
         item = layer["items"][memory.position(layer["items"], args.id)]
         result = dict(scope=scope, rev=layer["rev"], item=item)
-        if not full and scope == "paper":
+        if scope == "paper":
             result["nextSteps"] = [output.read_step(args, "style", "sources", id=item["sources"][0])]
         return result
     if not scope:
@@ -105,16 +101,13 @@ def query(paper, args):
         if args.limit is not None or args.offset:
             layers = output.page(layers, args)
         result = {"layers": layers}
-        if not full:
-            target = next((row["scope"] for row in layers if row["count"]), layers[0]["scope"] if layers else "paper")
-            result["nextSteps"] = [output.read_step(args, "style", "list", scope=target),
-                                   *output.continuation(args, "style", layers, len(memory.LABELS))]
+        target = next((row["scope"] for row in layers if row["count"]), layers[0]["scope"] if layers else "paper")
+        result["nextSteps"] = [output.read_step(args, "style", "list", scope=target),
+                               *output.continuation(args, "style", layers, len(memory.LABELS))]
         return result
     layer = memory.load(memory.paths(paper, args.state_dir)[scope], scope)
     items = layer["items"]
     rows = output.page(items, args) if args.limit is not None or args.offset else items
-    if full:
-        return dict(layer, items=rows)
     layer["count"] = len(items)
     layer["items"] = [dict(id=i["id"], preview=i["text"][:12], locked=i["locked"]) for i in rows]
     step = (output.read_step(args, "style", "show", scope=scope, id=rows[0]["id"])
@@ -125,7 +118,7 @@ def query(paper, args):
 
 def run(cfg, paper, args):
     if args.action in ("list", "show", "sources"):
-        return output.emit(output.compact(query(paper, args)) + "\n", full=args.full,
+        return output.emit(output.compact(query(paper, args)) + "\n",
                            hint="用 --scope、--id 或 --limit 缩小范围。")
     result = memory.apply(paper, args.state_dir, store.open_store(paper, args.state_dir), vars(args))
     scope = result["scope"]

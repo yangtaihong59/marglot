@@ -179,6 +179,13 @@ def test_close_workspace_confirms_unsaved(browser, demo):
     asked: list[str] = []
     accept = [False]
     page.on("dialog", lambda d: (asked.append(d.message), d.accept() if accept[0] else d.dismiss()))
+    page.click(".win-ctl [data-wm=close]")
+    page.keyboard.press("Alt+q")
+    page.click(".win-more")
+    page.click("#win-menu [data-wm=close]")
+    assert len(asked) == 3 and all("未保存" in msg for msg in asked)
+    assert "草稿" in page.inner_text(".cm-content")
+    asked.clear()
     assert page.evaluate("Tiling.closeWorkspace(1)") == 0
     assert len(asked) == 1 and "未保存" in asked[0] and page.evaluate("Object.keys(Tiling.state.windows).length") == 1
     accept[0] = True

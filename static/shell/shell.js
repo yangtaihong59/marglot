@@ -149,7 +149,7 @@
     paper: () => wsPaper(),   // 当前工作区的论文（§2.3）
     review: (pid) => window.Review.of(pid, env),
     instance: (id) => (W.frames.get(id) || {}).inst || null,
-    focusedDoc: () => focusedDoc(),
+    focusedDoc, isVisible,
     showDoc: (pid, doc, target) => showDoc(pid, doc, target),
     showApp: (appName, state, target, from) => showApp(appName, state, target, from),
     whenDoc: (pid, doc, fn) => whenDoc(pid, doc, fn),
@@ -212,19 +212,23 @@
     persist();
   }
 
-  // 配套界面（顶栏进度、提交批注）跟随的文档窗口：焦点窗口是文档时就是它，否则为最近获得焦点的文档窗口。
+  // 工作区切换和全屏、平板换格均以渲染器实际显示的窗口为准。
+  function isVisible(id) { return W.view.isVisible(id); }
   function focusedDoc() {
-    const ids = C.allIds(curWs());
-    const id = ids.includes(focused()) && W.state.windows[focused()].app === 'doc' ? focused()
-      : (ids.includes(W.lastDoc) ? W.lastDoc : ids.find((x) => W.state.windows[x].app === 'doc'));
-    return id ? { id, inst: env.instance(id) } : null;
+    const ids = C.allIds(curWs()).filter((id) => W.state.windows[id].app === 'doc' && isVisible(id));
+    const id = [focused(), W.lastDoc].find((x) => ids.includes(x)) || ids[0];
+    return id ? { id, inst: env.instance(id), side: ids.length === 2 ? W.view.side(id) : '' } : null;
   }
 
   // 在某文档里显示目标（提交清单、目录、批注列表的跳转）：当前工作区里已开着这篇文档的窗口就用它，否则在旁边新开。
   // target 为空时只把文档窗口找出来或开出来（调用方等它载入后自己定位）。
   function showDoc(pid, doc, target) {
-    dismissSheet();  // 手机：从面板里的目录、批注列表跳到文档，面板收起
-    const id = C.allIds(curWs()).find((x) => { const s = env.instance(x) && env.instance(x).serialize(); return s && s.pid === pid && s.doc === doc; });
+    if (dismissSheet() === false) return;  // 手机：从面板里的目录、批注列表跳到文档，面板收起
+    const matches = C.allIds(curWs()).filter((x) => {
+      const s = env.instance(x)?.info?.();
+      return s && s.pid === pid && s.doc === doc;
+    });
+    const id = matches.includes(focused()) ? focused() : matches.find(isVisible) || matches[0];
     if (!id) { openWindow({ app: 'doc', state: { pid, doc }, target }, { from: (focusedDoc() || {}).id }); return; }
     focusId(id);
     if (target) env.instance(id).open(target);
@@ -232,12 +236,18 @@
 
   // 当前工作区里这篇文档的窗口载入好以后调用 fn(inst)（已载入则立即调用）：批注列表、证据跳到具体批注或主张时用。
   function whenDoc(pid, doc, fn) {
-    const ready = () => C.allIds(curWs()).map((id) => env.instance(id)).find((inst) => {
-      const i = inst && inst.info && inst.info();
-      return i && i.pid === pid && i.doc === doc && i.data;
+    const id = [focused(), ...C.allIds(curWs())].find((x) => {
+      const i = env.instance(x)?.info?.();
+      return i && i.pid === pid && i.doc === doc && isVisible(x);
     });
-    if (ready()) { fn(ready()); return; }
-    const off = on('doc', (e) => { if (e.kind === 'render' && ready()) { off(); fn(ready()); } });
+    if (!id) return;
+    const inst = env.instance(id);
+    if (inst.info().data) { fn(inst); return; }
+    const off = on('doc', (e) => {
+      if (e.kind !== 'render' || e.id !== id) return;
+      off();
+      if (isVisible(id) && inst.info().doc === doc) fn(inst);
+    });
   }
 
   // 配套应用（证据等）在当前工作区只开一个：已开着就把焦点给它并在里面打开目标，否则在 from 旁边新开。
@@ -257,6 +267,10 @@
   // 收起：面板专门开的窗口关掉，借来显示的已有窗口回到后面。“在新窗口打开”：成为焦点窗口（占满屏）。
   function showSheet(id, temp) {
     const old = W.sheet;
+    if (old?.temp && old.id !== id && !canClose(old.id)) {
+      if (temp) commit(C.closeWindow(W.state, id));
+      return;
+    }
     W.sheet = { id, temp };
     if (old && old.temp && old.id !== id) commit(C.closeWindow(W.state, old.id));
     else commit(W.state, { animate: false });
@@ -264,6 +278,7 @@
   function dismissSheet() {
     const sh = W.sheet;
     if (!sh) return;
+    if (sh.temp && !canClose(sh.id)) return false;
     W.sheet = null;
     if (sh.temp) commit(C.closeWindow(W.state, sh.id));
     else commit(W.state);
@@ -281,12 +296,17 @@
   // ---------------------------------------------------------------- 工作区与论文（§2.3）
   const WS_NUMBERS = Array.from({ length: 9 }, (_, i) => i + 1);
   const windowCount = (n) => (W.state.workspaces[n] ? C.allIds(W.state.workspaces[n]).length : 0);
-  // 关闭整个工作区 n（窗口与论文绑定），不切换工作区；提示里可撤销（恢复关闭前的整份工作区）。返回关掉的窗口数。
-  // 有窗口存在未保存的源码修改（窗口应用的 dirty()）时先确认。
+  function canClose(id) {
+    if (!env.instance(id)?.dirty?.()) return true;
+    const el = W.frames.get(id).el;
+    const title = [$('.win-title', el).textContent, $('.doc-picker .picker-label', el)?.textContent].filter(Boolean).join(' · ');
+    return confirm(`「${title}」有未保存的修改，关闭后会丢失。仍要关闭？`);
+  }
+  // 整个工作区只确认一次。返回关掉的窗口数。
   function closeWorkspace(n) {
     const ids = C.allIds(W.state.workspaces[n] || C.emptyWorkspace());
     if (!ids.length && !wsPaper(n)) return 0;
-    if (ids.some((id) => { const inst = env.instance(id); return inst && inst.dirty && inst.dirty(); }) &&
+    if (ids.some((id) => env.instance(id)?.dirty?.()) &&
         !window.confirm(`工作区 ${n} 里有未保存的修改，关闭后会丢失。仍要关闭？`)) return 0;
     persist();  // 先收回各窗口最新的应用状态，撤销时按它重新建窗口
     const saved = { ws: W.state.workspaces[n], windows: Object.fromEntries(ids.map((id) => [id, W.state.windows[id]])) };
@@ -294,6 +314,8 @@
     toast(`已关闭工作区 ${n}（${ids.length} 个窗口）· `, false, {
       label: '撤销',
       run() {
+        const current = C.allIds(W.state.workspaces[n] || C.emptyWorkspace());
+        if (current.some((id) => env.instance(id)?.dirty?.()) && !confirm('恢复工作区将丢失刚才未保存的修改，仍要恢复？')) return;
         const next = C.closeWorkspace(W.state, n);   // 这几秒里又往里开了窗口的话先清掉，不留孤儿
         Object.assign(next.windows, saved.windows);
         next.workspaces[n] = saved.ws;
@@ -343,6 +365,10 @@
   // 顶栏论文选择器：换当前工作区的论文。空工作区弹启动器选文档；有文档窗口时原位改开新论文的同名文档（没有则正文）。
   async function changePaper(pid) {
     const ids = C.allIds(curWs()).filter((id) => C.paperOfWindow(W.state, id));
+    if (ids.some((id) => env.instance(id)?.dirty?.()) && !confirm('切换论文将丢失未保存的修改，仍要切换？')) {
+      renderBar();
+      return;
+    }
     if (!ids.length) { commit(C.setPaper(W.state, W.state.active, pid)); openLauncher(); return; }
     persist();  // 先收回各窗口最新的应用状态
     const docs = new Set((await docsOf(pid)).map((d) => d.id));
@@ -364,31 +390,16 @@
   }
 
   // ---------------------------------------------------------------- 窗口框架与应用实例
-  const ICON = {
-    float: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.5" y="4.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 2.5h7a1 1 0 0 1 1 1v7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
-    full: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
-    splitH: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 3v10M10.5 8h2.5M11.75 6.75v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
-    splitV: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M6.75 10.5h2.5M8 9.25v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
-    close: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
-    more: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="12.5" cy="8" r="1.3" fill="currentColor"/></svg>',
-    promote: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8 8M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  };
-
   // 窗口元素（懒创建：第一次被渲染时才建框架、实例化应用）。
   function frameOf(id) {
     if (W.frames.has(id)) return W.frames.get(id).el;
     const el = document.createElement('div');
     el.className = 'win';
     el.dataset.id = id;
-    const btn = (action, icon, title) => `<button type="button" class="ib" data-wm="${action}" title="${title}" aria-label="${title}">${icon}</button>`;
     el.innerHTML = '<div class="win-head"><span class="win-title"></span><span class="win-sub"></span><span class="win-tools"></span>' +
-      '<span class="win-ctl">' + btn('split-h', ICON.splitH, '左右切开，在右侧新开') + btn('split-v', ICON.splitV, '上下切开，在下方新开') +
-      btn('float', ICON.float, '浮动 / 平铺') + btn('fullscreen', ICON.full, '全屏 / 还原') +
-      '<select class="win-ws" aria-label="移到工作区" title="移到工作区"><option value="">⇥</option>' +
-      Array.from({ length: 9 }, (_, i) => `<option value="${i + 1}">工作区 ${i + 1}</option>`).join('') + '</select>' +
-      btn('close', ICON.close, '关闭') + '</span>' + btn('menu', ICON.more, '窗口操作').replace('class="ib"', 'class="ib win-more"') +
-      '<span class="win-sheet-ctl"><button type="button" class="btn small" data-wm="promote">在新窗口打开</button>' +
-      btn('sheet-close', ICON.close, '收起').replace('<button', '<button data-sheet-close') + '</span></div><div class="win-body"></div>' +
+      '<span class="win-ctl"><button type="button" class="ib win-more" data-wm="menu" aria-label="窗口操作" aria-haspopup="menu" aria-expanded="false">▾</button>' +
+      '<button type="button" class="ib" data-wm="close" aria-label="关闭">×</button>' +
+      '<button type="button" class="ib" data-sheet-close data-wm="sheet-close" aria-label="收起">×</button></span></div><div class="win-body"></div>' +
       ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => `<div class="win-edge" data-edge="${e}" aria-hidden="true"></div>`).join('');
     const frame = { el, host: null, inst: null };
     W.frames.set(id, frame);
@@ -396,16 +407,11 @@
     head.addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-wm]');
       if (!b) return;
-      if (b.dataset.wm === 'menu') { const r = b.getBoundingClientRect(); openMenu(id, r.right - 200, r.bottom + 4); return; }
+      if (b.dataset.wm === 'menu') { openMenu(id); return; }
       run({ action: b.dataset.wm }, id);
     });
-    head.querySelector('.win-ws').addEventListener('change', (ev) => {
-      const n = +ev.target.value;
-      ev.target.value = '';
-      if (n) run({ action: 'movetows', arg: n }, id);
-    });
     // 双击标题栏切换全屏；右键标题栏打开窗口菜单。
-    head.addEventListener('dblclick', (ev) => { if (!ev.target.closest('button, select, .seg, .picker')) run({ action: 'fullscreen' }, id); });
+    head.addEventListener('dblclick', (ev) => { if (W.mode !== 'phone' && !ev.target.closest('button, select, .seg, .picker')) run({ action: 'fullscreen' }, id); });
     head.addEventListener('contextmenu', (ev) => { if (!K.isMainMod(ev, W.mainMod)) { ev.preventDefault(); openMenu(id, ev.clientX, ev.clientY); } });
     instantiate(id, frame);
     return el;
@@ -502,7 +508,8 @@
       case 'float': upd((w) => C.toggleFloat(w, id, area, gap)); break;
       case 'togglesplit': upd((w) => C.toggleSplit(w, id)); break;
       case 'close':
-        if (env.instance(id)?.dirty?.() && !confirm('窗口里有未保存的修改，仍要关闭？')) return;
+        if (id === W.sheet?.id) return dismissSheet();
+        if (!canClose(id)) return;
         commit(C.closeWindow(W.state, id)); break;
     }
   }
@@ -510,12 +517,19 @@
   // ---------------------------------------------------------------- 快捷键
   function onKey(ev) {
     if (ev.defaultPrevented) return;
+    if (opener && ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); return; }
     const editable = K.isEditable(ev.target);
     // 带 Ctrl / Alt 的全局组合在输入框、启动器、弹层里也生效；其余按键遇到这些都让路
     const blocked = editable || !!document.querySelector('dialog[open], .zoom') || !$('#launcher').hidden;
     const hit = K.match(ev, W.mainMod, W.keymap, { editable: blocked });
-    if (hit) { ev.preventDefault(); ev.stopPropagation(); closeLauncher(); run(hit); return; }
-    if (editable) return;
+    if (hit) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeLauncher();
+      run(hit, hit.action === 'close' && W.sheet ? W.sheet.id : focused());
+      return;
+    }
+    if (editable || menu.contains(ev.target)) return;
     if (ev.key === 'Escape') { closeLauncher(); closeMenu(); tooltip.hide(); return; }
     if (blocked) return;
     // 应用命令只发给焦点窗口：按用户的快捷键找到应用 keys 表里的键名（默认组合，如 'KeyJ'、'Shift+KeyE'）。
@@ -589,33 +603,84 @@
     $('#launcher').addEventListener('click', (ev) => { if (ev.target.id === 'launcher') closeLauncher(); });
   }
 
-  // ---------------------------------------------------------------- 窗口菜单（标题栏右键）：全部窗口操作
+  // ▾ 与右键共用。应用按当前格宽提供收纳项，命令始终绑定开菜单的窗口。
+  const menu = $('#win-menu');
+  let opener = null;
   function openMenu(id, x, y) {
+    const frame = W.frames.get(id);
+    const button = frame.el.querySelector('.win-more');
+    if (opener === button && x == null) { closeMenu(); return; }
+    closeMenu();
     const ws = curWs();
+    const desk = W.mode === 'desk';
     const floating = C.isFloating(ws, id);
     const item = (action, text, arg = '', off = false) =>
       `<button type="button" role="menuitem" data-wm="${action}" data-arg="${arg}"${off ? ' disabled' : ''}>${text}</button>`;
-    const menu = $('#win-menu');
-    menu.innerHTML = item('split-h', '左右切开新开…') + item('split-v', '上下切开新开…') + '<hr>' +
-      item('float', floating ? '取消浮动' : '浮动') + item('fullscreen', ws.fullscreen === id ? '还原' : '全屏') +
-      (floating ? '' : item('togglesplit', '切换分割方向')) + '<hr><div class="menu-ws"><span>移到工作区</span>' +
-      WS_NUMBERS.map((n) => item('movetows', String(n), n, !C.canMoveTo(W.state, id, n))).join('') +
-      '</div><hr>' + item('close', '关闭');
-    menu.dataset.win = id;
-    menu.hidden = false;
-    menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
-    menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
-  }
-  function closeMenu() { $('#win-menu').hidden = true; }
-  function bindMenu() {
-    const menu = $('#win-menu');
-    menu.addEventListener('click', (ev) => {
-      const b = ev.target.closest('button[data-wm]');
+    const commands = frame.inst.menuItems?.() || [];
+    // 极窄窗的整组视图切换复用原按钮的动作。
+    const seg = frame.host.tools.querySelector('.seg');
+    if (seg && !seg.offsetWidth) {
+      for (const b of seg.querySelectorAll('button')) commands.push({ label: b.textContent, disabled: b.disabled, run: () => b.click() });
+    }
+    const app = commands.map(({ label, disabled, href, info, select }, i) => {
+      if (info) return `<div class="menu-info">${esc(info)}</div>`;
+      if (href) return `<a role="menuitem" href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+      if (select) return `<label>${esc(label)}<select data-index="${i}">${select.innerHTML}</select></label>`;
+      return item('app', esc(label), i, disabled);
+    }).join('');
+    const layout = (desk ? item('split-h', '左右切开新开…') + item('split-v', '上下切开新开…') + '<hr>' +
+      item('float', floating ? '取消浮动' : '浮动') : '') +
+      (W.mode === 'phone' ? '' : item('fullscreen', ws.fullscreen === id ? '还原' : '全屏')) +
+      (desk && !floating ? item('togglesplit', '切换分割方向') : '');
+    const move = '<div class="menu-ws"><span>移到工作区</span>' +
+      WS_NUMBERS.map((n) => item('movetows', String(n), n, !C.canMoveTo(W.state, id, n))).join('') + '</div>';
+    menu.innerHTML = (app ? app + '<hr>' : '') + (id === W.sheet?.id
+      ? item('promote', '在新窗口打开') + item('sheet-close', '收起')
+      : layout + move + '<hr>' + item('close', '关闭'));
+    menu.querySelectorAll('select').forEach((sel) => {
+      const src = commands[sel.dataset.index].select;
+      sel.value = src.value;
+      sel.onchange = () => { src.value = sel.value; closeMenu(); src.dispatchEvent(new Event('change')); };
+    });
+    menu.onclick = (ev) => {
+      const b = ev.target.closest('button, a');
       if (!b) return;
       closeMenu();
-      run({ action: b.dataset.wm, arg: b.dataset.arg ? +b.dataset.arg : null }, menu.dataset.win);
+      if (!isVisible(id) || b.tagName === 'A') return;
+      const { wm, arg } = b.dataset;
+      if (wm === 'app') commands[arg].run();
+      else run({ action: wm, arg: arg ? +arg : null }, id);
+    };
+    opener = button;
+    opener.setAttribute('aria-expanded', 'true');
+    menu.hidden = false;
+    menu.scrollTop = 0;
+    const r = button.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(x ?? r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y ?? r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
+    menu.querySelector('button:enabled, a, select')?.focus({ preventScroll: true });
+  }
+  function closeMenu(restore = true) {
+    if (!opener) return;
+    const button = opener;
+    opener = null;
+    menu.hidden = true;
+    menu.onclick = null;
+    button.setAttribute('aria-expanded', 'false');
+    if (restore) button.focus({ preventScroll: true });
+  }
+  function bindMenu() {
+    menu.addEventListener('keydown', (ev) => {
+      if (ev.target.matches('select') || !['ArrowDown', 'ArrowUp'].includes(ev.key)) return;
+      ev.preventDefault();
+      const items = [...menu.querySelectorAll('button:enabled, a, select')];
+      items[(items.indexOf(ev.target) + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
     });
-    document.addEventListener('pointerdown', (ev) => { if (!menu.hidden && !menu.contains(ev.target)) closeMenu(); }, true);
+    const outside = (ev) => { if (opener && !opener.contains(ev.target) && !menu.contains(ev.target)) closeMenu(false); };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside);
+    window.addEventListener('resize', () => closeMenu(false));
+    on('wm', () => closeMenu(false));
   }
 
   // ---------------------------------------------------------------- 顶栏（工作区、论文、按钮）
