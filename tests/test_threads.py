@@ -45,6 +45,40 @@ def test_followup_reopens_and_threads(store):
     assert {n["status"] for n in closed} == {"closed"}
 
 
+def test_awaiting_human_uses_root_author_status_and_cross_round_followups(store):
+    ai = store.create(para_id="p1", text="请核对数字", author="Model A")
+    human = store.create(para_id="p1", text=ai["text"])
+    assert human["id"] != ai["id"]
+    assert store.duplicate_groups() == []
+    ai_child = store.create(para_id="p1", text="再核对一次", parent_id=ai["id"], author="Model B")
+    assert store.thread(ai_child["id"])[0]["awaiting_human"] is True
+    assert "awaiting_human" not in store.thread(ai["id"])[1]
+    assert {n["id"]: n["awaiting_human"] for n in store.list() if not n["parent_id"]} == {
+        ai["id"]: True, human["id"]: False,
+    }
+    store.submit_round()
+    child = store.followup(ai["id"], ai_child["text"])
+    assert child["author"] == "user" and child["round"] == 2
+    root = store.list(round=1, status="open", doc="main", para_id="p1")[0]
+    assert root["id"] == ai["id"] and root["awaiting_human"] is False
+
+    accepted = store.create(para_id="p2", text="请确认结论", author="Model A")
+    store.accept(accepted["id"])
+    assert store.thread(accepted["id"])[0]["awaiting_human"] is False
+
+
+def test_export_only_ai_followup_does_not_restore_awaiting_root(store):
+    ai = store.create(para_id="p1", text="请核对数字", author="Model A")
+    store.submit_round()
+    child = store.create(para_id="p1", text="核对口径", parent_id=ai["id"], author="Model A")
+    payload, md = export(store, None, "current")
+    assert payload["count"] == 0 and payload["threads"] == [] and payload["context_notes"] == {}
+    assert ai["text"] not in md and child["text"] not in md
+    payload, md = export(store, None, "current", include_ai_notes=True)
+    assert [n["id"] for n in payload["annotations"]] == [child["id"]]
+    assert str(ai["id"]) in payload["context_notes"] and ai["text"] in md
+
+
 def test_tags_and_cross_paragraph(store):
     n = store.create(para_id="p1", text="x", tags=["措辞", "引用", "措辞"], para_ids=["p1", "p2", "p3"])
     assert n["tags"] == ["措辞", "引用"] and n["para_ids"] == ["p1", "p2", "p3"]

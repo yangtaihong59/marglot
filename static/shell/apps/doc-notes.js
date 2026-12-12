@@ -1,5 +1,5 @@
 // 文档窗口的批注部分：段下批注卡片、引文高亮、新建（含选区批注、跨段）、编辑、删除、追问（再改）、接受、
-// 历史批注折叠与轮次 / 状态显示筛选、待处理跳转（窗口键 j / k）、收起全部批注（n）。
+// 历史批注折叠与轮次 / 状态显示筛选、待处理跳转（窗口键 j / k）、收起全部批注（n）、写批注（c）。
 // 一切都限定在本窗口（root 内查找、窗口内滚动），数据来自同一论文共用的 Review 仓（review.js）：
 // 一个窗口改了批注，同一论文的其他窗口随事件 'review' 一起重画。
 'use strict';
@@ -8,8 +8,8 @@
   K.registerApp('KeyJ', '下一条已提交的待处理批注');
   K.registerApp('KeyK', '上一条已提交的待处理批注');
   K.registerApp('KeyN', '收起 / 展开全部批注');
-  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
-  const TAGS = ['措辞', '逻辑', '数据核对', '删减', '引用'];
+  K.registerApp('KeyC', '写批注：有选中文字就批注选区，否则批注当前段（最近跳到或悬停的段，否则窗口顶部那段）');
+  const { statusNames: STATUS_NAME, displayStatus } = window.Review;
   const NV_ROUNDS = { focus: '本轮 + 待处理', cur: '仅本轮', all: '全部轮次' };
   const LOCK_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7V5.3a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
   const Q = () => window.Quote;
@@ -71,7 +71,7 @@
       else if (NV.round === 'cur') ok = n.round === curRoundNo();
       else if (NV.round === 'all') ok = true;
       else ok = n.round === Number(NV.round);
-      return ok && (!NV.status || n.status === NV.status);
+      return ok && (!NV.status || displayStatus(n) === NV.status);
     }
     const noteVisible = (n) => NV.reveal.has(n.id) || noteMatches(n);
     const noteStale = (note, row) => ['zh', 'en'].some((l) => note[l + '_sha'] && row[l] && row[l].sha && note[l + '_sha'] !== row[l].sha);
@@ -92,9 +92,11 @@
       if (note.status !== 'open') return `<div class="note-reply">${by ? `<span class="who">${by}</span>` : ''}标记为${STATUS_NAME[note.status]}</div>`;
       return '';
     }
+    const aiAuthorHtml = (note) => note.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(note.author)}</span>`;
     function threadHtml(note) {
       return (childrenOf.get(note.id) || []).map((k) =>
-        `<div class="note-child st-${k.status}" data-cid="${k.id}"><div class="nc-meta"><span class="chip st-${k.status}">${STATUS_NAME[k.status] || k.status}</span>` +
+        `<div class="note-child st-${k.status}${k.author !== 'user' ? ' ai-note' : ''}" data-cid="${k.id}"><div class="nc-meta"><span class="chip st-${k.status}">${STATUS_NAME[k.status] || k.status}</span>` +
+        aiAuthorHtml(k) +
         `<span>#${k.id} · 追问 · 第 ${k.round} 轮 · ${fmtTime(k.created_at)}</span><span class="grow"></span>` +
         (editable(k) ? '<button class="link danger act-del-child" type="button">删除</button>' : '') + '</div>' +
         `<div class="note-text">${esc(k.text)}</div>${replyHtml(k)}</div>`).join('');
@@ -103,8 +105,10 @@
     function threadActionsHtml(note, extras) {
       const kids = childrenOf.get(note.id) || [];
       const last = kids.length ? kids[kids.length - 1] : note;
-      const judge = note.status !== 'closed' && last.reply && ['addressed', 'declined'].includes(last.status)
-        ? '<button class="btn small act-accept" type="button" title="接受统筹的处理，这条批注标为已接受">接受</button>' +
+      const canJudge = note.awaiting_human || (note.status !== 'closed' && last.reply && ['addressed', 'declined'].includes(last.status));
+      const acceptTitle = note.awaiting_human ? '接受这条批注，整串标为已接受' : '接受统筹的处理，这条批注标为已接受';
+      const judge = canJudge
+        ? `<button class="btn small act-accept" type="button" title="${acceptTitle}">接受</button>` +
           '<button class="btn small act-redo" type="button" title="追问或要求再改：作为这条批注的子回复，状态回到待处理">再改</button>' : '';
       const more = win.parts().map((p) => (p.noteActions ? p.noteActions(note) : '')).join('');
       return `<div class="note-actions">${extras}<span class="grow"></span>${judge}${more}</div>`;
@@ -119,8 +123,10 @@
         (note.quote ? '<span class="chip stale quote-missing" title="引文在当前段落中找不到（段落可能已改）">引文未在段中</span>' : '');
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
-      return `<article class="note st-${note.status}${hist ? ' hist' : ''}" data-id="${note.id}">` +
-        `<div class="note-meta"><span class="chip st-${note.status}">${STATUS_NAME[note.status] || note.status}</span>` +
+      const status = displayStatus(note);
+      return `<article class="note st-${note.status}${hist ? ' hist' : ''}${note.author !== 'user' ? ' ai-note' : ''}" data-id="${note.id}">` +
+        `<div class="note-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>` +
+        aiAuthorHtml(note) +
         (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
         `<span class="when" title=""${esc(fmtTime(note.created_at))}">#${note.id} · 第 ${note.round} 轮 · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
         (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
@@ -148,14 +154,14 @@
       hist.hidden = hidden.length === 0;
       if (hidden.length) {
         const by = {};
-        hidden.forEach((n) => { by[n.status] = (by[n.status] || 0) + 1; });
+        hidden.forEach((n) => { const s = displayStatus(n); by[s] = (by[s] || 0) + 1; });
         hist.textContent = `${histOpen ? '▾' : '▸'} 历史批注 ${hidden.length}`;
         hist.title = '被当前筛选隐藏：' + Object.entries(by).map(([k, v]) => `${STATUS_NAME[k] || k} ${v}`).join('、') + '；点击展开或收起';
       }
       const badge = el.querySelector('.note-count');
       badge.hidden = shown.length === 0;
       badge.textContent = `批注 ${shown.length}`;
-      badge.title = `${list.length} 条批注（待处理 ${list.filter((n) => n.status === 'open').length}）；点击展开或收起本段批注`;
+      badge.title = `${list.length} 条批注（待处理 ${list.filter((n) => displayStatus(n) === 'open').length}）；点击展开或收起本段批注`;
       applyMarks(el, list);
       tell('notesChanged');
     }
@@ -242,8 +248,7 @@
       const top = box.top + 12;
       const bottom = box.bottom - 24;
       if (r.top >= top && r.bottom <= bottom) return;
-      const y = scroller.scrollTop + r.top + Math.min(r.height, 200) / 2 - (top + bottom) / 2;
-      scroller.scrollTo({ top: Math.max(0, y), behavior: reducedMotion() ? 'auto' : 'smooth' });
+      win.goTo(el, (top + bottom) / 2 - Math.min(r.height, 200) / 2 - box.top, !reducedMotion());
     }
     // 点一条批注：粘住，滚到引文（不在视野内时），闪一下段落与引文。
     function focusNote(id) {
@@ -263,7 +268,7 @@
       NV.reveal.add(n.id);
       const el = rowElOfNote(n);
       if (el) renderNotes(el);
-      if (message) env.toast(`已切换显示：这条批注被当前筛选隐藏（第 ${n.round} 轮，${STATUS_NAME[n.status] || n.status}）`);
+      if (message) env.toast(`已切换显示：这条批注被当前筛选隐藏（第 ${n.round} 轮，${STATUS_NAME[displayStatus(n)] || n.status}）`);
       return true;
     }
     // 点正文里的高亮：对应卡片（必要时先临时显示）滚入视野并闪一下。
@@ -278,12 +283,14 @@
       return true;
     }
 
-    // 按正文顺序在已提交的待处理批注间跳转（j 下一条，k 上一条）：从粘住的批注（没有时从窗口顶部）出发，到头循环。
-    function jumpPending(dir) {
+    // 按正文顺序跳转：从粘住的批注（没有时从窗口顶部）出发，到头循环。
+    function jumpNotes(dir, status) {
+      const label = STATUS_NAME[status];
       const order = new Map(win.data.rows.map((r, i) => [pidOf(r), i]));
-      const list = docNotes.filter((n) => !n.parent_id && n.status === 'open' && !editable(n) && order.has(n.para_id))
+      const list = docNotes.filter((n) => !n.parent_id && displayStatus(n) === status && order.has(n.para_id)
+        && (status !== 'open' || !editable(n)))
         .sort((a, b) => order.get(a.para_id) - order.get(b.para_id) || a.id - b.id);
-      if (!list.length) { env.toast('没有待处理的批注'); return; }
+      if (!list.length) { env.toast(`没有${label}的批注`); return; }
       let k = sticky != null ? list.findIndex((n) => n.id === +sticky) : -1;
       if (k >= 0) k = (k + dir + list.length) % list.length;
       else {
@@ -297,7 +304,8 @@
       if (el && el.hidden) { env.toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
       win.reveal(el);
       revealNote(n.id, false);
-      env.toast(`待处理 ${k + 1}/${list.length}：#${n.id}`);
+      if (status === 'awaiting-human' && document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
+      env.toast(`${label} ${k + 1}/${list.length}：#${n.id}`);
       focusNote(n.id);
     }
 
@@ -317,13 +325,11 @@
     function editorHtml(el, note, captured, paras) {
       const where = el.dataset.pid && !el.dataset.pid.startsWith('h:') ? el.dataset.pid : '';
       const spanHint = !note && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
-      const tagRow = '<div class="ed-tags" role="group" aria-label="分类标签（可多选）">' + TAGS.map((t) =>
-        `<button type="button" class="tag-pick" data-tag="${esc(t)}" aria-pressed="${note && (note.tags || []).includes(t) ? 'true' : 'false'}">${esc(t)}</button>`).join('') + '</div>';
       return `<div class="ed-head sheet-grab"><button type="button" class="btn ed-cancel">取消</button>` +
         `<div class="ed-title">${note ? `编辑批注 #${note.id}` : '新批注'}${where ? `<span class="ed-sub">${esc(where)}</span>` : ''}</div>` +
         '<button type="submit" class="btn ed-save">保存</button></div>' + spanHint +
         (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '') +
-        `<textarea name="text" rows="3" placeholder="写批注…" aria-label="批注内容" required>${esc(note ? note.text : '')}</textarea>` + tagRow +
+        `<textarea name="text" rows="3" placeholder="写批注…" aria-label="批注内容" required>${esc(note ? note.text : '')}</textarea>` +
         '<div class="ed-actions"><span class="hint">Enter 保存 · Shift+Enter 换行 · Esc 取消</span>' +
         '<button type="button" class="btn ghost cancel">取消</button><button type="submit" class="btn primary">保存</button></div>';
     }
@@ -350,9 +356,6 @@
       const syncSave = () => { form.querySelector('.ed-save').disabled = !text.value.trim(); };
       text.addEventListener('input', syncSave);
       syncSave();
-      form.querySelectorAll('.tag-pick').forEach((b) => b.addEventListener('click', () => {
-        b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
-      }));
       form.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(form); return; }
         // Enter 保存（输入法确认候选词时不算），Shift+Enter 换行；Ctrl+Enter 也保存。
@@ -376,18 +379,17 @@
       const row = win.rowOf(el);
       const text = form.querySelector('textarea').value;
       if (!text.trim()) { env.toast('批注内容不能为空', true); return; }
-      const tags = [...form.querySelectorAll('.tag-pick[aria-pressed="true"]')].map((b) => b.dataset.tag);
       const buttons = form.querySelectorAll('button');
       form.dataset.saving = '1';
       buttons.forEach((b) => { b.disabled = true; });
       try {
         if (note) {
-          await env.api(`papers/${win.pid}/annotations/${note.id}`, { method: 'PATCH', body: { text, tags } });
+          await env.api(`papers/${win.pid}/annotations/${note.id}`, { method: 'PATCH', body: { text } });
         } else {
           // 同一内容的重试沿用同一个请求 ID；内容改了才换新 ID。
           if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
           const body = { doc: win.doc, text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
-                         en_sha: row.en && row.en.sha, client_request_id: form.dataset.rid, tags };
+                         en_sha: row.en && row.en.sha, client_request_id: form.dataset.rid };
           const paras = JSON.parse(form.dataset.paras || '[]');
           if (paras.length > 1) body.para_ids = paras;
           try {
@@ -557,7 +559,7 @@
       { key: 'notes', order: 20, control: { type: 'check', label: '有批注' }, chip: () => '有批注',
         test: (row) => (byPara.get(pidOf(row)) || []).length > 0 },
       { key: 'status', order: 40, control: { type: 'select', label: '批注状态', options: [['', '全部'], ...Object.entries(STATUS_NAME)] },
-        chip: (v) => `状态 ${STATUS_NAME[v] || v}`, test: (row, v) => (byPara.get(pidOf(row)) || []).some((n) => n.status === v) },
+        chip: (v) => `状态 ${STATUS_NAME[v] || v}`, test: (row, v) => (byPara.get(pidOf(row)) || []).some((n) => displayStatus(n) === v) },
     ];
     function setNv(round, status) {
       NV.round = round;
@@ -610,6 +612,7 @@
         notes: {
           visible: noteVisible,
           marksFor,
+          jumpAwaitingHuman: () => jumpNotes(1, 'awaiting-human'),
           show(id) {
             const n = findNote(id);
             const el = n && rowElOfNote(n);
@@ -629,8 +632,18 @@
       filters,
       panel,
       keys: {
-        KeyJ: () => jumpPending(1),
-        KeyK: () => jumpPending(-1),
+        KeyC: () => {
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed && sel.rangeCount && readSelection(sel.getRangeAt(0))) {
+            noteFromSelection();
+            sel.removeAllRanges();
+            return;
+          }
+          const el = win.currentRow();
+          if (el) openEditor(el, {});
+        },
+        KeyJ: () => jumpNotes(1, 'open'),
+        KeyK: () => jumpNotes(-1, 'open'),
         KeyN: () => {
           const on = !document.body.classList.contains('notes-collapsed');
           setCollapsed(on);

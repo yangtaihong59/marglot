@@ -73,20 +73,32 @@ def row_context(doc: dict | None) -> tuple[dict, list[str]]:
     return context, order
 
 
+def select_notes(notes: list[dict], number: int | None, status: str | None, doc: str | None,
+                 include_ai_notes: bool) -> list[dict]:
+    if status and status not in STATUSES:
+        raise StoreError(f"--status 必须是 {'/'.join(STATUSES)} 或 all")
+    skipped_roots = set() if include_ai_notes else {n["id"] for n in notes if n.get("awaiting_human")}
+    return [n for n in notes if (n["parent_id"] or n["id"]) not in skipped_roots
+            and (number is None or n["round"] == number)
+            and (not status or n["status"] == status)
+            and (not doc or n["doc"] == doc)]
+
+
 def export(store: Store, doc: dict | None, round_selector=None, status: str | None = None,
            docs: dict[str, dict | None] | None = None, doc_filter: str | None = None,
-           doc_names: dict[str, str] | None = None) -> tuple[dict, str]:
+           doc_names: dict[str, str] | None = None, *, include_ai_notes: bool = False) -> tuple[dict, str]:
     """导出批注。docs 为 {文档 id: 渲染结果}（顺序即文档顺序）；只给 doc 时视为正文 main。doc_filter 只导出一个文档。"""
     if status in (None, "", "all"):
         status = None
-    elif status not in STATUSES:
-        raise StoreError(f"--status 必须是 {'/'.join(STATUSES)} 或 all")
     if docs is None:
         docs = {"main": doc}
     doc_names = doc_names or {}
     doc_rank = {d: i for i, d in enumerate(docs)}
     number = resolve_round(store, round_selector)
-    notes = store.list(round=number, status=status, doc=doc_filter or None)
+    all_notes = store.list()
+    notes = select_notes(all_notes, number, status, doc_filter, include_ai_notes)
+    for n in all_notes:
+        n.pop("awaiting_human", None)
     contexts = {d: row_context(rendered) for d, rendered in docs.items()}
     context = {(d, pid): info for d, (ctx, _) in contexts.items() for pid, info in ctx.items()}
     rank = {(d, pid): i for d, (_, order) in contexts.items() for i, pid in enumerate(order)}
@@ -95,7 +107,7 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
         return (doc_rank.get(n["doc"], len(doc_rank)), rank.get((n["doc"], n["para_id"]), len(rank)), n["id"])
 
     notes.sort(key=sort_key)
-    everything = {n["id"]: n for n in store.list()}
+    everything = {n["id"]: n for n in all_notes}
     header = (docs.get("main") or doc or next((d for d in docs.values() if d), None) or {}).get("header", {})
     records = []
     for note in notes:

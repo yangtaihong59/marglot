@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from .blind import LIMIT
-from .skeleton import chains, homes_of, link_text, outline_text, part_labels, question_text, sources
+from .skeleton import NO_CLAIM, chains, homes_of, link_text, merge_note, outline_text, part_labels, question_text, sources
 from .source import Section, plain
 
 
@@ -70,13 +70,32 @@ def _split(bid: str, head: str, items: list[str], tail: str) -> list[tuple[str, 
             for k, g in enumerate(groups, 1)]
 
 
-def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = False) -> list[tuple[str, str]]:
+def _lead_blocks(skel: dict, sections: list[Section]) -> list[tuple[str, str]]:
+    """每节只看正文各段首句，顺序取自源码。"""
+    real = {s.ref: s.paras for s in sections}
+    roles = {str(p.get("id")): p.get("role") for s, _ in chains(skel) for p in s.get("paras") or []}
+    out = []
+    for sec, _ in chains(skel):
+        ref = sec.get("ref", "")
+        lines = [f"# {_title(sec)}（{ref}）", f"- 问：{sec.get('question') or '—'}", ""]
+        for p in real.get(ref, []):
+            if roles.get(p.id) not in NO_CLAIM and not p.is_float and (sents := p.sentences()):
+                lines.append(f"〔{p.id}〕{plain(sents[0])}")
+        lines += ["", "只读上面各段首句，能否串成本节的论证？串不起来的段缺主题句。"]
+        out.append((ref, "\n".join(lines) + "\n"))
+    return out
+
+
+def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = False,
+           story_text: str | None = None, leads: bool = False,
+           merged: dict[str, list[str]] | None = None) -> list[tuple[str, str]]:
     """该层全部块 [(编号, 文本)]。level 0 只有一块“全文”，1 以节 ref 编号，2、3 以段编号。"""
     nodes = _nodes(skel)
     labels = part_labels(skel)
     if level == 0:
         qs = skel.get("questions") or {}
-        lines = [f"# 全文\n主旨：{skel.get('thesis') or '—'}{outline_text(skel, labels)}\n"]
+        story_block = "未写 story.md\n" if story_text is None else f"主旨文件（story.md）：\n{story_text}\n"
+        lines = [f"# 全文\n{story_block}主旨：{skel.get('thesis') or '—'}{outline_text(skel, labels)}\n"]
         lines += [f"- {k} {question_text(v)}\n" for k, v in qs.items()]
         for n in nodes:
             if n["parent"] is None:
@@ -86,6 +105,8 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
                     lines += [f"### {_title(c)}\n" + _qa(c, labels) for c in n["children"]]
         return [("全文", "".join(lines))]
     if level == 1:
+        if leads:
+            return _lead_blocks(skel, sections)
         out, src = [], sources(skel)
         for n in nodes:
             s = n["sec"]
@@ -109,6 +130,8 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
     for i, (p, n) in enumerate(flat):
         pid = str(p.get("id"))
         text = crumb(skel, n["chain"], True) + f"# {pid}（{_title(n['sec'])}）\n" + _para_line(p, labels)
+        if srcs := (merged or {}).get(pid):
+            text += merge_note(srcs) + "\n"
         sents = p.get("sentences") or []
         tag = lambda s: "|".join(x for x in (s.get("role") or "?", s.get("rel")) if x)  # noqa: E731
         if level == 2:
@@ -131,9 +154,10 @@ def blocks(skel: dict, sections: list[Section], level: int, *, ends: bool = Fals
     return out
 
 
-def zoom(skel: dict, sections: list[Section], level: int, block: str | None = None, *, ends: bool = False) -> str:
+def zoom(skel: dict, sections: list[Section], level: int, block: str | None = None, *, ends: bool = False,
+         story_text: str | None = None, leads: bool = False, merged: dict[str, list[str]] | None = None) -> str:
     """有 block 时输出该块；否则列出该层全部块的编号与字数（按块逐个派读）。"""
-    items = blocks(skel, sections, level, ends=ends and block is not None)
+    items = blocks(skel, sections, level, ends=ends and block is not None, story_text=story_text, leads=leads, merged=merged)
     if block is None and level == 0:
         return items[0][1]
     if block is None:

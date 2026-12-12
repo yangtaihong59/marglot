@@ -14,6 +14,7 @@ Marglot 的原则：网页能做的事，命令行与 MCP 都能做。安装后�
 | 启动、重启、服务是否活着、远程查看、隔离实例 | `references/serve.md` |
 | 打开窗口、跳到某一句、切工作区、关窗口 | `references/ui.md` |
 | 用户提交了一轮批注，要处理并回复 | `references/review-loop.md` |
+| AI 改完稿，请作者核对或拍板（`note add --by NAME --quote "…"`） | `references/review-loop.md` |
 | 论证骨架：看、查、盲读对照 | `references/skeleton.md` |
 | 接入或改稿后调校渲染（未识别宏/环境、虚线编号、降级表格），交给用户看之前必做 | `references/render-tuning.md`（脚本 `scripts/render_audit.py`） |
 | 一篇旧论文要接入 Marglot | `references/onboard.md`（脚本 `scripts/onboard_paper.py`） |
@@ -27,3 +28,4 @@ Marglot 的原则：网页能做的事，命令行与 MCP 都能做。安装后�
 5. 批注库在 `<论文>/paper-session/review/`（不入库）；试验、演示一律用 `--state-dir` 指到临时目录，不写真实批注库。
 6. `reply` 是处理用户已提交批注的正常步骤，可直接做；`round submit`、`note delete`、`dedupe --apply` 会替用户提交或删改批注，未经用户同意不要对真实论文执行。
 7. 接入旧论文：先 snapshot 存原稿，再 number，最后 verify；任何一步不要跳。
+8. 写、改、审正文前先读作者手写的 `story.md`（`skeleton story --paper P`）。主旨文件由作者编辑，主旨有改动时先对齐骨架再确认指纹。见 `references/skeleton.md`。

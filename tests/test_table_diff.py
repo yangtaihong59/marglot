@@ -27,3 +27,21 @@ def test_table_diff_rows_and_columns():
     # 整张表新增：每格都标成新增
     added = whole(new, "added")
     assert "<table" in added and added.count("dc-add") == 6 and "<ins class=\"d\"><div" not in added
+
+
+def figure(image: Node, caption: str) -> list:
+    return [Node("figure", {"class": "float figure"}, [Node("p", {}, [image]),
+                                                       Node("div", {"class": "caption"}, [caption])])]
+
+
+def test_figure_caption_only_change_keeps_image():
+    """同一图文件的三种渲染（位图、PDF 占位、缺图占位）键相同：只改图注时图不显示为删去再新增。"""
+    path = "figures/fig_a.pdf"
+    old = tokens(figure(Node("span", {"class": "missing-fig no-assets", "data-img": path}), "时间相关集上的比值"), "zh")
+    for image in (Node("span", {"class": "fig-img fig-pdf", "role": "img", "aria-label": path}),
+                  Node("img", {"class": "fig-img", "alt": path})):
+        out = diff_html(old, tokens(figure(image, "时间结构集上的比值"), "zh"), "zh")
+        assert "<del class=\"d\"><span class=\"dimg\">" not in out and "<ins class=\"d\"><span class=\"dimg\">" not in out
+        assert "<del class=\"d\">相关</del><ins class=\"d\">结构</ins>" in out
+        # 图没改：对比里照常显示图本身，不是“[图] 文件名”占位
+        assert "dimg" not in out and "fig-img" in out

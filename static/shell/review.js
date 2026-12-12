@@ -1,9 +1,11 @@
 // 每篇论文一份的审阅数据（批注、轮次、逐文档的已读记录），同一论文的所有文档窗口共用。
 // 数据有变化时发壳内事件 'review'（{ pid, kind: 'notes' | 'reads', doc }），各窗口与顶栏据此重画，
-// 所以同一段在两个窗口里的批注与已读总是一致。数据仍走原有接口（/annotations、/reads），格式不变。
+// 所以同一段在两个窗口里的批注与已读总是一致。数据走 /annotations 与 /reads。
 'use strict';
 (function () {
   const stores = new Map();
+  const statusNames = Object.freeze({ open: '待处理', 'awaiting-human': '待你看', addressed: '已处理', declined: '不采纳', closed: '已接受' });
+  const displayStatus = (note) => note.awaiting_human ? 'awaiting-human' : note.status;
 
   function of(pid, env) {
     if (!stores.has(pid)) stores.set(pid, createStore(pid, env));
@@ -61,5 +63,5 @@
     return store;
   }
 
-  window.Review = Object.freeze({ of });
+  window.Review = Object.freeze({ of, statusNames, displayStatus });
 })();

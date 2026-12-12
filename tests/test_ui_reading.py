@@ -146,7 +146,7 @@ def mark_read(page, pid: str) -> None:
 
 
 def test_read_then_edit_shows_diff_since_read(demo, browser):
-    """标为已读后段落被改：“读后有改动”可点，原位显示“标为已读时 → 现在”；读时版本找不到时改用读前最近一版并说明。"""
+    """标为已读后段落被改：“读后有改动”可点，原位显示读后差异（说明行只放“重新标为已读”）；读时版本找不到时改用读前最近一版并说明。"""
     cfg, url = demo
     head = subprocess.run(["git", "-C", str(cfg.repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     ctx, page, errors = open_demo(browser, url)
@@ -163,7 +163,7 @@ def test_read_then_edit_shows_diff_since_read(demo, browser):
     assert badge.inner_text() == "读后有改动 · 本轮"
     assert badge.evaluate("(b) => b.tagName") == "BUTTON" and "点击查看" in badge.get_attribute("aria-label")
     badge.click()
-    assert "标为已读时" in read_legend(page, row)
+    assert "重新标为已读" in read_legend(page, row)
     assert page.locator(row + READ_DIFF + " ins", has_text="逐段").count() == 1
     assert badge.get_attribute("aria-expanded") == "true"
     # 同一位置一次只显示一种对比：点“对比”换成相对对比基准的本轮对比
@@ -207,7 +207,7 @@ def test_stale_summary_walk_and_reread(demo, browser):
     page.click("#stale-next")
     row = f'{ROWS}[data-pid="intro-01"]'
     page.wait_for_selector(row + ".flash")
-    assert "标为已读时" in read_legend(page, row)
+    assert "重新标为已读" in read_legend(page, row)
     reread = page.locator(row + " .act-reread")
     assert reread.count() == 1 and reread.is_visible()  # 双栏也只放一个
     reread.click()
@@ -232,6 +232,55 @@ def test_stale_summary_walk_and_reread(demo, browser):
     page.click(row4 + " .act-reread")
     wait_until(page, "document.querySelector('#stale-next').hidden")
     assert progress(page)[0] == 3
+    assert not errors, errors
+    ctx.close()
+
+
+def opened(page, row: str) -> None:
+    wait_until(page, f"document.querySelector('{row}').dataset.diff === 'base'")
+    assert page.is_visible(row + ' .cell[data-lang="zh"] .diff[data-key="base"]')
+
+
+def test_keys_toggle_diff_and_confirm_read(demo, browser):
+    """窗口键 d 开 / 关当前段（最近跳到或悬停的段）的对比，Shift+D 关掉全部，r 切换已读 / 未读，标为已读时收起对比。
+    两段在工作区里改过，既是本轮修改也是读后有改动，d 打开的是本轮对比。"""
+    cfg, url = demo
+    ctx, page, errors = open_demo(browser, url)
+    for pid in ("intro-01", "intro-04"):
+        mark_read(page, pid)
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW).replace("稳定的编号", "稳定的段落编号"), encoding="utf-8")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector("#stale-next:not([hidden])")
+    row, row4 = f'{ROWS}[data-pid="intro-01"]', f'{ROWS}[data-pid="intro-04"]'
+    page.click(f"{W1} .win-title")
+
+    page.hover(row + " .cell")
+    page.keyboard.press("d")
+    opened(page, row)
+    page.keyboard.press("d")
+    assert "view-diff" not in page.get_attribute(row, "class")
+
+    page.keyboard.press("d")
+    opened(page, row)
+    assert press(page, "i") in ("intro-01", "intro-04")  # 跳到的段成为当前段
+    page.hover(row4 + " .cell")
+    page.keyboard.press("d")
+    opened(page, row4)
+    page.keyboard.press("Shift+D")
+    wait_until(page, f"!document.querySelector('{ROWS}.view-diff')")
+
+    page.hover(row4 + " .cell")
+    page.keyboard.press("d")
+    opened(page, row4)
+    page.keyboard.press("r")
+    wait_until(page, f"document.querySelector('{row4}').classList.contains('is-read')")
+    assert "view-diff" not in page.get_attribute(row4, "class")
+    assert page.inner_text("#stale-next") == "1 段读后有改动"
+    page.keyboard.press("r")  # 再按一次切回未读
+    wait_until(page, f"!document.querySelector('{row4}').classList.contains('is-read')")
+    page.keyboard.press("r")
+    wait_until(page, f"document.querySelector('{row4}').classList.contains('is-read')")
     assert not errors, errors
     ctx.close()
 
@@ -273,7 +322,7 @@ def test_earlier_round_read_diff_base_switch_and_show_diff(demo, browser):
     assert btn_b.count() == 1
     page.hover(row_b + " .row-head")
     btn_b.click()
-    assert "标为已读时" in read_legend(page, row_b)
+    assert "重新标为已读" in read_legend(page, row_b)
     assert page.locator(row_b + READ_DIFF + " ins", has_text="逐段").count() == 1
     assert btn_b.get_attribute("aria-pressed") == "true" and badge_b.get_attribute("aria-expanded") == "true"
     btn_b.click()
@@ -303,7 +352,7 @@ def test_earlier_round_read_diff_base_switch_and_show_diff(demo, browser):
     tap_row(phone, "intro-01")
     assert phone.locator('#pbar [data-act=".act-diff"]').count() == 1
     phone.click('#pbar [data-act=".act-diff"]')
-    assert "标为已读时" in read_legend(phone, row_b)
+    assert "重新标为已读" in read_legend(phone, row_b)
     phone.context.close()
     # 读后有改动的段重新标为已读：只因读后有改动而显示的“对比”按钮隐藏，手机操作条里也没有
     page.hover(row_b + " .row-head")

@@ -57,8 +57,10 @@
       rowOf: (el) => data.rows[+el.dataset.index],
       rowElOf: (pid) => root.querySelector(`:scope > .row[data-pid="${CSS.escape(pid)}"]`),
       reveal: (el) => revealRow(el),
-      flash: (el, cls = 'flash') => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); },
-      scrollTo: (el, gap = 16) => { scroller.scrollTop = Math.max(0, offsetIn(el) - gap); },
+      flash: (el, cls = 'flash') => { if (el.parentNode === root) lastRow = el; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); },
+      currentRow: () => currentRow(),
+      scrollTo: (el, gap = 16) => goTo(el, gap),
+      goTo: (el, at, smooth) => goTo(el, at, smooth),
       offsetIn: (el) => offsetIn(el),
       renderMath: (el) => renderMath(el),
       applyFilters: () => filter.apply(),
@@ -67,6 +69,49 @@
       part: (name) => provided[name] || null,
       parts: () => parts,
     };
+    // 跳到 el，让它的顶边落在窗口内 at 像素处。公式与图在进入视野时才渲染、会变高，滚动终点因此会偏：
+    // 落地后约 1.5 s 内跟着版面变化把 el 留在原位，用户一滚动、点击或按键就停。远距离直接跳，近处可平滑滚动。
+    let pinStop = null;
+    function goTo(el, at, smooth = false) {
+      if (pinStop) pinStop();
+      const offset = () => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      const delta = offset() - at;
+      const far = Math.abs(delta) > 2 * scroller.clientHeight;
+      let stopped = false;
+      let timer = 0;
+      const inputs = ['wheel', 'touchstart', 'keydown', 'mousedown'];
+      const stop = () => { stopped = true; clearTimeout(timer); inputs.forEach((t) => scroller.removeEventListener(t, stop)); if (pinStop === stop) pinStop = null; };
+      pinStop = stop;
+      const pin = (until) => {
+        if (stopped || !el.isConnected || performance.now() > until) { stop(); return; }
+        const d = offset() - at;
+        if (Math.abs(d) > 1) scroller.scrollTop += d;
+        requestAnimationFrame(() => pin(until));
+      };
+      let landed = false;
+      const land = () => { if (!stopped && !landed) { landed = true; pin(performance.now() + 1500); } };
+      if (smooth && !far) {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + delta), behavior: 'smooth' });
+        scroller.addEventListener('scrollend', land, { once: true });
+        timer = setTimeout(land, 800);  // 没有 scrollend 事件的浏览器
+      } else {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+        land();
+      }
+      // 监听放在滚动开始之后：程序滚动本身不触发这些事件
+      setTimeout(() => { if (!stopped) inputs.forEach((t) => scroller.addEventListener(t, stop, { passive: true })); });
+    }
+    // 当前段（窗口键 s / d / r 的对象）：最近跳到或悬停的段仍在窗口里就用它，否则取窗口顶部那一段。
+    let lastRow = null;
+    root.addEventListener('mouseover', (ev) => { const r = ev.target instanceof Element && ev.target.closest('.doc-root > .row'); if (r) lastRow = r; });
+    function currentRow() {
+      const box = scroller.getBoundingClientRect();
+      if (lastRow && lastRow.isConnected && lastRow.offsetParent !== null) {
+        const r = lastRow.getBoundingClientRect();
+        if (r.top < box.bottom && r.bottom > box.top) return lastRow;
+      }
+      return win.rowEls().find((el) => el.offsetParent !== null && el.getBoundingClientRect().bottom > box.top + 24) || null;
+    }
     const offsetIn = (el) => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 
     const notes = window.DocNotes(win);

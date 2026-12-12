@@ -2,7 +2,7 @@
 
   python -m marglot note list     --paper P [--doc main] [--round all|current|latest|N] [--status open] [--para ID]
   python -m marglot note show     --paper P --id 3                 # 整个对话串（根批注与追问）
-  python -m marglot note add      --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--category 措辞]
+  python -m marglot note add      --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--category 措辞] [--by NAME]
   python -m marglot note edit     --paper P --id 3 [--text "…"] [--quote "…"] [--category …] [--lang …] [--tag …]
   python -m marglot note delete   --paper P --id 3
   python -m marglot note accept   --paper P --id 3                 # 接受处理，整串标为 closed
@@ -43,13 +43,14 @@ def add_note(sub, add_common) -> None:
     p.add_argument("--status", default=None, choices=STATUSES)
     p.add_argument("--para", default=None, help="只列某个段落编号")
     _note_id(_paper(actions.add_parser("show", help="查看一条批注所在的对话串"), add_common))
-    p = _paper(actions.add_parser("add", help="新建批注（与网页上选中文字写批注相同，作者记为 user）"), add_common)
+    p = _paper(actions.add_parser("add", help="新建批注（可用 --by 署名）"), add_common)
     p.add_argument("--para", required=True, help="段落编号")
     p.add_argument("--text", required=True, help="批注内容")
     p.add_argument("--doc", default="main", help="文档 id（默认 main）")
     p.add_argument("--lang", default=None, choices=LANGS)
     p.add_argument("--category", default=None, choices=CATEGORIES)
     p.add_argument("--quote", default=None, help="引文（选中的文字）")
+    p.add_argument("--by", metavar="NAME", help="AI 模型名（最多 40 字；省略时为 user，即人写的批注）")
     p.add_argument("--tag", dest="tags", action="append", choices=TAGS, help="标签（可重复）")
     p.add_argument("--also-para", dest="para_ids", action="append", help="跨段批注的其他段落编号（可重复）")
     p = _paper(actions.add_parser("edit", help="修改本轮未提交的批注"), add_common)
@@ -101,6 +102,8 @@ def run_note(cfg, paper, args) -> int:
         for key in ("lang", "category", "quote", "tags", "para_ids"):
             if getattr(args, key) is not None:
                 fields[key] = getattr(args, key)
+        if args.by is not None:
+            fields["author"] = args.by
         note, created = store.create_idempotent(**fields)
         out = {**note, "deduplicated": not created}
     elif args.action == "edit":

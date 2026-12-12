@@ -10,7 +10,7 @@
 // 设置“保存源码后自动重编 PDF”（默认开）：保存时请服务端防抖编译（与文档管理“编译并解析”同一路径），编完提示结果与页数。
 'use strict';
 (function () {
-  window.WmKeys.registerApp('KeyS', '编辑源码（悬停或窗口顶部的那一块）', { plugin: 'block-edit' });
+  window.WmKeys.registerApp('KeyS', '编辑源码（当前段：最近跳到或悬停的段，否则窗口顶部那一块）', { plugin: 'block-edit' });
   const LANG_NAME = { zh: '中文', en: '英文' };
   const EDIT_BTN = '<button class="btn ghost act-source" type="button" title="编辑这一块的 LaTeX 源码（s）">源码</button>';
   const DEBOUNCE_MS = 300;
@@ -126,7 +126,6 @@
   function editPart(win) {
     const esc = env.esc;
     const where = (u) => `${u.file}:${u.start}–${Math.max(u.start, u.end - 1)}`;
-    let hovered = null;
     let preambleOpen = false;  // 重新载入后导言保持展开
     let preamble = null;       // 导言框（里面有编辑器时重新载入后沿用同一个）
     const rows = new Map();    // 打开着编辑器的正文块：段落编号 → { box, handle }
@@ -415,13 +414,6 @@
       }
     }
 
-    // 快捷键 s：悬停的那一块，否则窗口顶部那一块。
-    function currentRow() {
-      if (hovered && hovered.isConnected && hovered.offsetParent !== null) return hovered;
-      const top = win.scroller.getBoundingClientRect().top;
-      return win.rowEls().find((el) => el.offsetParent !== null && el.getBoundingClientRect().bottom > top + 24) || null;
-    }
-    win.root.addEventListener('mouseover', (ev) => { const r = ev.target instanceof Element && ev.target.closest('.doc-root > .row'); if (r) hovered = r; });
 
     return {
       // 正文块与导言里打开着的编辑器有未保存的修改
@@ -430,9 +422,8 @@
       rowActions: (row) => (row.deleted ? '' : EDIT_BTN),
       headingActions: () => EDIT_BTN,
       clicks: { '.act-source': (el) => editRow(el) },
-      keys: { KeyS: () => editRow(currentRow()) },
+      keys: { KeyS: () => editRow(win.currentRow()) },
       rendered() {
-        hovered = null;
         // 导言里有编辑器（同一文档）时沿用原来的导言框，草稿与展开状态都在；否则新建（内容按需重新载入）。
         const keep = preamble && preamble.dataset.at === `${win.pid}|${win.doc}` && [...preamble.querySelectorAll('.bedit')];
         if (keep && keep.length) {

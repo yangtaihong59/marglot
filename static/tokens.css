@@ -28,6 +28,7 @@
   /* 语义色：文字用（对比度够）；圆点用 --dot-*（系统色，小面积更清楚） */
   --orange: #b25000;
   --purple: #8944ab;
+  --ai-note: #6142a6;
   --green: #248a3d;
   --red: #d70015;
   --gray: #8e8e93;
@@ -133,6 +134,7 @@
     --link: #3d9bff;
     --orange: #ff9f0a;
     --purple: #bf5af2;
+    --ai-note: #c9afff;
     --green: #30d158;
     --red: #ff453a;
     --gray: #8e8e93;
@@ -184,6 +186,7 @@
   --link: #3d9bff;
   --orange: #ff9f0a;
   --purple: #bf5af2;
+  --ai-note: #c9afff;
   --green: #30d158;
   --red: #ff453a;
   --gray: #8e8e93;

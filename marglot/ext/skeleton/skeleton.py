@@ -55,12 +55,12 @@ def homes_of(p: dict) -> list[str]:
 
 
 class _Loader(yaml.SafeLoader):
-    """段指纹（zh / sentences_zh）按原文读成字符串：全是数字的指纹不加引号时，YAML 会把它当整数。"""
+    """指纹按原文读成字符串：全是数字的指纹不加引号时，YAML 会把它当整数。"""
 
 
 def _mapping(loader: _Loader, node: yaml.MappingNode) -> dict:
     for key, value in node.value:
-        if key.value in ("zh", "sentences_zh") and isinstance(value, yaml.ScalarNode):
+        if key.value in ("zh", "sentences_zh", "story_zh") and isinstance(value, yaml.ScalarNode):
             value.tag = "tag:yaml.org,2002:str"
     return loader.construct_mapping(node)
 
@@ -145,7 +145,10 @@ def refresh(path: Path, real: Para, write: bool) -> str:
 
     width = max(columns(a) for a, _ in rows)
     preview = "".join(f"{a}{' ' * (width - columns(a))} │ {b}\n" for a, b in rows)
-    if write:
+    if write and not old:
+        p["zh"] = real.sha  # 没有句级计划的段只换段指纹，不新建空句块
+        _write_para(path, source, sec_index, para_index, p)
+    elif write:
         p.update(zh=real.sha, sentences_zh=real.sha)
         if len(old) != len(current):
             by_hint = defaultdict(deque)
@@ -155,7 +158,7 @@ def refresh(path: Path, real: Para, write: bool) -> str:
                 matches = by_hint[s["hint"]]
                 if matches:
                     match = matches.popleft()
-                    s.update({key: match[key] for key in ("role", "rel", "gist", "cites", "link") if key in match})
+                    s.update({key: value for key, value in match.items() if key != "hint"})
             p["sentences"] = current
         _write_para(path, source, sec_index, para_index, p)
     return f"段 {real.id}\n{preview}"
@@ -360,7 +363,8 @@ def _check_blind(report: dict, actual: dict[str, Para], issues: list[dict]) -> N
 
 
 def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
-          blind: dict | None = None) -> list[dict]:
+          blind: dict | None = None, merged: dict[str, list[str]] | None = None,
+          churn: dict[str, int] | None = None) -> list[dict]:
     """检查骨架，附英文句数对照（en）与最近一次中文盲读的问题（blind）。"""
     issues: list[dict] = []
     actual, owners = {}, {}
@@ -393,6 +397,8 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
             def add(level, code, message, **where):
                 issues.append(issue(level, code, message, para=pid, **where))
 
+            if srcs := (merged or {}).get(pid):
+                add("info", "merged_para", f"本段并入过 {'、'.join(srcs)}：改它时从骨架要点出发整段重写，不在原句上加限定语")
             real = actual.get(pid)
             if p.get("planned"):  # 先写骨架、尚无正文的段：不比对正文
                 if real is not None:
@@ -421,6 +427,9 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
             current = real.sentences() if real else None
             _check_sentences(p, current, add, stale)
             _check_points(p, current, add, stale)
+    for pid, n in (churn or {}).items():
+        issues.append(issue("info", "reread", f"近两轮改了 {n} 句：改完后列入盲读重读（skeleton blind-pack --reread）",
+                            para=pid))
     _hint_sections(skel, issues, stale_sents)
     _check_parts(skel, issues)
     _check_summaries(skel, issues, stale_sents)
@@ -546,6 +555,8 @@ def _check_points(p: dict, actual: list[str] | None, add, stale: bool) -> None:
     points = as_list(p.get("points"))
     if not points:
         return
+    if len(points) > 2:
+        add("info", "many_points", f"段内 {len(points)} 个要点：建议拆段，或从要点出发整段重写")
     if actual is not None:
         chars = sum(len(re.sub(r"\s+", "", plain(s))) for s in actual)
         if chars > WORDY_CHARS * len(points):
@@ -714,7 +725,11 @@ def _trace_refs(tex: str) -> str:
     return "、".join(f"`{key}`" for key in ref_keys(tex)) or "未见直接 ref/eqref"
 
 
-def trace(skel: dict, sections: list[Section], pid: str) -> str:
+def merge_note(srcs: list[str]) -> str:
+    return f"- 并入过：{'、'.join(srcs)}（整段重写，不局部修补）"
+
+
+def trace(skel: dict, sections: list[Section], pid: str, merged: dict[str, list[str]] | None = None) -> str:
     """按原文句序对照段与句的 cites、主场和 TeX 中的直接引用。"""
     target = next(((sec, p) for sec in skel.get("sections") or [] for p in sec.get("paras") or []
                    if str(p.get("id", "")) == pid), None)
@@ -743,6 +758,8 @@ def trace(skel: dict, sections: list[Section], pid: str) -> str:
     summary = "，总结性节" if record["summary"] else ""
     lines = [f"# {pid}（{record['path']}{summary}）", "", f"- 节问：{sec.get('question') or '—'}",
              f"- claim：{record['text'] or '—'}"]
+    if srcs := (merged or {}).get(pid):
+        lines.append(merge_note(srcs))
     if record["scope"]:
         lines.append(f"- 所在节服务：{'、'.join(record['scope'])}")
     if record["answers"]:

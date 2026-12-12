@@ -8,6 +8,19 @@
 
 /* 应用“骨架” */
 .skel-app { container-type: inline-size; padding: var(--s-3) var(--s-4); font: var(--t-13)/1.55 var(--ui); color: var(--text); overflow-wrap: anywhere; }
+.skel-story { margin-bottom: var(--s-3); padding: var(--s-2) var(--s-3); border: 1px solid var(--sep);
+  border-radius: var(--r-md); background: var(--fill-1); }
+.skel-story-head, .skel-story-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.skel-story-head h2 { flex: 1; margin: 0; font: 600 var(--t-14)/1.5 var(--ui); }
+.skel-story p { margin: var(--s-1) 0; }
+.skel-story-markdown :is(h3, h4, h5, h6) { margin: var(--s-2) 0 0; font: 600 var(--t-13)/1.5 var(--ui); }
+.skel-story-markdown :is(ul, ol) { margin: var(--s-1) 0; padding-left: var(--s-5); }
+.skel-story button { padding: 2px 8px; border: 1px solid var(--sep-strong); border-radius: var(--r-xs); background: var(--surface); color: var(--text-2); }
+.skel-story button:hover { color: var(--accent); border-color: var(--accent); }
+.skel-tab-stale { margin-left: 3px; color: var(--orange); font-size: 0.7em; vertical-align: super; }
+.skel-story textarea { display: block; box-sizing: border-box; width: 100%; margin: var(--s-2) 0; padding: var(--s-2);
+  color: var(--text); background: var(--surface); border: 1px solid var(--sep-strong); border-radius: var(--r-sm);
+  font: inherit; resize: vertical; }
 .skel-head { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); align-items: center; margin-bottom: var(--s-3); }
 .skel-opt { color: var(--muted); font-size: var(--t-12); display: inline-flex; gap: var(--s-1); align-items: center; }
 .skel-empty code { display: inline-block; margin-top: var(--s-2); padding: 2px 6px; border-radius: var(--r-xs); background: var(--fill-1);

@@ -12,10 +12,12 @@
 
    - `--round`：整数、`latest`（最近提交的一轮，默认）、`current`（尚未提交的当前轮）、`all`。
    - `--status`：`open`、`addressed`、`declined`、`all`（默认）。`--doc <id>` 只导出某份文档（默认全部）。
+   - JSON 与 Markdown 默认跳过“待你看”的批注。加 `--include-ai-notes` 可一并导出。
    - 不加 `--print` 时写 JSON 与 Markdown 到 `<论文>/paper-session/review/exports/`（`--out` 改目录），标准输出打印路径；`--print json` 直接打 JSON（每条批注带 `doc`、所在段摘录、批注后段落是否又改过）。
    - Markdown 按文档、按段落分组：所在章节、中英文件与行号、引文、批注内容、已有回复。批注编号 `#12` 就是回复时的 `--id`。
 
 2. **改稿**：改中文主稿（`zh/…`）为准，英文同步：数字、引用、公式照源头核对；英文编号行的 `zh=<指纹>` 由同步脚本维护，不要手改（`docs/guide/manuscript.md` 的“同步英文”）。小改动也可在页面“源码”里按块编辑（需启用 `block-edit` 插件）。
+   - 改段前看 `skeleton check` 的 `merged_para`、`many_points`、`reread`。命中的段和批注说“乱、读不顺”的段都从骨架要点出发整段重写，不在原句上加限定语。
 
 3. **重建并编译**：
 
@@ -51,12 +53,24 @@
 
 作者在页面上对回复点“接受”（整串 closed）或“再改”（追问，根批注回到 open，随下一轮提交）。下一轮从第 1 步重来。
 
+## AI 改完稿写批注给人看
+
+AI 主动改动实验、数字或结论，需要作者拍板取舍，或发现改动会影响稿件别处时，给作者留一条批注。每处一条，两三句写清要核对什么、为什么要核对。挂到具体段落，用 `--quote` 引用相关文字，用 `--by` 填写模型名。小改集中汇报即可，批注留给需要作者判断的地方，避免复述 diff。
+
+```bash
+python -m marglot note add --paper P --para exp-02 --quote "对照组使用相同的训练集" \
+  --text "新增对照组只统一了训练集。请确认是否也要统一采样次数，这会影响附录表格的比较口径。" \
+  --by "Claude Sonnet"
+```
+
+卡片会显示署名和“待你看”。作者点“再改”写下追问后，按普通待办处理这串批注。
+
 ## 其他批注命令
 
 ```bash
 python -m marglot note list   --paper P [--doc main] [--round all|current|latest|N] [--status open] [--para ID]   # JSON
 python -m marglot note show   --paper P --id 12                    # 对话串（根批注与追问）
-python -m marglot note add    --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--category 措辞] [--tag 逻辑] [--also-para ID …]
+python -m marglot note add    --paper P --para intro-01 --text "…" [--doc main] [--quote "…"] [--by NAME] [--category 措辞] [--tag 逻辑] [--also-para ID …]
 python -m marglot note edit   --paper P --id 12 [--text "…"] [--quote "…"]     # 只能改本轮未提交的
 python -m marglot note delete --paper P --id 12                    # 只能删本轮未提交的
 python -m marglot note accept --paper P --id 12                    # 接受处理，整串 closed

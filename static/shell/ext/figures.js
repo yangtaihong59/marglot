@@ -83,6 +83,11 @@
     return observers.get(scroller);
   }
 
+  function figuresIn(scroller, el) {
+    const io = observerOf(scroller);
+    el.querySelectorAll('.fig-pdf[data-src]').forEach((fig) => io.observe(fig));
+  }
+
   // 点图全屏：按屏幕大小（× dpr，最多 4096 像素宽）再画一张。
   async function zoomFigure(el) {
     const page = await firstPage(el.dataset.src);
@@ -93,10 +98,8 @@
   }
 
   window.Tiling.docExt('figures', {
-    decorate(view) {
-      const io = observerOf(view.scroller);
-      view.root.querySelectorAll('.fig-pdf[data-src]').forEach((el) => io.observe(el));
-    },
+    decorate(view) { figuresIn(view.scroller, view.root); },
+    figuresIn,  // 段内对比等后插入的 HTML 里的 PDF 图也要画
     zoomFigure,
   });
 })();

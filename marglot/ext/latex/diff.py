@@ -63,6 +63,15 @@ class TableToken(tuple):
         return token
 
 
+class ImgToken(tuple):
+    """一张图这一个记号：(键, 占位 HTML)，另带图本身的 HTML。图没改时对比里照常显示图，删去或新增时只显示占位。"""
+
+    def __new__(cls, key: str, placeholder: str, figure: str):
+        token = super().__new__(cls, (key, placeholder))
+        token.figure = figure
+        return token
+
+
 def tokens(nodes: list, lang: str, trim: bool = True) -> list[Token]:
     """trim：去掉首尾的段落分隔与空白（单元格不去，保留 \\quad 之类的缩进）。"""
     out: list[Token] = []
@@ -94,11 +103,14 @@ def tokens(nodes: list, lang: str, trim: bool = True) -> list[Token]:
                     out.append((style + key, "".join(opens) + to_html([node]) + "".join(reversed(closes))))
                     continue
                 tag = node.tag
-                if tag == "img" or "missing-fig" in classes:
-                    # 以 LaTeX 中写的图文件名为键（URL 带版本号，不能参与比较）。
+                if tag == "img" or classes & {"fig-img", "missing-fig"}:
+                    # 以 LaTeX 中写的图文件名为键（URL 带版本号，不能参与比较）；位图 <img>、PDF 占位 span 与缺图占位
+                    # 三种渲染只是显示方式不同，同一个文件必须得到同一个键，否则只改图注也会显示成删图加图。
                     label = "[图]" if lang == "zh" else "[Figure]"
-                    name = node.attrs.get("alt") or node.attrs.get("data-img", "")
-                    out.append(("IMG:" + name, f'<span class="dimg">{label} {html.escape(name)}</span>'))
+                    name = node.attrs.get("alt") or node.attrs.get("aria-label") or node.attrs.get("data-img", "")
+                    placeholder = f'<span class="dimg">{label} {html.escape(name)}</span>'
+                    figure = placeholder if "missing-fig" in classes else to_html([node])
+                    out.append(ImgToken("IMG:" + name, placeholder, figure))
                     continue
                 if tag == "br":
                     out.append(("\n", "<br>"))
@@ -204,7 +216,10 @@ def diff_html(old: list[Token], new: list[Token], lang: str) -> str:
     for tag, i1, i2, j1, j2 in ops:
         if tag == "equal":
             for o, n in zip(old[i1:i2], new[j1:j2]):
-                out.append(table_diff(o, n, lang) if isinstance(n, TableToken) and o[0] != n[0] else n[1])
+                if isinstance(n, TableToken) and o[0] != n[0]:
+                    out.append(table_diff(o, n, lang))
+                else:
+                    out.append(n.figure if isinstance(n, ImgToken) else n[1])
             continue
         out.append(wrapped(old[i1:i2], "del"))
         out.append(wrapped(new[j1:j2], "ins"))

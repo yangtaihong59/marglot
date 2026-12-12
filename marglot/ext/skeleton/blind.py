@@ -100,25 +100,34 @@ def _doc(doc: str, body: str, template: dict, note: str = "", lang: str = "zh") 
             "\n## 作答模板（reader.json）\n\n```json\n" + json.dumps(template, ensure_ascii=False, indent=1) + "\n```\n")
 
 
-def pack(sections: list[Section], doc: str, only: str | None = None, lang: str = "zh") -> str:
+def pack(sections: list[Section], doc: str, only: str | None = None, lang: str = "zh", *,
+         reread: set[str] | None = None) -> str:
     """阅读包 Markdown：作答说明 → 正文（节、段、句编号；跳过图表块）→ JSON 作答模板。sections 为英文稿时 lang="en"。"""
     body, tmpl_secs, tmpl_paras = [], [], []
     for num, sec in _select(sections, only):
+        if reread is not None and not any(p.id in reread for p in sec.paras):
+            continue
         body.append(_heading(num, sec))
         tmpl_secs.append(_sec_tmpl(num, sec))
         for p in sec.paras:
             if sents := _sentences(p):
                 body.append(_para_line(p.id, sents))
                 tmpl_paras.append(_para_tmpl(p.id))
+    if reread is not None and not tmpl_secs:
+        return ""
     return _doc(doc, "\n".join(body), {"doc": doc, "thesis": "", "sections": tmpl_secs, "paras": tmpl_paras}, lang=lang)
 
 
-def pack_blocks(sections: list[Section], doc: str, only: str | None = None, lang: str = "zh") -> list[tuple[str, str]]:
+def pack_blocks(sections: list[Section], doc: str, only: str | None = None, lang: str = "zh", *,
+                reread: set[str] | None = None) -> list[tuple[str, str]]:
     """分块阅读包 [(块编号, Markdown)]：每节自身的段为一块，超过 LIMIT 字按段拆成 2.1@1、2.1@2…；
     块头只给节路径（标题来自正文）与上文末句，不含任何骨架内容。各块作答可一并交给 blind-compare。"""
     out, names, last = [], {}, ""
     for num, sec in _select(sections, only):
         names[num] = f"§{num} {_title(sec)}"
+        if reread is not None and not any(p.id in reread for p in sec.paras):
+            last = ""
+            continue
         paras = [(p.id, sents) for p in sec.paras if (sents := _sentences(p))]
         groups: list[list] = []
         for item in paras:
@@ -164,7 +173,7 @@ def overlap(a: str, b: str) -> float:
     return round(2 * len(ga & gb) / (len(ga) + len(gb)), 2) if ga and gb else 0.0
 
 
-def compare(skel: dict, sections: list[Section], reader: dict, lang: str = "zh") -> dict:
+def compare(skel: dict, sections: list[Section], reader: dict, lang: str = "zh", *, story_thesis: str | None = None) -> dict:
     """读者作答 × 骨架：全文 → 节间 → 段间（要点与 claim 按重叠升序）→ 段内（断裂的相邻句、读着散的段）。
     sections 是读者读的那份稿（lang="en" 为英文稿）；断裂句只在正文句数与骨架句数相同时附骨架该句的 rel / link。"""
     by_num = dict(numbered(sections))
@@ -205,9 +214,11 @@ def compare(skel: dict, sections: list[Section], reader: dict, lang: str = "zh")
     paras.sort(key=lambda x: x["overlap"])
     reported = {p["id"] for group in (paras, breaks, loose) for p in group}
     fingerprints = {pid: p.sha for pid, p in real.items() if pid in reported}
-    return {"doc": skel.get("doc", ""), "lang": lang,
-            "thesis": {"reader": reader.get("thesis", ""), "skeleton": skel.get("thesis", ""),
-                       "overlap": overlap(reader.get("thesis", ""), skel.get("thesis", ""))},
+    thesis = {"reader": reader.get("thesis", ""), "skeleton": skel.get("thesis", "")}
+    thesis["overlap"] = overlap(thesis["reader"], story_thesis or thesis["skeleton"])
+    if story_thesis:
+        thesis["story"] = story_thesis
+    return {"doc": skel.get("doc", ""), "lang": lang, "thesis": thesis,
             "sections": secs, "paras": paras, "breaks": breaks, "loose": loose, "fingerprints": fingerprints}
 
 
@@ -218,9 +229,10 @@ def _cell(s: str) -> str:
 def report(res: dict) -> str:
     """对照报告 Markdown，按全文 → 节间 → 段间 → 段内排列。"""
     t = res["thesis"]
+    reference = f"story.md 一句话主旨：{t['story']}" if "story" in t else f"骨架 thesis：{t['skeleton'] or '—'}"
     lines = [f"# 盲读对照（{res['doc']}{'，英文稿' if res.get('lang') == 'en' else ''}）", "",
              "读者没看过骨架。下面把读者读出的与骨架写的并排，由人判断是否一致；“重叠”是字符二元组重叠，只作排序参考。", "",
-             "## 全文", "", f"- 读者：{t['reader'] or '—'}", f"- 骨架 thesis：{t['skeleton'] or '—'}", f"- 重叠：{t['overlap']}", "",
+             "## 全文", "", f"- 读者：{t['reader'] or '—'}", f"- {reference}", f"- 重叠：{t['overlap']}", "",
              "## 节间", ""]
     for s in res["sections"]:
         lines += [f"### §{s['sec']} {s['title']}",

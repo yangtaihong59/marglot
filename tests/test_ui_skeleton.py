@@ -14,7 +14,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 from conftest import serve, single_doc_layout, wait_until  # noqa: E402
 from test_ui_shell import launch, open_shell  # noqa: E402
-from marglot.ext.skeleton import blind_file, skeleton as sk  # noqa: E402
+from marglot.ext.skeleton import blind_file, skeleton as sk, story  # noqa: E402
 from marglot.server import create_app  # noqa: E402
 
 APP = ".skel-app"
@@ -132,11 +132,50 @@ def test_only_two_tabs_without_blind_report(blind_demo):
     page, url, _ = blind_demo
     launch_blind_demo(page, url)
     tabs = page.eval_on_selector_all(f"{APP} .skel-tabs button", "els => els.map((e) => e.textContent)")
-    assert tabs == ["文本", "导图"]
+    assert tabs == ["主旨", "文本", "导图"]
     assert page.get_attribute(f"{APP} [data-tab=text]", "aria-pressed") == "true"
     expect(page.locator(BLIND)).to_be_disabled()
     assert "skeleton blind-compare" in page.locator(BLIND).get_attribute("title")
     expect(page.get_by_role("button", name="盲读", exact=True)).to_have_count(0)
+
+
+def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
+    page, url, _ = blind_demo
+    launch_blind_demo(page, url)
+    skeleton = sk.skeleton_path(demo_cfg.paper("demo").doc(), "skeleton.yaml")
+    path = skeleton.with_name("story.md")
+    card = page.get_by_role("region", name="主旨", exact=True)
+    expect(card).to_be_hidden()  # 主旨与文本、导图并列，是一个视图，不再压在文本上方
+    page.locator(f"{APP} [data-tab=story]").click()
+    expect(page.locator(f"{APP} .skel-tree")).to_be_hidden()
+    expect(card.get_by_text("还没有主旨文件")).to_be_visible()
+    card.get_by_role("button", name="新建", exact=True).click()
+    editor = card.get_by_role("textbox", name="主旨 Markdown")
+    expect(editor).to_have_value(story.TEMPLATE)
+    assert path.read_text(encoding="utf-8") == story.TEMPLATE
+    card.get_by_role("button", name="取消", exact=True).click()
+    expect(card.get_by_role("heading", name="一句话主旨")).to_be_visible()
+    expect(card.get_by_text("用一句话写清文章要让读者接受什么。")).to_have_count(0)
+
+    card.get_by_role("button", name="编辑", exact=True).click()
+    text = ("## 一句话主旨\n\n复测采用同一设置。\n\n## 故事怎么展开\n\n"
+            "- 保存原始测量\n- 保留复测记录\n- 比较两次结果\n- 报告差异\n- 说明限度\n- 复核结论\n")
+    editor.fill(text)
+    card.get_by_role("button", name="保存", exact=True).click()
+    expect(card.get_by_text("复测采用同一设置。")).to_be_visible()
+    expect(card.get_by_text("骨架待对齐")).to_be_visible()
+    expect(card.get_by_role("listitem")).to_have_count(6)
+    expect(page.locator(f"{APP} [data-tab=story] .skel-tab-stale")).to_have_count(1)
+    assert path.read_text(encoding="utf-8") == text
+
+    story.ack(skeleton, text)
+    page.reload(wait_until="networkidle")
+    expect(card.get_by_text("复测采用同一设置。")).to_be_visible()
+    expect(card.get_by_text("骨架待对齐")).to_have_count(0)
+    expect(page.locator(f"{APP} .skel-tab-stale")).to_have_count(0)
+    page.locator(f"{APP} [data-tab=mind]").click()
+    expect(card).to_be_hidden()
+    expect(page.locator(f"{APP} .skel-tree")).to_be_visible()
 
 
 @pytest.mark.parametrize("blind_demo", [True], indirect=True)

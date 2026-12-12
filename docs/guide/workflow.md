@@ -17,7 +17,8 @@ Marglot 的工作单位是“轮”。作者在页面上读稿、写批注，然
 - **窗口**：正文、补充材料、PDF、目录、批注、证据都开在平铺窗口里（启动器 `mainMod+Enter` 或顶栏“+”）；点交叉引用在旁边新开窗口看目标。每个工作区放一篇论文。
 - **视图**：双栏 / 仅中文 / 仅英文，在文档窗口的标题栏切换，每个窗口各自记。手机首次打开默认仅中文，轻点一段可以“看英文”对照这一段。
 - **写批注**：每段右上角有“+ 批注”。先在段落里选中文字再点浮出的“+ 批注”，批注会带上这段引文，引文在正文中高亮。Enter 保存，Shift+Enter 换行，Esc 取消。
-- **跨段与标签**：选区从一段拖到另一段可以建一条跨段批注；编辑框里可以给批注加标签（措辞、逻辑、数据核对、删减、引用），导出时按标签汇总。
+- **AI 写给作者的批注**用 `note add --by NAME` 记录模型名（最多 40 字）。卡片和批注总览显示“AI · 模型名”。AI 写的根批注在 `open` 且无人追问时显示“待你看”。点顶栏“待你看 n”可在焦点文档窗口逐条查看，也可在批注总览按“待你看”筛选。
+- **跨段批注**：选区从一段拖到另一段可以建一条跨段批注。批注框只有文本框，不另选分类。
 - **已读**：逐段“标为已读”，顶栏圆环显示进度；段落之后被改动，会自动回到未读。
 - **读后有改动**：标为已读之后又被改过的段按未读计（看起来像“已读丢了”，其实是段落变了），段头有“读后有改动”徽标。顶栏进度旁显示“N 段读后有改动”（手机在底部栏，写作“读后改 N”），点它或在文档窗口按 `i`，逐段跳到这些段并原位展开“标为已读时 → 现在”的差异；看完点差异说明行末的“重新标为已读”（或段头同名按钮），记下当前版本，计数减一。没有“全部重新标为已读”，每段的改动都要看过再确认。
 - **离线草稿**：网络断开时批注暂存在浏览器里，顶栏显示“待发送 n 条”，恢复后自动补发；后端按请求 ID 去重，不会重复。
@@ -38,6 +39,7 @@ python -m marglot export --paper my-paper --round latest --status open
 - `--round`：整数、`latest`（默认，最近提交的一轮）、`current`（尚未提交的当前轮）或 `all`。
 - `--status`：`open`、`addressed`、`declined`、`all`（默认）。
 - `--doc <id>` 只导出某份文档；默认全部文档。
+- JSON 和 Markdown 默认跳过“待你看”的对话串。加 `--include-ai-notes` 可一并导出。
 - 默认写出 JSON 与 Markdown 两个文件到 `<论文>/paper-session/review/exports/`，标准输出打印路径；`--print md` 直接把 Markdown 打到标准输出。
 
 Markdown 按文档、按段落分组，列出所在章节、中英文件与行号、引文、批注内容和已有回复，适合直接交给处理方；JSON 另含每段摘录与“批注后段落是否又改过”，适合程序处理。
@@ -83,6 +85,7 @@ python -m marglot rebuild --all-papers                # 全部论文
 
 - 每段与**对比基准**比较，中文逐字、英文逐词标出删除（红色删除线）和插入（蓝色），并标“本轮修改 · 中英 / 中 / 英”“本轮新增”“本轮删除”。
 - 批注卡片上出现处理方的回复，以及“接受”与“再改”。“再改”会把追问挂在原批注下面形成对话串，原批注回到待处理，随下一轮一起提交。
+- “待你看”的卡片可直接点“接受”关闭对话串，或点“再改”写一条追问。追问提交后，处理方可按普通待办导出和处理这串批注。
 - 已提交轮次的卡片可以展开“改前 / 改后”，看这一段在提交时与现在的行内差异。
 
 ## 对比基准
@@ -104,7 +107,7 @@ python -m marglot rebuild --all-papers                # 全部论文
 ```bash
 python -m marglot list [--json]                         # 论文与各自的文档
 python -m marglot note list --paper my-paper [--status open]          # 批注（JSON）
-python -m marglot note add  --paper my-paper --para intro-01 --text "…"  # 新建批注
+python -m marglot note add  --paper my-paper --para intro-01 --text "…" [--quote "…"] [--by NAME]
 python -m marglot note followup --paper my-paper --id 3 --text "…"     # 追问；accept 接受处理
 python -m marglot round submit --paper my-paper [--note "…"]          # 提交一轮（与网页相同）
 python -m marglot dedupe --paper my-paper               # 只读：列出疑似重复的批注
@@ -112,5 +115,7 @@ python -m marglot dedupe --paper my-paper --apply --yes # 确认后合并：每�
 ```
 
 网页上的批注与轮次操作都有对应命令（`note list|show|add|edit|delete|accept|followup`、`round list|submit`），同时也是 MCP 工具，见[命令行与 MCP](./mcp)。
+
+`note add` 省略 `--by` 时使用作者名 `user`，表示人写的批注。`note list` 和 `note show` 用根批注的布尔字段 `awaiting_human` 表示是否“待你看”。
 
 `dedupe` 默认只读，`--apply` 必须同时加 `--yes` 才会执行，执行前在批注库同目录留一份备份。

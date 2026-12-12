@@ -64,6 +64,9 @@ def test_tools_follow_command_registry(demo_config, tmp_path):
     assert set(evidence["inputSchema"]["required"]) == {"action", "paper"}
     export = next(t for t in box.list() if t["name"] == "export")
     assert export["inputSchema"]["properties"]["print_format"]["enum"] == ["md", "json", "none"]
+    assert export["inputSchema"]["properties"]["include_ai_notes"]["type"] == "boolean"
+    note_add = next(t for t in box.list() if t["name"] == "note_add")
+    assert note_add["inputSchema"]["properties"]["by"]["type"] == "string"
     assert export["description"].startswith("导出批注")
 
 
@@ -134,6 +137,38 @@ def test_note_edit_delete_cli(demo_cfg, tmp_path, capsys):
     assert "export-md" in plugins["enabled"] and "evidence" not in plugins["enabled"]
     assert cli.main(["list", "--json", "--config", str(tmp_path / "config.toml")]) == 0
     assert [p["id"] for p in json.loads(capsys.readouterr().out)["papers"]][0] == "demo"
+
+
+def test_ai_notes_cli(demo_config, tmp_path, capsys):
+    common = ["--config", str(demo_config), "--state-dir", str(tmp_path / "state"), "--paper", "demo"]
+
+    def run(*command, options=()):
+        assert cli.main([*command, *common, *options]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    add = ("--para", "intro-01", "--text", "请确认新增实验的对照组")
+    ai = run("note", "add", options=(*add, "--by", "Model A"))
+    human = run("note", "add", options=add)
+    assert ai["author"] == "Model A" and human["author"] == "user"
+    assert ai["id"] != human["id"] and not human["deduplicated"]
+    listed = run("note", "list", options=("--status", "open"))
+    assert [n["awaiting_human"] for n in listed["annotations"]] == [True, False]
+    by_id = ("--id", str(ai["id"]))
+    assert run("note", "show", options=by_id)["thread"][0]["awaiting_human"] is True
+
+    export_args = ("--round", "all", "--status", "open", "--no-locations")
+    for opts, ids in [((), [human["id"]]), (("--include-ai-notes",), [ai["id"], human["id"]])]:
+        summary = run("export", options=(*export_args, *opts))
+        payload = json.loads(Path(summary["json"]).read_text(encoding="utf-8"))
+        md = Path(summary["markdown"]).read_text(encoding="utf-8")
+        assert [n["id"] for n in payload["annotations"]] == ids
+        assert {t["root"] for t in payload["threads"]} == set(ids)
+        assert (f'**#{ai["id"]}**' in md) is bool(opts)
+
+    followed = run("note", "followup", options=(*by_id, "--text", "换成等样本量的对照组"))
+    assert followed["followup"]["author"] == "user"
+    assert run("note", "show", options=by_id)["thread"][0]["awaiting_human"] is False
+    assert run("export", options=export_args)["count"] == 3
 
 
 def test_stdio_session(demo_config, tmp_path):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import textwrap
 
 import pytest
@@ -12,10 +13,12 @@ from fastapi.testclient import TestClient
 from marglot import config as configmod
 from marglot import mcp
 from marglot.cli import main
-from marglot.ext.skeleton import blind, reading
+from marglot.ext.skeleton import blind, reading, story
 from marglot.ext.skeleton import skeleton as sk
-from marglot.ext.skeleton.source import Para, Section, fingerprint, parse, split_sentences
+from marglot.ext.skeleton.churn import churn
+from marglot.ext.skeleton.source import Para, Section, fingerprint, merges, parse, split_sentences
 from marglot.server import create_app
+from marglot.store import Store
 
 MAIN = r"""\documentclass{article}
 \begin{document}
@@ -189,6 +192,148 @@ def test_check_clean(paper):
     assert sk.check(filled(ms), parse(ms / "zh" / "main.tex")) == []
 
 
+def test_many_points(paper):
+    _, ms = paper
+    skel = filled(ms)
+    first, second = skel["sections"][1]["paras"]
+    first["points"] = ["背景", "代价", "来源"]
+    second["points"] = ["方法", "结果"]
+    issues = sk.check(skel, parse(ms / "zh" / "main.tex"))
+    assert [i for i in issues if i["code"] == "many_points"] == [
+        {"level": "info", "code": "many_points", "para": "intro-01",
+         "message": "段内 3 个要点：建议拆段，或从要点出发整段重写"}]
+
+
+def test_merges_in_source_order(paper):
+    config, ms = paper
+    zh = ms / "zh"
+    (zh / "main.tex").write_text(MAIN.replace(r"\input{sections/intro}", r"""% [2026-12-01 删除编号，不复用] old-01（并入 intro-02）
+\input{sections/intro}
+% [2026-12-08 删除编号，不复用] old-04（并入 intro-02）
+"""), encoding="utf-8")
+    (zh / "macros.tex").write_text(r"\input{deletions}" + "\n", encoding="utf-8")
+    (zh / "deletions.tex").write_text(textwrap.dedent("""\
+        % [2026-12-04 删除编号，不复用] old-02（佐证（含推导）并入 intro-02；细节并入 res-01；标题移入 intro-03）
+        % [2026-12-04 删除编号，不复用] old-01 (再次并入 intro-02)
+        % [2026-12-04 删除编号，不复用] old-03 （移入 intro-02）并入 intro-01（括号外的文字）
+        """), encoding="utf-8")
+    doc = configmod.load(config).paper("x").doc("main")
+    assert merges(doc) == {"intro-02": ["old-01", "old-04", "old-02"], "res-01": ["old-02"]}
+
+
+def test_merge_signal_in_check_trace_zoom_and_pack(paper, capsys):
+    config, ms = paper
+    source = ms / "zh" / "sections" / "intro.tex"
+    source.write_text(INTRO + textwrap.dedent("""\
+        % [2026-12-04 删除编号，不复用] old-01（并入 intro-02；旁证并入 gone-01）
+        % [2026-12-05 删除编号，不复用] old-02（并入 intro-02）
+        """), encoding="utf-8")
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(filled(ms), allow_unicode=True), encoding="utf-8")
+    common = ("--config", str(config), "--paper", "x")
+    code, out = run(capsys, "skeleton", "check", *common, "--json")
+    assert code == 0
+    assert [i for i in json.loads(out)["issues"] if i["code"] == "merged_para"] == [
+        {"level": "info", "code": "merged_para", "para": "intro-02",
+         "message": "本段并入过 old-01、old-02：改它时从骨架要点出发整段重写，不在原句上加限定语"}]
+    note = "- 并入过：old-01、old-02（整段重写，不局部修补）"
+    for action, opts in [("trace", ("--para", "intro-02")),
+                         ("zoom", ("--level", "2", "--block", "intro-02")),
+                         ("zoom", ("--level", "3", "--block", "intro-02"))]:
+        code, out = run(capsys, "skeleton", action, *common, *opts)
+        assert code == 0 and out.splitlines().count(note) == 1
+    code, out = run(capsys, "skeleton", "blind-pack", *common, "--reread")
+    assert code == 0 and "### §1 引言" in out and "[intro-01]" in out and "[intro-02]" in out
+    assert "[res-01]" not in out and "old-01" not in out
+    assert not configmod.load(config).paper("x").state_dir().exists()
+
+
+def test_zoom_leads(paper, capsys):
+    config, ms = paper
+    source = ms / "zh" / "sections" / "intro.tex"
+    source.write_text(INTRO.replace("样本需要编号", r"样本\emph{需要编号}").replace(
+        r"\subsection{贡献}", r"""%%¶ meta-01
+元信息不列。
+%%¶ fig-02
+\begin{table}
+\caption{图表不列。}
+\end{table}
+\subsection{贡献}"""), encoding="utf-8")
+    skel = filled(ms)
+    intro = skel["sections"][1]["paras"]
+    intro.reverse()  # 段首链按源码排序
+    intro.append({"id": "meta-01", "role": "元信息"})
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    args = ("skeleton", "zoom", "--config", str(config), "--paper", "x", "--block", "sec:intro", "--leads")
+    code, out = run(capsys, *args, "--level", "1")
+    assert code == 0 and out == textwrap.dedent("""\
+        # 引言（sec:intro）
+        - 问：为什么
+
+        〔intro-01〕样本需要编号。
+        〔intro-02〕我们提出新方法；
+
+        只读上面各段首句，能否串成本节的论证？串不起来的段缺主题句。
+        """)
+    code = main([*args, "--level", "2"])
+    assert code == 2 and "--leads 只用于 --level 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("use_snapshot", [True, False])
+def test_churn_check_and_reread_pack(paper, capsys, tmp_path, use_snapshot):
+    config, ms = paper
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    def commit(message):
+        git("add", "2026-x")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", message)
+        return git("rev-parse", "HEAD")
+
+    src = ms / "zh" / "sections" / "intro.tex"
+    src.write_text(INTRO.replace("结果一。", "原结果。旧解释。"), encoding="utf-8")
+    git("init", "-q")
+    first = commit("第一轮")
+    src.write_text(src.read_text(encoding="utf-8").replace(
+        r"我们提出新方法；它更快！见\ref{sec:intro}。", "新首句。新证据。新结论。").replace(
+        "原结果。旧解释。", "更新的结果。更新的解释。"), encoding="utf-8")
+    latest = commit("第二轮")
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(filled(ms), allow_unicode=True), encoding="utf-8")
+
+    state = tmp_path / "state"
+    cfg = configmod.load(config)
+    p = cfg.paper("x")
+    doc = p.doc("main")
+    store = Store(p.state_dir(state) / "annotations.sqlite", p.name)
+    store.create(para_id="intro-02", lang="zh", category="内容", text="第一轮")
+    store.submit_round(commit=latest if use_snapshot else first, snapshot=first if use_snapshot else None)
+    store.create(para_id="intro-02", lang="zh", category="内容", text="第二轮")
+    assert churn(doc, cfg.repo, store.rounds()) == {}
+    store.submit_round(commit=latest)
+    rounds = store.rounds()
+    assert churn(doc, cfg.repo, rounds) == {"intro-02": 3}
+    assert churn(doc, cfg.repo, [{**rounds[0], "snapshot_sha": "0" * 40}, *rounds[1:]]) == {}
+
+    common = ("--config", str(config), "--paper", "x", "--state-dir", str(state))
+    code, out = run(capsys, "skeleton", "check", *common, "--json")
+    assert code == 0
+    expected = [i for i in json.loads(out)["issues"] if i["code"] == "reread"]
+    assert expected == [{"level": "info", "code": "reread", "para": "intro-02",
+                         "message": "近两轮改了 3 句：改完后列入盲读重读（skeleton blind-pack --reread）"}]
+    with TestClient(create_app(cfg, "x", state), base_url="http://127.0.0.1") as client:
+        assert [i for i in client.get("/api/papers/x/skeleton").json()["issues"] if i["code"] == "reread"] == expected
+    out_dir = tmp_path / "reread"
+    code, _ = run(capsys, "skeleton", "blind-pack", *common, "--reread", "--out", str(out_dir))
+    assert code == 0
+    (pack,) = out_dir.iterdir()
+    assert pack.name == "01-1.md"
+    text = pack.read_text(encoding="utf-8")
+    assert "[intro-01]" in text and "[intro-02]" in text and "[res-01]" not in text
+    code, out = run(capsys, "skeleton", "blind-pack", *common, "--reread", "--section", "sec:res")
+    assert code == 0 and out == "没有需要重读的段\n"
+
+
 def test_section_ref_drift_check_and_payload(paper, capsys, tmp_path):
     config, ms = paper
     skel = filled(ms)
@@ -198,12 +343,13 @@ def test_section_ref_drift_check_and_payload(paper, capsys, tmp_path):
     (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
     drift = {"level": "info", "code": "section_ref_drift", "para": "res-01",
              "message": "骨架节「sec:res-detail」，正文节「sec:new-detail」，请核对定位"}
+    expected = [{"level": "warn", "code": "story_missing", "message": "未写 story.md"}, drift]
     status, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
-    assert status == 0 and json.loads(out)["issues"] == [drift]
+    assert status == 0 and json.loads(out)["issues"] == expected
     app = create_app(configmod.load(config), "x", tmp_path / "state")
     with TestClient(app, base_url="http://127.0.0.1") as client:
         payload = client.get("/api/papers/x/skeleton").raise_for_status().json()
-    assert payload["issues"] == [drift]
+    assert payload["issues"] == expected
     assert payload["paras"]["res-01"] == {"status": "info", "issues": [drift]}
     assert any(item["code"] == "section_ref_drift" for item in payload["views"]["issues"])
 
@@ -403,7 +549,7 @@ def test_check_and_show_commands(paper, capsys):
     assert code == 2  # 没有骨架文件
     (ms / "skeleton.yaml").write_text(yaml.safe_dump(filled(ms), allow_unicode=True), encoding="utf-8")
     code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
-    assert code == 0 and json.loads(out)["issues"] == []
+    assert code == 0 and [i["code"] for i in json.loads(out)["issues"]] == ["story_missing"]
     code, out = run(capsys, "skeleton", "show", "--config", str(config), "--paper", "x")
     assert code == 0
     assert textwrap.dedent("""\
@@ -443,7 +589,114 @@ def test_check_and_show_commands(paper, capsys):
     assert code == 1 and "[error] intro-01 段缺 claim" in out
 
 
-# ---------------------------------------------------------------------------- HTTP
+# ---------------------------------------------------------------------------- 主旨文件和 HTTP
+
+def test_story_init_and_read(paper, capsys, tmp_path):
+    config, ms = paper
+    path = ms / "story.md"
+    box = mcp.Toolbox(config, state_dir=tmp_path / "state")
+    schema = next(t["inputSchema"] for t in box.list() if t["name"] == "skeleton")
+    assert "story" in schema["properties"]["action"]["enum"]
+    args = box.argv("skeleton", {"action": "story", "paper": "x", "doc": "main"})
+    assert main(list(args)) == 2
+    assert "没有主旨文件" in capsys.readouterr().err and not path.exists()
+    code, out = run(capsys, *box.argv("skeleton", {"action": "story", "paper": "x", "init": True}))
+    assert code == 0 and f"已写入 {path}" in out
+    text = path.read_text(encoding="utf-8")
+    assert run(capsys, *args) == (0, text)
+    assert [line for line in text.splitlines() if line.startswith("## ")] == [
+        "## 一句话主旨", "## 写给谁、他们卡在哪", "## 故事怎么展开", "## 要回答的问题与预期答案", "## 不讲什么", "## 定调用语",
+    ]
+    assert all(hint.startswith("<!-- ") and hint.endswith(" -->") for _, hint in (part.splitlines() for part in text.strip().split("\n\n")))
+    path.write_text("作者正在写", encoding="utf-8")
+    assert run(capsys, *args, "--init")[0] == 2
+    assert path.read_text(encoding="utf-8") == "作者正在写"
+
+
+def test_story_ack_changes_one_yaml_line(paper, capsys, tmp_path):
+    config, ms = paper
+    target = ms / "story.md"
+    source = "## 一句话主旨\n\n第 324 次试验验证新方法。\n"
+    target.write_text(source, encoding="utf-8")
+    assert fingerprint(source) == "09882314"
+    path = ms / "skeleton.yaml"
+    args = ("skeleton", "story", "--paper", "x", "--config", str(config), "--state-dir", str(tmp_path / "state"), "--ack")
+    assert run(capsys, *args)[0] == 2  # 缺骨架
+    prefix = b"# heading\r\nschema: marglot.skeleton.v1\r\n# prose\r\n"
+    suffix = b"thesis: |-\r\n  one sentence\r\ndoc: main\r\nsections:\r\n- story_zh: 00000000\r\n  thesis: local"
+    path.write_bytes(prefix + suffix)
+    assert run(capsys, *args)[0] == 0
+    assert path.read_bytes() == prefix + b"story_zh: '09882314'\r\n" + suffix
+    assert sk.load(path)["story_zh"] == yaml.safe_load(path.read_bytes())["story_zh"] == "09882314"
+
+    path.write_bytes(prefix + suffix + b"\r\n\r\nstory_zh: 01234567")
+    assert sk.load(path)["story_zh"] == "01234567"
+    assert run(capsys, *args)[0] == 0
+    assert path.read_bytes() == prefix + suffix + b"\r\n\r\nstory_zh: '09882314'"
+    assert target.read_text(encoding="utf-8") == source
+
+
+def test_story_checks(paper, capsys, tmp_path):
+    config, ms = paper
+    args = ("--config", str(config), "--paper", "x", "--state-dir", str(tmp_path / "state"))
+    skel = filled(ms)
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    path = ms / "story.md"
+
+    def check():
+        code, out = run(capsys, "skeleton", "check", *args, "--json")
+        assert code == 0
+        return json.loads(out)["issues"]
+
+    assert [(i["level"], i["code"]) for i in check()] == [("warn", "story_missing")]
+    for text in (story.TEMPLATE, "## 故事怎么展开\n\n这是另一个小节。\n"):
+        path.write_text(text, encoding="utf-8")
+        assert [(i["level"], i["code"]) for i in check()] == [("warn", "story_no_thesis"), ("info", "story_stale")]
+    path.write_text("## 一句话主旨\n\n重复测量可减少误差。\n", encoding="utf-8")
+    assert check() == [
+        {"level": "info", "code": "story_stale", "message": "主旨已改：对照 story.md 核对 thesis、frame、questions，改完运行 skeleton story --ack"},
+        {"level": "info", "code": "story_thesis_drift", "message": "骨架 thesis 与主旨对不上"},
+    ]
+    path.write_text("## 一句话主旨\n\n新方法更快。\n", encoding="utf-8")
+    assert run(capsys, "skeleton", "story", *args, "--ack")[0] == 0
+    assert check() == []
+    with path.open("a", encoding="utf-8") as f:
+        f.write("\n## 不讲什么\n\n不讨论内存。\n")
+    assert [i["code"] for i in check()] == ["story_stale"]
+
+
+def test_story_http(paper, tmp_path):
+    config, ms = paper
+    url = "/api/papers/x/skeleton/story?doc=main"
+    headers = {"X-Paper-Review": "1"}
+    path = ms / "story.md"
+    skeleton = ms / "skeleton.yaml"
+    text = ("## 定调用语\r\n\r\n短句。\r\n\r\n## 一句话主旨 ##\r\n<!-- 填写提示 -->\r\n"
+            "\r\n新方法\r\n更快。\r\n \r\n第二段。\r\n")
+    expected = {"text": text, "thesis": "新方法 更快。", "fingerprint": fingerprint(text), "acked": False}
+    other = ms / "zh" / "main.tex"
+    original = other.read_bytes()
+    app = create_app(configmod.load(config), "x", tmp_path / "state")
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get(url).raise_for_status().json() == {
+            "text": None, "thesis": None, "fingerprint": None, "acked": False,
+        }
+        assert client.post(url, headers=headers).status_code == 201
+        assert path.read_text(encoding="utf-8") == story.TEMPLATE
+        assert client.post(url, headers=headers).status_code == 409
+        assert client.put(url, json={}, headers=headers).status_code == 422
+        assert client.put(url, json={"text": text, "path": str(other)}, headers=headers).raise_for_status().json() == expected
+        assert path.read_bytes() == text.encode("utf-8") and other.read_bytes() == original
+        assert not skeleton.exists()
+        assert client.get(url).raise_for_status().json() == expected
+        skeleton.write_text(f"story_zh: '{fingerprint(text)}'\nthesis: 新方法更快。\n", encoding="utf-8")
+        assert client.get(url).raise_for_status().json() == {**expected, "acked": True}
+        skeleton_before = skeleton.read_bytes()
+        assert client.put(url, json={"text": ""}, headers=headers).raise_for_status().json() == {
+            "text": "", "thesis": None, "fingerprint": fingerprint(""), "acked": False,
+        }
+        assert skeleton.read_bytes() == skeleton_before
+
 
 def test_http_route(paper, tmp_path):
     config, ms = paper
@@ -457,9 +710,10 @@ def test_http_route(paper, tmp_path):
         res = c.get("/api/papers/x/skeleton").json()
         assert res["skeleton"]["thesis"] == "新方法更快"
         assert res["paras"]["intro-01"]["status"] == "warn" and res["paras"]["intro-01"]["issues"][0]["code"] == "stale"
-        assert [i["code"] for i in res["issues"]] == ["stale"]
+        assert [i["code"] for i in res["issues"]] == ["stale", "story_missing"]
         assert res["views"]["labels"]["r1"] == "主场 res-01：结果一很快" and len(res["views"]["by_question"]) == 2
-        assert [i["scope"] for i in res["views"]["issues"]] == ["段"] and res["views"]["reading"]["sections"] and res["views"]["map"]["columns"]
+        assert [i["scope"] for i in res["views"]["issues"]] == ["全文", "段"]
+        assert res["views"]["reading"]["sections"] and res["views"]["map"]["columns"]
         assert 'static/shell/apps/skeleton.js' in c.get("/").text
 
 
@@ -512,10 +766,22 @@ def test_blind_pack_and_compare(paper, capsys, tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8790") as c:
         assert c.get("/api/papers/x/skeleton/blind").json() == {"report": None}
 
+    (ms / "story.md").write_text("## 一句话主旨\n\n同样的代价可以覆盖更多情形。\n", encoding="utf-8")
+    code, out = run(capsys, "skeleton", "blind-compare", "--config", str(config), "--paper", "x", "--reader", str(path),
+                    "--state-dir", str(state))
+    assert code == 0
+    assert "- 读者：新方法更快\n- story.md 一句话主旨：同样的代价可以覆盖更多情形。\n- 重叠：0.0" in out
+    updated = json.loads((state / "x" / "skeleton" / "blind-main.json").read_text(encoding="utf-8"))
+    assert updated["thesis"] == {**saved["thesis"], "story": "同样的代价可以覆盖更多情形。", "overlap": 0.0}
+    assert updated["paras"] == saved["paras"]
+
 
 def test_check_blind_issues(paper, capsys, tmp_path):
     config, ms = paper
     skel = filled(ms)
+    text = f"## 一句话主旨\n\n{skel['thesis']}\n"
+    (ms / "story.md").write_text(text, encoding="utf-8")
+    skel["story_zh"] = fingerprint(text)
     (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
     state = tmp_path / "state"
     args = ("--config", str(config), "--paper", "x", "--state-dir", str(state))
@@ -606,8 +872,11 @@ def test_zoom(paper, capsys):
     (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
     z = lambda *a: run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", *a)[1]  # noqa: E731
     out = z("--level", "0")
-    assert out.startswith("# 全文\n主旨：新方法更快\n- Q1 计算量\n- Q2 泛化\n## 前置\n")
+    assert out.startswith("# 全文\n未写 story.md\n主旨：新方法更快\n- Q1 计算量\n- Q2 泛化\n## 前置\n")
     assert "## 引言\n- 问：为什么\n- 答：因为慢\n- 交：代价\n## 结果\n- 答：很快\n- 接：慢的原因\n" in out and "贡献" not in out
+    text = "## 一句话主旨\n\n新方法更快。\n\n## 不讲什么\n\n不讨论内存。\n"
+    (ms / "story.md").write_text(text, encoding="utf-8")
+    assert z("--level", "0", "--block", "全文") == "# 全文\n主旨文件（story.md）：\n" + text + "\n" + out.split("\n", 2)[2]
     listing = z("--level", "1")
     assert listing.startswith("level 1：6 块（编号 字数）\nfront ") and "\nsec:res-detail " in listing
     assert z("--level", "1", "--block", "sec:intro") == textwrap.dedent("""\
@@ -896,7 +1165,7 @@ def test_show_and_zoom_outline(paper, capsys):
     assert sk.views(skel)["by_question"][0]["text"] == "计算量"
     (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
     _, out = run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "0")
-    assert out.startswith("# 全文\n主旨：新方法更快 ｛分：F 方法 · Q1 同量级计算量 · Q2 泛化｝\n")
+    assert out.startswith("# 全文\n未写 story.md\n主旨：新方法更快 ｛分：F 方法 · Q1 同量级计算量 · Q2 泛化｝\n")
     assert "## 引言\n- 问：为什么\n- 答：因为慢\n- ｛分：慢 · Q1 同量级计算量｝ 〈支撑：F 方法〉\n" in out
     _, chapter = run(capsys, "skeleton", "zoom", "--config", str(config), "--paper", "x", "--level", "1", "--block", "sec:intro")
     assert "- 接自 F 方法\n" in chapter
@@ -1070,13 +1339,14 @@ def test_check_en_sentence_drop(paper, capsys):
     skel["sections"][1]["paras"][1]["sentences"][1].update(link="新方法", point=1)
     (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
     code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
-    assert json.loads(out)["issues"] == []   # 没有英文稿：不比
+    assert [i["code"] for i in json.loads(out)["issues"]] == ["story_missing"]   # 没有英文稿：不比
     write_en(ms)
     code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--json")
     issues = json.loads(out)["issues"]
     # intro-02：中文 3 句、英文 2 句（≤80%）提示；abs-01 中文 2 句、英文 2 句与 intro-01 不提示
-    assert [(i["level"], i["code"], i["para"]) for i in issues] == [("info", "en_sentence_drop", "intro-02")]
-    assert issues[0]["message"] == ("英文 2 句、中文 3 句：英文可能合并或删去了句子，核对衔接是否还在；"
+    assert [(i["level"], i["code"], i.get("para")) for i in issues] == [
+        ("warn", "story_missing", None), ("info", "en_sentence_drop", "intro-02")]
+    assert issues[1]["message"] == ("英文 2 句、中文 3 句：英文可能合并或删去了句子，核对衔接是否还在；"
                                     "骨架标了承接 / 要点的句：第 2 句（link “新方法”；要点 1）")
     assert code == 0                         # 只是 info
 
@@ -1123,7 +1393,7 @@ def test_refresh_previews_and_writes_only_requested_paragraph(paper, capsys):
     original = filled(ms)
     old = original["sections"][1]["paras"][1]
     old["sentences"] = [
-        {"hint": "它更快！", "role": "证据", "rel": "因此", "gist": "旧理由", "cites": ["r1"], "link": "旧计划", "point": 1},
+        {"hint": "它更快！", "role": "证据", "rel": "因此", "gist": "旧理由", "cites": ["r1"], "link": "旧计划", "point": 1, "answers": ["Q1"]},
         {"hint": "本句已删。", "role": "过渡", "gist": "旧句"},
     ]
     before = "# 保留文件说明\n" + yaml.safe_dump(original, allow_unicode=True, sort_keys=False)
@@ -1145,7 +1415,7 @@ def test_refresh_previews_and_writes_only_requested_paragraph(paper, capsys):
     assert result["zh"] == result["sentences_zh"] == old["zh"]
     assert len(result["sentences"]) == 3
     assert result["sentences"][0] == {"hint": "我们提出新方法；", "role": "", "gist": ""}
-    assert result["sentences"][1] == {k: v for k, v in old["sentences"][0].items() if k != "point"}
+    assert result["sentences"][1] == old["sentences"][0]  # 匹配上的旧句整条保留（含 point、answers）
 
     source = ms / "zh" / "sections" / "intro.tex"
     source.write_text(source.read_text(encoding="utf-8").replace("它更快！", "它更稳！"), encoding="utf-8")
@@ -1153,26 +1423,6 @@ def test_refresh_previews_and_writes_only_requested_paragraph(paper, capsys):
     same_count = sk.load(path)["sections"][1]["paras"][1]
     assert code == 0 and same_count["zh"] == same_count["sentences_zh"] != result["zh"]
     assert same_count["sentences"] == result["sentences"]
-
-
-@pytest.mark.parametrize("tail", ["    cites: [demo-a, demo-b]\n", "    cites: []\n", "    claim: |\n      试验说明。\n"])
-def test_refresh_preserves_yaml_boundaries(tmp_path, tail):
-    path = tmp_path / "skeleton.yaml"
-    prefix = "sections:\n- ref: sec:demo\n  paras:\n  - id: demo-01\n"
-    suffix = "  # 保留下一段\n  - id: demo-02\n"
-    path.write_text(prefix + tail + suffix, encoding="utf-8")
-    old = sk.load(path)["sections"][0]["paras"][0]
-    real = Para("demo-01", "demo.tex", 1, "这是示例句。", "zh")
-
-    sk.refresh(path, real, write=True)
-
-    source = path.read_text(encoding="utf-8")
-    assert source.startswith(prefix) and source.endswith(suffix)
-    first, second = sk.load(path)["sections"][0]["paras"]
-    assert first == {**old, "zh": real.sha, "sentences_zh": real.sha, "sentences": sk.sentence_template(real)}
-    assert second == {"id": "demo-02"}
-    if "cites" in old:
-        assert tail in source
 
 
 def test_refresh_rejects_inline_paragraph_list_before_writing(tmp_path):
@@ -1227,12 +1477,31 @@ def test_blind_pack_and_compare_en(paper, capsys, tmp_path):
     body = r"We propose a new method, and it is faster. See Section~\ref{sec:intro}."
     assert saved["fingerprints"] == {"intro-02": fingerprint(body)}
     code, out = run(capsys, "skeleton", "check", "--config", str(config), "--paper", "x", "--state-dir", str(state), "--json")
-    assert code == 0 and [i["code"] for i in json.loads(out)["issues"]] == ["en_sentence_drop"]
+    assert code == 0 and [i["code"] for i in json.loads(out)["issues"]] == ["story_missing", "en_sentence_drop"]
     app = create_app(configmod.load(config), "x", state)
     with TestClient(app, base_url="http://127.0.0.1:8790") as c:
         assert c.get("/api/papers/x/skeleton/blind?doc=main&lang=en").json()["report"] == saved
         assert c.get("/api/papers/x/skeleton/blind?doc=main").json() == {"report": None}
-        assert [i["code"] for i in c.get("/api/papers/x/skeleton").json()["issues"]] == ["en_sentence_drop"]
+        assert [i["code"] for i in c.get("/api/papers/x/skeleton").json()["issues"]] == ["story_missing", "en_sentence_drop"]
+@pytest.mark.parametrize("tail", ["    cites: [demo-a, demo-b]\n", "    cites: []\n", "    claim: |\n      试验说明。\n"])
+def test_refresh_preserves_yaml_boundaries(tmp_path, tail):
+    path = tmp_path / "skeleton.yaml"
+    prefix = "sections:\n- ref: sec:demo\n  paras:\n  - id: demo-01\n"
+    suffix = "  # 保留下一段\n  - id: demo-02\n"
+    path.write_text(prefix + tail + suffix, encoding="utf-8")
+    old = sk.load(path)["sections"][0]["paras"][0]
+    real = Para("demo-01", "demo.tex", 1, "这是示例句。", "zh")
+
+    sk.refresh(path, real, write=True)
+
+    source = path.read_text(encoding="utf-8")
+    assert source.startswith(prefix) and source.endswith(suffix)
+    first, second = sk.load(path)["sections"][0]["paras"]
+    assert first == {**old, "zh": real.sha}  # 没有句级计划：只换段指纹，不新建句块
+    assert second == {"id": "demo-02"}
+    if "cites" in old:
+        assert tail in source
+
 
 
 @pytest.mark.parametrize("sha", ["12345678", "01234567"])

@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from posixpath import normpath
+
+from ...providers import GitProvider
 
 MARKER = re.compile(r"^\s*%%¶\s+(\S+)")
-INPUT = re.compile(r"^\s*\\(?:input|include)\s*\{([^{}]+)\}")
+INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+DELETED = re.compile(r"^\s*%+.*?删除编号，不复用\]\s*([a-z]+-\d+)\s*([（(])")
+MERGED_INTO = re.compile(r"并入\s*([a-z]+-\d+)")
 HEADING = re.compile(r"^\s*\\((?:sub){0,2}section)\*?\s*\{")
 LEVELS = ("section", "subsection", "subsubsection")  # Section.level 1、2、3
 LABEL = re.compile(r"\\label\s*\{([^{}]*)\}")
@@ -81,13 +87,14 @@ def fingerprint(text: str) -> str:
     return hashlib.sha256(normalized(text).encode("utf-8")).hexdigest()[:8]
 
 
-def braced(text: str, start: int) -> tuple[str, int]:
-    """text[start] 为 "{"：返回花括号内的内容与右括号之后的位置（未闭合时取到行尾）。"""
+def braced(text: str, start: int, pair: str = "{}") -> tuple[str, int]:
+    """返回括号内的内容与右括号之后的位置（未闭合时取到行尾）。"""
     depth = 0
+    left, right = pair
     for i in range(start, len(text)):
-        if text[i] == "{" and text[i - 1] != "\\":
+        if text[i] == left and text[i - 1] != "\\":
             depth += 1
-        elif text[i] == "}" and text[i - 1] != "\\":
+        elif text[i] == right and text[i - 1] != "\\":
             depth -= 1
             if depth == 0:
                 return text[start + 1 : i], i + 1
@@ -204,39 +211,70 @@ def split_sentences(body: str, lang: str = "zh") -> list[str]:
 
 # ---------------------------------------------------------------------------- 节与段
 
-def _resolve(name: str, dirs: list[Path]) -> Path | None:
-    for d in dirs:
-        for cand in (d / name, d / f"{name}.tex"):
-            if cand.is_file():
-                return cand
-    return None
-
-
-def _structural(path: Path) -> bool:
-    """文件里有编号行或节标题时才展开（其余 \\input 留在段内）。"""
-    text = path.read_text(encoding="utf-8")
-    return any(MARKER.match(line) or HEADING.match(line) for line in text.splitlines())
-
-
-def _lines(path: Path, dirs: list[Path], base: Path, seen: set[Path]):
-    """按 \\input 顺序展开后的 (相对文件名, 行号, 行)；每个文件的末尾给一个 None 行作为段的边界。"""
-    seen.add(path.resolve())
-    rel = path.relative_to(base).as_posix() if path.is_relative_to(base) else str(path)
-    for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        m = INPUT.match(line)
-        target = _resolve(m[1].strip(), dirs) if m else None
-        if target and target.resolve() not in seen and _structural(target):
-            yield rel, no, None
-            yield from _lines(target, dirs, base, seen)
-            continue
-        yield rel, no, line
-    yield rel, 0, None
-
-
-def parse(main: Path, extra_dirs: list[Path] = (), lang: str = "zh") -> list[Section]:
-    """主文件 → 节列表（第一个节标题之前的段归入伪节 front）；lang 决定段的切句方式。"""
-    dirs = [main.parent, *extra_dirs]
+def _lines(main: Path, extra_dirs: Sequence[Path], *, provider: GitProvider | None = None, all_inputs: bool = False):
+    """按 \\input 顺序展开源码；None 是段的边界。查删除注释时也展开没有章节或编号的文件。"""
     base = main.parent
+    dirs = [base, *extra_dirs]
+    seen: set[Path] = set()
+
+    def key(path: Path) -> Path:
+        return Path(normpath(path.as_posix())) if provider else path.resolve()
+
+    def read(path: Path) -> list[str]:
+        text = provider.read(key(path).as_posix()) if provider else path.read_text(encoding="utf-8")
+        return text.splitlines()
+
+    def resolve(name: str) -> Path | None:
+        for d in dirs:
+            for cand in (d / name, d / f"{name}.tex"):
+                exists = provider.exists(key(cand).as_posix()) if provider else cand.is_file()
+                if exists:
+                    return cand
+        return None
+
+    def expand(path: Path, lines: list[str]):
+        seen.add(key(path))
+        rel = path.relative_to(base).as_posix() if path.is_relative_to(base) else str(path)
+        for no, line in enumerate(lines, 1):
+            if all_inputs:
+                inputs = INPUT.finditer(uncomment(line))
+            else:
+                m = INPUT.match(line.lstrip())
+                inputs = [m] if m else []
+            expanded = False
+            for m in inputs:
+                target = resolve(m[1].strip())
+                if target is None or key(target) in seen:
+                    continue
+                content = read(target)
+                if all_inputs or any(MARKER.match(s) or HEADING.match(s) for s in content):
+                    yield rel, no, None
+                    yield from expand(target, content)
+                    expanded = True
+            if not expanded:
+                yield rel, no, line
+        yield rel, 0, None
+
+    yield from expand(main, read(main))
+
+
+def merges(doc) -> dict[str, list[str]]:
+    """从中文主稿的删除注释提取各段并入过的旧编号，按源码出现顺序去重。"""
+    merged: dict[str, list[str]] = {}
+    for _, _, line in _lines(doc.root / doc.zh, [doc.root], all_inputs=True):
+        if line is None or not (m := DELETED.match(line)):
+            continue
+        note, _ = braced(line, m.start(2), "（）" if m[2] == "（" else "()")
+        for target in MERGED_INTO.findall(note):
+            srcs = merged.setdefault(target, [])
+            if m[1] not in srcs:
+                srcs.append(m[1])
+    return merged
+
+
+def parse(main: Path, extra_dirs: Sequence[Path] = (), lang: str = "zh", *,
+          provider: GitProvider | None = None) -> list[Section]:
+    """主文件 → 节列表（第一个节标题之前的段归入伪节 front）；lang 决定段的切句方式。"""
     sections = [Section(FRONT, "前置", 0)]
     cur: dict | None = None  # 正在收集的段：{id, file, line, body}
     pending_label: Section | None = None  # 刚见到标题、等它的 \label
@@ -247,7 +285,7 @@ def parse(main: Path, extra_dirs: list[Path] = (), lang: str = "zh") -> list[Sec
             sections[-1].paras.append(Para(cur["id"], cur["file"], cur["line"], "\n".join(cur["body"]), lang))
             cur = None
 
-    for rel, no, line in _lines(main, dirs, base, set()):
+    for rel, no, line in _lines(main, extra_dirs, provider=provider):
         if line is None:
             close()
             continue

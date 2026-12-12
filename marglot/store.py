@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -61,6 +61,16 @@ CREATE TABLE IF NOT EXISTS annotations (
 COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, status, reply, round, created_at, updated_at, author, "
            "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids, reply_by")
 
+SELECT_NOTES = """
+SELECT note.*, CASE WHEN note.parent_id IS NULL THEN
+    note.author != 'user' AND note.status = 'open' AND NOT EXISTS (
+        SELECT 1 FROM annotations AS child
+        WHERE child.paper = note.paper AND child.parent_id = note.id AND child.author = 'user'
+    )
+END AS awaiting_human
+FROM annotations AS note WHERE note.paper = ?
+"""
+
 READS_TABLE = """
 CREATE TABLE IF NOT EXISTS reads (
     paper TEXT NOT NULL,
@@ -106,6 +116,9 @@ class StoreError(ValueError):
 def note_from_row(row) -> dict:
     """行 → 批注字典：tags / para_ids 存成 JSON 文本，读出时还原成列表（para_ids 含 para_id 自己）。"""
     note = dict(row)
+    awaiting_human = note.pop("awaiting_human", None)
+    if awaiting_human is not None:
+        note["awaiting_human"] = bool(awaiting_human)
     for key in ("tags", "para_ids"):
         try:
             value = json.loads(note.get(key) or "[]")
@@ -246,6 +259,17 @@ class Store:
             ).fetchall()
             return [dict(row) for row in rows]
 
+    @staticmethod
+    def submitted_rounds(path: Path, paper: str) -> list[dict]:
+        """只读检查用：从现有批注库读取已提交轮次。"""
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute("SELECT * FROM rounds WHERE paper = ? AND submitted_at != '' ORDER BY round", (paper,))
+                return [dict(row) for row in rows]
+        except sqlite3.Error:
+            return []
+
     def submit_round(self, commit: str | None = None, sync_tag: str | None = None, note: str | None = None,
                      snapshot: str | None = None) -> dict:
         """提交当前轮。commit 是提交时的 HEAD；snapshot 是提交时稿件目录（含未提交改动）的快照提交，
@@ -349,9 +373,11 @@ class Store:
         """新建批注，返回 (批注, 是否新建)。
 
         1. 带 client_request_id 且 (paper, id) 已存在：返回已有那条；
-        2. 否则同论文、同段、同引文、同内容、同一轮且创建不到 DEDUPE_WINDOW_SECONDS 秒：视为重发，返回已有那条。
+        2. 否则同轮、同段、同引文、同内容、同作者、同父批注且创建不到 DEDUPE_WINDOW_SECONDS 秒：视为重发。
         """
         clean = self._validate(fields)
+        author = str(fields.get("author", "user"))[:40]
+        parent_id = fields.get("parent_id")
         rid = fields.get("client_request_id")
         if rid is not None and rid != "":
             rid = str(rid)
@@ -370,8 +396,8 @@ class Store:
             now_dt = datetime.now(timezone.utc)
             for row in conn.execute(
                 "SELECT * FROM annotations WHERE paper = ? AND doc = ? AND round = ? AND para_id = ? AND text = ? "
-                "AND COALESCE(quote, '') = ? ORDER BY id DESC",
-                (self.paper, clean["doc"], current["round"], clean["para_id"], clean["text"], quote or ""),
+                "AND COALESCE(quote, '') = ? AND author = ? AND parent_id IS ? ORDER BY id DESC",
+                (self.paper, clean["doc"], current["round"], clean["para_id"], clean["text"], quote or "", author, parent_id),
             ).fetchall():
                 try:
                     age = (now_dt - datetime.fromisoformat(row["created_at"])).total_seconds()
@@ -386,8 +412,8 @@ class Store:
                                             tags, para_ids)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (self.paper, clean["doc"], clean["para_id"], clean["lang"], clean["category"], quote, clean["text"],
-                 current["round"], stamp, stamp, str(fields.get("author") or "user")[:40], clean.get("zh_sha"),
-                 clean.get("en_sha"), rid, fields.get("parent_id"), clean.get("tags"), clean.get("para_ids")),
+                 current["round"], stamp, stamp, author, clean.get("zh_sha"),
+                 clean.get("en_sha"), rid, parent_id, clean.get("tags"), clean.get("para_ids")),
             )
             return self._get(conn, cur.lastrowid), True
 
@@ -404,10 +430,11 @@ class Store:
         return target
 
     def duplicate_groups(self) -> list[list[dict]]:
-        """疑似重复（只读）：同一轮、同段、同引文、同内容的批注，按 id 升序成组，只返回多于一条的组。"""
+        """同轮、同段、同引文、同内容、同作者、同父批注的重复批注，按 id 升序成组。"""
         groups: dict[tuple, list[dict]] = {}
         for note in self.list():
-            key = (note["round"], note["doc"], note["para_id"], note.get("quote") or "", note["text"], note.get("parent_id"))
+            key = (note["round"], note["doc"], note["para_id"], note.get("quote") or "", note["text"], note["author"],
+                   note["parent_id"])
             groups.setdefault(key, []).append(note)
         return [g for g in groups.values() if len(g) > 1]
 
@@ -433,23 +460,23 @@ class Store:
 
     def list(self, round: int | None = None, status: str | None = None, para_id: str | None = None,
              doc: str | None = None) -> list[dict]:
-        sql = "SELECT * FROM annotations WHERE paper = ?"
+        sql = SELECT_NOTES
         args: list = [self.paper]
         if doc:
-            sql += " AND doc = ?"
+            sql += " AND note.doc = ?"
             args.append(doc)
         if round is not None:
-            sql += " AND round = ?"
+            sql += " AND note.round = ?"
             args.append(round)
         if status:
             if status not in STATUSES:
                 raise StoreError(f"status 必须是 {'/'.join(STATUSES)}")
-            sql += " AND status = ?"
+            sql += " AND note.status = ?"
             args.append(status)
         if para_id:
-            sql += " AND para_id = ?"
+            sql += " AND note.para_id = ?"
             args.append(para_id)
-        sql += " ORDER BY id"
+        sql += " ORDER BY note.id"
         with self.connect() as conn:
             return [note_from_row(row) for row in conn.execute(sql, args).fetchall()]
 
@@ -483,9 +510,9 @@ class Store:
         """一条批注所在对话串：根批注在前，追问按编号升序。"""
         with self.connect() as conn:
             root = self._root(conn, self._get(conn, annotation_id))
-            rows = conn.execute("SELECT * FROM annotations WHERE paper = ? AND parent_id = ? ORDER BY id",
-                                (self.paper, root["id"])).fetchall()
-            return [root, *[note_from_row(r) for r in rows]]
+            rows = conn.execute(SELECT_NOTES + " AND (note.id = ? OR note.parent_id = ?) ORDER BY note.parent_id, note.id",
+                                (self.paper, root["id"], root["id"])).fetchall()
+            return [note_from_row(r) for r in rows]
 
     def accept(self, annotation_id: int) -> list[dict]:
         """用户接受统筹的处理：整串批注（根与追问）标为 closed，回复与历史原样保留。"""

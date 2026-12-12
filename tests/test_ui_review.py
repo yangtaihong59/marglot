@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
+from conftest import serve, single_doc_layout  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 from test_ui_shell import launch, open_shell, ws_state  # noqa: E402
 
 W1 = ".win[data-id=w1]"
@@ -90,6 +93,33 @@ def select_text(page, win: str) -> dict:
       }
       return null;
     }""", win)
+
+
+def test_key_c_opens_note_for_current_row_or_selection(live, browser):
+    """窗口键 c：没有选区时在当前段（悬停的段）开批注框，键不会打进文本框；有选区时批注选区。"""
+    url, *_ = live
+    ctx, page, errors = open_shell(browser, url)
+    set_view(page, W1, "zh")
+    r = row(W1, "res-02")
+    center(page, r)
+    page.hover(f"{r} .row-head")
+    page.keyboard.press("c")
+    form = f"{r} .note-editor"
+    page.wait_for_selector(form)
+    assert page.input_value(f"{form} textarea") == ""
+    page.keyboard.type("直接输入")  # 焦点已在文本框
+    assert page.input_value(f"{form} textarea") == "直接输入"
+    page.fill(f"{form} textarea", "")
+    page.keyboard.press("Escape")
+    assert page.locator(form).count() == 0
+    picked = select_text(page, W1)
+    page.keyboard.press("c")
+    editor = f'{row(W1, picked["pid"])} .note-editor'
+    page.wait_for_selector(editor)
+    assert page.inner_text(f"{editor} .ed-quote") == picked["text"]
+    page.keyboard.press("Escape")
+    assert errors == []
+    ctx.close()
 
 
 def test_selection_note_live_mark_and_two_windows_sync(live, browser):
@@ -189,7 +219,7 @@ def test_thread_followup_accept_and_note_diff(live, browser):
     center(page, card)
     assert "措辞" in page.inner_text(card)
     page.click(f"{card} .act-ndiff")
-    page.wait_for_selector(f"{card} .note-diff .nd-head, {card} .note-diff .muted", timeout=60000)
+    page.wait_for_selector(f"{card} .note-diff .diff, {card} .note-diff .muted", timeout=60000)
     page.click(f"{card} .act-redo")
     page.fill(f"{card} .followup-form textarea", "还是太长，再压一半")
     page.keyboard.press("Enter")
@@ -210,8 +240,68 @@ def test_thread_followup_accept_and_note_diff(live, browser):
     ctx.close()
 
 
-def test_tags_and_cross_paragraph_selection(live, browser):
-    """标签与跨段引文（离线草稿见 test_ui_apps）。"""
+def test_ai_notes_badges_filters_and_awaiting_human_jump(demo_cfg, tmp_path, browser):
+    from marglot.server import create_app
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    store = app.state.registry.store("demo")
+    first = store.create(para_id="intro-01", text="请确认实验对照组", author="Model A")
+    human = store.create(para_id="intro-02", text="请精简这段")
+    store.submit_round()
+    second = store.create(para_id="intro-03", text="请确认数字口径", author="Model B")
+    store.create(para_id="intro-03", text="补充说明", parent_id=second["id"], author="Model C")
+
+    server, thread, url = serve(app)
+    ctx = browser.new_context(viewport={"width": 1600, "height": 960}, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(url)
+        first_card = page.locator(f'{W1} .note[data-id="{first["id"]}"]')
+        second_card = page.locator(f'{W1} .note[data-id="{second["id"]}"]')
+        awaiting = page.locator("#awaiting-human-next")
+        expect(first_card.locator(".note-meta .ai-author")).to_have_text("AI · Model A")
+        expect(first_card.locator(".note-meta .st-awaiting-human")).to_have_text("待你看")
+        expect(first_card.get_by_role("button", name="再改")).to_be_visible()
+        expect(second_card.locator(".note-child .ai-author")).to_have_text("AI · Model C")
+        expect(page.locator("#nv-chip")).to_have_text("待处理 1")
+        expect(page.locator(f'{row(W1, "intro-01")} .note-count')).to_have_attribute(
+            "title", "1 条批注（待处理 0）；点击展开或收起本段批注",
+        )
+        expect(awaiting).to_have_text("待你看 2")
+
+        page.click("#pending-next")
+        expect(page.locator(f'{W1} .note.active')).to_have_attribute("data-id", str(human["id"]))
+        first_card.locator(".note-text").click()
+        for note in (second, first, second):
+            awaiting.click()
+            expect(page.locator(f'{W1} .note.active')).to_have_attribute("data-id", str(note["id"]))
+
+        second_card.get_by_role("button", name="接受").click()
+        expect(awaiting).to_have_text("待你看 1")
+        expect(second_card.locator(".note-child.st-closed")).to_be_visible()
+        expect(page.locator("#nv-chip")).to_have_text("待处理 1")
+
+        launch(page, "批注", keyboard=False)
+        page.select_option(".nl-status", label="待你看")
+        expect(page.locator(".nl-item")).to_have_count(1)
+        expect(page.locator(".nl-item .ai-author")).to_have_text("AI · Model A")
+        page.locator(".nl-item").click()
+        first_card.get_by_role("button", name="接受").click()
+        expect(awaiting).to_be_hidden()
+        expect(page.locator("#nv-chip")).to_have_text("待处理 1")
+        assert store.get(first["id"])["status"] == "closed"
+        assert errors == []
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_cross_paragraph_selection_and_no_tag_picker(live, browser):
+    """跨段引文；批注框只有文本框，没有分类标签选项（离线草稿见 test_ui_apps）。"""
     url, *_, store = live
     ctx, page, errors = open_shell(browser, url)
     set_view(page, W1, "zh")
@@ -230,13 +320,12 @@ def test_tags_and_cross_paragraph_selection(live, browser):
     form = f"{row(W1, a)} .note-editor"
     page.wait_for_selector(form)
     assert "跨 2 段" in page.inner_text(f"{form} .ed-span")
-    page.click(f'{form} .tag-pick[data-tag="逻辑"]')
-    page.click(f'{form} .tag-pick[data-tag="数据核对"]')
+    assert page.locator(f"{form} button[data-tag]").count() == 0
     page.fill(f"{form} textarea", "跨段批注")
     page.keyboard.press("Enter")
     page.wait_for_selector(f'{row(W1, a)} .note:has-text("跨段批注") .chip.span')
     sent = [n for n in store.list() if n["text"] == "跨段批注"]
-    assert len(sent) == 1 and sent[0]["para_ids"] == [a, b] and set(sent[0]["tags"]) == {"逻辑", "数据核对"}
+    assert len(sent) == 1 and sent[0]["para_ids"] == [a, b] and not sent[0]["tags"]
     assert errors == []
     ctx.close()
 
@@ -378,3 +467,33 @@ def test_title_drag_clears_and_blocks_text_selection(rich_url, browser):
     assert page.evaluate("getSelection().toString()") == ""
     assert errors == []
     ctx.close()
+
+
+def test_far_note_jump_lands_on_quote_after_lazy_render(live, browser):
+    """从文档顶部点很远处的批注：沿途公式与图渲染后变高，引文仍要落在窗口里（落地后跟着版面校正）。"""
+    url, *_, store = live
+    doc = json.loads(urllib.request.urlopen(url + "api/papers/example/document", timeout=60).read())
+    for r in reversed(doc["rows"]):
+        if r.get("type") == "block" and r.get("kind") == "para" and r.get("zh") and 'class="math' not in r["zh"]["html"]:
+            text = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", r["zh"]["html"]))
+            if len(text) > 30:
+                break
+    note = store.create(para_id=r["id"], lang="zh", quote=text[:10], text="远处的批注")
+    ctx, page, errors = open_shell(browser, url)
+    try:
+        card = f'{W1} .note[data-id="{note["id"]}"] .note-text'
+        page.wait_for_selector(card, state="attached")
+        page.evaluate(f"document.querySelector('{W1} .doc-root').parentElement.scrollTop = 0")
+        page.wait_for_timeout(500)
+        page.evaluate(f"document.querySelector('{card}').click()")
+        page.wait_for_timeout(2500)
+        box = page.evaluate(f"""() => {{
+            const s = document.querySelector('{W1} .doc-root').parentElement.getBoundingClientRect();
+            const m = document.querySelector('{W1} .qmark.active').getBoundingClientRect();
+            return [m.top - s.top, s.height];
+        }}""")
+        assert 0 <= box[0] <= box[1] - 20, box
+        assert not errors
+    finally:
+        store.delete(note["id"])
+        ctx.close()

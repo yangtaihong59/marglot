@@ -1,6 +1,7 @@
 // 文档扩展 reading-progress（已读数据在批注库的 /reads 接口）：逐段已读（按段落指纹，读后有改动按未读计）、
 // “标为已读”、未读标记、“读后有改动”徽标（有改动对比扩展时可点，原位显示标为已读时 → 现在的差异）、
 // 窗口键 u / p 跳到下一段 / 上一段未读、读完自动跳下一段（设置项）、筛选“未读”，并把阅读进度（含读后有改动段数）交给顶栏；
+// 窗口键 r 切换当前段已读 / 未读（读后有改动的段按未读，即重新标为已读）；标为已读时开着的本轮对比一并收起。
 // 窗口键 i 逐段过“读后有改动”的段：跳过去并原位展开读时 → 现在的差异，看完在差异说明行点“重新标为已读”。
 // 每个文档窗口一份；已读记录由同一论文的窗口共用（review.js），一个窗口标了已读，同一文档的其他窗口一起更新。
 // 进度与跳转的纯函数在 static/readscope.js。
@@ -8,6 +9,7 @@
 (function () {
   window.WmKeys.registerApp('KeyU', '下一段未读', { plugin: 'reading-progress' });
   window.WmKeys.registerApp('KeyP', '上一段未读', { plugin: 'reading-progress' });
+  window.WmKeys.registerApp('KeyR', '当前段已读 / 未读切换（标为已读时开着的对比一并收起）', { plugin: 'reading-progress' });
   window.WmKeys.registerApp('KeyI', '下一段读后有改动（展开标为已读时 → 现在的差异）', { plugin: 'reading-progress' });
   const READ_MARK = '<span class="badge read read-mark" hidden>已读</span>';
   const READ_MARK_BTN = '<button type="button" class="badge read read-mark act-readdiff" aria-expanded="false" hidden>已读</button>';
@@ -127,6 +129,15 @@
       } catch (err) { env.toast(err.message, true); }
     }
 
+    function toggleReadKey() {
+      const el = win.currentRow();
+      const row = el && win.rowOf(el);
+      if (!row || !countable(row)) { env.toast('这一块不计已读'); return; }
+      if (isRead(row)) { toggleRead(el, false); return; }
+      if (paraDiff() && el.dataset.manualDiff === '1') { el.dataset.manualDiff = ''; paraDiff().set(el, 'base', false); }
+      toggleRead(el, true);
+    }
+
     // 读后对比：找标为已读时的版本，在段落原位显示读时 → 现在的差异；找不到时在说明处给出原因。
     function setReadDiff(el, on, { manual = false } = {}) {
       const svc = paraDiff();
@@ -137,7 +148,7 @@
         const d = await env.api(`papers/${win.pid}/read-base?para=${encodeURIComponent(el.dataset.pid)}${docQ}`);
         const t = (v) => env.esc(env.fmtTime(v));
         const head = d.exact
-          ? `标为已读时（${t(d.read_at)}）→ 现在`
+          ? ''
           : `找不到标为已读时（${t(d.read_at)}）的那一版（当时有未提交改动、未记下版本），改为相对读之前最近一次提交` +
             `（${env.esc(String(d.base).slice(0, 7))}，${t(d.base_time)}）→ 现在，改动可能多于读后的改动`;
         return { base: d.base, head, actions: REREAD_BTN };
@@ -158,7 +169,7 @@
       rowBadges: () => (paraDiff() ? READ_MARK_BTN : READ_MARK),
       rowActions: () => READ_BTN,
       clicks: { '.act-read': (el) => toggleRead(el), '.act-reread': (el) => toggleRead(el, true), '.act-readdiff': (el) => toggleReadDiff(el) },
-      keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1), KeyI: () => jumpStale() },
+      keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1), KeyI: () => jumpStale(), KeyR: toggleReadKey },
       filters: [{
         key: 'unread', order: 30, control: { type: 'check', label: '未读' },
         test: (row) => countable(row) && !isRead(row), chip: () => '未读',

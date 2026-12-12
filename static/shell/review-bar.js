@@ -1,9 +1,9 @@
-// 顶栏的审阅部分：待处理批注（计数与 j / k 跳转按钮）、阅读进度环与未读跳转（u / p）、“N 段读后有改动”（i）、“提交批注 (n)”与提交对话框。
+// 顶栏的审阅部分：待处理与待你看的批注、阅读进度与未读跳转（u / p）、“N 段读后有改动”（i）、提交批注。
 // 进度与跳转跟随焦点文档窗口（焦点不在文档窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
 // “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有文档窗口也照常显示）。
 'use strict';
 (function () {
-  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
+  const { statusNames: STATUS_NAME, displayStatus } = window.Review;
   const env = window.Tiling.env;
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => env.esc(s);
@@ -18,7 +18,7 @@
     const pid = env.paper();
     const store = pid && env.review(pid);
     updateProgress(i);
-    updatePending(i, store);
+    updatePending(i);
     if (!store) { updateSubmit(null); return; }
     store.loadNotes().then(() => { if (env.paper() === pid) updateSubmit(store); }, (err) => env.toast(err.message, true));
   }
@@ -41,12 +41,18 @@
     stale.title = `${p.stale} 段在标为已读之后被改过（按未读计）。点击或按 i 逐段跳过去并展开“标为已读时 → 现在”的差异，看完点“重新标为已读”`;
   }
 
-  // 顶栏只说“还有几条已提交、等统筹处理”，并且只在有的时候出现。
-  function updatePending(i, store) {
-    const open = i && store ? store.notesOf(i.doc).filter((n) => n.status === 'open' && !store.editable(n)).length : 0;
+  // 待处理计已提交批注，待你看也计本轮批注。
+  function updatePending(i) {
+    const store = i && env.review(i.pid);
+    const notes = store ? store.notesOf(i.doc) : [];
+    const open = notes.filter((n) => displayStatus(n) === 'open' && !store.editable(n)).length;
     $('#pending-group').hidden = open === 0;
     $('#nv-chip').textContent = `待处理 ${open}`;
     $('#nv-chip').title = `已提交且待统筹处理 ${open} 条；j / k 在焦点窗口里逐条跳转`;
+    const awaiting = notes.filter((n) => n.awaiting_human).length;
+    const chip = $('#awaiting-human-next');
+    chip.hidden = awaiting === 0;
+    chip.textContent = `待你看 ${awaiting}`;
   }
 
   function updateSubmit(store) {
@@ -62,8 +68,11 @@
 
   // ---------------------------------------------------------------- 提交对话框
   const quoteHtml = (n) => (n.quote ? `<div class="sl-quote">“${esc(n.quote.length > 90 ? n.quote.slice(0, 90) + '…' : n.quote)}”</div>` : '');
-  const noteLine = (n) => `<div class="sl-note">${quoteHtml(n)}<div class="sl-text">${esc(n.text)}</div>` +
-    `<span class="sl-status st-${esc(n.status)}">#${n.id} · ${esc(STATUS_NAME[n.status] || n.status)}</span></div>`;
+  const noteLine = (n) => {
+    const status = displayStatus(n);
+    return `<div class="sl-note">${quoteHtml(n)}<div class="sl-text">${esc(n.text)}</div>` +
+      `<span class="sl-status st-${esc(status)}">#${n.id} · ${esc(STATUS_NAME[status] || status)}</span></div>`;
+  };
 
   // 焦点窗口的文档：按文档顺序、按段落分组，带所在小节。
   function roundNotesHtml(notes, rows, doc) {
@@ -111,7 +120,7 @@
     const all = store.notes.filter((n) => n.round === cur.round);
     const dialog = $('#submit-dialog');
     $('#submit-title').textContent = `提交第 ${cur.round} 轮批注（${all.length} 条）`;
-    const open = all.filter((n) => (n.doc || 'main') === i.doc && n.status === 'open').length;
+    const open = all.filter((n) => (n.doc || 'main') === i.doc && displayStatus(n) === 'open').length;
     $('#submit-desc').textContent = `提交后本轮批注锁定（不再能编辑或删除），统筹据此批量修改；其中待处理 ${open} 条。之后新加的批注进入第 ${cur.round + 1} 轮。`;
     const list = $('#submit-list');
     list.innerHTML = await submitListHtml(i, all);
@@ -158,6 +167,7 @@
     $('#submit-list').addEventListener('click', onListClick);
     $('#pending-prev').addEventListener('click', () => press('KeyK'));
     $('#pending-next').addEventListener('click', () => press('KeyJ'));
+    $('#awaiting-human-next').addEventListener('click', () => target()?.inst.win.part('notes').jumpAwaitingHuman());
     $('#unread-prev').addEventListener('click', () => press('KeyP'));
     $('#unread-next').addEventListener('click', () => press('KeyU'));
     $('#stale-next').addEventListener('click', () => press('KeyI'));

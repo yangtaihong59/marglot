@@ -22,6 +22,8 @@
     return `<span class="badge chg" title="相对对比基准 ${esc(view.data.header.base.ref)}">${label} · ${which}</span>`;
   }
 
+  window.WmKeys.registerApp('KeyD', '当前段的对比：打开 / 关闭', { plugin: 'diff-view' });
+  window.WmKeys.registerApp('Shift+KeyD', '关闭本窗口全部对比', { plugin: 'diff-view' });
   window.Tiling.docExt('diff-view', { attach: (win) => diffPart(win) });
 
   function diffPart(win) {
@@ -36,7 +38,8 @@
     const paraDiff = (pid, base) => env.api(`papers/${win.pid}/para-diff?para=${encodeURIComponent(pid)}&base=${encodeURIComponent(base)}${docQuery()}`);
 
     // ---------------------------------------------------------------- 段内对比
-    // 在各语言栏内放一份 .diff[data-key]（载入过的保留）；diff 为空时 legend 是说明（载入中、出错），下面照常显示正文。
+    // 在各语言栏内放一份 .diff[data-key]（载入过的保留）。legend 只放读者需要的话（载入中、出错、基准不准的提醒），
+    // 没有话也没有按钮时不出说明行；diff 为空时下面照常显示正文。
     // actions（按钮 HTML）只放一份：在看得见的那一栏（英文视图或缺中文时放英文栏，否则中文栏）的说明行末。
     function fillDiff(el, key, legend, diff, actions = '') {
       const row = win.rowOf(el);
@@ -54,11 +57,12 @@
         }
         const d = diff && diff[lang];
         const tail = lang === home ? actions : '';
-        div.innerHTML = d
-          ? `<div class="diff-legend">${legend}：<del class="d">删去</del> <ins class="d">新增</ins>${tail}</div>${d}`
-          : `<div class="diff-legend">${legend}${diff ? ' 无改动' : ''}${tail}</div>${row[lang].html}`;
+        const note = d ? legend : (legend || (diff ? '无改动' : ''));
+        div.innerHTML = (note || tail ? `<div class="diff-legend">${note}${tail}</div>` : '') + (d || row[lang].html);
       }
       win.renderMath(el);
+      const figs = env.exts.find((x) => x.figuresIn);
+      if (figs) figs.figuresIn(win.scroller, el);
     }
     const hasDiff = (el, key) => !!el.querySelector(`.cells > .cell > .diff[data-key="${key}"]`);
     function openDiff(el, key) {
@@ -72,7 +76,7 @@
     }
     function setDiff(el, on) {
       if (on) {
-        if (!hasDiff(el, 'base')) fillDiff(el, 'base', `相对 ${esc(baseRef())}`, win.rowOf(el).diff || {});
+        if (!hasDiff(el, 'base')) fillDiff(el, 'base', '', win.rowOf(el).diff || {});
         openDiff(el, 'base');
       } else if (isOpen(el, 'base')) openDiff(el, '');
     }
@@ -86,6 +90,26 @@
       const on = !isOpen(el, 'base');
       el.dataset.manualDiff = on ? '1' : '';
       setDiff(el, on);
+    }
+
+    // 窗口键 d：当前段开着对比就关，否则打开（本轮改过的段看本轮对比，只是读后有改动的段看读后对比）；Shift+D 全部关掉。
+    function closeRow(el) {
+      el.dataset.manualDiff = '';
+      el.dataset.manualReadDiff = '';
+      openDiff(el, '');
+    }
+    function toggleKey() {
+      const el = win.currentRow();
+      if (!el) return;
+      if (el.dataset.diff) { closeRow(el); return; }
+      const row = win.rowOf(el);
+      if (row.type !== 'block' || row.deleted || (!isChanged(row) && !isStale(row))) { env.toast('这一段没有可对比的改动'); return; }
+      toggleRow(el);
+    }
+    function closeAll() {
+      const open = win.rowEls().filter((el) => el.dataset.diff);
+      open.forEach(closeRow);
+      env.toast(open.length ? `已关闭 ${open.length} 处对比` : '没有打开的对比');
     }
 
     // 服务 paraDiff：在段落原位开合“某版本 → 现在”的对比。load() 返回 { base, head, actions }（head 为说明，actions 为说明行末的按钮，HTML）。
@@ -121,8 +145,7 @@
         const d = await paraDiff(note.para_id, base);
         const parts = ['zh', 'en'].filter((l) => d.diff && d.diff[l]).map((l) =>
           `<div class="nd-lang">${LANG_NAME[l]}</div><div class="diff">${d.diff[l]}</div>`);
-        box.innerHTML = `<div class="nd-head">第 ${note.round} 轮提交时（${esc(String(base).slice(0, 8))}）→ 现在：<del class="d">删去</del> <ins class="d">新增</ins></div>` +
-          (parts.join('') || '<div class="muted">该段自那一轮提交以来没有改动。</div>');
+        box.innerHTML = parts.join('') || '<div class="muted">该段自那一轮提交以来没有改动。</div>';
       } catch (err) {
         box.innerHTML = `<span class="warn">${esc(err.message)}</span>`;
       }
@@ -192,6 +215,7 @@
       rowBadges: badge,
       rowActions: (row) => (isChanged(row) ? DIFF_BTN : (isStale(row) ? READ_DIFF_BTN : '')),
       clicks: { '.act-diff': (el) => toggleRow(el) },
+      keys: { KeyD: toggleKey, 'Shift+KeyD': closeAll },
       noteActions(note) {
         const base = noteBase(note);
         return `<button class="link act-ndiff" type="button"${base ? '' : ' disabled'} title="${base ? `该段在第 ${note.round} 轮提交时（${esc(String(base).slice(0, 8))}）与现在的差异` : '本轮尚未提交，没有可对比的快照'}">改前 / 改后</button>`;

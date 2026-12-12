@@ -1,6 +1,6 @@
 """内置插件 export-md：批注导出（JSON + 按段落分组的 Markdown）、批量回复与重复批注合并。
 
-只提供命令行子命令 export / reply / dedupe（帮助文本与改造前相同）；实现仍在 ``marglot.exporting`` 与批注库。
+提供命令行子命令 export / reply / dedupe。
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ def add_export(sub, add_common) -> None:
     export.add_argument("--doc", default="all", help="只导出某个文档（main/supp/…），默认全部文档")
     export.add_argument("--round", default="latest", help="轮次：整数、latest（默认，最近提交的一轮）、current、all")
     export.add_argument("--status", default="all", help="open / addressed / declined / all（默认）")
+    export.add_argument("--include-ai-notes", action="store_true", help="同时导出「待你看」的批注（默认跳过）")
     export.add_argument("--out", type=Path, default=None, help="输出目录（默认 <state>/exports/）")
     export.add_argument("--print", dest="print_format", choices=("md", "json", "none"), default="none",
                         help="同时把 Markdown 或 JSON 打到标准输出")
@@ -38,7 +39,7 @@ def add_reply(sub, add_common) -> None:
 
 
 def add_dedupe(sub, add_common) -> None:
-    dedupe = sub.add_parser("dedupe", help="列出疑似重复批注（同轮、同段、同引文、同内容）；默认只读，--apply --yes 才合并")
+    dedupe = sub.add_parser("dedupe", help="列出疑似重复批注（同轮、同段、同引文、同内容、同作者、同父批注）；默认只读，--apply --yes 才合并")
     add_common(dedupe)
     dedupe.add_argument("--paper", required=True)
     dedupe.add_argument("--dry-run", action="store_true", help="只列出不修改（默认行为）")
@@ -49,16 +50,17 @@ def add_dedupe(sub, add_common) -> None:
 def export(cfg, paper, args) -> int:
     from ...document import build_doc
     from .exporting import export as do_export
-    from .exporting import resolve_round, write_export
+    from .exporting import resolve_round, select_notes, write_export
 
     store = storemod.open_store(paper, args.state_dir)
     doc_filter = None if args.doc in (None, "", "all") else paper.doc(args.doc).id
     known = paper.docs()[0]
     names = {d.id: d.name for d in known}
     rendered: dict = {d.id: None for d in known}
-    status = None if args.status in (None, "", "all") else args.status
-    wanted = {n["doc"] for n in store.list(round=resolve_round(store, args.round), status=status, doc=doc_filter)}
     if not args.no_locations:
+        status = None if args.status == "all" else args.status
+        selected = select_notes(store.list(), resolve_round(store, args.round), status, doc_filter, args.include_ai_notes)
+        wanted = {n["doc"] for n in selected}
         for did in [d for d in rendered if d in wanted]:
             try:
                 _, built = build_doc(cfg, paper, args.state_dir, doc=did)
@@ -66,7 +68,7 @@ def export(cfg, paper, args) -> int:
             except Exception as exc:  # noqa: BLE001 - 稿件渲染失败不影响导出批注本身
                 print(f"警告：{did} 渲染失败，导出不含该文档的段落位置：{exc}", file=sys.stderr)
     payload, md = do_export(store, rendered.get("main"), args.round, args.status, docs=rendered,
-                            doc_filter=doc_filter, doc_names=names)
+                            doc_filter=doc_filter, doc_names=names, include_ai_notes=args.include_ai_notes)
     out_dir = args.out or paper.state_dir(args.state_dir) / "exports"
     json_path, md_path = write_export(payload, md, out_dir)
     if args.print_format == "md":

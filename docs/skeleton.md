@@ -1,6 +1,6 @@
 # 论证骨架（插件 `skeleton`）
 
-把论文“全文 → 节 → 段 → 句”的论证骨架显式写成一个 YAML 文件：作者在网页应用“骨架”里看，AI 改稿前先读骨架、改完再对照。插件对稿件只读，骨架文件由人或 AI 编辑，网页只读。
+论文从作者手写的主旨文件出发，骨架用 YAML 展开全文、节、段、句的论证。作者和 AI 改稿时先读主旨与骨架。作者可在网页应用“骨架”里编辑主旨并查看骨架。
 
 ## 文件与位置
 
@@ -8,6 +8,18 @@
 - 文件名可在 `config.toml` 里改：`[plugins.skeleton] file = "skeleton.yaml"`。
 - 只对中文主稿写。段落编号取自中文源里的 `%%¶ <id>` 编号行，与 Marglot 网页上的段落编号一致。
 - schema：`marglot.skeleton.v1`。
+
+## 主旨文件
+
+开写前，作者在骨架同目录手写一份半页以内的 `story.md`。它决定骨架和正文的主线。写、改、审正文前，先读主旨文件，再对照骨架。对主旨有疑问或建议时，在批注或报告里与作者讨论，由作者修改文件。
+
+Markdown 必填标题是 `## 一句话主旨`，取其下第一段非空文字。模板还提供“写给谁、他们卡在哪”“故事怎么展开”“要回答的问题与预期答案”“不讲什么”“定调用语”。其余小标题可以省略、改名或增补。模板的填写提示放在 HTML 注释里。
+
+用 `skeleton story --paper P [--doc main]` 读全文，缺文件时退出码为 2。作者可以加 `--init` 创建模板，或在网页骨架应用的“主旨”视图点击“新建”。“主旨”与“文本”“导图”并列，显示全文；骨架待对齐时标签上有橙点。点击“编辑”后保存会立即刷新。还没有骨架文件时没有视图切换，主旨直接显示在提示上方。
+
+作者改了主旨后，先对照 `story.md` 核对并更新骨架的 `thesis`、`frame`、`questions`，再运行 `skeleton story --paper P --ack`。该命令把当前主旨文件的指纹写到骨架顶层 `story_zh`。文件缺失、未写一句话主旨、指纹待确认和词面差异分别由下表的四个 `story_*` 检查项提示。指纹待确认时，网页也显示“骨架待对齐”。
+
+接口 `GET /api/papers/{pid}/skeleton/story?doc=main` 返回 `text`、`thesis`、`fingerprint`、`acked`，缺文件时 `text` 为 `null`。同路径 `PUT` 接收 `{text}`，保存后返回同样的字段。`POST` 创建模板，文件存在时返回 409。
 
 ## 格式
 
@@ -64,6 +76,7 @@ sections:
 
 | 字段 | 格式 |
 |---|---|
+| `story_zh` | 骨架已对齐的主旨文件指纹，由 `skeleton story --ack` 更新 |
 | `frame` | 全文框架或方法的编号与文字，编号以 F 开头，可用 F、F1、F2 等 |
 | `questions` | 问题编号与问题文字，可写成 `{q: 问题, a: 全文答案}`，其中 `a` 选填 |
 | `parts` / `supports` | 全文 `parts` 只用已定义的 F / Q 编号。所有节（含 `summary: true`）的 `parts` 与 `supports` 可用局部分点文字或全局编号 |
@@ -163,9 +176,10 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 | 命令 | 说明 |
 |---|---|
+| `skeleton story --paper my-paper [--doc main] [--init \| --ack]` | 打印主旨全文。用 `--init` 新建模板，用 `--ack` 确认当前主旨指纹。MCP 对应 `skeleton` 工具的 `action: story` |
 | `skeleton trace --paper my-paper --para intro-01` | 按原文句序对照段与句的 `cites`、主场及正文的 `\ref` / `\eqref`。主场所在节的问题归属和该段所引各自列出。句级计划过期或句数不齐时显示现稿与段级映射 |
 | `skeleton zoom --paper my-paper --level 3 --block intro-01 --ends` | 保留原有句序、编号和骨架对照。纯文本不超过 28 字的句子完整显示，长句显示前 14 字…后 14 字 |
-| `skeleton refresh --paper my-paper --para intro-01 [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹，段列表 `paras` 采用块格式。句数变动时，保留提示相同的旧句的 `role`、`rel`、`gist`、`cites`、`link` |
+| `skeleton refresh --paper my-paper --para intro-01 [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹；没有句级计划的段只更新段指纹，不新建句块。句数变动时，提示相同的旧句整条保留（含 `point`、`answers`），只换 `hint` |
 
 `PYTHONPATH` 若带有无关路径，用 `env -u PYTHONPATH python -m marglot …`。
 
@@ -191,6 +205,10 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | warn | `sentence_count` | 骨架的句数与正文切出的句数不一致 |
 | warn | `missing_rel` | 非首句缺 rel |
 | warn | `stale` | 骨架过期：段指纹与正文不一致 |
+| warn | `story_missing` | 有骨架，缺少 `story.md` |
+| warn | `story_no_thesis` | `story.md` 缺少“一句话主旨”标题或标题下的正文 |
+| info | `story_stale` | 主旨已改：对照 story.md 核对 thesis、frame、questions，改完运行 skeleton story --ack |
+| info | `story_thesis_drift` | 一句话主旨与骨架 `thesis` 的字符二元组重叠小于 0.2，提示核对两者 |
 | info | `section_ref_drift` | 成文论证段在骨架与正文中的所属节 ref 不一致时，按骨架节与正文节的组合定位首段，供核对节标签 |
 | info | `sentences_stale` | 有句级计划，`sentences_zh` 缺失或与正文指纹不符。改写本段前先刷新 |
 | info | `part_alias` | 节的 `parts` / `supports` 自由文本与某个全局编号的框架、答案或问题文字的字符二元组重叠 ≥ 0.6，可考虑改用编号 |
@@ -217,18 +235,29 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 `list_only`、`unframed_parallel`、`takes_gives`、`question_lead` 等 info 提醒读者复核衔接。盲读的 warn 也只记录读者的阅读感受。是否改稿由读者结合上下文判断，觉得衔接自然即可保留原文。段的 `from` 由检查程序核对词表（词表外报 `unknown_rel`），实际承接由盲读核对。
 
+## 需整段重写的信号
+
+网页骨架和 `skeleton check` 会给出三种 info，供改稿前核对。
+
+- `many_points` 表示段内写了三个或更多要点。考虑拆段，或从要点出发整段重写。
+- `merged_para` 列出中文主稿的“删除编号，不复用”注释中明确写了“并入”本段的旧编号。“移入”表示搬动。二级和三级 `zoom` 以及 `trace` 的段头也会显示合并来源。
+- `reread` 表示相对最近两个已提交轮次中较早的那轮，当前正文已有至少三句改动。基准优先用该轮的稿件快照，旧轮次没有快照时用提交时的 Git HEAD。轮次不足或基准不可读时跳过该项。
+
+`blind-pack --reread` 只导出含 `reread` 或 `merged_para` 段的节，保留节内的阅读上下文，可以加 `--out` 分块。
+`zoom --level 1 --block <节 ref> --leads` 并排呈现节问和各论证段的第一句。沿段首句读一遍，由读者判断能否串起论证。
+
 ## 金字塔逐级审读（zoom）
 
 整篇骨架一次塞进上下文，判断力会被稀释。`zoom` 把骨架按高度切成块，一块一块看、每块记一两行结论，再把握全局：
 
 | level | 块 | 内容 |
 |---|---|---|
-| 0 | 全文（一块） | thesis 与 parts、问题列表、各顶层节的 question / answer / takes / gives / parts / supports；自身无问答、只有子节的顶层节（如“实验结果”）列出其子节的问答 |
+| 0 | 全文（一块） | `story.md` 全文、thesis 与 parts、问题列表、各顶层节的 question / answer / takes / gives / parts / supports；自身无问答、只有子节的顶层节（如“实验结果”）列出其子节的问答 |
 | 1 | 一节（节 ref） | 问答与承接、接自（takes_from 来源，默认上一个非旁支节）交出的东西、旁支标记、各段 role + claim + 承上 / 接 / 支撑、子节 answer、下一节接过（takes） |
 | 2 | 一段（段编号） | 本段 claim、上一段与下一段的 claim、每句 role / rel / link / gist |
 | 3 | 一段原文（段编号；待写段只标“待写，尚无正文”） | 逐句原文（与 blind-pack 同样去 LaTeX 噪声）配句号，每句下附骨架的 role / rel / gist，核对骨架与文字是否一致 |
 
-- 每块第一行是面包屑：主旨 → 所属问题 → 父节 answer（level 2、3 再加所在节 answer），只给上层的一句话，不带上层全文。
+- level 1–3 的块首面包屑依次显示主旨、所属问题和父节 answer，level 2、3 再加所在节 answer。各层取一句话。
 - 不给 `--block` 时列出该层全部块的编号与字数，便于按块逐个派读。level 1 的块超过约 2000 字时按段拆成 `ref@1`、`ref@2`…（重复块头，子节与下一节只在最后一块）。
 - 推荐顺序：level 0 看全文主线与各节分工 → 逐节 level 1 看段间推进 → 只对 level 1 有疑点或改动过的段下钻 level 2 / 3。
 
@@ -238,7 +267,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 1. `blind-pack`：阅读包 Markdown，依次是作答说明、正文（节编号 `§0` 为前置，其余按层级 `1`、`1.2`、`1.2.3`；段编号 `[intro-01]`；句号 〔1〕〔2〕… 与 check 的切句一致；引用写成 `[文献]` / `[编号]`，链接写成〔代码链接〕（`\codeurl`）/〔链接〕（`\url{…}`、`\resultsurl` 等无参数链接宏），`\href` 只留文字，其余格式命令去掉只留文字，数学原样；跳过图表块）和 JSON 作答模板。读者要答：全文在回答什么（`thesis`）；每节接住上一节什么、交出什么（`sections[].takes/gives`）；每段一句话要点（`gist`）与上一段的关系（`from`）；段内哪些相邻句读不出衔接（`breaks: [{sentence: 后一句号码, why}]`）；读着散的段（`loose`：理由）。
 2. 派一个没看过骨架、也不读 skeleton.yaml 的代理（或人）读阅读包，写 reader.json。大稿用 `--out` 分块导出：每节自身的段为一块（无段的父节不成块），超过约 2000 字按段拆成 `2.1@1`、`2.1@2`…；块头只给节路径（标题取自正文）与上文末句，不给任何骨架内容；分块模板不问 thesis，拆开的节首块答 takes、末块答 gives。每块派一个读者，各自的作答一并交给 `blind-compare`（多次 `--reader`，按节合并 takes / gives，段依次连接）。
-3. `blind-compare`：报告按“全文 → 节间 → 段间 → 段内”排列：全文主旨对照；读者填了承接的节，与骨架的 takes / gives（没写时给 question / answer）并排；每段读者要点与骨架 claim 并排，按字符二元组重叠升序（只作排序参考，越靠前越可能不同），附读者与骨架的“承上”关系；读者标为断裂的相邻句（附前后句原文、骨架该句的 rel 与 link）；读者说读得散的段（附骨架 claim 与句间 rel）。报告写入状态目录后，在网页重新载入即可通过“盲读对照”叠加显示。
+3. `blind-compare`：全文先与 `story.md` 的一句话主旨对照，未写时用骨架 `thesis`，报告标明来源。读者填了承接的节，与骨架的 takes / gives（没写时给 question / answer）并排；每段读者要点与骨架 claim 并排，按字符二元组重叠升序（只作排序参考，越靠前越可能不同），附读者与骨架的“承上”关系；读者标为断裂的相邻句（附前后句原文、骨架该句的 rel 与 link）；读者说读得散的段（附骨架 claim 与句间 rel）。报告写入状态目录后，在网页重新载入即可通过“盲读对照”叠加显示。
 4. `skeleton check` 和网页共用最近一次中文盲读的问题。报告的 `fingerprints` 按段编号记录正文指纹，取自生成报告时的稿件。指纹相同或旧报告缺少指纹时，读着散和句间断裂报 warn。指纹变动后，问题降为 info，显示“盲读（已改，待重新盲读）”。改稿后重新出阅读包、盲读并运行 `blind-compare`，覆盖旧报告后按新作答更新清单。断裂圆点可标在后一句上，缺对应的逐句骨架时标在段上。词面重叠只用于对照排序与叠加提示。
 
 **英文盲读（`--lang en`，只在里程碑跑）**：骨架只按中文写，英文由同步代理逐段翻译；同步或压页时删掉衔接句、合并句子，骨架在英文侧就失效了。`check` 的 `en_sentence_drop` 每轮都能低成本地点出可疑段；英文盲读贵，只在里程碑跑：投稿前、大改后整体同步英文之后。不每轮跑。

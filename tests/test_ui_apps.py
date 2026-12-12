@@ -176,6 +176,13 @@ def test_notes_list_jumps_to_window_and_paragraph(live_url, browser):
     assert page.locator(item).count() == 0
     page.select_option(".win .notes-pane .nl-status", "")
     assert page.locator(item).count() == 1
+    # “上一轮”：只看最近一次已提交轮次的批注
+    prev = '.win .notes-pane .nl-item:has-text("上一轮 UI 测试批注")'
+    page.select_option(".win .notes-pane .nl-round", "prev")
+    page.wait_for_selector(prev)
+    assert page.locator(item).count() == 0
+    page.select_option(".win .notes-pane .nl-round", "focus")
+    page.wait_for_selector(item)
     assert errors == []
     ctx.close()
 

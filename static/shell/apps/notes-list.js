@@ -1,10 +1,10 @@
 // 应用“批注”（插件 rail）：当前工作区论文的全部批注总览，按文档分组、按正文顺序排，
-// 上方可按轮次与状态筛选（默认“本轮 + 待处理”，与文档窗口的批注显示默认一致）。点一条批注：
+// 上方可按轮次与状态筛选（“上一轮”为最近一次已提交的轮次，方便看最近一次修改；默认“本轮 + 待处理”，与文档窗口的批注显示默认一致）。点一条批注：
 // 在这个工作区里打开着该文档的窗口里跳到这条批注（没有则在旁边新开），临时显示被窗口筛选隐藏的卡片并闪一下引文。
 'use strict';
 (function () {
-  const STATUS_NAME = { open: '待处理', addressed: '已处理', declined: '不采纳', closed: '已接受' };
-  const ROUNDS = [['focus', '本轮 + 待处理'], ['cur', '仅本轮'], ['all', '全部轮次']];
+  const { statusNames: STATUS_NAME, displayStatus } = window.Review;
+  const ROUNDS = [['focus', '本轮 + 待处理'], ['cur', '仅本轮'], ['prev', '上一轮'], ['all', '全部轮次']];
   const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
 
   window.Tiling.app('notes', {
@@ -37,9 +37,10 @@
 
     function shown(n, store) {
       const cur = (store.currentRound() || {}).round;
+      const prev = Math.max(0, ...store.rounds.filter((r) => r.submitted_at).map((r) => r.round));
       const inRound = view.round === 'all' || (/^\d+$/.test(view.round) ? n.round === +view.round
-        : view.round === 'cur' ? n.round === cur : n.round === cur || n.status === 'open');
-      return inRound && (!view.status || n.status === view.status);
+        : view.round === 'cur' ? n.round === cur : view.round === 'prev' ? n.round === prev : n.round === cur || n.status === 'open');
+      return inRound && (!view.status || displayStatus(n) === view.status);
     }
 
     // 一个文档里的批注按正文顺序（该文档已载入时用它的行顺序，否则按段落编号）。
@@ -69,8 +70,10 @@
       return new Map(data.rows.map((r, i) => [r.id || r.key, i]));
     }
     function itemHtml(n, replies) {
+      const status = displayStatus(n);
+      const author = n.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(n.author)}</span>`;
       return `<button type="button" class="nl-item st-${n.status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
-        `<span class="nl-meta"><span class="chip st-${n.status}">${STATUS_NAME[n.status] || n.status}</span>` +
+        `<span class="nl-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>${author}` +
         `<span class="nl-para">${esc(n.para_id)}</span><span class="muted">#${n.id} · 第 ${n.round} 轮${replies ? ` · 追问 ${replies}` : ''}</span></span>` +
         (n.quote ? `<span class="nl-quote">“${esc(clip(n.quote, 60))}”</span>` : '') +
         `<span class="nl-text">${esc(clip(n.text, 120))}</span></button>`;

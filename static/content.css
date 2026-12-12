@@ -291,6 +291,13 @@ button.bar-chip:hover { background: var(--fill-2); color: var(--text); }
   font-variant-numeric: tabular-nums;
 }
 .nv-chip:hover { color: var(--text); background: var(--fill-2); }
+.awaiting-human-chip, .awaiting-human-chip:hover {
+  color: var(--ai-note);
+  background: color-mix(in srgb, var(--ai-note) var(--soft), transparent);
+  padding-inline: var(--s-2);
+  flex-shrink: 0;
+}
+.awaiting-human-chip:hover { background: color-mix(in srgb, var(--ai-note) calc(var(--soft) + 6%), transparent); }
 /* “N 段读后有改动”：标为已读后又被改过的段，橙色提示；手机上用短文字 */
 .stale-chip, .stale-chip:hover { margin-left: var(--s-1); color: var(--orange); background: color-mix(in srgb, var(--orange) var(--soft), transparent); }
 .stale-chip .lbl-short { display: none; }
@@ -792,6 +799,8 @@ table.tex-table .table-wrap { margin: 0; }
   transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
 }
 .note:hover { background: var(--fill-2); }
+.note.ai-note { background: color-mix(in srgb, var(--ai-note) var(--soft), var(--surface)); }
+.note.ai-note:hover { background: color-mix(in srgb, var(--ai-note) calc(var(--soft) + 4%), var(--surface)); }
 .note.st-addressed, .note.st-declined, .note.st-closed { color: var(--text-2); }
 .note.active { box-shadow: 0 0 0 2px var(--accent); }
 /* 段下批注卡与段落共用内容边界 */
@@ -811,11 +820,12 @@ table.tex-table .table-wrap { margin: 0; }
   padding: 0;
   white-space: nowrap;
 }
-.chip.st-open, .chip.st-addressed, .chip.st-declined, .chip.st-closed { color: color-mix(in srgb, var(--badge-c) 88%, var(--text)); font-weight: 600; }
-.chip.st-open::before, .chip.st-addressed::before, .chip.st-declined::before, .chip.st-closed::before {
+.chip.st-open, .chip.st-awaiting-human, .chip.st-addressed, .chip.st-declined, .chip.st-closed { color: color-mix(in srgb, var(--badge-c) 88%, var(--text)); font-weight: 600; }
+.chip.st-open::before, .chip.st-awaiting-human::before, .chip.st-addressed::before, .chip.st-declined::before, .chip.st-closed::before {
   content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--badge-dot, var(--badge-c));
 }
 .chip.st-open { --badge-c: var(--orange); --badge-dot: var(--dot-orange); }
+.chip.st-awaiting-human { --badge-c: var(--ai-note); }
 .chip.st-addressed { --badge-c: var(--green); --badge-dot: var(--dot-green); }
 .chip.st-declined { --badge-c: var(--gray); --badge-dot: var(--dot-gray); }
 .chip.st-closed { --badge-c: var(--gray); --badge-dot: var(--dot-gray); }
@@ -823,6 +833,15 @@ table.tex-table .table-wrap { margin: 0; }
 .chip.locked { color: var(--faint); }
 .chip.locked svg { display: block; }
 .chip.stale, .chip.span { color: var(--muted); font-weight: 400; }
+.chip.ai-author {
+  background: color-mix(in srgb, var(--ai-note) var(--soft), transparent);
+  color: var(--ai-note);
+  border-radius: var(--r-sm);
+  padding-inline: var(--s-1);
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .flags { display: inline-flex; gap: var(--s-2); flex-wrap: wrap; }
 .note blockquote, .ed-quote {
   margin: var(--s-2) 0 var(--s-1);
@@ -859,6 +878,8 @@ table.tex-table .table-wrap { margin: 0; }
 
 /* 对话串、接受/再改、改前改后、标签 */
 .note-child { margin-top: var(--s-3); padding: var(--s-1) 0 0 var(--s-3); border-left: 2px solid var(--sep-strong); }
+.note-child.ai-note { border-left-color: var(--ai-note); }
+.note-child.ai-note .nc-meta { flex-wrap: wrap; }
 .nc-meta { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-12); color: var(--muted); }
 .note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); margin-top: var(--s-2); min-height: 22px; font-size: var(--t-12); color: var(--muted); }
 .note-actions .btn.small { padding: 0 var(--s-3); }
@@ -875,11 +896,10 @@ table.tex-table .table-wrap { margin: 0; }
   overflow: auto;
   cursor: auto;
 }
-.nd-head { font-size: var(--t-12); color: var(--muted); margin-bottom: var(--s-1); }
 .nd-lang { font: 600 var(--t-11) var(--ui); color: var(--muted); margin: var(--s-2) 0 2px; }
-.note-tags, .ed-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.note-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .note-tags { display: inline-flex; }
-.tagchip, .tag-pick {
+.tagchip {
   font: 500 var(--t-12)/20px var(--ui);
   padding: 0 var(--s-2);
   border-radius: var(--r-pill);
@@ -887,9 +907,6 @@ table.tex-table .table-wrap { margin: 0; }
   color: var(--text-2);
   background: var(--fill-2);
 }
-.tag-pick { cursor: pointer; line-height: 24px; transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
-.tag-pick:hover { background: var(--fill-3); }
-.tag-pick[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 .ed-span { font-size: var(--t-12); color: var(--accent); overflow-wrap: anywhere; }
 
 /* 编辑框 */
@@ -1029,6 +1046,7 @@ dialog p { margin: 0 0 var(--s-2); }
 .sl-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sl-status { font-size: var(--t-11); color: var(--faint); }
 .sl-status.st-open { color: var(--orange); }
+.sl-status.st-awaiting-human { color: var(--ai-note); }
 .sl-doc h4 { margin: var(--s-3) 0 var(--s-1); font-size: var(--t-13); font-weight: 600; }
 .block-label { display: grid; gap: var(--s-2); font-size: var(--t-13); color: var(--muted); margin-top: var(--s-4); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-5); }
@@ -1212,8 +1230,6 @@ dialog p { margin: 0 0 var(--s-2); }
   .note-editor .ed-actions { display: none; }
   .note-editor textarea { font-size: 17px; min-height: 120px; padding: var(--s-3); }
   .note-editor .ed-quote { font-size: var(--t-14); max-height: 4.8em; }
-  .tag-pick { min-height: 36px; padding: 0 14px; font-size: var(--t-14); line-height: 36px; }
-  .ed-tags { gap: var(--s-2); }
 
   /* 提交对话框、提示 */
   #submit-dialog .submit-list { max-height: 40dvh; }
@@ -1291,7 +1307,6 @@ dialog p { margin: 0 0 var(--s-2); }
 
   .set-foot .link, .set-note .link, .docs-panel .link { min-height: 44px; display: inline-flex; align-items: center; padding: 0 var(--s-2); }
   .ed-head .btn { min-width: 64px; }
-  .tag-pick { min-height: 44px; line-height: 44px; padding: 0 var(--s-4); font-size: var(--t-15); }
 
   dialog .dialog-actions .btn { height: 48px; }
   #toast { max-width: min(560px, calc(100vw - 64px)); }
