@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-ACTIONS = ("layout", "open", "goto", "workspace", "focus", "close", "view")
+ACTIONS = ("layout", "open", "goto", "workspace", "focus", "close", "close-workspace", "view")
 TIMEOUT = 5.0     # 秒：等页面应答
 HEARTBEAT = 15.0  # 秒：SSE 空闲时发注释行，断开的连接借此及时发现
 

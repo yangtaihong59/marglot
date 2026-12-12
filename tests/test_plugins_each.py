@@ -118,4 +118,4 @@ def test_help_text_independent_of_plugins(plugins_off, capsys):
     with pytest.raises(SystemExit):
         cli.main(["--help"])
     full = capsys.readouterr().out
-    assert "{serve,export,reply,rebuild,dedupe,init-docs,evidence,skeleton,note,round,reads,ui,list,plugins,mcp}" in full
+    assert "{serve,export,reply,rebuild,dedupe,init-docs,evidence,skeleton,note,round,reads,ui,list,doctor,plugins,mcp}" in full

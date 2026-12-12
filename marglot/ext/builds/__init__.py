@@ -18,7 +18,7 @@ def _status(paper, doc, state_dir, parsed) -> dict:
 def _setup(ctx: PluginContext) -> None:
     ctx.allow_tools(ctx.config.get("tools", []))  # [plugins.builds] tools = ["make", …]：追加允许的编译命令
     ctx.add_hook("doc.status", _status)
-    ctx.add_hook("doc.compile", lambda paper, doc, state_dir: builds.compile_doc(paper, doc, state_dir, run=ctx.run_tool))
+    ctx.add_hook("doc.compile", lambda paper, doc, state_dir, langs=None: builds.compile_doc(paper, doc, state_dir, run=ctx.run_tool, langs=langs))
 
 
 BUILDS = Plugin(

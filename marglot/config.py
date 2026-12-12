@@ -299,7 +299,7 @@ def guess_docs(paper: PaperConfig) -> list[DocConfig]:
 def declaration_toml(paper: PaperConfig) -> str:
     """把当前（猜测或声明的）文档清单写成 paper-review.toml 文本，供用户固定下来。"""
     docs, _ = paper.docs()
-    lines = [f"# {paper.name} 的审阅文档清单（tools/paper-review 读取）。路径相对本论文目录。",
+    lines = [f"# {paper.name} 的Marglot 审阅文档清单。路径相对本论文目录。",
              "# id 是批注库的 doc 维度，定下后不要改；kind 取 " + " / ".join(DOC_KINDS) + "；",
              "# zh / en 为主文件（相对 root，可只有一侧）；build 为可选的按语言编译命令（在主文件所在目录运行，",
              "# 不经 shell）；sync 表示参与 zh_en_sync 同步检查；page_limit 可选。", ""]
@@ -530,10 +530,17 @@ class Config:
 
 
 def load(path: Path | None = None, repo: Path | None = None) -> Config:
-    """repo 不给时取 config.toml 的 repo（相对配置文件所在目录）。"""
+    """读取配置。指定 repo 优先，其次取配置文件里的 repo（相对配置文件）。
+
+    安装后缺省配置文件不存在时，用内置配置并以当前目录为默认仓库。"""
     path = (path or DEFAULT_CONFIG).resolve()
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    repo = (repo or (path.parent / data.get("repo", "../.."))).resolve()
+    if path.is_file():
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        repo = (repo or (path.parent / data.get("repo", "../.."))).resolve()
+    elif path == DEFAULT_CONFIG.resolve():
+        data, repo = {}, (repo or Path.cwd()).resolve()
+    else:
+        raise FileNotFoundError(f"配置文件不存在：{path}")
     server = data.get("server", {})
     defaults = dict(data.get("defaults", {}))
     papers = []

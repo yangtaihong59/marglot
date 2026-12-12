@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marglot"
+dynamic = ["version"]
+description = "Marglot · 朱批：本机中英双语论文审阅网页工具"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "playwright>=1.40",
+    "ruff==0.15.21",
+]
+
+[project.scripts]
+marglot = "marglot.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "marglot.__version__" }
+
+# 前端资源留在仓库的 static/（不搬目录），打包时映射为 marglot.static，装好后位于 marglot/static。
+# 新增带 __init__.py 的插件子包、或 static/ 下新增目录时在此登记（tests/test_packaging.py 会核对）。
+[tool.setuptools]
+packages = [
+    "marglot",
+    "marglot.ext",
+    "marglot.ext.block_edit",
+    "marglot.ext.builds",
+    "marglot.ext.evidence",
+    "marglot.ext.export_md",
+    "marglot.ext.figures",
+    "marglot.ext.floats",
+    "marglot.ext.latex",
+    "marglot.ext.pages",
+    "marglot.ext.pdf_view",
+    "marglot.ext.skeleton",
+    "marglot.ext.zh_en_sync",
+    "marglot.static",
+    "marglot.static.shell",
+    "marglot.static.shell.apps",
+    "marglot.static.shell.ext",
+    "marglot.static.vendor",
+    "marglot.static.vendor.codemirror",
+    "marglot.static.vendor.katex",
+    "marglot.static.vendor.katex.fonts",
+    "marglot.static.vendor.pdfjs",
+    "marglot.static.vendor.pdfjs.images",
+    "paper_review",
+]
+
+[tool.setuptools.package-dir]
+"marglot.static" = "static"
+
+[tool.setuptools.package-data]
+"marglot.static" = ["**/*"]

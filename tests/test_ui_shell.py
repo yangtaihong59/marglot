@@ -159,6 +159,22 @@ def test_keymap_overrides(core):
     assert out["caps"] == [["⌥", "Shift", "H"], ["?"], ["Alt", "3"]]
 
 
+
+def test_close_workspace_removes_everything(core):
+    out = js(core, THREE + """
+      let t = C.updateWorkspace(s, 1, (w) => C.toggleFullscreen(C.floatWindow(w, 'w3', {x: 5, y: 6, w: 300, h: 200}), 'w1'));   // 1：平铺 w1 w2 + 浮动 w3，w1 全屏
+      t = C.setPaper(t, 1, 'demo');
+      t = C.moveToWorkspace(C.openWindow(t, 'doc', {}, {area}).state, 'w4', 2, area, 10);   // 2：w4
+      t = C.switchWorkspace(t, 1);
+      const before = JSON.stringify(t);
+      const closed = C.closeWorkspace(t, 1);
+      return {r: closed, unchanged: JSON.stringify(t) === before, empty: C.emptyWorkspace(), windows: Object.keys(closed.windows),
+              orphan: Object.keys(closed.windows).filter((id) => C.workspaceOf(closed, id) == null), ws2: closed.workspaces[2]};""")
+    assert out["r"]["workspaces"]["1"] == out["empty"] and out["r"]["workspaces"]["1"]["paper"] is None
+    assert out["windows"] == ["w4"] and out["orphan"] == [] and out["ws2"]["tree"] == {"win": "w4"}
+    assert out["unchanged"] and out["r"]["active"] == 1
+
+
 # ---------------------------------------------------------------- 浏览器端（真实服务）
 
 def open_shell(browser, live_url, *, single=True, paper="example", **context):
@@ -481,5 +497,52 @@ def test_settings_button_floats_launcher_tiles(browser, live_url):
     page.wait_for_selector(".win .settings-pane")
     st = ws_state(page)
     assert st["floats"] == [] and len(page.evaluate("Object.keys(Tiling.state.windows)")) == 2, "启动器 Enter/点击平铺"
+    assert errors == []
+    ctx.close()
+
+
+def test_workspace_close_button_and_undo(browser, rich_url):
+    """顶栏编号悬停出 ×：空工作区没有；点 × 关闭整个工作区且不切换、不触发拖动排序；提示里“撤销”恢复。"""
+    ctx, page, errors = open_shell(browser, rich_url, paper="demo")
+    launch(page, "补充材料")                      # 1：w1 + w2，绑定 demo
+    page.keyboard.press("Alt+Shift+Digit2")      # w2 移到 2（跟过去）
+    page.keyboard.press("Alt+Digit1")
+    dot1, dot2, dot3 = ('#ws-list [data-ws="%d"]' % n for n in (1, 2, 3))
+    assert page.locator(f"{dot3} .ws-close").count() == 0, "空工作区不出 ×"
+    assert not page.locator(f"{dot2} .ws-close").is_visible(), "不悬停不显示"
+    width = page.locator(dot2).bounding_box()["width"]
+    page.hover(dot2)
+    assert page.locator(f"{dot2} .ws-close").is_visible() and page.locator(dot2).bounding_box()["width"] == width
+    assert page.get_attribute(f"{dot2} .ws-close", "aria-label") == "关闭工作区 2"
+
+    # 点 2 的 ×：关掉它的窗口与论文，仍停在工作区 1
+    page.click(f"{dot2} .ws-close")
+    assert page.evaluate("Tiling.state.active") == 1 and ws_state(page, 2)["paper"] is None
+    assert ws_state(page, 2)["tree"] is None and "w2" not in page.evaluate("Object.keys(Tiling.state.windows)")
+    assert "已关闭工作区 2（1 个窗口）" in page.inner_text("#toast")
+    page.click("#toast button")
+    assert ws_state(page, 2)["paper"] == "demo" and ws_state(page, 2)["focus"] == "w2"
+    assert page.evaluate("Tiling.state.windows.w2.app") == "doc" and page.evaluate("Tiling.state.active") == 1
+
+    # 当前工作区：留在原地成空工作区，不弹启动器；撤销后窗口重新实例化
+    page.hover(dot1)
+    page.click(f"{dot1} .ws-close")
+    assert page.evaluate("Tiling.state.active") == 1 and ws_state(page)["paper"] is None and ws_state(page)["tree"] is None
+    assert page.locator("#launcher").is_hidden() and page.locator(f"{dot1} .ws-close").count() == 0
+    page.click("#toast button")
+    page.wait_for_selector(".win[data-id=w1] .row")
+    assert ws_state(page)["paper"] == "demo" and page.evaluate("Object.keys(Tiling.state.windows).length") == 2
+
+    # 在 × 上按下再拖开不触发排序
+    snap = "JSON.stringify(Object.entries(Tiling.state.workspaces).map(([n, w]) => [n, w.paper]))"
+    order = page.evaluate(snap)
+    page.hover(dot2)
+    b = page.locator(f"{dot2} .ws-close").bounding_box()
+    page.mouse.move(b["x"] + 6, b["y"] + 6)
+    page.mouse.down()
+    page.mouse.move(b["x"] - 120, b["y"] + 6, steps=6)
+    page.mouse.up()
+    assert page.evaluate("document.body.classList.contains('ws-reordering')") is False
+    assert page.evaluate(snap) == order
     assert errors == []
     ctx.close()

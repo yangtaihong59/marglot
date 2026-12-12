@@ -14,7 +14,7 @@
   const LANG_NAME = { zh: '中文', en: '英文' };
   const EDIT_BTN = '<button class="btn ghost act-source" type="button" title="编辑这一块的 LaTeX 源码（s）">源码</button>';
   const DEBOUNCE_MS = 300;
-  const POLL_MS = 3000;
+  const POLL_MS = 1000;
   const env = window.Tiling.env;
   const LIVE = new Set();     // 打开着的编辑器（离开页面前检查草稿）
   const told = new Set();     // 已提示过的“不能自动编译”的原因（每页只提示一次）
@@ -24,34 +24,52 @@
     if ([...LIVE].some((h) => h.dirty())) { ev.preventDefault(); ev.returnValue = ''; }
   });
 
-  // 保存后的自动编译：轮询状态，每出一次新结果提示一次（成功时带页数），直到不再排队。
+  // 保存后的自动编译：轮询状态，编译中提示一次，每出一次新结果提示一次（成功时带页数），直到不再排队；
+  // 同时向打开着的 PDF 窗口发 'compile' 事件（state：building / done / failed），它显示轻量状态；成功后 reloadDoc 让 PDF 窗口换上新版。
   async function watchCompile(at) {
     const key = `${at.pid}|${at.doc}`;
     if (watching.has(key)) return;
     watching.add(key);
     const status = () => env.api(`papers/${at.pid}/blocks/compile${docQuery(at)}`);
+    const say = (state, langs = []) => env.emit('compile', { pid: at.pid, doc: at.doc, state, langs });
     try {
       let seen = ((await status()).last || {}).finished_at;
+      let building = false;
+      say('building');
       for (;;) {
         await new Promise((r) => setTimeout(r, POLL_MS));
         const s = await status();
         const last = s.last || {};
-        if (last.finished_at && last.finished_at !== seen) { seen = last.finished_at; await reportCompile(at, last); }
-        else if (last.error && s.state === 'idle') { env.toast(`自动编译失败：${last.error}`, true); break; }
+        if (s.state === 'running' && !building) {
+          building = true;
+          env.toast(`PDF 编译中（${(s.langs || []).map((l) => LANG_NAME[l] || l).join('、')}）…`);
+        }
+        if (s.state !== 'running') building = false;
+        if (last.finished_at && last.finished_at !== seen) { seen = last.finished_at; await reportCompile(at, last, say); }
+        else if (last.error && s.state === 'idle') { env.toast(`自动编译失败：${last.error}`, true); say('failed'); break; }
         if (s.state === 'idle') break;
       }
     } catch (err) {
       env.toast(`查不到编译状态：${err.message}`, true);
+      say('failed');
     } finally { watching.delete(key); }
   }
-  async function reportCompile(at, r) {
-    if (r.skipped) { env.toast(`没有自动编译：${r.reason}`); return; }
-    if (!r.ok) { env.toast(`PDF 编译失败（${Object.entries(r.langs || {}).filter(([, v]) => !v.ok).map(([l]) => LANG_NAME[l] || l).join('、')}），日志在状态目录 builds/ 下`, true); return; }
+  async function reportCompile(at, r, say) {
+    if (r.skipped) { env.toast(`没有自动编译：${r.reason}`); say('failed'); return; }
+    if (!r.ok) {
+      const bad = Object.entries(r.langs || {}).filter(([, v]) => !v.ok);
+      const lines = bad.map(([, v]) => v.tail || '').join('\n').split('\n').map((l) => l.trim()).filter(Boolean);
+      const why = lines.find((l) => l.startsWith('!')) || lines[lines.length - 1] || '';
+      env.toast(`PDF 编译失败（${bad.map(([l]) => LANG_NAME[l] || l).join('、')}）${why ? '：' + why.slice(0, 120) : ''}；日志：${(bad[0] || [, {}])[1].log || '状态目录 builds/'}`, true);
+      say('failed');
+      return;
+    }
     env.reloadDoc(at.pid, at.doc);
     const d = await env.loadDocument(at.pid, at.doc).catch(() => null);
     const cur = d && d.pages && d.pages.current ? d.pages.current : {};
     const pages = Object.entries(cur).filter(([, v]) => v && v.main).map(([l, v]) => `${LANG_NAME[l] || l} ${v.main} 页`).join('、');
-    env.toast(`PDF 已重编（${r.seconds} s）${pages ? '：' + pages : ''}`);
+    env.toast(`PDF 已更新（${r.seconds} s）${pages ? '：' + pages : ''}`);
+    say('done');
   }
 
   let cmLoading = null;
@@ -245,7 +263,7 @@
           env.toast(`已保存 ${t.unit.file}。${report(data)}`);
           close(true, t.unit.kind !== 'body' || data.shared);
           if (data.compile === 'waiting' || data.compile === 'queued') watchCompile(at);
-          else if (data.compile && !told.has(data.compile)) { told.add(data.compile); setTimeout(() => env.toast(`没有自动编译 PDF：${data.compile}`), 2800); }
+          else if (data.compile && !told.has(data.compile)) { told.add(data.compile); setTimeout(() => env.toast(data.compile, true), 2800); }
         } catch (err) {
           status(`保存失败：${esc(err.message)}`, true);
         } finally { busy = false; }
@@ -406,6 +424,9 @@
     win.root.addEventListener('mouseover', (ev) => { const r = ev.target instanceof Element && ev.target.closest('.doc-root > .row'); if (r) hovered = r; });
 
     return {
+      // 正文块与导言里打开着的编辑器有未保存的修改
+      dirty: () => [...rows.values(), ...(preamble ? [...preamble.querySelectorAll('.bedit')].map((ed) => ({ handle: ed.handle })) : [])]
+        .some(({ handle }) => handle && handle.dirty()),
       rowActions: (row) => (row.deleted ? '' : EDIT_BTN),
       headingActions: () => EDIT_BTN,
       clicks: { '.act-source': (el) => editRow(el) },

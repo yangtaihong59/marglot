@@ -104,6 +104,11 @@
     return { closed: id };
   }
 
+  // 关闭整个工作区（窗口与论文绑定；有未保存的源码修改时页面先确认，取消则 closed 为 0），页面上同样给撤销提示。
+  function closeWorkspace({ n }) {
+    return { workspace: n, closed: T.closeWorkspace(n) };
+  }
+
   function view({ window: id, view: v }) {
     const inst = env.instance(needWindow(id));
     if (!inst || !inst.setView) throw new Error(`窗口 ${id} 不是打开过的文档窗口`);
@@ -111,7 +116,7 @@
     return { window: id, view: inst.serialize().view };
   }
 
-  const ACTIONS = { layout, open, goto, workspace, focus, close, view };
+  const ACTIONS = { layout, open, goto, workspace, focus, close, 'close-workspace': closeWorkspace, view };
 
   async function execute(cmd) {
     let reply;

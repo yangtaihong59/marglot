@@ -196,12 +196,14 @@ def test_cli_commands_reach_the_page_over_sse(served, capsys):
                                                    "result": {"app": "doc", "paper": "demo", "lang": "en"}}
     assert cli.main(["ui", "workspace", "3", *common]) == 0
     assert json.loads(capsys.readouterr().out)["result"] == {"n": 3}
+    assert cli.main(["ui", "close-workspace", "4", *common]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == {"n": 4}
     assert cli.main(["ui", "view", "--window", "w2", "both", "--client", "pfake", *common]) == 0
     assert json.loads(capsys.readouterr().out)["result"] == {"window": "w2", "view": "both"}
     # 页面执行失败：退出码 2，带页面给的原因
     assert cli.main(["ui", "goto", "--paper", "demo", "--para", "nope", "--sentence", "2", *common]) == 2
     assert "没有段落 nope" in capsys.readouterr().err
-    assert [c["action"] for c in page.received] == ["open", "workspace", "view", "goto"]
+    assert [c["action"] for c in page.received] == ["open", "workspace", "close-workspace", "view", "goto"]
     assert page.received[-1]["args"] == {"paper": "demo", "doc": "main", "para": "nope", "sentence": 2}
 
     # 页面关掉（连接断开）后不再列出

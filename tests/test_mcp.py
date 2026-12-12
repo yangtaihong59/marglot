@@ -52,7 +52,7 @@ def test_tools_follow_command_registry(demo_config, tmp_path):
     names = [t["name"] for t in box.list()]
     # 核心与插件命令都在，嵌套子命令各成一个工具；长驻命令（serve、mcp）不在
     for name in ("list", "rebuild", "export", "reply", "dedupe", "init_docs", "note_list", "note_add", "note_show",
-                 "note_edit", "note_delete", "note_accept", "note_followup", "round_list", "round_submit", "plugins"):
+                 "note_edit", "note_delete", "note_accept", "note_followup", "round_list", "round_submit", "plugins", "ui_workspace", "ui_close_workspace"):
         assert name in names
     assert "serve" not in names and "mcp" not in names
     # 默认关闭的插件命令不暴露；配置启用后自动出现，插件不用写任何 MCP 代码

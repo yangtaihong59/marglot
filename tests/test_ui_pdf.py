@@ -28,7 +28,7 @@ def demo_url(demo_cfg, tmp_path):
     ms = demo_cfg.papers[0].manuscript
     build_demo(ms, filler=12)
     # 中文稿的对应段落：与英文 FILLER 同样 9 句（开头一句 + 4 × 两句），按句序一一对应；第 09 段把前两句并成一句（句数不同）
-    zh = "".join(f"%%¶ fill-{i:02d}\n第{i:02d}段从这里开始{'，' if i == 9 else '。'}" + "".join(f"第{i:02d}段第{k}句说鲁棒滤波按手头证据调整更新。策略读入归一化统计量并输出有界调整。"
+    zh = "".join(f"%%¶ fill-{i:02d}\n第{i:02d}段从这里开始{'，' if i == 9 else '。'}" + "".join(f"第{i:02d}段第{k}句描述示例工坊如何在灯下给彩色瓷砖分类。样表记录颜色名称和灯光调整。"
                                                              for k in range(4)) + "\n" for i in range(12))
     intro = ms / "zh" / "sections" / "intro.tex"
     intro.write_text(intro.read_text(encoding="utf-8") + zh, encoding="utf-8")

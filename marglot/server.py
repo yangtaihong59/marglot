@@ -29,7 +29,9 @@ from .document import PaperState, manuscript_prefix
 from .plugins import PluginError, PluginHost, available_plugins
 from .store import DOC_RE, Store, StoreError
 
-STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+# 前端资源：已安装时随包放在 marglot/static，从源码目录运行时在仓库根目录的 static/。
+_PACKAGE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = next(d for d in (_PACKAGE_DIR / "static", _PACKAGE_DIR.parent / "static") if d.is_dir())
 
 
 def index_html(plugins: PluginHost | None = None) -> str:

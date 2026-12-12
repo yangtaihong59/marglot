@@ -1,6 +1,6 @@
 """命令行：serve / export / reply / rebuild / dedupe / init-docs / list / note / round / reads / ui / plugins / mcp。
 
-用法（在 tools/paper-review/ 下，或用 ./review 包装脚本在任意目录）：
+用法（在源码仓库根目录，安装后也可直接使用 marglot）：
   python -m marglot serve   --paper my-paper --port 8790
   python -m marglot export  --paper my-paper [--round N|latest|current|all] [--status open|...|all]
   python -m marglot reply   --paper my-paper --id 3 --status addressed --reply "已改"
@@ -12,8 +12,9 @@
   python -m marglot note <list|show|add|edit|delete|accept|followup> --paper …  # 批注（JSON 输出）
   python -m marglot round <list|submit> --paper …             # 轮次（submit 与网页“提交”相同）
   python -m marglot reads <list|mark|unmark> --paper …        # 已读（与网页“标为已读”同一份记录）
-  python -m marglot ui <clients|layout|open|goto|workspace|focus|close|view> …  # 遥控已打开的页面（JSON 输出）
+  python -m marglot ui <clients|layout|open|goto|workspace|focus|close|close-workspace|view> …  # 遥控已打开的页面（JSON 输出）
   python -m marglot plugins                                   # 插件与启用状态（JSON）
+  python -m marglot doctor [--json]                           # 环境自检（Python、依赖、git、TeX、poppler）
   python -m marglot mcp                                       # MCP 服务（stdio）：以上命令都是 MCP 工具
   python -m marglot evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
 """
@@ -32,6 +33,7 @@ from . import branding
 from . import config as configmod
 from . import store as storemod
 from . import tools
+from .doctor import add_doctor, run_doctor
 from .notes_cli import add_note, add_round, run_note, run_round
 from .plugins import CliCommand, PluginError, PluginHost, available_plugins
 from .store import StoreError
@@ -46,9 +48,9 @@ def builtin_plugins() -> tuple:
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", type=Path, default=None, help="配置文件（默认 tools/paper-review/config.toml）")
+    parser.add_argument("--config", type=Path, default=None, help="配置文件（源码运行默认用仓库根目录的 config.toml，安装后用内置配置）")
     parser.add_argument("--repo", type=Path, default=None,
-                        help="papers 仓库根目录（默认取 config.toml 的 repo，即本工具所在仓库；预览新版时可指向主 checkout）")
+                        help="论文仓库根目录（默认取配置中的 repo，安装后未提供配置时取当前目录）")
     parser.add_argument("--state-dir", type=Path, default=None,
                         help="批注库与缓存的根目录（默认各论文的 paper-session/review/；测试与演示用）")
 
@@ -99,7 +101,8 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("rebuild", add_rebuild, None, "", 40),
                  CliCommand("note", add_note, None, "", 80), CliCommand("round", add_round, None, "", 85),
                  CliCommand("reads", add_reads, None, "", 86), CliCommand("ui", add_ui, None, "", 88),
-                 CliCommand("list", add_list, None, "", 90), CliCommand("plugins", add_plugins, None, "", 92),
+                 CliCommand("list", add_list, None, "", 90), CliCommand("doctor", add_doctor, None, "", 91),
+                 CliCommand("plugins", add_plugins, None, "", 92),
                  CliCommand("mcp", add_mcp, None, "", 95, mcp=False))
 
 
@@ -178,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"plugins": host.describe(), "enabled": host.enabled, "tools": tools.declared()},
                              ensure_ascii=False, indent=2))
             return 0
+        if args.command == "doctor":
+            return run_doctor(args)
         if args.command == "list":
             if args.json:
                 out = []
@@ -205,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
             return rebuild_all(cfg, args, host)
         if args.command in ("serve",) and not args.paper:
             if not cfg.papers:
-                raise KeyError("没有可用的论文")
+                raise KeyError(f"在 {cfg.repo} 下没有可用的论文（可用 --repo 指定论文仓库，或在论文仓库目录里运行）")
             paper = cfg.papers[0]
         elif not args.paper:
             raise KeyError("需要 --paper")

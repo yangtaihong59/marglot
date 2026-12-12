@@ -42,8 +42,8 @@ def tiny_pdf(pages: int) -> bytes:
     return out
 
 
-FILLER = ("Sentence {k} of paragraph {i:02d} says robust filtering adapts the update to the evidence at hand. "
-          "The policy reads normalized statistics and outputs bounded adjustments. ")
+FILLER = ("Sentence {k} of paragraph {i:02d} describes how the demo workshop sorts colored tiles under a lamp. "
+          "The worksheet records color names and lighting adjustments. ")
 
 
 def build_demo(ms, filler: int = 0) -> None:

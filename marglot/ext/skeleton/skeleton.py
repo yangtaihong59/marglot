@@ -29,7 +29,7 @@ EN_DROP = 2                          # 英文比中文少这么多句，或
 EN_MIN_ZH, EN_RATIO = 3, 0.8         # 中文 ≥3 句且英文句数 ≤ 中文的 80% 时，提示英文可能合并 / 删去了句子
 LEVELS = ("error", "warn", "info")
 
-HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 tools/paper-review/docs/skeleton.md。
+HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 Marglot 文档的“论证骨架”一节。
 # 节 level：{"、".join(SECTION_LEVELS)}；answers：本节服务的问题；summary: true 为总结性节（摘要/前置、引言、结论）
 # 段 role：{"、".join(PARA_ROLES)}
 # 句 role：{"、".join(SENTENCE_ROLES)}；rel（与上一句的关系，首句可省）：{"、".join(RELS)}

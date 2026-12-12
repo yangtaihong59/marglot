@@ -96,6 +96,7 @@
       zoom: host.state.zoom || prefs.get('pdfZoom', 'page-width'), page: host.state.page || 0, sync: prefs.get('pdfSync', true) !== false,
       shown: '', map: null, mapKey: '', mid: Infinity, drive: { follower: '', target: 0, until: 0 }, outlineItems: [],
     };
+    let buildTimer = 0;
     let V = null;     // { lib, viewer, eventBus, link, find, pdf, task }
     // 控件都在标题栏里（与文档窗口一样），窗口内只有阅读区：目录侧栏、页面、按需出现的搜索条与“更多”菜单。
     const btn = (cls, icon, label) => `<button type="button" class="ib ${cls}" title="${label}" aria-label="${label}">${icon}</button>`;
@@ -109,7 +110,7 @@
       btn('pdf-more', ICON.more, '更多').replace('<button', '<button aria-haspopup="menu" aria-expanded="false"');
     host.body.innerHTML = '<div class="pdf-app"><nav class="pdf-outline" aria-label="PDF 目录" hidden></nav>' +
       '<div class="pdf-main"><div class="pdf-scroll" tabindex="0"><div class="pdfViewer"></div></div>' +
-      '<div class="pdf-status muted" hidden></div>' +
+      '<div class="pdf-status muted" hidden></div><div class="pdf-build" role="status" hidden></div>' +
       '<div class="pdf-findbar" hidden><input class="pdf-find-q" type="search" placeholder="搜索" aria-label="在 PDF 中搜索" enterkeyhint="search">' +
       '<span class="pdf-find-n"></span>' + btn('pdf-find-prev', ICON.up, '上一处（Shift+Enter）') + btn('pdf-find-next', ICON.down, '下一处（Enter）') +
       btn('pdf-find-close', ICON.close, '关闭搜索（Esc）') + '</div></div>' +
@@ -781,6 +782,17 @@
         else loadMap();
       }),
       env.on('focus', () => { if (env.paper() !== P.pid) refresh(); else loadMap(); }),
+      // 按块编辑保存后的自动编译（ext/block-edit.js 发）：本窗口显示的文档在编译时给一行轻量状态。
+      env.on('compile', (e) => {
+        if (e.pid !== P.pid || e.doc !== P.doc) return;
+        const el = $('.pdf-build');
+        const text = { building: '编译中…', done: '已更新', failed: '编译失败：看日志' }[e.state];
+        el.textContent = text;
+        el.dataset.state = e.state;
+        el.hidden = false;
+        clearTimeout(buildTimer);
+        if (e.state === 'done') buildTimer = setTimeout(() => { el.hidden = true; }, 3000);
+      }),
       env.on('reload', (e) => { if (e.pid === P.pid) refresh(); }),   // 文档重新载入（重建、点了更新提示条）时也换上新版 PDF
     ];
     const ready = refresh();
@@ -792,6 +804,7 @@
       keys,
       destroy() {
         offs.forEach((off) => off());
+        clearTimeout(buildTimer);
         document.removeEventListener('keydown', onDocKey);
         document.removeEventListener('pointerdown', onOutside, true);
         resizeObs.disconnect();

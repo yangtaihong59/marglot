@@ -165,3 +165,24 @@ def test_reload_keeps_draft(browser, demo):
     assert not page.evaluate(leave)
     assert not errors
     ctx.close()
+
+
+def test_close_workspace_confirms_unsaved(browser, demo):
+    """关整个工作区：有未保存的源码修改时先确认，取消则不关；没有修改时直接关。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url)
+    row = page.locator(f"{ROOT} > .row[data-pid='intro-01']")
+    row.hover()
+    row.locator(".act-source").click()
+    page.wait_for_selector(f"{ROOT} .bedit .cm-content")
+    type_at_start(page, "草稿")
+    asked: list[str] = []
+    accept = [False]
+    page.on("dialog", lambda d: (asked.append(d.message), d.accept() if accept[0] else d.dismiss()))
+    assert page.evaluate("Tiling.closeWorkspace(1)") == 0
+    assert len(asked) == 1 and "未保存" in asked[0] and page.evaluate("Object.keys(Tiling.state.windows).length") == 1
+    accept[0] = True
+    assert page.evaluate("Tiling.closeWorkspace(1)") == 1
+    assert page.evaluate("Object.keys(Tiling.state.windows).length") == 0
+    assert not errors
+    ctx.close()

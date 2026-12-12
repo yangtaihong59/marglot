@@ -14,7 +14,7 @@ LaTeX 的宏和环境数不胜数，渲染器不可能一一认识。Marglot 不
 ## 第 1 层：书籍类结构 {#book}
 
 - `\chapter`、`\chapter*` 是最高一级标题（有 `\part` 时在其下），进目录；节号随之变为“章.节”（`1.1`、`1.2.1`），公式、图、表按章编号并在换章时归零。没有 `\chapter` 的文章类稿件，节号与以前完全相同。
-- 章号的显示格式按模板定：导言区或论文目录内类文件里含章号的 `\chaptername`（如 seuthesis 的 `第\CJKnumber{\thechapter}章`，`\chinese{chapter}`、`\zhnumber` 同样识别），其次 ctex 的 `\CTEXsetup[name={第,章},…]{chapter}` / `\ctexset{chapter={name=…,number=…}}`，`ctexbook` 未设置时为“第一章”。识别不出时可在 `[render]` 写 `chapter_format = "第{cn}章"`（`{n}` 为数字、`{cn}` 为中文数字），它优先于自动识别。只改标题与目录里的章号，节号仍是 `1.1`，引用章仍显示数字。
+- 章号的显示格式按模板定：导言区或论文目录内类文件里含章号的 `\chaptername`（如 demo-thesis 的 `第\CJKnumber{\thechapter}章`，`\chinese{chapter}`、`\zhnumber` 同样识别），其次 ctex 的 `\CTEXsetup[name={第,章},…]{chapter}` / `\ctexset{chapter={name=…,number=…}}`，`ctexbook` 未设置时为“第一章”。识别不出时可在 `[render]` 写 `chapter_format = "第{cn}章"`（`{n}` 为数字、`{cn}` 为中文数字），它优先于自动识别。只改标题与目录里的章号，节号仍是 `1.1`，引用章仍显示数字。
 - `\frontmatter`、`\mainmatter`、`\backmatter`、`\appendix` 与 `\tableofcontents`、`\listoffigures`、`\listoftables`、`\printindex`、`\makeindex`、`\maketitle` 不产生正文，静默忽略。
 - 独占一行、不在图表环境里的 `\input`（如 `\input{frontmatter/abstract_cn}`）与章节文件一样按文件遍历，其中的段落各自成块。
 
@@ -25,7 +25,7 @@ LaTeX 的宏和环境数不胜数，渲染器不可能一一认识。Marglot 不
 ```toml
 [render]
 wrap = ["Main"]                 # 透明包装：只显示内容（宏：全部参数的文字）
-drop = ["printindex", "seudeclare"]   # 忽略：宏连同参数、环境连同内容
+drop = ["printindex", "demodeclare"]   # 忽略：宏连同参数、环境连同内容
 text = ["advisor"]              # 只留文字：宏显示最后一个参数；环境同 wrap
 box  = ["Resume"]               # 带标签的框
 heading = ["Acknowledgement"]   # 当作标题（标题取环境参数或模板定义里的标题，层级沿用定义，否则 section）
@@ -36,7 +36,7 @@ heading = ["Acknowledgement"]   # 当作标题（标题取环境参数或模板�
 # Resume = "作者简介"            # 只给标题
 
 [render.expand]                 # 按给定 LaTeX 展开（可用 #1…#9）
-seu = "东南大学"
+demoUniversity = "示例大学"
 cn = "\\textsc{#1}"
 ```
 
@@ -52,18 +52,18 @@ cn = "\\textsc{#1}"
 
 渲染器读取被 `\documentclass` / `\usepackage`（及模板里的 `\LoadClass`、`\RequirePackage`、`\input`、`\InputIfFileExists`）引用、并且**实际存在于论文目录内**的 `.cls`、`.sty`、`.cfg` 等文件，解析其中的 `\newcommand`、`\def`、`\newenvironment`，按定义体归类。
 
-解析定义之前先按 `\documentclass` 的实际选项取条件分支：`\newif\ifX` 的初值与紧随的 `\Xtrue` / `\Xfalse`，加上所选选项的 `\DeclareOption` 代码（在 `\ProcessOptions` 处按声明顺序执行），得出各开关的值；`\ifX…\else…\fi` 只留实际取的分支，`\ifdefstring{\X}{…}{…}{…}` 在 `\X` 的值由选项或顶层 `\def` 给出时同样取分支。值未知的条件原样保留。这样 `\documentclass[doctor]{seuthesis}` 用博士分支的封面标签，不会被写在后面的本科分支覆盖。
+解析定义之前先按 `\documentclass` 的实际选项取条件分支：`\newif\ifX` 的初值与紧随的 `\Xtrue` / `\Xfalse`，加上所选选项的 `\DeclareOption` 代码（在 `\ProcessOptions` 处按声明顺序执行），得出各开关的值；`\ifX…\else…\fi` 只留实际取的分支，`\ifdefstring{\X}{…}{…}{…}` 在 `\X` 的值由选项或顶层 `\def` 给出时同样取分支。值未知的条件原样保留。这样 `\documentclass[doctor]{demo-thesis}` 用博士分支的封面标签，不会被写在后面的本科分支覆盖。
 
-| 定义体 | 归类 | 例（seuthesis） |
+| 定义体 | 归类 | 例（demo-thesis） |
 |--------|------|------|
 | 宏只把参数存进 `\@xxx` 内部宏或置开关 | 封面元数据：显示为一行键值，键名取 `\<名>pre` 标签，没有时取所存内部宏的标签（`\degree` 存进 `\@appdegree` → `\appdegreepre`），都没有时用宏名 | `\advisor`、`\studentid`、`\degree` |
-| 宏只用渲染器认识的命令 | 照常展开 | `\universityname` → 东南大学 |
+| 宏只用渲染器认识的命令 | 照常展开 | `\universityname` → 示例大学 |
 | 不带参数、含版式命令 | 忽略 | `\song`、`\xiaosihao` |
 | 带参数、含版式命令 | 只显示最后一个参数的文字 | |
 | 环境的开始代码里有 `\chapter*{…}` 等标题命令 | 该级标题 + 透明包装；标题取环境参数、默认值或对应 `\@xxxtitle` 的定义 | `Acknowledgement` → 致　谢 |
 | 其余环境（开始、结束代码里没有别的环境） | 透明包装 | `Main` |
 
-模板把内置命令重定义成多参数时（如 `\title{中文}{中文副}{英文}{英文副}`、`\author{中}{英}`），多出的参数作为副标题显示；模板给摘要环境加了关键词参数（`\begin{abstract}{关键词}`）时，关键词显示在摘要末尾。当作标题的环境，标题之外的必选参数也照此显示在该节末尾；结束代码里以 `\item[标签] \@内部宏` 显示它的，用这个标签（如 seuthesis `englishabstract` 的英文关键词显示为“Keywords …”）。
+模板把内置命令重定义成多参数时（如 `\title{中文}{中文副}{英文}{英文副}`、`\author{中}{英}`），多出的参数作为副标题显示；模板给摘要环境加了关键词参数（`\begin{abstract}{关键词}`）时，关键词显示在摘要末尾。当作标题的环境，标题之外的必选参数也照此显示在该节末尾；结束代码里以 `\item[标签] \@内部宏` 显示它的，用这个标签（如 demo-thesis `englishabstract` 的英文关键词显示为“Keywords …”）。
 
 ## 第 4 层：兜底 {#fallback}
 
@@ -71,13 +71,13 @@ cn = "\\textsc{#1}"
 
 未识别的名字仍计入解析统计（`rebuild` 输出与文档窗口顶部的“解析问题”提示），点“定位”依次跳到这些标记，便于发现后在 `[render]` 里指定。
 
-## 示例：东南大学 seuthesis 博士论文
+## 示例：使用虚构模板的博士论文
 
-seuthesis 模板把正文包在 `\begin{Main} … \end{Main}` 里，用 `\advisor{…}{…}{…}{…}` 等宏登记封面信息，致谢、作者简介是带标题的环境。把模板文件（`seuthesis.cls`、`seuthesis-utf8.cfg`）留在论文目录里，不写任何 `[render]` 就能得到：
+demo-thesis 模板把正文包在 `\begin{Main} … \end{Main}` 里，用 `\advisor{…}{…}{…}{…}` 等宏登记封面信息，致谢、作者简介是带标题的环境。把模板文件（`demo-thesis.cls`、`demo-thesis-utf8.cfg`）留在论文目录里，不写任何 `[render]` 就能得到：
 
 - 各章标题与目录显示为“第一章 绪论”，节号 `1.1`、`2.3`，公式 `(2.1)`；
 - 正文段落不再带 `\begin{Main}`；
-- 封面信息显示为“学号 239004”“申请学位类别 工学博士”“一级学科名称 控制科学与工程”……一行键值（按博士分支的标签）；
+- 封面信息显示为“学号 000123”“申请学位类别 工学博士”“一级学科名称 材料科学”……一行键值（按博士分支的标签）；
 - 致谢、作者攻读学位期间的研究成果、英文摘要、缩略语表各有标题，英文摘要末尾显示英文关键词。
 
 想换个显示方式时再写 `[render]`，例如把封面信息整段隐藏（多行数组同样可由页面菜单增删）：

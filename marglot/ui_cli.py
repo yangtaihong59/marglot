@@ -8,6 +8,7 @@
   python -m marglot ui workspace N [--paper P]
   python -m marglot ui focus    --window w3
   python -m marglot ui close    --window w3
+  python -m marglot ui close-workspace N
   python -m marglot ui view     --window w3 zh|both|en
   python -m marglot reads list   --paper P [--doc D]
   python -m marglot reads mark   --paper P [--doc D] --para ID [--para ID …]
@@ -40,7 +41,7 @@ def _leaf(actions, name: str, help_text: str, add_common) -> argparse.ArgumentPa
 
 
 def add_ui(sub, add_common) -> None:
-    ui = sub.add_parser("ui", help="遥控已打开的页面：列出页面、读布局、开窗、跳到段落或句子、切工作区、聚焦 / 关闭窗口、切视图",
+    ui = sub.add_parser("ui", help="遥控已打开的页面：列出页面、读布局、开窗、跳到段落或句子、切工作区、聚焦 / 关闭窗口或工作区、切视图",
                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     actions = ui.add_subparsers(dest="action", required=True)
     add_common(actions.add_parser("clients", help="已连接的页面：编号、最近活跃时间、当前工作区、设备形态"))
@@ -66,6 +67,8 @@ def add_ui(sub, add_common) -> None:
     p = _leaf(actions, "workspace", "切换工作区，给了论文时绑定（空工作区按首次打开的版面开文档）", add_common)
     p.add_argument("n", type=int, choices=range(1, 10), help="工作区 1–9")
     p.add_argument("--paper", default=None, help="绑定的论文")
+    p = _leaf(actions, "close-workspace", "关闭整个工作区（全部窗口并解除论文绑定；页面上给撤销提示）", add_common)
+    p.add_argument("n", type=int, choices=range(1, 10), help="工作区 1–9")
     for name, text in (("focus", "聚焦窗口（在别的工作区时先切过去）"), ("close", "关闭窗口")):
         _leaf(actions, name, text, add_common).add_argument("--window", required=True, help="窗口编号，如 w3（ui layout 列出）")
     p = _leaf(actions, "view", "文档窗口的视图：中文、中英双栏、英文", add_common)
@@ -107,7 +110,7 @@ def ui_args(cfg, args) -> dict:
     """命令行参数 → 指令参数（论文换成编号；没给的不传）。"""
     keys = {"open": ("app", "paper", "doc", "lang", "workspace", "round", "status"),
             "goto": ("paper", "doc", "para", "sentence", "quote", "lang", "pdf"),
-            "workspace": ("n", "paper"), "focus": ("window",), "close": ("window",), "view": ("window", "view")}
+            "workspace": ("n", "paper"), "focus": ("window",), "close": ("window",), "close-workspace": ("n",), "view": ("window", "view")}
     out = {k: getattr(args, k) for k in keys.get(args.action, ()) if getattr(args, k) not in (None, False)}
     if "paper" in out:
         out["paper"] = cfg.paper(out["paper"]).id

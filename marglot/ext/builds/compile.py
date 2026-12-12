@@ -37,8 +37,9 @@ def read_status(state_dir: Path, doc_id: str) -> dict | None:
         return None
 
 
-def compile_doc(paper: PaperConfig, doc: DocConfig, state_dir: Path, timeout: int = BUILD_TIMEOUT, run=None) -> dict:
-    """按声明的 build 命令编译各语言；没有声明时返回 {"skipped": True}。
+def compile_doc(paper: PaperConfig, doc: DocConfig, state_dir: Path, timeout: int = BUILD_TIMEOUT, run=None,
+                langs: list[str] | None = None) -> dict:
+    """按声明的 build 命令编译各语言（langs 给定时只编这些语言，其余沿用上次结果）；没有声明时返回 {"skipped": True}。
 
     run：执行外部命令的函数（插件 builds 传 ctx.run_tool，带上 [plugins.builds] tools 的追加）；默认按插件 builds 的声明执行。
     """
@@ -48,7 +49,7 @@ def compile_doc(paper: PaperConfig, doc: DocConfig, state_dir: Path, timeout: in
     key = (paper.id, doc.id)
     lock = _lock(key)
     if not lock.acquire(blocking=False):
-        return {"skipped": True, "reason": "该文档正在编译"}
+        return {"skipped": True, "busy": True, "reason": "该文档正在编译"}
     try:
         _RUNNING.add(key)
         out_dir = state_dir / "builds"
@@ -56,7 +57,13 @@ def compile_doc(paper: PaperConfig, doc: DocConfig, state_dir: Path, timeout: in
         started = time.time()
         result = {"doc": doc.id, "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   "langs": {}, "ok": True}
+        before = (read_status(state_dir, doc.id) or {}).get("langs", {}) if langs else {}
         for lang, cmd in doc.build.items():
+            if langs and lang not in langs:
+                if lang in before:
+                    result["langs"][lang] = before[lang]
+                    result["ok"] &= before[lang]["ok"]
+                continue
             log = out_dir / f"{doc.id}-{lang}.log"
             t0 = time.time()
             try:

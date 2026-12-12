@@ -83,7 +83,8 @@
         `<span class="m-win-sub">${env.esc(sub)}</span></button><button type="button" class="ib m-win-close" aria-label="关闭窗口">${ICON.close}</button></li>`;
     }).join('');
     const spaces = T.workspaces().map((w) => `<button type="button" class="m-ws${w.current ? ' current' : ''}" data-ws="${w.n}" aria-pressed="${w.current}">` +
-      `<b>${w.n}</b><span class="m-ws-paper">${env.esc(w.short || '空')}</span>${w.count ? `<span class="m-ws-count">${w.count} 个窗口</span>` : ''}</button>`).join('');
+      `<b>${w.n}</b><span class="m-ws-paper">${env.esc(w.short || '空')}</span>${w.count ? `<span class="m-ws-count">${w.count} 个窗口</span>` : ''}` +
+      `${w.count || w.pid ? `<span class="m-ws-close" role="button" data-close-ws="${w.n}" aria-label="关闭工作区 ${w.n}" title="关闭工作区 ${w.n}">×</span>` : ''}</button>`).join('');
     list.innerHTML = `<div class="m-sheet-head sheet-grab"><strong>窗口</strong><span class="muted">工作区 ${s.active}` +
       `${here.name ? ' · ' + env.esc(here.name) : ''}</span><button type="button" class="ib" data-sheet-close aria-label="关闭">${ICON.close}</button></div>` +
       `<ul class="m-wins">${wins || '<li class="muted m-empty">这个工作区还没有窗口</li>'}</ul>` +
@@ -97,6 +98,8 @@
       const li = t.closest('.m-win[data-id]');
       if (li && t.closest('.m-win-close')) { T.run('close', null, li.dataset.id); return; }
       if (li) { closeList(); T.run('select', li.dataset.id); return; }
+      const x = t.closest('[data-close-ws]');
+      if (x) { T.closeWorkspace(+x.dataset.closeWs); return; }
       const w = t.closest('[data-ws]');
       if (w) { closeList(); T.run('workspace', +w.dataset.ws); }
     });

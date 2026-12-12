@@ -99,13 +99,21 @@
   }
 
   let toastTimer = 0;
-  function toast(message, error = false) {
+  // action：{ label, run } 时提示末尾带一个按钮（如“撤销”），停留 8 秒；点了就收起提示并执行。
+  function toast(message, error = false, action = null) {
     const t = $('#toast');
     t.textContent = message;
     t.className = error ? 'error' : '';
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = action.label;
+      b.addEventListener('click', () => { t.hidden = true; action.run(); });
+      t.append(b);
+    }
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.hidden = true; }, error ? 6000 : 2600);
+    toastTimer = setTimeout(() => { t.hidden = true; }, action ? 8000 : error ? 6000 : 2600);
   }
 
   // 单一提示框（文献引用等）：贴着元素下方，放不下时放上方。
@@ -273,6 +281,28 @@
   // ---------------------------------------------------------------- 工作区与论文（§2.3）
   const WS_NUMBERS = Array.from({ length: 9 }, (_, i) => i + 1);
   const windowCount = (n) => (W.state.workspaces[n] ? C.allIds(W.state.workspaces[n]).length : 0);
+  // 关闭整个工作区 n（窗口与论文绑定），不切换工作区；提示里可撤销（恢复关闭前的整份工作区）。返回关掉的窗口数。
+  // 有窗口存在未保存的源码修改（窗口应用的 dirty()）时先确认。
+  function closeWorkspace(n) {
+    const ids = C.allIds(W.state.workspaces[n] || C.emptyWorkspace());
+    if (!ids.length && !wsPaper(n)) return 0;
+    if (ids.some((id) => { const inst = env.instance(id); return inst && inst.dirty && inst.dirty(); }) &&
+        !window.confirm(`工作区 ${n} 里有未保存的源码修改，关闭后会丢失。仍要关闭？`)) return 0;
+    persist();  // 先收回各窗口最新的应用状态，撤销时按它重新建窗口
+    const saved = { ws: W.state.workspaces[n], windows: Object.fromEntries(ids.map((id) => [id, W.state.windows[id]])) };
+    commit(C.closeWorkspace(W.state, n));
+    toast(`已关闭工作区 ${n}（${ids.length} 个窗口）· `, false, {
+      label: '撤销',
+      run() {
+        const next = C.closeWorkspace(W.state, n);   // 这几秒里又往里开了窗口的话先清掉，不留孤儿
+        Object.assign(next.windows, saved.windows);
+        next.workspaces[n] = saved.ws;
+        commit(next, { animate: false });
+      },
+    });
+    return ids.length;
+  }
+
   // 论文的工作区：已绑定该论文的；没有则第一个没有窗口的。
   function workspaceFor(pid) {
     return WS_NUMBERS.find((n) => wsPaper(n) === pid) || WS_NUMBERS.find((n) => !windowCount(n)) || null;
@@ -596,10 +626,11 @@
       const pid = wsPaper(n);
       const name = pid ? paperName(pid) : '未选论文';
       const spare = !c && !pid && n !== W.state.active && n !== firstFree;
+      const close = c || pid ? `<span class="ws-close" role="button" data-close-ws="${n}" aria-label="关闭工作区 ${n}" title="关闭工作区 ${n}">×</span>` : '';
       return `<button type="button" class="ws-dot${n === W.state.active ? ' current' : ''}${c ? ' used' : ''}${spare ? ' spare' : ''}" data-ws="${n}" ` +
         `data-paper-name="${esc(name)}" aria-label="工作区 ${n}（${esc(name)}，${c} 个窗口）" ` +
         `title="工作区 ${n}：${esc(name)}，${c} 个窗口（可把窗口标题栏拖到这里；拖动编号调整顺序）" aria-pressed="${n === W.state.active}">` +
-        `${n}${pid ? `<span class="ws-paper">${esc(paperShort(pid))}</span>` : ''}${c ? `<span class="ws-count">${c}</span>` : ''}</button>`;
+        `${n}${pid ? `<span class="ws-paper">${esc(paperShort(pid))}</span>` : ''}${c ? `<span class="ws-count">${c}</span>` : ''}${close}</button>`;
     }).join('');
     $('#paper-select').value = wsPaper() || '';
     $('#paper-name').textContent = wsPaper() ? paperName(wsPaper()) : '选择论文';
@@ -611,13 +642,15 @@
     let dragged = false;   // 刚拖完：吞掉随后的 click，不当成切换
     list.addEventListener('click', (ev) => {
       if (dragged) { dragged = false; return; }
+      const x = ev.target.closest('[data-close-ws]');
+      if (x) { closeWorkspace(+x.dataset.closeWs); return; }
       const b = ev.target.closest('[data-ws]');
       if (b) run({ action: 'workspace', arg: +b.dataset.ws });
     });
     // 拖动编号调整工作区顺序：编号位置不变，内容挪到松手处，其余依次让位。
     list.addEventListener('pointerdown', (ev) => {
       const src = ev.target.closest('[data-ws]');
-      if (!src || ev.button !== 0) return;
+      if (!src || ev.button !== 0 || ev.target.closest('[data-close-ws]')) return;
       const from = +src.dataset.ws;
       const x0 = ev.clientX;
       let on = false;
@@ -750,7 +783,7 @@
     get sheet() { return W.sheet ? W.sheet.id : null; },
     workspaces: () => WS_NUMBERS.map((n) => ({ n, pid: wsPaper(n), short: wsPaper(n) ? paperShort(wsPaper(n)) : '', name: wsPaper(n) ? paperName(wsPaper(n)) : '', count: windowCount(n), current: n === W.state.active })),
     open: (req, opts) => openWindow(req, opts),
-    showWorkspace,
+    showWorkspace, closeWorkspace,
     setTheme, setMainMod,
     get mainMod() { return W.mainMod; },
     apps: () => [...APPS.values()],

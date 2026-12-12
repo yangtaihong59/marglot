@@ -12,8 +12,8 @@
 force=1 时覆盖。只写论文目录内、本文档实际引用的 .tex 文件；不提交 Git。核心只读稿件，写入只经本插件。
 
 保存时可请求自动重编 PDF（compile=1）：经核心钩子 ``doc.compile``（插件 builds，与文档管理里“编译并解析”同一路径）
-编译后重新解析；同一文档 ``[plugins.block-edit] compile_delay`` 秒（默认 20）内多次保存只编一次，编译期间又保存则
-编完再排一次。``GET /blocks/compile`` 查状态与最近一次结果。
+编译后重新解析；同一文档 ``[plugins.block-edit] compile_delay`` 秒（默认 3）内多次保存只编一次，编译期间又保存则
+编完再排一次；只编被改动的一侧语言（共享文件两种都编）。``GET /blocks/compile`` 查状态与最近一次结果。
 """
 
 from __future__ import annotations
@@ -271,16 +271,18 @@ class OverlayProvider(WorktreeProvider):
 
 
 class AutoCompile:
-    """保存后防抖编译：同一文档 delay 秒内多次请求只编一次；编译期间又有请求则编完后再排一次。"""
+    """保存后防抖编译：同一文档 delay 秒内多次请求只编一次（各次要编的语言合并）；编译期间又有请求则编完后再排一次；
+    编译因同一文档正被别处编译（如“编译并解析”）而被拒时，过 delay 秒重试。"""
 
     def __init__(self, delay: float):
         self.delay = delay
         self.lock = threading.Lock()
         self.jobs: dict[tuple, dict] = {}
 
-    def request(self, key: tuple, run) -> str:
+    def request(self, key: tuple, run, langs: list[str]) -> str:
         with self.lock:
-            job = self.jobs.setdefault(key, {"state": "idle", "timer": None, "again": False, "last": None})
+            job = self.jobs.setdefault(key, {"state": "idle", "timer": None, "again": False, "last": None, "langs": set()})
+            job["langs"].update(langs)
             if job["state"] == "running":
                 job["again"] = True
                 return "queued"
@@ -298,13 +300,18 @@ class AutoCompile:
     def fire(self, key: tuple, run) -> None:
         with self.lock:
             job = self.jobs[key]
-            job["state"], job["timer"] = "running", None
+            langs, job["langs"] = sorted(job["langs"]), set()
+            job["state"], job["timer"], job["running"] = "running", None, langs
         try:
-            result = run()
+            result = run(langs)
         except Exception as exc:  # noqa: BLE001 - 结果交给页面显示
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         with self.lock:
-            job["last"] = result
+            if result.get("busy"):
+                job["langs"].update(langs)
+                job["again"] = True
+            else:
+                job["last"] = result
             if job["again"]:
                 job["again"] = False
                 self._arm(job, key, run)
@@ -314,7 +321,8 @@ class AutoCompile:
     def status(self, key: tuple) -> dict:
         with self.lock:
             job = self.jobs.get(key) or {"state": "idle", "last": None}
-            return {"state": job["state"], "queued": bool(job.get("again")), "last": job["last"]}
+            return {"state": job["state"], "queued": bool(job.get("again")), "last": job["last"],
+                    "langs": sorted(job.get("langs") or job.get("running") or [])}
 
 
 def render_stats(built) -> dict:
@@ -411,23 +419,25 @@ def routes(app, services, auto: AutoCompile) -> None:
         saved = {**spec, "start": span[0] + 1, "end": span[1] + 1, "text": "".join(lines[span[0]:span[1]])} if span else None
         out = {"unit": saved, "shared": src.shared(rel), "before": before, "after": after}
         if payload.get("compile"):
-            out["compile"] = schedule(pid, state.doc_id)
+            out["compile"] = schedule(pid, state.doc_id, src.langs if src.shared(rel) else [str(spec["lang"])])
         return out
 
-    def schedule(pid: str, did: str) -> str:
-        """排一次防抖编译；没有编译插件或文档没声明 build 命令时返回原因。"""
+    def schedule(pid: str, did: str, langs: list[str]) -> str:
+        """排一次防抖编译（只编被改动的语言，共享文件两种都编）；没有编译插件或文档没声明 build 命令时返回原因。"""
         paper, doc = registry.paper(pid), registry.doc(pid, did)
         if compile_hook is None:
-            return "没有启用编译插件（builds）"
+            return "没有启用编译插件（builds），PDF 不会自动更新"
         if not doc.build:
-            return "paper-review.toml 没有为这个文档声明 build 命令"
+            return ("未声明编译命令，PDF 不会自动更新：在 paper-review.toml 的 [[docs]] 里写 "
+                    "build = { en = \"latexmk main.tex\" }（见 docs/guide/block-edit.md）")
 
-        def run() -> dict:
-            result = compile_hook(paper, doc, registry.state_dir(pid))
-            get_built(registry.state(pid, did), None, False, True)  # 与“编译并解析”相同：编完重新解析
+        def run(todo: list[str]) -> dict:
+            result = compile_hook(paper, doc, registry.state_dir(pid), langs=todo)
+            if not result.get("skipped"):
+                get_built(registry.state(pid, did), None, False, True)  # 与“编译并解析”相同：编完重新解析
             return result
 
-        return auto.request((paper.id, did), run)
+        return auto.request((paper.id, did), run, langs)
 
     @app.get("/api/papers/{pid}/blocks/compile")
     def compile_status(pid: str, doc: str | None = None) -> dict:
@@ -436,7 +446,7 @@ def routes(app, services, auto: AutoCompile) -> None:
 
 
 def _setup(ctx: PluginContext) -> None:
-    auto = AutoCompile(float(ctx.config.get("compile_delay", 20)))
+    auto = AutoCompile(float(ctx.config.get("compile_delay", 3)))
     ctx.add_routes(lambda app, services: routes(app, services, auto))
     ctx.add_script("static/shell/ext/block-edit.js")
     ctx.add_style("static/block-edit.css")

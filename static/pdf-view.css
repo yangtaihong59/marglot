@@ -32,6 +32,9 @@ body:is(.drag-h, .drag-v) .pdf-scroll .pdfViewer .page { content-visibility: aut
 body:is(.drag-h, .drag-v) .pdf-scroll .textLayer { display: none; }
 .pdf-status { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-6); pointer-events: none; font-size: var(--t-13); text-align: center; }
 .pdf-status[hidden] { display: none; }
+.pdf-build { position: absolute; right: var(--s-3); bottom: var(--s-3); padding: 2px var(--s-2); border-radius: 999px; font-size: var(--t-12); background: var(--fill-2); color: var(--muted); pointer-events: none; }
+.pdf-build[hidden] { display: none; }
+.pdf-build[data-state=failed] { background: color-mix(in srgb, var(--red) 12%, var(--fill-2)); color: var(--red); }
 
 .pdf-outline {
   flex: none; width: 240px; overflow: auto; overscroll-behavior: contain;

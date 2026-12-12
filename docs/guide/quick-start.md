@@ -15,6 +15,20 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## 安装为命令 {#install}
+
+上面是从源码目录运行（`python -m marglot`）。也可以把它装成命令 `marglot`，在任意目录使用：
+
+```bash
+pipx install "git+https://github.com/yangtaihong59/marglot.git"
+uv tool install "git+https://github.com/yangtaihong59/marglot.git"
+pip install -e ".[dev]"                             # 开发安装：改源码即生效，并装上 pytest、httpx、playwright、ruff
+```
+
+TeX Live、git、poppler 是系统程序，pip 不会装。装好后运行 `marglot doctor` 自检：它列出 Python 依赖、git、latexmk / xelatex / pdflatex / bibtex / biber、pdfinfo / pdftoppm / pdftotext 是否可用，每项标明“必需 / 可选”、对应哪个功能，缺失时按 Linux / macOS / Windows 给出安装命令；必需项缺失时退出码为 1，`--json` 输出机器可读结果。
+
+已安装的包不带本机的 `config.toml`。不给 `--repo` 时，论文仓库取**当前目录**，所以通常 `cd` 到论文仓库后 `marglot serve`，或 `marglot serve --repo <论文仓库>`；不给 `--config` 时使用内置默认值（端口 8790、默认插件集合、自动发现论文）。从源码目录运行时仍读目录里的 `config.toml`。
+
 ## 启动
 
 仓库自带一篇虚构的示例论文（`examples/demo-paper`），可以直接打开：
@@ -58,7 +72,7 @@ env -u TMUX tmux -L marglot attach -t marglot           # 看输出，Ctrl-b d �
 env -u TMUX tmux -L marglot kill-session -t marglot     # 停止；重启即先停再启动
 ```
 
-`bash --noprofile --norc` 避免交互式 shell 配置（例如启动菜单）吞掉命令。用 systemd 用户服务等其他方式常驻也可以，只要监听地址保持为回环。
+`bash --noprofile --norc` 避免交互式 shell 配置干扰服务启动。用 systemd 用户服务等其他方式常驻也可以，只要监听地址保持为回环。
 
 ## 下一步
 

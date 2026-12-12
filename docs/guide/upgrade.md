@@ -4,9 +4,13 @@ Marglot 原名 **paper-review**，2026-11-29 更名，旧仓库地址会自动�
 
 ## 改了什么
 
-- **命令**：改为 `python -m marglot …`。Marglot 没有打包安装，因此没有单独的 console script。旧命令 `python -m paper_review …` 仍然可用：它会在标准错误打印一行改名提示，再转发到新入口。
+- **命令**：改为 `python -m marglot …`。旧命令 `python -m paper_review …` 仍然可用：它会在标准错误打印一行改名提示，再转发到新入口。
 - **环境变量**：前缀改为 `MARGLOT_`，例如 `MARGLOT_ALLOWED_HOSTS`。旧前缀 `PAPER_REVIEW_` 仍然接受，两者都设置时以 `MARGLOT_` 为准。
 - **名字定义**：英文名、中文名、页面标题、环境变量前缀等只在 `marglot/branding.py` 一处定义。
+
+## 从 `python -m marglot` 到 `marglot` 命令 {#console-script}
+
+Marglot 现在可以安装（`pipx install`、`uv tool install` 或 `pip install -e .`，见[快速开始](./quick-start#install)），装好后有命令 `marglot`，用法与 `python -m marglot` 完全相同；`python -m marglot`、`python -m paper_review` 与包装脚本 `./review` 仍可用，不必改已有的脚本和常驻命令。区别只在默认值：已安装时不带本机的 `config.toml`，不给 `--repo` 取当前目录、不给 `--config` 用内置默认值；从源码目录运行时行为不变。新增 `marglot doctor` 做环境自检。
 
 ## 没改什么
 

@@ -1,0 +1,20 @@
+{
+  "doc": "main",
+  "lang": "zh",
+  "thesis": {"reader": "读者认为全文在说明怎样核实观测。", "skeleton": "骨架主张：用两次测量核对观测。", "overlap": 0.18},
+  "sections": [
+    {"sec": "1", "ref": "sec:measure", "title": "测量", "para": "blind-01", "reader_takes": "从待核实的观测开始。", "reader_gives": "给出复测的步骤。", "takes": "前置的测量问题", "gives": "核对后的观测数据", "question": "怎样复测？", "answer": "独立测两次。"}
+  ],
+  "paras": [
+    {"id": "blind-01", "section": "测量", "reader": "读者把采样间隔当成本段的要点。", "claim": "首次测量是核对的基准。", "overlap": 0.1, "reader_from": "", "from": ""},
+    {"id": "blind-02", "section": "测量", "reader": "复测采用同一设置。", "claim": "复测采用同一设置。", "overlap": 1.0, "reader_from": "", "from": ""},
+    {"id": "blind-03", "section": "测量", "reader": "复测结果需与基准比较。", "claim": "复测结果需与基准比较。", "overlap": 1.0, "reader_from": "", "from": ""},
+    {"id": "blind-04", "section": "测量", "reader": "最后保留原始记录。", "claim": "最后保留原始记录。", "overlap": 1.0, "reader_from": "", "from": ""}
+  ],
+  "breaks": [
+    {"id": "blind-03", "section": "测量", "sentence": 2, "why": "两次观测之间少了比较条件。", "prev": "先取得复测值。", "cur": "然后与基准比较。", "rel": "展开", "link": ""}
+  ],
+  "loose": [
+    {"id": "blind-02", "section": "测量", "why": "读者看不出两项设置为何放在一起。", "claim": "复测采用同一设置。", "rels": []}
+  ]
+}

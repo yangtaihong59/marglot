@@ -33,7 +33,7 @@ INTRO = r"""\section{引言}
 \label{sec:intro}
 
 %%¶ intro-01
-滤波器很重要。它的代价是 $O(n^3)$。
+样本需要编号。它的代价是 $O(n^3)$。
 
 %%¶ intro-02
 % 这行注释不计。

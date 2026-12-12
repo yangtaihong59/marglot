@@ -166,7 +166,7 @@
       const box = $('.toml-box');
       box.hidden = false;
       box.innerHTML = `<h4>文档清单 <code>${esc(d.path)}</code></h4><p class="muted small">把下面的内容保存为论文目录下的 paper-review.toml，` +
-        `或在 tools/paper-review 下运行：<br><code>${esc(d.command)}</code><br>网页不写稿件目录；保存后刷新页面即生效，无需重启服务。` +
+        `或在 Marglot 源码仓库根目录运行：<br><code>${esc(d.command)}</code><br>网页不写稿件目录；保存后刷新页面即生效，无需重启服务。` +
         'id 是批注库的文档维度，定下后不要改。</p><textarea class="toml-text" rows="18" readonly spellcheck="false"></textarea>';
       box.querySelector('textarea').value = d.toml;
     }

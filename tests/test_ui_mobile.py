@@ -284,3 +284,21 @@ def test_tablet_portrait_bars_not_crowded(live_url, browser):
     no_hscroll(page)
     assert errors == []
     ctx.close()
+
+
+def test_phone_workspace_grid_close_button(live_url, browser):
+    """工作区面板的格子：有窗口或已绑论文的带常显 ×，点了关闭整个工作区（不切换）并给撤销提示；空格子没有 ×。"""
+    ctx, page, errors = open_phone(browser, live_url)
+    page.click("#m-wins")
+    assert page.locator('#m-sheet [data-ws="1"] .m-ws-close').is_visible()
+    assert page.locator('#m-sheet [data-ws="2"] .m-ws-close').count() == 0
+    assert page.get_attribute('#m-sheet [data-ws="1"] .m-ws-close', "aria-label") == "关闭工作区 1"
+    page.click('#m-sheet [data-ws="1"] .m-ws-close')
+    assert page.evaluate("Tiling.state.active") == 1 and page.evaluate("Tiling.state.workspaces[1].paper") is None
+    assert page.evaluate("Object.keys(Tiling.state.windows).length") == 0
+    assert page.locator('#m-sheet [data-ws="1"] .m-ws-close').count() == 0 and page.locator("#m-sheet").is_visible()
+    assert "已关闭工作区 1（1 个窗口）" in page.inner_text("#toast")
+    page.click("#toast button")
+    assert page.evaluate("Tiling.state.workspaces[1].paper") == "example" and page.evaluate("Object.keys(Tiling.state.windows).length") == 1
+    assert errors == []
+    ctx.close()

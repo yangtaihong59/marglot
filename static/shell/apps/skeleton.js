@@ -1,5 +1,5 @@
-// 插件 skeleton 的前端：应用“骨架”（页签：读稿 = 骨架拼成的短文；结构 = 节 → 段 → 句逐级展开；论证地图 = 节按问题分列；
-// 问题 = 全部检查结果按 全文 → 节 → 段 → 句；按问题；主张索引；盲读。跟随焦点文档窗口，点条目跳到正文）
+// 插件 skeleton 的前端：应用“骨架”（两个视图：文本 = 全文主张 → 节 → 段 → 句逐级折叠；导图 = 同一棵树画成横向思维导图；
+// 两个视图共用盲读对照与问题筛选。跟随焦点文档窗口，点段跳到正文）
 // 与文档扩展（段头的段作用徽标；段首一行淡色的骨架主张 = 页边对照，可在漏斗面板关闭，点它跳到骨架该段）。
 // 数据：GET /api/papers/{pid}/skeleton?doc=…（只读）。
 'use strict';
@@ -19,9 +19,21 @@
     }
     return cache.get(key);
   }
-  function fetchBlind(pid, doc) {  // 不缓存：对照由命令行生成，切到页签时取最新
-    const q = `papers/${encodeURIComponent(pid)}/skeleton/blind?doc=${encodeURIComponent(doc)}`;
-    return env.api(q).catch(() => ({ report: null }));
+  const BLIND_LANG = { zh: '中文', en: '英文' };
+  const BLIND_PREF = 'plugin:skeleton:blind';
+  async function fetchBlind(pid, doc, lang) {
+    const q = `papers/${encodeURIComponent(pid)}/skeleton/blind?doc=${encodeURIComponent(doc)}&lang=${lang}`;
+    const { report } = await env.api(q).catch(() => ({ report: null }));
+    if (!report) return null;
+    const paras = new Map(report.paras.map((p) => [String(p.id), { ...p, breaks: [] }]));
+    const para = (id) => {
+      const key = String(id);
+      if (!paras.has(key)) paras.set(key, { breaks: [] });
+      return paras.get(key);
+    };
+    for (const b of report.breaks) para(b.id).breaks.push(b);
+    for (const l of report.loose) para(l.id).loose = l;
+    return { thesis: report.thesis.reader, sections: new Map(report.sections.map((s) => [s.ref, s])), paras };
   }
   env.on('reload', (e) => {
     for (const key of [...cache.keys()]) if (key.startsWith(e.pid + '|') && (!e.doc || key === `${e.pid}|${e.doc}`)) cache.delete(key);
@@ -84,10 +96,29 @@
   });
 
   const LEVEL_DEPTH = { section: 0, subsection: 1, subsubsection: 2 };
-  const TABS = [['read', '读稿'], ['tree', '结构'], ['map', '论证地图'], ['issues', '问题'], ['question', '按问题'], ['claims', '主张索引'], ['blind', '盲读']];
-  const SCOPES = ['全文', '节', '段', '句'];
+  const TABS = [['text', '文本'], ['mind', '导图']];
+  const SECTION_FLOW = [['takes', '接'], ['gives', '交']];
   const homesOf = (h) => (Array.isArray(h) ? h : h != null && h !== '' ? [h] : []);  // 选填字段：一个值或列表（段的 home、supports 等）
   const worst = (list) => ['error', 'warn', 'info'].find((lv) => list.some((i) => i.level === lv));
+  const issueLines = (list) => list.map((i) => `[${LEVEL_NAME[i.level]}] ${i.message}`);
+
+  // 盲读：字符二元组重叠低于 0.2 时提示人工复看。英文与中文骨架的词面重叠通常较低。
+  const blindLow = (p) => p.overlap < 0.2;
+  const blindFlags = (p) => [
+    ...(blindLow(p) ? [['low', '可能读偏']] : []),
+    ...(p.loose ? [['loose', '读着散']] : []),
+    ...(p.breaks.length ? [['break', '有断裂']] : []),
+  ];
+  const readerHtml = (value, label = '读者') => value
+    ? `<span class="skel-reader"><b>${label}：</b>${esc(value)}</span>` : '';
+  const blindDetail = (cls, label, content) =>
+    `<details class="skel-blind-detail ${cls}"><summary>${label}</summary>${content}</details>`;
+  const breakLabel = (b) => b.sentence > 1 ? `句 ${b.sentence - 1} → ${b.sentence} 有断裂` : `第 ${b.sentence} 句有断裂`;
+  const breakLines = (b) => [breakLabel(b), b.why, `前句：${b.prev || '—'}`, `后句：${b.cur || '—'}`];
+  function breakHtml(b) {
+    return blindDetail('skel-blind-break', breakLabel(b),
+      breakLines(b).slice(1).map((line) => `<div>${esc(line)}</div>`).join(''));
+  }
 
   // 平铺的节 → 按 level 嵌套：[{ sec, children }]（父节是前面最近的更高层节）
   function sectionTree(sections) {
@@ -103,33 +134,90 @@
     return root.children;
   }
 
+  // 导图的文字宽度估计（12 px 字体：汉字约 12.5，其余约 6.6），用来定节点宽度与截断
+  const charW = (c) => (c.charCodeAt(0) > 0x2e7f ? 12.5 : 6.6);
+  const textW = (s) => [...s].reduce((w, c) => w + charW(c), 0);
+  function clip(text, max) {
+    let w = 0;
+    let out = '';
+    for (const c of text) {
+      w += charW(c);
+      if (w > max) return out + '…';
+      out += c;
+    }
+    return out;
+  }
+  const MIND_MAXW = { root: 300, sec: 200, para: 300, sent: 340 };  // 各级节点文字的最大宽度（px）
+  const MIND_ROW = 28;      // 叶子行距
+  const MIND_NODE_H = 22;
+  const MIND_GAP = 46;      // 列间距（连线所在）
+  const MIND_TOGGLE_R = 8; // 展开圆钮会占用节点右缘的空间
+  const badgeW = (b) => Math.ceil(textW(b) * (11 / 12)) + 12;  // 段作用 / 句作用小标签占的宽度（11 px 字体）
+
   function skeletonWindow(host) {
     let src = null;       // { win, pid, doc }
     let data = null;
-    let blindData = null;  // 最近一次盲读对照（切到“盲读”页签时取）
+    let blindReports = {};
+    let blindLang = 'zh';
+    let blindOn = env.prefs.get(BLIND_PREF, false);
+    let loadId = 0;
     let claimsByKey = new Map();
     let pending = null;    // open(target) 在数据到之前先记下
-    let openSet = new Set();  // 结构页签里展开的节（s:ref）与段（p:id），每篇论文每个文档一份
-    let openFor = null;
+    let folds = { text: new Set(), mind: new Set() };  // 各视图里与默认状态相反的节点，每篇论文每个文档一份
+    let foldsFor = null;
+    let mindView = null;   // 导图的平移缩放 { x, y, k }；null = 下次绘制时适应窗口
+    let mindBox = { w: 0, h: 0 };  // 导图内容的包围盒（适应窗口用）
     let onlyIssues = !!env.prefs.get('plugin:skeleton:onlyIssues', false);
     let showAnn = !!env.prefs.get('plugin:skeleton:annotations', false);
-    let tab = env.prefs.get('plugin:skeleton:view', 'read');
+    let tab = env.prefs.get('plugin:skeleton:view', 'text') === 'mind' ? 'mind' : 'text';  // 旧版的 read/tree/map/issues… 一律回到文本
     host.body.innerHTML = '<div class="skel-app"><div class="skel-head"></div><div class="skel-tree"></div></div>';
     const app = host.body.querySelector('.skel-app');
     const head = host.body.querySelector('.skel-head');
     const tree = host.body.querySelector('.skel-tree');
-    const openKey = () => `plugin:skeleton:open:${src.pid}|${src.doc}`;
+    const docKey = () => `${src.pid}|${src.doc}`;
+    const foldKey = (view) => `plugin:skeleton:fold:${view}:${docKey()}`;
+    const blindReport = () => blindOn ? blindReports[blindLang] : null;
+    const blindPara = (id) => blindReport()?.paras.get(String(id));
+    const blindSection = (ref) => blindReport()?.sections.get(ref);
 
-    async function follow() {
+    // ---- 折叠状态：folds 只记与默认相反的节点（文本里节默认展开、段默认折叠；导图里只有根与顶层节默认展开）
+    const isOpen = (view, key, dflt) => dflt !== folds[view].has(key);
+    function toggleFold(view, key) {
+      const set = folds[view];
+      if (!set.delete(key)) set.add(key);
+      env.prefs.set(foldKey(view), [...set]);
+    }
+
+    async function follow(refresh = false) {
       const f = env.focusedDoc();
       const info = f && f.inst && f.inst.info();
+      const previous = src;
       if (info) src = { win: f.inst.win, pid: info.pid, doc: info.doc };
       else if (env.paper()) src = { win: null, pid: env.paper(), doc: 'main' };
       else src = null;
-      if (!src) { head.innerHTML = ''; tree.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
-      if (openKey() !== openFor) { openFor = openKey(); openSet = new Set(env.prefs.get(openFor, [])); }
-      data = await fetchSkeleton(src.pid, src.doc);
-      blindData = tab === 'blind' ? await fetchBlind(src.pid, src.doc) : null;
+      if (!src) {
+        loadId += 1;
+        data = null;
+        head.innerHTML = '';
+        tree.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>';
+        return;
+      }
+      if (!refresh && previous?.pid === src.pid && previous.doc === src.doc) return;
+      const id = ++loadId;
+      if (docKey() !== foldsFor) {
+        foldsFor = docKey();
+        folds = { text: new Set(env.prefs.get(foldKey('text'), [])), mind: new Set(env.prefs.get(foldKey('mind'), [])) };
+        mindView = null;
+        data = null;
+        head.innerHTML = '';
+        tree.innerHTML = '';
+      }
+      const { pid, doc } = src;
+      const [next, zh, en] = await Promise.all([fetchSkeleton(pid, doc), fetchBlind(pid, doc, 'zh'), fetchBlind(pid, doc, 'en')]);
+      if (id !== loadId) return;
+      data = next;
+      blindReports = { zh, en };
+      if (!blindReports[blindLang]) blindLang = zh || !en ? 'zh' : 'en';
       claimsByKey = new Map(((data.views && data.views.claims) || []).map((c) => [c.key, c]));
       render();
       if (pending) { const t = pending; pending = null; reveal(t); }
@@ -137,6 +225,7 @@
 
     function render() {
       host.setTitle(`骨架 · ${src.doc}`);
+      app.classList.toggle('is-mind', tab === 'mind' && !!data.skeleton);
       if (data.error) { head.innerHTML = ''; tree.innerHTML = `<p class="doc-error">载入失败：${esc(data.error)}</p>`; return; }
       if (!data.skeleton) {
         head.innerHTML = '';
@@ -146,108 +235,62 @@
       }
       const counts = { error: 0, warn: 0, info: 0 };
       for (const i of data.issues) counts[i.level] += 1;
-      const n = data.issues.length;
       head.innerHTML = `<div class="seg skel-tabs" role="group" aria-label="视图">` +
-        TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}` +
-          (k === 'issues' && n ? `<span class="skel-tabn ${worst(data.issues)}">${n}</span>` : '') + '</button>').join('') + '</div>' +
-        (tab === 'issues' ? Object.entries(counts).map(([lv, c]) => `<span class="badge ${statusCls(lv) || 'plain'}">${LEVEL_NAME[lv]} ${c}</span>`).join('') : '') +
-        (tab === 'tree' ? `<label class="skel-opt"><input type="checkbox" data-opt="ann"${showAnn ? ' checked' : ''}> 显示标注</label>` +
-          `<label class="skel-opt"><input type="checkbox" data-opt="only"${onlyIssues ? ' checked' : ''}> 只看有问题的</label>` : '');
+        TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}</button>`).join('') + '</div>' +
+        Object.entries(counts).filter(([, c]) => c).map(([lv, c]) => `<span class="badge ${statusCls(lv) || 'plain'}">${LEVEL_NAME[lv]} ${c}</span>`).join('') +
+        `<label class="skel-opt"><input type="checkbox" data-opt="only"${onlyIssues ? ' checked' : ''}> 只看有问题的</label>` +
+        (tab === 'text' ? `<label class="skel-opt"><input type="checkbox" data-opt="ann"${showAnn ? ' checked' : ''}> 显示标注</label>` : '') +
+        blindControls();
       app.classList.toggle('ann', showAnn);
-      tree.dataset.tab = tab;
-      const v = data.views;
-      if (tab === 'blind') tree.innerHTML = blindHtml(blindData && blindData.report);
-      else if (tab === 'question') tree.innerHTML = v.by_question.map(questionHtml).join('');
-      else if (tab === 'claims') tree.innerHTML = v.claims.map(claimHtml).join('');
-      else if (tab === 'issues') tree.innerHTML = issuesTabHtml(v.issues);
-      else if (tab === 'map') { tree.innerHTML = mapHtml(v.map); requestAnimationFrame(drawLinks); }
-      else if (tab === 'read') tree.innerHTML = readHtml(v.reading);
+      if (tab === 'mind') { tree.innerHTML = mindShell(); drawMind(); }
       else tree.innerHTML = introHtml() + sectionTree(data.skeleton.sections).map(nodeHtml).join('');
     }
 
-    // ---- 疑点小圆点：结构 / 读稿里每处只留一个点（颜色按最严重级别），点它到“问题”页签的该条
+    function blindControls() {
+      const langs = Object.keys(BLIND_LANG).filter((lang) => blindReports[lang]);
+      const available = langs.length > 0;
+      const checked = available && blindOn ? ' checked' : '';
+      const help = available ? '' : ' title="用 skeleton blind-compare 生成盲读结果后重新载入"';
+      const lang = langs.length === 2
+        ? `<select data-opt="blind-lang" aria-label="盲读语言">${langs.map((k) =>
+          `<option value="${k}"${k === blindLang ? ' selected' : ''}>${BLIND_LANG[k]}</option>`).join('')}</select>`
+        : BLIND_LANG[langs[0]] || '';
+      const overlapHelp = blindLang === 'en' ? ' title="英文作答与中文骨架的词面重叠通常较低，请按原意核对"' : '';
+      const legend = checked ? `<span class="skel-blind-legend"><span class="skel-blind-low"${overlapHelp}>◇ 可能读偏</span>` +
+        (tab === 'mind' ? '<span class="skel-blind-match">蓝框 较高重叠</span>' : '') +
+        '<span class="skel-blind-loose">□ 读着散</span><span class="skel-blind-break">× 有断裂</span></span>' : '';
+      return `<div class="skel-blind-controls"><label class="skel-opt"${help}><input type="checkbox" data-opt="blind"${help}${available ? '' : ' disabled'}${checked}> 盲读对照</label>` +
+        `<span class="skel-blind-lang">${lang}</span>${legend}</div>`;
+    }
+
+    // ---- 疑点小圆点：每处只留一个点（颜色按最严重级别），悬停看问题文字；“只看有问题的”时问题文字直接展开
     const secIssues = (ref) => data.issues.filter((i) => i.section === ref && !i.para);
     const globalIssues = () => data.issues.filter((i) => !i.para && !i.section);
-    function dotHtml(list, ikey) {
+    const paraIssues = (pid) => (data.paras[pid] || { issues: [] }).issues;
+    function dotHtml(list) {
       const lv = worst(list);
-      return lv ? `<button type="button" class="skel-dot ${lv}" data-ikey="${esc(ikey)}" aria-label="${list.length} 个问题"` +
-        ` title="${esc(list.map((i) => `[${LEVEL_NAME[i.level]}] ${i.message}`).join('\n'))}"></button>` : '';
+      return lv ? `<span class="skel-dot ${lv}" aria-label="${list.length} 个问题" title="${esc(issueLines(list).join('\n'))}"></span>` : '';
     }
-    const paraDot = (pid) => dotHtml((data.paras[pid] || { issues: [] }).issues, `p:${pid}`);
-    const secDot = (ref) => dotHtml(secIssues(ref), `s:${ref}`);
-    const ikeyOf = (i) => (i.para ? `p:${i.para}` : i.section ? `s:${i.section}` : 'g');
+    const issuesHtml = (list) => (onlyIssues ? list.map((i) => `<p class="skel-issue ${i.level}">${esc(i.message)}</p>`).join('') : '');
+    const blindProblem = (p) => p && (blindLow(p) || p.loose || p.breaks.length);
+
+    // 断裂记的是后一句。英文报告只有句数对齐时才带骨架 rel / link。
+    function alignedBreak(p, b) {
+      return b.sentence >= 2 && b.sentence <= (p.sentences || []).length && b.prev && b.cur &&
+        (blindLang === 'en' ? b.rel || b.link : !paraIssues(p.id).some((i) => i.code === 'sentence_count'));
+    }
 
     function introHtml() {
       const sk = data.skeleton;
       const qs = Object.entries(sk.questions || {});
-      return `<div class="skel-thesis">${esc(sk.thesis || '（未写 thesis）')}${dotHtml(globalIssues(), 'g')}</div>` +
+      return `<div class="skel-thesis">${esc(sk.thesis || '（未写 thesis）')}${dotHtml(globalIssues())}</div>` +
+        readerHtml(blindReport()?.thesis) +
         (homesOf(sk.parts).length ? `<div class="skel-sec-outline">${outlineHtml(sk)}</div>` : '') +
-        (qs.length ? `<ul class="skel-qs">${qs.map(([k, q]) => `<li><b>${esc(k)}</b> ${esc(q)}</li>`).join('')}</ul>` : '');
+        (qs.length ? `<ul class="skel-qs">${qs.map(([k, q]) => `<li><b>${esc(k)}</b> ${esc(q)}</li>`).join('')}</ul>` : '') +
+        issuesHtml(globalIssues());
     }
 
-    // ---- 读稿：骨架拼成的短文（后端按段间关系接好），不显示任何标签；点句跳到正文
-    function readHtml(r) {
-      return `<div class="skel-read"><p class="skel-lead">${esc(r.lead)}${dotHtml(globalIssues(), 'g')}</p>` +
-        r.sections.map((s) => `<section class="skel-rsec" style="--d:${s.depth}"><h4>${esc(s.title)}${secDot(s.ref)}</h4>` +
-          (s.parts.length ? `<p>${s.parts.map((x) => `<span class="skel-rs"${x.para ? ` data-para="${esc(x.para)}"` : ''}>${esc(x.text)}</span>` +
-            (x.para ? paraDot(x.para) : '')).join('')}</p>` : '') + '</section>').join('') + '</div>';
-    }
-
-    // ---- 论证地图：共用 / 铺垫 + 每个问题一列，节卡片按文中顺序；节间交接画箭头（宽窗口），窄窗口里写在卡片下
-    function mapHtml(m) {
-      const takes = new Map();
-      m.links.forEach((l) => takes.set(l.target, [...(takes.get(l.target) || []), l.text]));
-      const card = (c) => `<div class="skel-card" data-ref="${esc(c.ref)}"${c.para ? ` data-para="${esc(c.para)}"` : ''}>` +
-        `<b>${esc(c.title)}</b>${c.branch ? '<small class="skel-card-branch">旁支</small>' : ''}${c.answer ? `<span>${esc(c.answer)}</span>` : ''}` +
-        (c.subs.length ? `<small>${c.subs.map(esc).join(' · ')}</small>` : '') +
-        (takes.has(c.ref) ? `<small class="skel-card-takes">接：${esc(takes.get(c.ref).join('；'))}</small>` : '') + '</div>';
-      return `<div class="skel-map" style="--cols:${m.columns.length}">` +
-        m.columns.map((col) => `<div class="skel-mcol"><h4>${col.q === '共用' ? '' : `<span class="skel-q">${esc(col.q)}</span>`}${esc(col.text)}</h4>` +
-          col.cards.map(card).join('') + '</div>').join('') + '<svg class="skel-mlinks" aria-hidden="true"></svg></div>';
-    }
-    function drawLinks() {
-      const box = tree.querySelector('.skel-map');
-      const svg = box && box.querySelector('.skel-mlinks');
-      if (!svg || getComputedStyle(svg).display === 'none') return;
-      const at = box.getBoundingClientRect();
-      svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
-      const rect = (ref) => { const el = box.querySelector(`.skel-card[data-ref="${CSS.escape(ref)}"]`); return el && el.getBoundingClientRect(); };
-      svg.innerHTML = '<defs><marker id="skel-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">' +
-        '<path d="M0,0 L8,4 L0,8 z"/></marker></defs>' + data.views.map.links.map((l) => {
-        const a = rect(l.source), b = rect(l.target);
-        if (!a || !b) return '';
-        const x = (v) => v - at.left, y = (v) => v - at.top;
-        let d;
-        if (Math.abs(a.left - b.left) > 8) {  // 不同列：右缘 → 左缘（或反向）
-          const [x1, x2] = a.left < b.left ? [a.right, b.left] : [a.left, b.right];
-          const [y1, y2, mx] = [a.top + a.height / 2, b.top + b.height / 2, (x1 + x2) / 2];
-          d = `M${x(x1)},${y(y1)} C${x(mx)},${y(y1)} ${x(mx)},${y(y2)} ${x(x2)},${y(y2)}`;
-        } else {  // 同列：从右缘绕到列间空白再回到下一张卡片的右缘
-          const [y1, y2] = [a.bottom - 14, b.top + 14];
-          d = `M${x(a.right)},${y(y1)} C${x(a.right + 18)},${y(y1)} ${x(b.right + 18)},${y(y2)} ${x(b.right)},${y(y2)}`;
-        }
-        return `<path d="${d}" marker-end="url(#skel-arrow)"><title>${esc(l.text)}</title></path>`;
-      }).join('');
-    }
-
-    // ---- 问题：全部检查结果按 全文 → 节 → 段 → 句，组内按文中顺序；点条目跳到正文
-    function issuesTabHtml(list) {
-      if (!list.length) return '<p class="muted skel-empty">没有问题。</p>';
-      const firstPara = (ref) => ((data.skeleton.sections.find((s) => s.ref === ref) || {}).paras || [{}])[0].id;
-      return SCOPES.map((scope) => {
-        const group = list.filter((i) => i.scope === scope);
-        if (!group.length) return '';
-        return `<section class="skel-group"><h4 class="skel-ghead">${scope}<span class="muted">${group.length}</span></h4>` + group.map((i) => {
-          const pid = i.para || (i.section && firstPara(i.section));
-          return `<div class="skel-rec skel-iss" data-ikey="${esc(ikeyOf(i))}"${pid ? ` data-para="${esc(pid)}"` : ''}>` +
-            `<span class="skel-loc"><b class="skel-lv ${i.level}">${LEVEL_NAME[i.level]}</b>${i.para ? `<span>${esc(i.para)}</span>` : ''}` +
-            `${i.sentence ? `<span>句 ${i.sentence}</span>` : ''}</span><span class="skel-pbody"><span>${esc(i.message)}</span>` +
-            `<span class="skel-where">${esc(i.where)} · ${esc(i.code)}</span></span></div>`;
-        }).join('') + '</section>';
-      }).join('');
-    }
-
-    // ---- 主场 key 的可读形式：“主场 res-06：claim 前 20 字”，悬停看完整 claim 与所在节
+    // ---- 主场 key 的可读形式：“主场 res-06：claim 前 20 字”，悬停看完整 claim 与所在节；点它跳到主场段
     const keyLabel = (key) => data.views.labels[key] || `${key}（无主场）`;
     function keyTip(key) {
       const h = (claimsByKey.get(key) || { homes: [] }).homes[0];
@@ -255,13 +298,13 @@
     }
     function citesHtml(cites) {
       if (!cites || !cites.length) return '';
+      const home = (k) => { const h = (claimsByKey.get(k) || { homes: [] }).homes[0]; return h ? ` data-para="${esc(h.para)}"` : ''; };
       if (cites.length > 2) {
         return `<span class="skel-cite" title="${esc(cites.map((k) => keyLabel(k)).join('\n'))}">→ 引用 ${cites.length} 个主场</span>`;
       }
-      return cites.map((k) => `<span class="skel-cite" title="${esc(keyTip(k))}">→${esc(keyLabel(k))}</span>`).join('');
+      return cites.map((k) => `<span class="skel-cite"${home(k)} title="${esc(keyTip(k))}">→${esc(keyLabel(k))}</span>`).join('');
     }
     const qTags = (qs) => (qs || []).map((q) => `<span class="skel-q">${esc(q)}</span>`).join('');
-    const issuesHtml = (list) => list.map((i) => `<p class="skel-issue ${i.level}">${esc(i.message)}</p>`).join('');
 
     // 选填承接字段：承上（与上一段的关系）、接（接住前文的什么）、支撑（本节 answer 的哪部分）
     function linksHtml(x) {
@@ -276,107 +319,261 @@
       return parts.length ? `<span class="skel-outline">${parts.join('；')}</span>` : '';
     }
 
-    // ---- 结构：逐级展开。收起时每节只显示标题与一句答；展开节看问答与段 claim、子节，展开段看逐句骨架。
-    // 角色、关系、key、问题徽标等标注（.skel-ann）只在“显示标注”时出现，平时悬停 claim / 句可看
+    // ---- 文本视图：全文主张 → 节（按层级缩进）→ 段（作用 + 主张）→ 句。默认节展开、段折叠，可逐个折叠 / 展开；
+    // 问题 / 关系 / key 等标注（.skel-ann）只在“显示标注”时出现
     function nodeHtml(node) {
       const sec = node.sec;
       const inner = node.children.map(nodeHtml).join('');
-      const paras = (sec.paras || []).filter((p) => !onlyIssues || data.paras[p.id]);
+      const paras = (sec.paras || []).filter((p) => !onlyIssues || data.paras[p.id] || blindProblem(blindPara(p.id)));
       if (onlyIssues && !paras.length && !secIssues(sec.ref).length && !inner) return '';
       const title = sec.title || sec.ref;
-      const flow = [['takes', '接'], ['gives', '交']].filter(([f]) => sec[f]);
-      const qa = sec.question || flow.length
-        ? `<div class="skel-qa">${sec.question ? `<div><span class="skel-k">问</span><span>${esc(sec.question)}</span></div>` : ''}` +
-          flow.map(([f, k]) => `<div class="skel-flow"><span class="skel-k">${k}</span><span>${esc(sec[f])}</span></div>`).join('') + '</div>' : '';
+      const qa = sectionQa(sec);
       const outline = outlineHtml(sec) || sec.supports ? `<div class="skel-sec-outline skel-ann">${outlineHtml(sec)}${linksHtml(sec)}</div>` : '';
-      return `<details class="skel-sec d${LEVEL_DEPTH[sec.level] || 0}" data-open="s:${esc(sec.ref)}"${onlyIssues || openSet.has('s:' + sec.ref) ? ' open' : ''}>` +
+      return `<details class="skel-sec d${LEVEL_DEPTH[sec.level] || 0}" data-open="s:${esc(sec.ref)}"${onlyIssues || isOpen('text', 's:' + sec.ref, true) ? ' open' : ''}>` +
         `<summary><span class="skel-title">${esc(title)}</span>` +
         `<span class="skel-ann">${qTags(sec.answers)}${sec.summary ? '<span class="skel-sum" title="总结性节（摘要/前置、引言、结论）">总结性</span>' : ''}` +
-        `${sec.ref !== title ? `<span class="skel-ref">${esc(sec.ref)}</span>` : ''}</span>${secDot(sec.ref)}` +
+        `${sec.ref !== title ? `<span class="skel-ref">${esc(sec.ref)}</span>` : ''}</span>${dotHtml(secIssues(sec.ref))}` +
         (sec.answer ? `<span class="skel-answer">${esc(sec.answer)}</span>` : '') + '</summary>' +
-        qa + outline + paras.map(paraHtml).join('') + inner + '</details>';
+        issuesHtml(secIssues(sec.ref)) + qa + outline + paras.map(paraHtml).join('') + inner + '</details>';
+    }
+
+    function sectionQa(sec) {
+      const reader = blindSection(sec.ref);
+      const question = sec.question ? `<div><span class="skel-k">问</span><span>${esc(sec.question)}</span></div>` : '';
+      const flow = SECTION_FLOW.map(([field, label]) => {
+        const author = sec[field] ? `<div class="skel-flow"><span class="skel-k">${label}</span><span>${esc(sec[field])}</span></div>` : '';
+        return author + readerHtml(reader?.['reader_' + field], '读者' + label);
+      }).join('');
+      return question || flow ? `<div class="skel-qa">${question}${flow}</div>` : '';
     }
 
     function paraHtml(p) {
+      const reading = blindPara(p.id);
+      const flags = reading ? blindFlags(reading) : [];
+      const badges = flags.map(([kind, label]) => `<span class="skel-blind-tag skel-blind-${kind}">${label}</span>`).join('');
+      const checks = badges ? `<span class="skel-blind-tags">${badges}</span>` : '';
+      const loose = reading?.loose ? blindDetail('skel-blind-loose', '读着散', `<div>${esc(reading.loose.why)}</div>`) : '';
+      const breaks = reading?.breaks || [];
+      const inLine = breaks.filter((b) => alignedBreak(p, b));
+      const notes = loose + breaks.filter((b) => !inLine.includes(b)).map(breakHtml).join('');
       const tip = [p.role, ...(p.answers || []), ...homesOf(p.home).map((h) => `主场 ${h}`)].filter(Boolean).join(' · ');
       const ann = `<span class="skel-ann skel-tags">${qTags(p.answers)}` +
         homesOf(p.home).map((h) => `<span class="skel-home" title="本段是主张 “${esc(h)}” 的主场">⌂ 主场 ${esc(h)}</span>`).join('') +
         `${citesHtml(p.cites)}</span><span class="skel-ann">${linksHtml(p)}${outlineHtml(p)}</span>`;
-      const headHtml = `<span class="badge skel-role skel-ann">${esc(p.role || '?')}</span>` +
+      const headHtml = `<span class="skel-rb rc-${esc(p.role || 'none')}">${esc(p.role || '?')}</span>` +
         `<span class="skel-pbody"><span class="skel-claim" title="${esc(tip)}">${p.planned ? '<span class="skel-planned-tag" title="骨架里先写、尚无正文的段">待写</span>' : ''}` +
-        `${esc(p.claim || (NO_CLAIM.includes(p.role) ? '—' : '（缺 claim）'))}</span>${ann}</span>${paraDot(p.id)}`;
+        `${esc(p.claim || (NO_CLAIM.includes(p.role) ? '—' : '（缺 claim）'))}</span>${readerHtml(reading?.reader)}${checks}${ann}${issuesHtml(paraIssues(p.id))}</span>${dotHtml(paraIssues(p.id))}`;
       const cls = p.planned ? 'skel-para skel-planned' : 'skel-para';
       const sents = p.sentences || [];
-      if (!sents.length) return `<div class="${cls}" data-para="${esc(p.id)}">${headHtml}</div>`;
-      return `<details class="${cls}" data-open="p:${esc(p.id)}"${openSet.has('p:' + p.id) ? ' open' : ''}>` +
-        `<summary data-para="${esc(p.id)}">${headHtml}</summary><ol class="skel-sents">` +
-        sents.map((s, k) => `<li data-para="${esc(p.id)}" data-sent="${k + 1}" title="${esc([s.role, s.rel].filter(Boolean).join(' · '))}">` +
-          `<span class="skel-srole skel-ann r-${esc(s.role || 'none')}">${esc(s.role || '?')}</span>` +
+      if (!sents.length) return `<div class="${cls}" data-para="${esc(p.id)}">${headHtml}</div>${notes}`;
+      const open = (onlyIssues && (notes || inLine.length)) || isOpen('text', 'p:' + p.id, false);
+      return `<details class="${cls}" data-open="p:${esc(p.id)}"${open ? ' open' : ''}>` +
+        `<summary data-para="${esc(p.id)}">${headHtml}</summary>${notes}<ol class="skel-sents">` +
+        sents.map((s, k) => {
+          const gap = inLine.filter((b) => b.sentence === k + 1).map(breakHtml).join('');
+          return (gap ? `<li class="skel-blind-gap">${gap}</li>` : '') + sentHtml(p.id, s, k + 1);
+        }).join('') + '</ol></details>';
+    }
+
+    function sentHtml(pid, s, n) {
+      return `<li data-para="${esc(pid)}" data-sent="${n}" title="${esc([s.role, s.rel].filter(Boolean).join(' · '))}">` +
+          `<span class="skel-srole rc-${esc(s.role || 'none')}">${esc(s.role || '?')}</span>` +
           (s.rel ? `<span class="skel-rel skel-ann">${esc(s.rel)}</span>` : '') +
-          `<span class="skel-gist">${esc(s.gist || s.hint || '—')}</span>` +
+          `<span class="skel-gist">${esc(s.gist || s.hint || '—')}</span>${dotHtml(sentIssues(pid, n))}` +
           (s.point != null ? `<span class="skel-outline skel-ann" title="本句服务的要点">→要点 ${esc(s.point)}</span>` : '') +
           ((s.answers || []).length || (s.cites || []).length
             ? `<span class="skel-tags skel-stags skel-ann">${qTags(s.answers)}${citesHtml(s.cites)}</span>` : '') +
-          (s.link ? `<span class="skel-links skel-stags skel-ann">接：${esc(s.link)}</span>` : '') + '</li>').join('') +
-        '</ol></details>';
+          (s.link ? `<span class="skel-links skel-stags skel-ann">接：${esc(s.link)}</span>` : '') + '</li>';
     }
+    const sentIssues = (pid, n) => paraIssues(pid).filter((i) => i.sentence === n);
 
-    // ---- 按问题 / 主张索引：每条是一个段或句，点击跳到正文
-    function recHtml(r, kind) {
-      const here = data.issues.filter((i) => i.para === r.para && (i.sentence || null) === (r.sentence || null) &&
-        (i.code === 'question_mismatch' || i.code === 'summary_only' || i.code === 'duplicate_home'));
-      return `<div class="skel-rec" data-para="${esc(r.para)}"><span class="skel-loc">${kind ? `<b>${kind}</b>` : ''}<span>${esc(r.para)}</span>` +
-        `${r.sentence ? `<span>句 ${r.sentence}</span>` : ''}</span><span class="skel-pbody"><span class="skel-claim">${esc(r.text || '—')}</span>` +
-        `<span class="skel-tags"><span class="skel-where" title="${esc(r.path)}">${esc(r.title)}</span>${qTags(r.answers)}` +
-        (kind ? '' : r.homes.map((h) => `<span class="skel-home">⌂ 主场 ${esc(h)}</span>`).join('') + citesHtml(r.cites)) +
-        `</span>${issuesHtml(here)}</span></div>`;
-    }
-    function questionHtml(g) {
-      const list = (recs) => (recs.length ? recs.map((r) => recHtml(r)).join('') : '<p class="muted skel-none">—</p>');
-      return `<section class="skel-group"><h4 class="skel-ghead"><span class="skel-q">${esc(g.q)}</span>${esc(g.text)}</h4>` +
-        '<div class="skel-glabel">服务它的节</div><div class="skel-chips">' +
-        (g.sections.length ? g.sections.map((s) => `<span class="skel-chip"${s.para ? ` data-para="${esc(s.para)}"` : ''}>${esc(s.title)}</span>`).join('') : '—') +
-        `</div><div class="skel-glabel">主场（${g.homes.length}）</div>${list(g.homes)}` +
-        `<div class="skel-glabel">引用处（${g.refs.length}）</div>${list(g.refs)}</section>`;
-    }
-    function claimHtml(c) {
-      const issues = data.issues.filter((i) => i.home === c.key && !i.para);
-      return `<section class="skel-group"><h4 class="skel-ghead"><span class="skel-key">${esc(c.key)}</span></h4>${issuesHtml(issues)}` +
-        (c.homes.length ? c.homes.map((h) => recHtml(h, '主场')).join('') : '<p class="skel-issue error">没有主场</p>') +
-        c.refs.map((r) => recHtml(r, '引用')).join('') + '</section>';
-    }
 
-    // ---- 盲读：最近一次 blind-compare 的结果（全文 → 节间 → 段间 → 段内），两边原文并排，由人判断
-    function blindHtml(r) {
-      if (!r) {
-        return `<p class="muted skel-empty">还没有盲读对照。先导出阅读包交给没看过骨架的读者作答，再对照：<br>` +
-          `<code>python -m marglot skeleton blind-pack --paper ${esc(src.pid)} --doc ${esc(src.doc)} &gt; pack.md</code><br>` +
-          `<code>python -m marglot skeleton blind-compare --paper ${esc(src.pid)} --doc ${esc(src.doc)} --reader reader.json</code></p>`;
+    // ---- 导图视图：中心全文主张 → 节 → 段主张 → 句，横向树（左根右叶）。手写 SVG，布局为“叶子等距、父居中”的整齐树。
+    // 节点 = { key, kind, text, tip, badge, dflt, own（本节点的问题）, kids }；dflt = 默认是否展开
+    function mindNodes() {
+      const sk = data.skeleton;
+      const para = (p) => {
+        const reading = blindPara(p.id);
+        const breaks = reading?.breaks || [];
+        const aligned = breaks.filter((b) => alignedBreak(p, b));
+        const kids = (p.sentences || []).map((s, k) => ({
+          key: `t:${p.id}:${k + 1}`, kind: 'sent', para: p.id, text: s.gist || s.hint || '—', badge: s.role || '?',
+          tip: [s.role, s.rel].filter(Boolean).join(' · '), own: sentIssues(p.id, k + 1), kids: [],
+          breaks: aligned.filter((b) => b.sentence === k + 1),
+          blindIssue: aligned.some((b) => b.sentence === k + 1 || b.sentence === k + 2),
+        }));
+        const text = p.claim || (NO_CLAIM.includes(p.role) ? '—' : '（缺 claim）');
+        const flags = reading ? blindFlags(reading) : [];
+        const overlap = reading?.reader ? (blindLow(reading) ? 'low' : 'match') : '';
+        const tip = reading ? [`骨架：${text}`, reading.reader && `读者：${reading.reader}`,
+          overlap && `重叠 ${reading.overlap}`, reading.loose && `读着散：${reading.loose.why}`, ...breaks.flatMap(breakLines)] : [];
+        return { key: `p:${p.id}`, kind: 'para', para: p.id, badge: p.role || '?', text, tip: tip.filter(Boolean).join('\n'),
+          own: paraIssues(p.id).filter((i) => !i.sentence), kids, dflt: false, overlap, flags, blindIssue: flags.length };
+      };
+      const sec = (n) => ({ key: `s:${n.sec.ref}`, kind: 'sec', text: n.sec.title || n.sec.ref, tip: sectionMindTip(n.sec), own: secIssues(n.sec.ref),
+        dflt: n.sec.level === 'section', kids: [...(n.sec.paras || []).map(para), ...n.children.map(sec)] });
+      const reader = blindReport()?.thesis;
+      return { key: 'root', kind: 'root', text: sk.thesis || '（未写 thesis）', tip: reader ? `读者：${reader}` : '', own: globalIssues(), dflt: true,
+        kids: sectionTree(sk.sections).map(sec) };
+    }
+    function sectionMindTip(sec) {
+      const reader = blindSection(sec.ref);
+      if (!reader) return sec.answer || '';
+      const lines = [];
+      if (!sec.takes && !sec.gives) {
+        if (sec.question) lines.push(`骨架问：${sec.question}`);
+        if (sec.answer) lines.push(`骨架答：${sec.answer}`);
       }
-      const pair = (a, b, la = '读者', lb = '骨架') => `<div class="skel-qa skel-pair"><div><span class="skel-k">${la}</span><span>${esc(a || '—')}</span></div>` +
-        `<div><span class="skel-k">${lb}</span><span>${esc(b || '—')}</span></div></div>`;
-      const group = (title, body) => `<section class="skel-group"><h4 class="skel-ghead">${title}</h4>${body || '<p class="muted skel-none">—</p>'}</section>`;
-      const rec = (pid, loc, body) => `<div class="skel-rec" data-para="${esc(pid)}"><span class="skel-loc"><span>${esc(pid)}</span>` +
-        `${loc ? `<span>${esc(loc)}</span>` : ''}</span><span class="skel-pbody">${body}</span></div>`;
-      return '<p class="muted skel-blind-note">读者没看过骨架。两边原文并排，由人判断是否一致；重叠只作排序参考（越靠前越可能不同）。</p>' +
-        group('全文', pair(r.thesis.reader, r.thesis.skeleton, '读者', '主旨')) +
-        group('节间', r.sections.map((s) => `<div class="skel-blind-sec"${s.para ? ` data-para="${esc(s.para)}"` : ''}><b>§${esc(s.sec)} ${esc(s.title)}</b>` +
-          pair(`接过“${s.reader_takes || '—'}”；交出“${s.reader_gives || '—'}”`,
-            s.takes || s.gives ? `接过“${s.takes || '—'}”；交出“${s.gives || '—'}”` : `问：${s.question || '—'}　答：${s.answer || '—'}`) + '</div>').join('')) +
-        group('段间：读者要点 / 骨架 claim', r.paras.map((p) => rec(p.id, `重叠 ${p.overlap}`,
-          pair(p.reader + (p.reader_from ? `（承上：${p.reader_from}）` : ''), p.claim + (p.from ? `（承上：${p.from}）` : '')))).join('')) +
-        group('段内：读不出衔接的相邻句', r.breaks.map((b) => rec(b.id, `句 ${b.sentence - 1}→${b.sentence}`,
-          `<span class="skel-claim">${esc(b.why || '—')}</span>` + pair(b.prev, b.cur, '前句', '后句') +
-          (b.rel || b.link ? `<span class="skel-links">骨架：${esc([b.rel, b.link && `接：${b.link}`].filter(Boolean).join('；'))}</span>` : ''))).join('')) +
-        group('段内：读着散的段', r.loose.map((x) => rec(x.id, '', `<span class="skel-claim">${esc(x.why)}</span>` +
-          `<span class="skel-links">骨架 claim：${esc(x.claim || '—')}${x.rels.length ? `；句间：${esc(x.rels.map((v) => v || '?').join('、'))}` : ''}</span>`)).join(''));
+      for (const [field, label] of SECTION_FLOW) {
+        if (sec[field]) lines.push(`骨架${label}：${sec[field]}`);
+        if (reader['reader_' + field]) lines.push(`读者${label}：${reader['reader_' + field]}`);
+      }
+      return lines.join('\n');
     }
+    const subIssues = (n) => [...n.own, ...n.kids.flatMap(subIssues)];
+    // “只看有问题的”：只留自身或后代有问题的节点
+    function pruneMind(n) {
+      const kids = n.kids.map(pruneMind).filter(Boolean);
+      return n.own.length || n.blindIssue || kids.length ? { ...n, kids } : null;
+    }
+
+    function mindShell() {
+      const btn = (act, label, tip) => `<button type="button" data-mind="${act}" title="${tip}">${label}</button>`;
+      return '<div class="skel-mind"><svg class="skel-mind-svg"><g class="skel-mind-g"></g></svg>' +
+        '<div class="skel-mind-tools">' + btn('in', '＋', '放大') + btn('out', '－', '缩小') + btn('fit', '适应窗口', '适应窗口') +
+        btn('all', '全部展开', '展开全部节点') + btn('reset', '默认折叠', '恢复默认的展开状态') + '</div></div>';
+    }
+
+    function drawMind() {
+      const svg = tree.querySelector('.skel-mind-svg');
+      if (!svg) return;
+      const root = onlyIssues ? pruneMind(mindNodes()) : mindNodes();
+      if (!root) {
+        svg.querySelector('.skel-mind-g').innerHTML = '';
+        mindBox = { w: 1, h: 1 };
+        mindFit();
+        return;
+      }
+      // 布局：先定每个节点的宽与行，再按列累加 x
+      const cols = [];
+      const all = [];
+      let row = 0;
+      (function place(n, depth, parent) {
+        n.depth = depth;
+        n.parent = parent;
+        n.open = onlyIssues || isOpen('mind', n.key, n.dflt);
+        n.label = clip(n.text, MIND_MAXW[n.kind]);
+        n.bw = n.badge ? badgeW(n.badge) : 0;
+        const flags = n.flags?.length || 0;
+        n.w = textW(n.label) + n.bw + 20 + flags * 14 + (flags && n.kids.length ? MIND_TOGGLE_R : 0);
+        cols[depth] = Math.max(cols[depth] || 0, n.w);
+        n.shown = n.open ? n.kids : [];
+        if (n.shown.length) {
+          n.shown.forEach((k) => place(k, depth + 1, n));
+          n.y = (n.shown[0].y + n.shown[n.shown.length - 1].y) / 2;
+        } else n.y = row++ * MIND_ROW;
+        all.push(n);
+      }(root, 0, null));
+      const xs = cols.map((_, d) => cols.slice(0, d).reduce((a, w) => a + w + MIND_GAP, 0));
+      all.forEach((n) => { n.x = xs[n.depth]; });
+      mindBox = { w: xs[xs.length - 1] + cols[cols.length - 1] + 12, h: Math.max(row, 1) * MIND_ROW };
+
+      const link = (n) => {
+        const [x1, y1] = [n.parent.x + n.parent.w + MIND_TOGGLE_R, n.parent.y + MIND_NODE_H / 2];
+        const [x2, y2] = [n.x, n.y + MIND_NODE_H / 2];
+        const mx = (x1 + x2) / 2;
+        return `<path class="skel-ml" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+      };
+      // 断裂用红线直接连接相邻两句。原有树枝仍指向段节点。
+      const breakLink = (n) => {
+        if (!n.breaks?.length) return '';
+        const prev = n.parent.shown[n.parent.shown.indexOf(n) - 1];
+        const y1 = prev.y + MIND_NODE_H / 2;
+        const y2 = n.y + MIND_NODE_H / 2;
+        return `<path class="skel-mbreak" d="M${n.x - 1},${y1} h-10 V${y2} h10"><title>${esc(n.breaks.flatMap(breakLines).join('\n'))}</title></path>`;
+      };
+      const nodeSvg = (n) => {
+        const issues = n.open ? n.own : subIssues(n);   // 折叠的节点把后代的问题汇总到自己身上
+        const lv = worst(issues);
+        const lead = n.kind === 'para' ? n.tip || `${n.badge}：${n.text}` : [n.text, n.tip].filter(Boolean).join('\n');
+        const tip = [lead, ...issueLines(issues)].join('\n');
+        const text = (n.badge ? `<text class="skel-mb rc-${esc(n.badge)}" x="9" y="${MIND_NODE_H / 2}">${esc(n.badge)}</text>` : '') +
+          `<text class="skel-mtext" x="${n.badge ? n.bw + 4 : 10}" y="${MIND_NODE_H / 2}">${esc(n.label)}</text>`;
+        const toggle = n.kids.length
+          ? `<g class="skel-mt" transform="translate(${n.w},${MIND_NODE_H / 2})"><circle r="${MIND_TOGGLE_R}"/><text>${n.open ? '−' : n.kids.length}</text></g>` : '';
+        const dot = lv ? `<circle class="skel-mdot ${lv}" cx="0" cy="0" r="4.5"/>` : '';
+        const symbols = { low: '◇', loose: '□', break: '×' };
+        const badgeRight = n.w - 9 - (n.kids.length ? MIND_TOGGLE_R : 0);
+        const flags = (n.flags || []).map(([kind, label], i) =>
+          `<text class="skel-mblind skel-blind-${kind}" x="${badgeRight - (n.flags.length - 1 - i) * 14}" y="${MIND_NODE_H / 2}" aria-label="${label}">${symbols[kind]}</text>`).join('');
+        const overlap = n.overlap ? ` blind-${n.overlap}` : '';
+        return `<g class="skel-mn k-${n.kind}${lv ? ` has-${lv}` : ''}${overlap}" data-key="${esc(n.key)}"${n.para ? ` data-para="${esc(n.para)}"` : ''}` +
+          ` data-dflt="${n.dflt ? 1 : 0}" transform="translate(${n.x},${n.y})"><title>${esc(tip)}</title>` +
+          `<rect width="${n.w}" height="${MIND_NODE_H}" rx="6"/>${text}${flags}${toggle}${dot}</g>`;
+      };
+      svg.querySelector('.skel-mind-g').innerHTML = all.filter((n) => n.parent).map(link).join('') + all.map(breakLink).join('') + all.map(nodeSvg).join('');
+      if (!mindView) mindFit(); else mindApply();
+    }
+    function mindApply() {
+      const g = tree.querySelector('.skel-mind-g');
+      if (g) g.setAttribute('transform', `translate(${mindView.x},${mindView.y}) scale(${mindView.k})`);
+    }
+    function mindFit() {
+      const svg = tree.querySelector('.skel-mind-svg');
+      const [w, h] = [svg.clientWidth, svg.clientHeight];
+      const k = Math.min(Math.max(Math.min((w - 40) / mindBox.w, (h - 40) / mindBox.h), 0.1), 1.3);
+      mindView = { k, x: (w - mindBox.w * k) / 2, y: (h - mindBox.h * k) / 2 };
+      mindApply();
+    }
+    function mindZoom(factor, cx, cy) {
+      const svg = tree.querySelector('.skel-mind-svg');
+      const [px, py] = [cx == null ? svg.clientWidth / 2 : cx, cy == null ? svg.clientHeight / 2 : cy];
+      const k = Math.min(Math.max(mindView.k * factor, 0.1), 3);
+      mindView = { k, x: px - (px - mindView.x) * (k / mindView.k), y: py - (py - mindView.y) * (k / mindView.k) };
+      mindApply();
+    }
+    // 展开全部：把所有有子节点、默认却折叠的节点记为“相反”，默认已展开的则不记
+    function mindExpandAll() {
+      (function walk(n) { if (n.kids.length && !n.dflt) folds.mind.add(n.key); n.kids.forEach(walk); }(mindNodes()));
+      (function walk(n) { if (n.kids.length && n.dflt) folds.mind.delete(n.key); n.kids.forEach(walk); }(mindNodes()));
+      env.prefs.set(foldKey('mind'), [...folds.mind]);
+    }
+    function mindAction(act) {
+      if (act === 'in') mindZoom(1.25);
+      else if (act === 'out') mindZoom(0.8);
+      else if (act === 'fit') mindFit();
+      else {
+        if (act === 'all') mindExpandAll(); else { folds.mind.clear(); env.prefs.set(foldKey('mind'), []); }
+        drawMind();
+      }
+    }
+    // 拖动平移：按下后在 window 上跟踪，移动超过 4 px 记为拖动（随后的 click 不再触发节点操作）
+    let dragged = false;
+    tree.addEventListener('pointerdown', (ev) => {
+      if (!ev.target.closest('.skel-mind-svg') || ev.button !== 0) return;
+      dragged = false;
+      const [sx, sy, v0] = [ev.clientX, ev.clientY, { ...mindView }];
+      const move = (e) => {
+        if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) dragged = true;
+        if (dragged) { mindView = { ...v0, x: v0.x + e.clientX - sx, y: v0.y + e.clientY - sy }; mindApply(); }
+      };
+      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    tree.addEventListener('wheel', (ev) => {
+      if (!ev.target.closest('.skel-mind-svg')) return;
+      ev.preventDefault();
+      const at = tree.querySelector('.skel-mind-svg').getBoundingClientRect();
+      mindZoom(Math.exp(-ev.deltaY * 0.0015), ev.clientX - at.left, ev.clientY - at.top);
+    }, { passive: false });
+
 
     function setTab(t) {
       tab = t;
       env.prefs.set('plugin:skeleton:view', tab);
       host.body.scrollTop = 0;
-      return follow();
+      render();
     }
     function flashIn(el) {
       el.scrollIntoView({ block: 'center' });
@@ -384,25 +581,24 @@
       void el.offsetWidth;
       el.classList.add('skel-flash');
     }
-    // 从正文段首的骨架主张点过来：在结构页签里展开该段所在节及其祖先节，滚到该段并闪烁
+    // 从正文段首的骨架主张点过来：切到文本视图，展开该段所在节及其祖先节，滚到该段并闪烁
     function reveal(target) {
       if (!data || !data.skeleton) { pending = target; return; }
       const hit = paraIndex(data.skeleton).get(String(target.para));
       if (!hit) { env.toast(`骨架里没有段落 ${target.para}`); return; }
       const secs = data.skeleton.sections;
+      const open = (ref) => { if (!isOpen('text', 's:' + ref, true)) toggleFold('text', 's:' + ref); };
       let d = LEVEL_DEPTH[hit.section.level] || 0;
-      openSet.add('s:' + hit.section.ref);
+      open(hit.section.ref);
       for (let j = secs.indexOf(hit.section) - 1; j >= 0 && d > 0; j -= 1) {
         const dj = LEVEL_DEPTH[secs[j].level] || 0;
-        if (dj < d) { openSet.add('s:' + secs[j].ref); d = dj; }
+        if (dj < d) { open(secs[j].ref); d = dj; }
       }
-      env.prefs.set(openKey(), [...openSet]);
-      const show = () => {
-        const sel = CSS.escape(target.para);
-        const el = tree.querySelector(`div.skel-para[data-para="${sel}"], .skel-para > summary[data-para="${sel}"]`);
-        if (el) flashIn(el);
-      };
-      if (tab !== 'tree') setTab('tree').then(show); else { render(); show(); }
+      if (onlyIssues) { onlyIssues = false; env.prefs.set('plugin:skeleton:onlyIssues', false); }
+      setTab('text');
+      const sel = CSS.escape(target.para);
+      const el = tree.querySelector(`div.skel-para[data-para="${sel}"], .skel-para > summary[data-para="${sel}"]`);
+      if (el) flashIn(el);
     }
 
     // 点段 / 句：跳到焦点文档窗口里的该段并闪烁（没有文档窗口时打开正文）
@@ -414,15 +610,20 @@
       src.win.scrollTo(el);
       src.win.flash(el);
     }
+    // 导图节点：点右缘的小圆或节 / 根节点展开收起；点段与句跳到正文
+    function clickMindNode(node, ev) {
+      if (ev.target.closest('.skel-mt') || !node.dataset.para) {
+        toggleFold('mind', node.dataset.key);
+        drawMind();
+      } else jump(node.dataset.para);
+    }
     host.body.addEventListener('click', (ev) => {
       const b = ev.target.closest('.skel-tabs button');
       if (b) { setTab(b.dataset.tab); return; }
-      const dot = ev.target.closest('.skel-dot');
-      if (dot) {
-        ev.preventDefault();
-        setTab('issues').then(() => { const el = tree.querySelector(`.skel-iss[data-ikey="${CSS.escape(dot.dataset.ikey)}"]`); if (el) flashIn(el); });
-        return;
-      }
+      const tool = ev.target.closest('[data-mind]');
+      if (tool) { mindAction(tool.dataset.mind); return; }
+      const node = ev.target.closest('.skel-mn');
+      if (node) { if (!dragged) clickMindNode(node, ev); return; }
       const t = ev.target.closest('[data-para]');
       if (!t) return;
       if (t.tagName === 'SUMMARY') {  // 句子级段落的摘要行：点 claim 跳转（不折叠），点别处只折叠 / 展开
@@ -433,26 +634,42 @@
     });
     host.body.addEventListener('change', (ev) => {
       const opt = ev.target.dataset && ev.target.dataset.opt;
-      if (opt === 'only') { onlyIssues = ev.target.checked; env.prefs.set('plugin:skeleton:onlyIssues', onlyIssues); render(); }
-      if (opt === 'ann') { showAnn = ev.target.checked; env.prefs.set('plugin:skeleton:annotations', showAnn); app.classList.toggle('ann', showAnn); }
+      if (opt === 'ann') {
+        showAnn = ev.target.checked;
+        env.prefs.set('plugin:skeleton:annotations', showAnn);
+        app.classList.toggle('ann', showAnn);
+        return;
+      }
+      if (opt === 'only') {
+        onlyIssues = ev.target.checked;
+        env.prefs.set('plugin:skeleton:onlyIssues', onlyIssues);
+        mindView = null;
+      } else if (opt === 'blind') {
+        blindOn = ev.target.checked;
+        env.prefs.set(BLIND_PREF, blindOn);
+      } else if (opt === 'blind-lang') {
+        blindLang = ev.target.value;
+      } else return;
+      if (onlyIssues) mindView = null;
+      render();
+      head.querySelector(`[data-opt="${opt}"]`).focus({ preventScroll: true });
     });
-    host.body.addEventListener('toggle', (ev) => {  // 记住结构页签里展开的节与段（toggle 不冒泡，用捕获）
+    host.body.addEventListener('toggle', (ev) => {  // 记住文本视图里与默认相反的节与段（toggle 不冒泡，用捕获）
       const key = ev.target.dataset && ev.target.dataset.open;
       if (!key || onlyIssues) return;
-      if (ev.target.open) openSet.add(key); else openSet.delete(key);
-      env.prefs.set(openKey(), [...openSet]);
+      if (ev.target.open !== (key[0] === 's')) { if (!folds.text.has(key)) toggleFold('text', key); } else if (folds.text.has(key)) toggleFold('text', key);
     }, true);
 
     const offs = [
       env.on('focus', () => follow()),
       env.on('doc', (e) => { if (e.kind !== 'scroll' && e.kind !== 'filter' && e.id === (env.focusedDoc() || {}).id) follow(); }),
-      env.on('reload', (e) => { if (src && e.pid === src.pid) follow(); }),
+      env.on('reload', (e) => { if (src && e.pid === src.pid) follow(true); }),
     ];
     follow();
     return {
       serialize: () => ({}),
       open: (target) => { if (target && target.para) reveal(target); },
-      resized: () => { if (tab === 'map') drawLinks(); },
+      resized: () => { if (tree.querySelector('.skel-mind-svg')) mindFit(); },
       destroy: () => offs.forEach((off) => off()),
     };
   }

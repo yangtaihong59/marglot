@@ -105,6 +105,7 @@ Node = { win: 'w3' }                                   // 叶：一个窗口
 | `floatWindow(ws, id, rect)` | 平铺窗拖到空处：变为浮动窗，放在给定矩形 |
 | `openWindow(state, app, appState, { area, float, rect })` | 在当前工作区新开窗口（平铺或浮动），返回 `{ state, id }` |
 | `closeWindow(state, id)` | 关窗：从所在工作区与 `windows` 一起删 |
+| `closeWorkspace(state, n)` | 关整个工作区：其全部窗口（平铺、浮动、全屏）从 `windows` 一起删，工作区回到 `emptyWorkspace()`（论文绑定也解除）；不改入参 |
 | `switchWorkspace(state, n)` | 切到工作区 n（不存在则建空的） |
 | `moveToWorkspace(state, id, n, area)` | 把窗口移到工作区 n：原工作区删掉，目标工作区按原形态（平铺 / 浮动）插入并获得焦点；`canMoveTo` 不允许时原样返回；目标未选论文时绑定为窗口的论文 |
 | `workspaceOf(state, id)`、`tiledIds(tree)`、`allIds(ws)` | 查询 |
@@ -126,6 +127,11 @@ Node = { win: 'w3' }                                   // 叶：一个窗口
   其中的文档窗口原位改开新论文的同名文档（新论文没有该文档时开正文），布局不变；空工作区换论文后弹启动器选文档。
 - 未选论文的工作区（新建 / 空）：切过去时自动弹出启动器，列出**全部论文的全部文档**（提示行写论文名），选中即绑定。
   已绑定的工作区里，启动器只列该论文的文档。
+- 关闭整个工作区：顶栏编号（有窗口或已绑论文的）悬停时右上角浮出 ×（触屏是 `#m-sheet` 格子里常显的 ×），点它关掉该工作区的全部窗口并解除论文绑定，
+  留在原地显示空工作区，不切走也不弹启动器；不弹确认框，底部提示“已关闭工作区 N（k 个窗口）· 撤销”停留 8 秒，点“撤销”恢复关闭前的整份工作区
+  （窗口、布局、浮动、全屏、焦点、论文；窗口按序列化状态重新实例化，滚动位置丢失）。唯一的确认：有窗口存在未保存的源码修改
+  （文档窗口部件的 `dirty()` 钩子，block-edit 取打开着的编辑器）时先 `confirm`。入口 `Tiling.closeWorkspace(n)`（返回关掉的窗口数），
+  `toast(message, error, { label, run })` 可带一个动作按钮。
 - 顶栏工作区编号上除窗口数外显示论文简称（论文 `id`），悬停显示全名。
 - 移动窗口（拖到工作区编号、标题栏下拉、右键菜单、mainMod+Shift+数字）只允许在同一论文的工作区之间（或移到未选论文的空工作区，
   后者随之绑定）；拖动时悬停在别的论文的工作区编号上显示“不可放”提示（编号变红并标出该工作区的论文），松手不移动。
@@ -214,7 +220,7 @@ Tiling.app('doc', {
 | `setTitle(text)` | 标题栏文字 |
 | `save()` | 应用状态变了（滚动、视图），壳防抖后写 localStorage |
 | `openBeside(req, { float })` | 在本窗口旁新开窗口：`req = { app, state, target }` |
-| `env` | 共享服务：`api`、`esc`、`prefs`、`docsOf(pid)`、`loadDocument(pid, doc, base)`（同一文档多窗口共用一次请求）、`review(pid)`（每篇论文一份的批注与已读，见 `review.js`）、`on / emit`（壳内事件：focus、review、progress、doc、reload、floats）、`focusedDoc()`、`showDoc(pid, doc, target)`、`showApp(app, state, target, from)`（配套应用每工作区一个）、`whenDoc(pid, doc, fn)`、`reloadDoc(pid, doc)`、`windows()`、`papersInUse()`、`paperName(pid)`、`exts`、`toast`、`tooltip` |
+| `env` | 共享服务：`api`、`esc`、`prefs`、`docsOf(pid)`、`loadDocument(pid, doc, base)`（同一文档多窗口共用一次请求）、`review(pid)`（每篇论文一份的批注与已读，见 `review.js`）、`on / emit`（壳内事件：focus、review、progress、doc、reload、compile、floats）、`focusedDoc()`、`showDoc(pid, doc, target)`、`showApp(app, state, target, from)`（配套应用每工作区一个）、`whenDoc(pid, doc, fn)`、`reloadDoc(pid, doc)`、`windows()`、`papersInUse()`、`paperName(pid)`、`exts`、`toast`、`tooltip` |
 
 引用路由：应用调 `host.openBeside(req, { float })`，壳在当前工作区以**发起窗口为焦点**做 dwindle 插入（float 时开浮动窗，
 叠在发起窗口中央偏右下），新窗口获得焦点，应用实例创建后调用 `open(req.target)`。
@@ -312,6 +318,7 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
   g 聚焦页码框，Shift + G / End 末页，Home 首页。
 - **渲染**：pdf.js `PDFViewer` 只渲染可见页附近，画布按 `devicePixelRatio` 出图；页面白纸、深色下也保持白底，四周留出窄边。
   载入时阅读区中央显示“正在载入…”，没有 PDF / 读取失败也在那里说明。同一文件的新版本（重新读取、文档窗口重新载入时收到 `reload`）留在原滚动位置。
+  按块编辑保存后的自动编译（`ext/block-edit.js` 轮询 `/blocks/compile`）经壳事件 `compile`（`{pid, doc, state: building|done|failed}`）通知 PDF 窗口，右下角 `.pdf-build` 显示“编译中… / 已更新 / 编译失败：看日志”（`done` 3 秒后隐去）；成功后 `reloadDoc` 触发 `reload`，PDF 窗口按文件版本（mtime-size）换上新版。
 
 #### 按句定位（PDF ⇄ 审阅栏）
 
@@ -393,7 +400,7 @@ body
   - 拖到顶栏工作区编号上松手：移到该工作区（编号高亮提示）；别的论文的工作区编号显示“不可放”，松手不移动（§2.3）。
 - **浮动窗缩放**：拖四边与四角（8 个命中区）。
 - **分隔条**：拖动时每帧按最新比例重排窗口（不加动画、不保存，屏外的正文行与 PDF 页不参与重排，PDF 先按宽度比例缩放显示），松手才改 `ratio` 并保存一次、通知变过尺寸的窗口；双击恢复 0.5。
-- **顶栏工作区栏**：1–9 点击切换，右上角小数字为该工作区窗口数；“+”打开启动器；启动器是可点选的面板（点条目平铺打开，
+- **顶栏工作区栏**：1–9 点击切换，右上角小数字为该工作区窗口数（有窗口或已绑论文的，悬停时换成 ×，点它关闭整个工作区，§2.3）；“+”打开启动器；启动器是可点选的面板（点条目平铺打开，
   Shift+点击浮动打开），键盘只是附加。
 - mainMod+左键在窗口任意处等同拖标题栏；mainMod+右键拖动缩放浮动窗（此时屏蔽右键菜单）。
 - 点窗口任意处获得焦点。
@@ -436,7 +443,7 @@ body
 
 - 底部栏 `#mbar`（手机 52 px、平板 60 px，加 `--safe-bottom`）：窗口与工作区（右上角是当前工作区编号）· 目录（插件 toc）·
   阅读进度与未读上 / 下（顶栏的 `#unread-group` 搬过来，回到桌面时放回）· 启动器。点按目标 ≥ 44 px。
-- 窗口与工作区面板 `#m-sheet`：本工作区窗口（轻点切换，× 或左滑超过 96 px 关闭），下面是 1–9 工作区（3 × 3，写论文简称与窗口数，轻点切换）。
+- 窗口与工作区面板 `#m-sheet`：本工作区窗口（轻点切换，× 或左滑超过 96 px 关闭），下面是 1–9 工作区（3 × 3，写论文简称与窗口数，轻点切换；有窗口或已绑论文的格子右上角常显 ×，关闭整个工作区并给撤销提示，§2.3）。
 - 手机顶栏只留论文选择、待发送草稿、提交、设置（工作区编号、启动器、帮助、待处理、页数、证据胶囊收起）；向下读时顶栏与底部栏一起收起
   （`body.header-away`，正文区随之变高），向上滚、读到窗口底部、轻点段落、切窗口时回来；程序滚动（切视图、跳转、操作条）后 0.7 s 内不收起，
   写批注时不收起。
@@ -596,7 +603,8 @@ marglot ui goto …  ──POST /api/ui/command {client?, action, args, timeout}
 | `workspace { n, paper? }` | 切到工作区 n，给了论文时绑定；工作区还空着时按首次打开的版面（左目录、右正文）开窗；放着别的论文的窗口时报错 | `workspace`、`paper` |
 | `focus { window }` | 聚焦窗口，在别的工作区时先切过去 | `window`、`workspace` |
 | `close { window }` | 关窗 | `closed` |
+| `close-workspace { n }` | `Tiling.closeWorkspace(n)`：关整个工作区（窗口与论文绑定），页面上同样给撤销提示；有未保存的源码修改时页面先确认，取消则 `closed` 为 0 | `workspace`、`closed`（关掉的窗口数） |
 | `view { window, view }` | 文档窗口的视图 `zh` / `both` / `en`（同标题栏“中 / 双 / 英”，保持阅读位置；单语文档不换） | `window`、`view` |
 
-只做这几种：窗口的停靠、浮动、调比例等留给键盘和鼠标。壳为遥控只加了很少的接口：`Tiling.showWorkspace(n, pid, layout)`、`env.showApp` 返回窗口编号、
+只做这几种：窗口的停靠、浮动、调比例等留给键盘和鼠标。壳为遥控只加了很少的接口：`Tiling.showWorkspace(n, pid, layout)`、`Tiling.closeWorkspace(n)`、`env.showApp` 返回窗口编号、
 文档窗口实例的 `setView`；文档窗口里的句子高亮由 `sentence.js` 提供，PDF 阅读器与遥控共用。

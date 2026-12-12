@@ -214,4 +214,67 @@ def test_save_triggers_one_debounced_compile(demo_cfg, tmp_path):
 
     (paper.dir / "paper-review.toml").unlink()
     client = TestClient(create_app(demo_cfg, "demo", tmp_path / "state2", plugin_table=tbl()), base_url="http://127.0.0.1")
-    assert "build" in save("jointly")
+    assert "未声明编译命令" in save("jointly") and "build" in save("jointly")
+
+
+def test_save_compiles_only_the_edited_language(demo_cfg, tmp_path):
+    """只改中文稿只编中文，只改英文稿只编英文；同一防抖窗口内两侧都改则两侧都编；没编的一侧保留上次结果。"""
+    paper = demo_cfg.paper("demo")
+    log = tmp_path / "langs.txt"
+
+    def fake(lang):
+        code = f"import pathlib; p = pathlib.Path({str(log)!r}); p.write_text((p.read_text() if p.exists() else '') + '{lang}\\n')"
+        return ["python3", "-c", code]
+
+    (paper.dir / "paper-review.toml").write_text(
+        '[[docs]]\nid = "main"\nroot = "manuscript-ieee"\nzh = "zh/main.tex"\nen = "main.tex"\n'
+        f'build = {{ zh = {json.dumps(fake("zh"))}, en = {json.dumps(fake("en"))} }}\n', encoding="utf-8")
+    app = create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl(builds={"tools": ["python3"]}, **{"block-edit": {"compile_delay": 0.2}}))
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    def save(lang, word):
+        unit = block(client, row_of(client, "intro-01"), lang)["unit"]
+        res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": unit["text"], "text": word + "\n", "compile": True})
+        assert res.status_code == 200, res.text
+
+    def wait_idle():
+        end = time.time() + 10
+        while time.time() < end:
+            st = client.get("/api/papers/demo/blocks/compile").json()
+            if st["state"] == "idle" and st["last"]:
+                return st
+            time.sleep(0.05)
+        raise AssertionError("等不到编译结束")
+
+    save("zh", "中文一")
+    st = wait_idle()
+    assert log.read_text() == "zh\n" and list(st["last"]["langs"]) == ["zh"]
+    save("en", "English one")
+    while log.read_text() != "zh\nen\n":
+        time.sleep(0.05)
+    st = wait_idle()
+    assert log.read_text() == "zh\nen\n" and sorted(st["last"]["langs"]) == ["en", "zh"]  # 中文沿用上次结果
+    save("zh", "中文二")
+    save("en", "English two")
+    while log.read_text().count("\n") < 4:
+        time.sleep(0.05)
+    wait_idle()
+    assert log.read_text() == "zh\nen\nzh\nen\n"
+
+
+def test_auto_compile_retries_when_document_is_busy():
+    """同一文档正被别处编译（run 返回 busy）时不丢请求，过一个防抖窗口重试。"""
+    from marglot.ext.block_edit import AutoCompile
+
+    auto = AutoCompile(0.05)
+    calls = []
+
+    def run(langs):
+        calls.append(langs)
+        return {"skipped": True, "busy": True} if len(calls) == 1 else {"ok": True, "finished_at": "t"}
+
+    assert auto.request(("p", "d"), run, ["zh"]) == "waiting"
+    end = time.time() + 5
+    while time.time() < end and auto.status(("p", "d"))["state"] != "idle":
+        time.sleep(0.02)
+    assert calls == [["zh"], ["zh"]] and auto.status(("p", "d"))["last"]["ok"]

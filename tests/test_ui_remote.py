@@ -105,6 +105,13 @@ def test_remote_open_goto_workspace_layout(demo_url, browser):  # noqa: F811 - d
     assert command(demo_url, "focus", window="w2") == {"window": "w2", "workspace": 1}
     assert command(demo_url, "close", window="w2") == {"closed": "w2"}
     assert "w2" not in windows(command(demo_url, "layout"), 1)
+
+    # close-workspace：关掉整个工作区（窗口与论文绑定），应答关掉的窗口数；页面给撤销提示；空工作区关 0 个
+    assert command(demo_url, "close-workspace", n=2) == {"workspace": 2, "closed": 2}
+    ws2 = next(w for w in command(demo_url, "layout")["workspaces"] if w["n"] == 2)
+    assert ws2["windows"] == [] and ws2["paper"] is None
+    assert "已关闭工作区 2（2 个窗口）" in page.inner_text("#toast")
+    assert command(demo_url, "close-workspace", n=2) == {"workspace": 2, "closed": 0}
     assert not errors, errors
 
     # 页面关掉后不再列出，指令报“没有已连接的页面”

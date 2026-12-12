@@ -1,0 +1,47 @@
+# 遥控页面（ui）
+
+窗口、工作区、跳转与高亮只存在浏览器里。`ui` 命令经运行中的服务把指令推给已打开的页面，页面执行完应答，命令打印 JSON。前提：服务在跑（`ui` 靠 `server.json` 找它，`--state-dir` 要与服务一致）且页面开着。
+
+通用参数：`--client <页面编号>`（默认最近活跃的页面）、`--timeout <秒>`（默认 5）。页面执行失败（没有这个段落、不是文档窗口）退出码 2，附原因。指令只有下面这些，页面只按白名单执行。
+
+## 命令
+
+```bash
+python -m marglot ui clients                      # 已连接的页面，最近活跃的在前
+python -m marglot ui layout                       # 工作区、窗口树、各窗口的应用/论文/文档/视图、焦点、可开的应用名（apps）
+
+python -m marglot ui open --app doc [--paper P] [--doc D] [--lang zh|en] [--workspace N]
+python -m marglot ui open --app pdf [--paper P] [--lang zh|en]
+python -m marglot ui open --app notes [--round focus|cur|all|<轮次号>] [--status open|addressed|declined|closed|any]
+
+python -m marglot ui goto --paper P [--doc D] --para <段落编号> [--sentence N | --quote "句中一段文字"] [--lang zh|en] [--pdf]
+python -m marglot ui workspace N [--paper P]      # 切到工作区 1–9，可绑定论文
+python -m marglot ui focus --window w3
+python -m marglot ui close --window w3
+python -m marglot ui view  --window w3 zh|both|en # 文档窗口：中文 / 双栏 / 英文
+```
+
+- `--app` 取 `ui layout` 输出里的 `apps`：`doc`、`pdf`、`toc`、`notes`、`evidence`、`skeleton`、`docs`、`settings`、`help`（以实际输出为准，插件开关会影响）。文档以外的应用每个工作区一个。
+- `ui open --app notes` 的 `--round`：`focus` = 本轮 + 待处理（默认），`cur` = 当前轮，`all`，或轮次号；`--status any` 为全部状态，`addressed` 看已处理待用户确认的。
+- `ui goto` 跳到段落（或其中第 N 句、含某段文字的那一句），把这一句与另一种语言里的对应句短暂高亮，返回 `{"highlight": {"zh": "…", "en": "…"}}`，对不上的一侧为 `null`；据此确认跳对了地方。`--sentence` 按 `--lang` 一侧数（默认中文），`--quote` 不给 `--lang` 时先找中文再找英文；`--pdf` 时 PDF 窗口也跳过去（没有就在旁边新开）。
+- `ui workspace N --paper P`：空工作区按首次打开的版面开左目录、右正文。
+
+## 关闭整个工作区（需含该功能的版本）
+
+```bash
+python -m marglot ui close-workspace N     # 关闭工作区 N 的全部窗口并解绑论文；页面上有“撤销”
+```
+
+这条命令来自另一条并行开发的分支，**只有包含它的版本才有**；先 `python -m marglot ui --help` 确认子命令列表里有 `close-workspace`，没有就改用逐个 `ui close --window`（窗口编号见 `ui layout`）。
+
+## 规则
+
+- 回复或改完批注后，用 `ui open --app notes` 把批注框打开给用户看，用户切过去就能看到你的回复与“本轮修改”：
+
+  ```bash
+  python -m marglot ui open --app notes --round all --status addressed
+  ```
+
+- 想让用户看某处改动：`ui goto --paper P --para <id> --quote "…" --pdf`。
+- 没有页面连接时不要反复重试；告诉用户打开页面（地址见 `serve.md`）。
+- 经 MCP 调用时参数名同命令行（`ui_goto` 的 `paper`、`para`、`quote`、`pdf` …），工具名是命令路径用 `_` 连接。

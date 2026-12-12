@@ -356,8 +356,8 @@ def test_definition_inside_macro_body_is_not_top_level():
     defined = parse_definitions(preamble, "lang-zh.tex")
     assert [(m.name, m.body) for m in defined if m.name in ("emph", "inner")] == [("emph", r"\textbf{#1}")]
     r = renderer(macros={m.name: m for m in defined})
-    html = to_html(r.render_block(r"以 VB 为代表的\emph{模型驱动鲁棒滤波器}与\emph{多模型贝叶斯滤波器}", []).nodes)
-    assert "<strong>模型驱动鲁棒滤波器</strong>" in html and "#" not in html
+    html = to_html(r.render_block(r"示例表使用\emph{第一组样本}和\emph{第二组样本}", []).nodes)
+    assert "<strong>第一组样本</strong>" in html and "#" not in html
 
 
 def test_subequations_is_transparent():

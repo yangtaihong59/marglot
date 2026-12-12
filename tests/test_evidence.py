@@ -200,12 +200,12 @@ def test_references_bib_manifest_and_search(tmp_path):
         {"key": "old", "manuscript_key": "x2020", "local_file": "pdfs/001_x.pdf"}]}), encoding="utf-8")
     bib = tmp_path / "refs.bib"
     bib.write_text("""@article{x2020, title={The {X} Filter}, author={Doe, Jane and Roe, R.}, year={2020}, doi={10.1/x}}
-@misc{y2021, title={A Robust Kalman Filter With Long Enough Title}, author={Lee, K.}, year=2021, note={arXiv:2101.00001}}
+@misc{y2021, title={A Fictional Catalog Of Colored Ceramic Tiles}, author={Lee, K.}, year=2021, note={arXiv:2101.00001}}
 @book{z1999, title={Missing Book}, author={Zed, A.}, year={1999}}
 """, encoding="utf-8")
     other = tmp_path / "lib"
     other.mkdir()
-    (other / "A_Robust_Kalman_Filter_With_Long_Enough_Title.pdf").write_bytes(b"%PDF-1.4")
+    (other / "A_Fictional_Catalog_Of_Colored_Ceramic_Tiles.pdf").write_bytes(b"%PDF-1.4")
     refs = References(paper, parse_bib_entries([bib]), paper / "materials/references/manifest.json", [other],
                       paper / "paper-session" / "evidence" / "pdfs")
     x, y, z = refs.sources(["x2020", "y2021", "z1999"])

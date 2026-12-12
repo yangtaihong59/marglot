@@ -30,7 +30,7 @@ ASSET_RE = re.compile(r"^static/[A-Za-z0-9_./-]+\.(?:js|css)$")
 CORE_EVENTS = frozenset({"round.submitted"})
 # 核心钩子：核心在固定位置调用，插件按合同返回结果（与事件不同，钩子的返回值会被核心使用；异常照常外抛）。
 #   doc.status(paper, doc, state_dir, parsed) -> dict       文档清单每一项的附加字段（如构建状态 {"status": …}）
-#   doc.compile(paper, doc, state_dir) -> dict              按声明编译一个文档（至多一个插件提供）
+#   doc.compile(paper, doc, state_dir, langs=None) -> dict  按声明编译一个文档（langs 限定语言）（至多一个插件提供）
 #   document.payload(paper, doc, store, payload) -> dict    /document 响应的附加字段（返回要合并的字段）
 #   文档流水线（marglot.document.build；pipe 是 document.Pipeline；条目与渲染结果的合同见 marglot.model）：
 #   doc.source(pipe, provider|None, lang) -> env           文档源：一种语言的遍历结果（provider 为 None 时给空环境）

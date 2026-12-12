@@ -57,6 +57,12 @@ body {
 .ws-dot:hover { background: var(--fill-2); }
 .ws-dot { position: relative; }
 .ws-count { position: absolute; top: -3px; right: -3px; min-width: 12px; height: 12px; padding: 0 3px; border-radius: var(--r-pill); background: var(--surface); color: var(--muted); box-shadow: 0 0 0 1px var(--sep-strong); font: 600 9px/12px var(--ui); }
+.ws-close { display: none; position: absolute; top: -4px; right: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); color: var(--muted);
+  box-shadow: 0 0 0 1px var(--sep-strong); font: 600 11px/13px var(--ui); text-align: center; }
+.ws-dot:hover .ws-close { display: block; }
+.ws-dot:hover .ws-count { visibility: hidden; }
+.ws-close:hover { background: var(--red); color: #fff; box-shadow: none; }
+body.wm-tablet .ws-close { display: none !important; }
 .ws-dot.drop-target { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
 .ws-paper { display: inline-block; max-width: 8em; margin-left: 4px; overflow: hidden; vertical-align: top; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 /* 拖窗口到别的论文的工作区：不可放，编号下方写出该工作区的论文 */
@@ -430,6 +436,8 @@ body.m-sheet-open #mbar, body:has(.win.sheet) #mbar, body:has(.win:not(.behind) 
 .m-ws { display: grid; justify-items: start; gap: 2px; min-height: 60px; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-lg); background: var(--fill-1);
   color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .m-ws b { font-size: var(--t-17); }
+.m-ws { position: relative; }
+.m-ws-close { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--fill-2); color: var(--muted); font: 600 var(--t-15)/24px var(--ui); text-align: center; }
 .m-ws.current { background: var(--wm-active); color: var(--accent-text); }
 .m-ws-paper, .m-ws-count { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-12); opacity: .8; }
 

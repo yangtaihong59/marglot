@@ -39,6 +39,8 @@ python -m marglot serve --paper example
 
 打开 [localhost:8790](http://127.0.0.1:8790/)。默认版面左侧是目录，右侧是正文。切到「双」即可对照中英稿，选中文字就能写第一条批注。端口已占用或需要从另一台机器访问时，见[快速开始](docs/guide/quick-start.md)。
 
+如需把 Marglot 安装为命令，在克隆的仓库根目录运行 `pipx install .` 或 `uv tool install .`。安装后运行 `marglot doctor` 检查环境，进入自己的论文仓库后可直接运行 `marglot serve`。更多安装方式见[快速开始](docs/guide/quick-start.md#install)。
+
 ## 一轮审阅怎么走
 
 1. **读稿与批注。** 中文主稿和英文稿用稳定的段落编号对齐。选中文字写批注，后续讨论接在同一条批注下面。
@@ -51,9 +53,9 @@ python -m marglot serve --paper example
 ## 把稿件、PDF 和批注放在一起
 
 - **按论文组织文档。** 在同一篇论文下登记正文、补充材料和审稿回复。每份文档各自记录已读进度、批注和对比基准。支持单语文档。
-- **按任务安排窗口。** 在桌面把正文、PDF、目录和批注平铺在一起。平板可两格并排，手机可全屏阅读当前文档，布局随设备调整。
+- **按任务安排窗口。** 在桌面把正文、PDF、目录和批注平铺在一起。平板可两格并排，手机可全屏阅读当前文档，布局随设备调整。工作区可一键关闭并撤销，也可以运行 `marglot ui close-workspace 2`。
 - **对照定稿版面。** 打开 LaTeX 编译出的 PDF。编译时开启 SyncTeX 后，可以在 PDF 和正文之间定位到句子。
-- **检查中英同步。** 启用同步插件后，逐段查看中文改动后英文是否跟上。按块编辑 LaTeX、论证骨架和证据核实也可以按需使用。
+- **检查中英同步。** 启用同步插件后，逐段查看中文改动后英文是否跟上。按块保存 LaTeX 后，可自动重编改动侧的 PDF 并在窗口里更新。论证骨架可在文本和导图中叠加中英文盲读对照，证据核实也可以按需使用。
 
 ## 接入自己的稿件
 
@@ -76,7 +78,7 @@ python -m marglot serve --config config.local.toml --paper my-paper
 
 在中英稿里给对应的段落使用同一个 `%%¶` 编号。如果一篇论文有多份文档，可以用 `paper-review.toml` 指定每份文档的主文件和构建产物。
 
-[配置参考](docs/guide/configuration.md) · [段落编号与文档清单](docs/guide/manuscript.md)
+[配置参考](docs/guide/configuration.md) · [段落编号与文档清单](docs/guide/manuscript.md) · [Marglot 使用 skill 与旧稿接入脚本](skills/marglot/SKILL.md)
 
 ## 本地部署与数据
 

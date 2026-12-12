@@ -262,6 +262,14 @@
     return next;
   }
 
+  // 关闭整个工作区 n：窗口（平铺、浮动、全屏）连同论文绑定一并清掉，回到空工作区。
+  function closeWorkspace(state, n) {
+    const next = clone(state);
+    for (const id of allIds(state.workspaces[n] || emptyWorkspace())) delete next.windows[id];
+    next.workspaces[n] = emptyWorkspace();
+    return next;
+  }
+
   function switchWorkspace(state, n) {
     const next = clone(state);
     next.active = n;
@@ -332,7 +340,7 @@
     tiledIds, allIds, isFloating, workspaceOf, pathOf,
     layout, rectsOf, insertTiled, removeWindow, swapWindows, setRatio, toggleSplit,
     focusWindow, neighbor, moveWorkspace, workspaceOrder, toggleFloat, toggleFullscreen, moveFloat, dockWindow, floatWindow,
-    openWindow, closeWindow, switchWorkspace, moveToWorkspace, updateWorkspace,
+    openWindow, closeWindow, closeWorkspace, switchWorkspace, moveToWorkspace, updateWorkspace,
     paperOfWindow, paperOf, canMoveTo, setPaper,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

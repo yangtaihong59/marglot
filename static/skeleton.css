@@ -16,14 +16,9 @@
 .skel-qs { margin: 0 0 var(--s-3); padding-left: var(--s-4); color: var(--text-2); }
 .skel-qs b { color: var(--accent); font-weight: 600; margin-right: var(--s-1); }
 
-.skel-tabs { flex-basis: 100%; display: flex; flex-wrap: wrap; }
-.skel-tabs button { flex: 1 0 auto; }
-.skel-opt:first-of-type { margin-left: auto; }
-.skel-tabn { margin-left: 4px; font: 600 var(--t-11)/1 var(--mono); color: var(--muted); }
-.skel-tabn.error { color: var(--red); }
-.skel-tabn.warn { color: var(--orange); }
+.skel-tabs button { min-width: 56px; }
 
-/* 结构：节按层级嵌套，子节缩进、标题逐级变轻 */
+/* 文本视图：节按层级嵌套，子节缩进、标题逐级变轻 */
 .skel-sec { border-top: 1px solid var(--sep); padding: var(--s-2) 0; }
 .skel-sec .skel-sec { margin-left: var(--s-3); padding: var(--s-1) 0; border-top-style: dashed; }
 .skel-sec > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 0 var(--s-2); align-items: baseline; }
@@ -42,51 +37,23 @@
 .skel-para { margin: 2px 0 2px var(--s-3); }
 div.skel-para, .skel-para > summary { cursor: pointer; padding: 2px var(--s-1); border-radius: var(--r-sm); display: flex; gap: var(--s-2); align-items: baseline; }
 div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { background: var(--fill-1); }
-.badge.skel-role { flex-shrink: 0; }
 .skel-pbody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .skel-tags { display: flex; flex-wrap: wrap; gap: 0 var(--s-2); }
 .skel-para > summary .skel-claim { cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
 .skel-home, .skel-cite { min-width: 0; font-size: var(--t-11); line-height: 1.5; color: var(--purple); cursor: help; }
 .skel-cite { color: var(--link); }
 .skel-stags { flex-basis: 100%; padding-left: calc(2.6em + var(--s-2)); }
-.skel-mark { flex-shrink: 0; min-width: 16px; padding: 0 4px; border-radius: var(--r-pill); text-align: center; cursor: help;
-  font: 600 var(--t-11)/16px var(--ui); color: var(--surface); background: var(--gray); }
-.skel-mark.error { background: var(--red); }
-.skel-mark.warn { background: var(--orange); }
 
 .skel-sents { margin: 2px 0 var(--s-2) var(--s-5); padding: 0; list-style: none; }
 .skel-sents li { cursor: pointer; padding: 1px var(--s-1); border-radius: var(--r-xs); display: flex; flex-wrap: wrap; gap: 0 var(--s-2); align-items: baseline; }
 .skel-srole { flex-shrink: 0; width: 2.6em; text-align: center; border-radius: var(--r-xs); font-size: var(--t-11); line-height: 17px;
-  color: var(--text-2); background: var(--fill-2); }
-.skel-srole.r-主张 { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
-.skel-srole.r-证据 { color: var(--green); background: color-mix(in srgb, var(--green) var(--soft), transparent); }
-.skel-srole.r-解释 { color: var(--purple); background: color-mix(in srgb, var(--purple) var(--soft), transparent); }
-.skel-srole.r-举例 { color: var(--orange); background: color-mix(in srgb, var(--orange) var(--soft), transparent); }
-.skel-srole.r-限定 { color: var(--red); background: color-mix(in srgb, var(--red) var(--soft), transparent); }
+  color: var(--rc, var(--text-2)); background: color-mix(in srgb, var(--rc, var(--text-2)) var(--soft), transparent); }
 .skel-rel { flex-shrink: 0; max-width: 6em; color: var(--muted); font-size: var(--t-11); }
 .skel-gist { flex: 1 1 0; min-width: 8em; color: var(--text-2); }
-.skel-ans { min-width: 0; margin-left: auto; color: var(--accent); font: var(--t-11)/1.4 var(--mono); }
 
 .skel-issue { margin: 2px 0 2px var(--s-3); font-size: var(--t-12); color: var(--muted); }
 .skel-issue.error { color: var(--red); }
 .skel-issue.warn { color: var(--orange); }
-
-/* 按问题 / 主张索引 */
-.skel-group { border-top: 1px solid var(--sep); padding: var(--s-2) 0 var(--s-3); }
-.skel-ghead { margin: 0 0 var(--s-1); display: flex; gap: var(--s-2); align-items: baseline; font: 600 var(--t-13)/1.5 var(--ui); }
-.skel-key { font: 600 var(--t-12)/1.5 var(--mono); color: var(--purple); }
-.skel-glabel { margin: var(--s-2) 0 2px; color: var(--muted); font-size: var(--t-11); }
-.skel-chips { display: flex; flex-wrap: wrap; gap: var(--s-1); }
-.skel-chip { padding: 0 6px; border-radius: var(--r-pill); background: var(--fill-1); color: var(--text-2); font-size: var(--t-12); }
-.skel-chip[data-para] { cursor: pointer; }
-.skel-chip[data-para]:hover { background: var(--fill-2); }
-.skel-rec { cursor: pointer; padding: 2px var(--s-1); border-radius: var(--r-sm); display: flex; gap: var(--s-2); align-items: baseline; }
-.skel-rec:hover { background: var(--fill-1); }
-.skel-loc { flex-shrink: 0; width: 5.6em; display: flex; flex-direction: column; color: var(--muted); font: var(--t-11)/1.5 var(--mono); }
-.skel-loc b { font: 600 var(--t-11)/1.5 var(--ui); color: var(--text-2); }
-.skel-where { color: var(--faint); font-size: var(--t-11); line-height: 1.5; cursor: help; }
-.skel-rec .skel-issue { margin: 0; }
-.skel-none { margin: 0 0 0 var(--s-1); }
 
 /* 承接字段与疑点提示（info）：比 warn 更弱，只作提醒 */
 .skel-links { font-size: var(--t-11); line-height: 1.5; color: var(--muted); }
@@ -101,68 +68,46 @@ div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { backgrou
 .skel-issue.info { margin: 1px 0 0; font-size: var(--t-11); font-style: italic; color: var(--faint); }
 .skel-issue.info::before { content: '疑点 · '; font-style: normal; }
 
-/* 盲读 */
-.skel-blind-note { margin: 0 0 var(--s-2); font-size: var(--t-12); }
-.skel-blind-sec { margin: var(--s-1) 0; cursor: pointer; }
-.skel-blind-sec:not([data-para]) { cursor: default; }
-.skel-rec .skel-qa { margin: 2px 0 0; }
-.skel-pair .skel-k { min-width: 2.6em; }
+/* 盲读对照：读者文字同骨架对齐，紫色、蓝色与叉号沿用到导图。 */
+.skel-blind-controls { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); align-items: center; margin-left: auto; }
+.skel-blind-controls .skel-opt:has(input:disabled) { cursor: help; }
+.skel-blind-lang, .skel-blind-legend { font-size: var(--t-11); color: var(--muted); }
+.skel-blind-lang:empty { display: none; }
+.skel-blind-lang select { font: inherit; color: var(--text-2); background: var(--surface); border: 1px solid var(--sep-strong); border-radius: var(--r-xs); }
+.skel-blind-legend, .skel-blind-tags { display: flex; flex-wrap: wrap; gap: 0 var(--s-2); }
+.skel-blind-low { --blind-mark: var(--unk-fg); }
+.skel-blind-match, .skel-blind-loose { --blind-mark: var(--link); }
+.skel-blind-break { --blind-mark: color-mix(in srgb, var(--red) 40%, var(--unk-fg)); }
+.skel-blind-legend > span, .skel-blind-tag { color: var(--blind-mark); }
+.skel-reader { display: block; color: var(--muted); font-size: var(--t-12); }
+.skel-reader b { font-weight: 600; color: var(--unk-fg); }
+.skel-thesis + .skel-reader { margin-bottom: var(--s-2); }
+.skel-qa .skel-reader { padding-left: 1.6em; }
+.skel-blind-tag { font-size: var(--t-11); padding: 0 5px; border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--blind-mark) var(--soft), transparent); }
+.skel-blind-detail { margin: 2px 0 2px var(--s-5); padding-left: var(--s-2); border-left: 2px solid var(--blind-mark);
+  color: var(--text-2); font-size: var(--t-12); }
+.skel-blind-detail > summary { color: var(--blind-mark); cursor: pointer; }
+.skel-sents li.skel-blind-gap { display: block; padding: 0 var(--s-1); cursor: default; background: transparent; }
+.skel-blind-gap .skel-blind-detail { margin-left: 0; }
 
 /* 可展开的节与段：标题前的小三角，展开时转向下 */
 .skel-sec > summary::before, details.skel-para > summary::before { content: '▸'; flex-shrink: 0; width: 1em; color: var(--faint);
   font-size: var(--t-11); transition: transform .12s; }
 .skel-sec[open] > summary::before, details.skel-para[open] > summary::before { transform: rotate(90deg); }
 
-/* 标注（角色、关系、key、问题徽标、承接与要点）默认隐藏，“显示标注”打开 */
+/* 标注（关系、key、问题徽标、承接与要点）默认隐藏，“显示标注”打开 */
 .skel-app:not(.ann) .skel-ann { display: none; }
 .skel-answer { flex-basis: 100%; padding-left: calc(1em + var(--s-2)); color: var(--text-2); font-weight: 400; }
 .skel-sec[open] > summary .skel-answer { color: var(--text); }
 
-/* 疑点小圆点：颜色按最严重级别，点它到“问题”页签 */
+/* 疑点小圆点：颜色按最严重级别，悬停看问题 */
 .skel-dot { flex-shrink: 0; width: 8px; height: 8px; margin: 0 0 1px 6px; padding: 0; border: 0; border-radius: 50%;
-  vertical-align: middle; cursor: pointer; background: var(--faint); }
-.skel-rs + .skel-dot { margin-right: 4px; }
+  vertical-align: middle; cursor: help; background: var(--faint); }
 .skel-dot.error { background: var(--red); }
 .skel-dot.warn { background: var(--orange); }
-.skel-dot:hover { box-shadow: 0 0 0 3px var(--fill-2); }
 .skel-para > .skel-dot, .skel-para > summary > .skel-dot { align-self: center; }
 
-/* 读稿：像一篇短文，节标题小而淡，子节缩进 */
-.skel-read { max-width: 46em; font-size: var(--t-14); line-height: 1.8; }
-.skel-lead { margin: 0 0 var(--s-4); font-weight: 500; }
-.skel-rsec { margin: 0 0 var(--s-3) calc(var(--d) * var(--s-4)); }
-.skel-rsec h4 { margin: 0; font: 600 var(--t-12)/1.6 var(--ui); color: var(--muted); }
-.skel-rsec p { margin: 2px 0 0; color: var(--text); }
-.skel-rs[data-para] { cursor: pointer; border-radius: var(--r-xs); }
-.skel-rs[data-para]:hover { background: var(--fill-1); }
-
-/* 论证地图：共用 / 铺垫 + 每个问题一列；窄窗口退化为纵向列表 */
-.skel-map { position: relative; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--s-3) 24px; }
-.skel-mcol h4 { margin: 0 0 var(--s-2); display: flex; gap: var(--s-1); align-items: baseline; font: 600 var(--t-12)/1.5 var(--ui); color: var(--text-2); }
-.skel-card { position: relative; z-index: 1; margin-bottom: var(--s-2); padding: var(--s-2); border: 1px solid var(--sep-strong); border-radius: var(--r-sm);
-  background: var(--surface); display: flex; flex-direction: column; gap: 2px; font-size: var(--t-12); line-height: 1.5; }
-.skel-card[data-para] { cursor: pointer; }
-.skel-card[data-para]:hover { border-color: var(--accent); }
-.skel-card b { font-weight: 600; color: var(--text); }
-.skel-card span { color: var(--text-2); }
-.skel-card small { font-size: var(--t-11); color: var(--faint); }
-.skel-card-takes { display: none; }
-.skel-mlinks { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible;
-  fill: none; stroke: var(--accent); stroke-width: 1.5; }
-.skel-mlinks marker path { fill: var(--accent); stroke: none; }
-@container (max-width: 560px) {
-  .skel-map { grid-template-columns: minmax(0, 1fr); }
-  .skel-mlinks { display: none; }
-  .skel-card-takes { display: block; }
-}
-
-/* 问题页签 */
-.skel-ghead .muted { font-weight: 400; font-size: var(--t-11); }
-.skel-lv { font-weight: 600; }
-.skel-lv.error { color: var(--red); }
-.skel-lv.warn { color: var(--orange); }
-.skel-lv.info { color: var(--muted); }
-.skel-iss .skel-where { cursor: inherit; }
 .skel-flash { animation: skel-flash 1.4s ease-out; }
 @keyframes skel-flash { from { background: var(--accent-soft); } to { background: transparent; } }
 
@@ -172,3 +117,56 @@ div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { backgrou
 .skel-margin::before { content: '骨架 · '; color: var(--muted); }
 .skel-margin:hover { color: var(--text-2); white-space: normal; }
 .skel-margin-off .skel-margin { display: none; }
+
+/* 段作用 / 句作用的颜色（文本视图的小标签与导图节点共用 --rc） */
+.rc-结果 { --rc: var(--green); }
+.rc-方法 { --rc: var(--accent); }
+.rc-分析 { --rc: var(--purple); }
+.rc-动机 { --rc: var(--yellow-line); }
+.rc-引入 { --rc: color-mix(in srgb, var(--accent) 50%, var(--purple)); }
+.rc-总结 { --rc: color-mix(in srgb, var(--accent) 50%, var(--green)); }
+.rc-设定, .rc-限定, .rc-框架 { --rc: var(--gray); }
+.rc-路标, .rc-元信息, .rc-过渡, .rc-none { --rc: var(--faint); }
+.rc-主张 { --rc: var(--accent); }
+.rc-证据 { --rc: var(--green); }
+.rc-解释 { --rc: var(--purple); }
+.rc-举例 { --rc: var(--yellow-line); }
+.skel-rb { flex-shrink: 0; min-width: 2.6em; padding: 0 5px; border-radius: var(--r-xs); text-align: center; font-size: var(--t-11); line-height: 17px;
+  color: var(--rc, var(--muted)); background: color-mix(in srgb, var(--rc, var(--muted)) var(--soft), transparent); }
+
+/* 头部：视图页签与选项 */
+.skel-opt { margin-left: var(--s-1); }
+
+/* 导图：占满窗口，SVG 内容用 transform 平移缩放 */
+.skel-app.is-mind { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
+.skel-app.is-mind .skel-tree { flex: 1; min-height: 0; }
+.skel-mind { position: relative; height: 100%; min-height: 240px; border: 1px solid var(--sep); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
+.skel-mind-svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.skel-mind-svg:active { cursor: grabbing; }
+.skel-mind-tools { position: absolute; top: var(--s-2); right: var(--s-2); display: flex; gap: 2px; padding: 2px; border: 1px solid var(--sep);
+  border-radius: var(--r-sm); background: var(--surface); }
+.skel-mind-tools button { padding: 0 8px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-2); font: var(--t-12)/22px var(--ui); cursor: pointer; }
+.skel-mind-tools button:hover { background: var(--fill-2); }
+.skel-ml { fill: none; stroke: var(--sep-strong); stroke-width: 1.5; }
+.skel-mn { cursor: pointer; font: 12px var(--ui); }
+.skel-mn rect { fill: var(--surface); stroke: var(--sep-strong); stroke-width: 1; }
+.skel-mn:hover rect { stroke: var(--accent); }
+.skel-mn text { dominant-baseline: central; fill: var(--text); }
+.skel-mn .skel-mb { font-size: 11px; font-weight: 600; fill: var(--rc, var(--muted)); }
+.skel-mn.k-root rect { fill: var(--accent-soft); stroke: var(--accent); }
+.skel-mn.k-root text { font-weight: 600; }
+.skel-mn.k-sec rect { fill: var(--fill-1); }
+.skel-mn.k-sec text { font-weight: 600; }
+.skel-mn.k-sent text.skel-mtext { fill: var(--text-2); }
+.skel-mn.blind-match rect { stroke: color-mix(in srgb, var(--link) 40%, var(--surface)); }
+.skel-mn.blind-low rect { stroke: var(--unk-fg); stroke-width: 1.5; }
+.skel-mn.has-error rect { stroke: var(--red); stroke-width: 2; }
+.skel-mn.has-warn rect { stroke: var(--orange); stroke-width: 2; }
+.skel-mdot { stroke: var(--surface); stroke-width: 1.5; fill: var(--faint); }
+.skel-mdot.error { fill: var(--red); }
+.skel-mdot.warn { fill: var(--orange); }
+.skel-mt circle { fill: var(--surface); stroke: var(--sep-strong); }
+.skel-mt text { font-size: 10px; text-anchor: middle; fill: var(--muted); }
+.skel-mt:hover circle { stroke: var(--accent); }
+.skel-mn .skel-mblind { fill: var(--blind-mark); font-weight: 700; text-anchor: middle; }
+.skel-mbreak { fill: none; stroke: var(--red); stroke-width: 2; stroke-linejoin: round; }

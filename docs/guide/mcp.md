@@ -68,6 +68,8 @@ env = { PYTHONPATH = "/path/to/marglot" }
 | `ui goto --paper P --para ID` | `ui_goto` | 跳到段落或其中一句，高亮中英对应句（`pdf: true` 时 PDF 也跳过去） |
 | `ui workspace N` | `ui_workspace` | 切工作区，可绑定论文 |
 | `ui focus` / `ui close` / `ui view` | `ui_focus` / `ui_close` / `ui_view` | 聚焦、关闭窗口；文档窗口的中 / 双 / 英视图 |
+| `ui close-workspace N` | `ui_close_workspace` | 关整个工作区（全部窗口并解除论文绑定；页面上给撤销提示），返回关掉的窗口数 |
+| `doctor` | `doctor` | 环境自检，使用 `--json` 输出结构化结果 |
 | `plugins` | `plugins` | 插件、启用状态与外部命令声明（同 `GET /api/plugins`） |
 | 插件命令（如 `evidence`） | 同名工具 | 插件启用时自动出现 |
 
@@ -95,6 +97,7 @@ python -m marglot ui workspace 2 --paper other     # 切到工作区 2 并绑定
 python -m marglot ui view --window w1 both         # 中英双栏
 python -m marglot ui focus --window w3
 python -m marglot ui close --window w3
+python -m marglot ui close-workspace 2             # 关掉工作区 2 的全部窗口并解除论文绑定（页面上有撤销提示）
 ```
 
 `ui goto` 返回两边高亮的文字（`{"highlight": {"zh": "…", "en": "…"}}`，对不上句子的一侧为 `null`，只描整段），代理可以据此确认跳对了地方。

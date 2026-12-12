@@ -6,7 +6,7 @@
 // 批注（DocNotes）、旁注（DocRail）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
 //   rowBadges / rowActions / headingActions / rowPrefix / foldMarks（渲染段头）、clicks（选择器 → 处理函数）、
 //   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / panel（筛选面板）、afterFilter、load、rendered、viewChanged、
-//   resized（窗口尺寸变了，拖分隔条松手后）、destroy、provides；批注部件另发 notesChanged / noteFocus。
+//   resized（窗口尺寸变了，拖分隔条松手后）、dirty（有未保存的修改，关整个工作区前确认）、destroy、provides；批注部件另发 notesChanged / noteFocus。
 // 段落 DOM id 在同一文档的多个窗口里会重复，所以一律在本窗口的 root 内查找，不用 document.getElementById。
 'use strict';
 (function () {
@@ -404,6 +404,7 @@
         if (data) jump(id); else target = id;
       },
       resized: () => { each('resized'); restoreAnchor(); },
+      dirty: () => parts.some((p) => p.dirty && p.dirty()),
       setView,
       win,
       showBanner,
