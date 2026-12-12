@@ -1,130 +1,153 @@
-<p align="center"><a href="README.md">中文</a> | <strong>English</strong></p>
+<p align="center"><a href="README.md">中文</a> · <strong>English</strong></p>
 
-<p align="center">
-  <img src="docs/public/seal.svg" width="72" height="72" alt="Zhupi seal">
-</p>
+<h1 align="center"><img src="docs/public/seal.svg" width="40" alt="Zhupi seal" align="top"> Marglot · 朱批</h1>
 
-<h1 align="center">Marglot · 朱批</h1>
-
-<p align="center">Review Chinese and English LaTeX manuscripts locally, with side-by-side paragraphs, annotations, and round-by-round diffs.</p>
+<p align="center">Review Chinese and English LaTeX drafts side by side in your browser. Check comments, replies, and edits locally.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-a83226" alt="License MPL-2.0"></a>
   <img src="https://img.shields.io/badge/Python-%E2%89%A53.11-385c7d" alt="Python ≥3.11">
-  <img src="https://img.shields.io/badge/frontend-no%20build%20step-57606a" alt="Frontend requires no build step">
 </p>
 
-## Quick start
+<p align="center">
+  <a href="#try-a-review-round">Demo</a> ·
+  <a href="#use-your-own-manuscript">Your paper</a> ·
+  <a href="docs/guide/workflow.md">Guide (中文)</a>
+</p>
 
-With Python 3.11+, Git, and pipx, run these commands from your manuscript repository:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/review-dark.webp">
+  <img src="docs/public/review-light.webp" width="2304" alt="A fictional paper on urban heat with a chapter outline, edits in both languages, and a comment and reply below the paragraph">
+</picture>
 
-```bash
-pipx install "git+https://github.com/yangtaihong59/marglot.git"
-marglot doctor
-marglot serve
-```
+The comment on the second paragraph asks for the size of the error. Red strikethrough marks the old wording. Both drafts now show **1.8 °C** in blue.
 
-Open [127.0.0.1:8790](http://127.0.0.1:8790/). Switch to the dual-language view (双) and select text to leave your first annotation. [Installation guide](docs/guide/quick-start.md)
+## Try a review round
 
-<details>
-<summary>Run the fictional demo from source</summary>
+Use Python 3.11+, Git, and pipx to open the [fictional sample paper](examples/demo-paper/manuscript/). Reading and commenting require no TeX installation.
 
 ```bash
 git clone https://github.com/yangtaihong59/marglot.git
-cd marglot
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m marglot serve --paper example
+pipx install ./marglot
+marglot serve --config marglot/config.toml --paper example --next-free
+```
+
+Open the local URL printed in the terminal (default port `8790`). Choose **双** for both languages and find the equation in the second paragraph.
+
+1. **Leave a comment.** Select “the formula” in the English column, click **＋ 批注**, type “Do the exponents match in both versions?” and press Enter.
+2. **Submit the round.** Click **提交批注** and confirm. Marglot saves a local snapshot of the manuscript. New comments go into the next round.
+3. **Respond to comments.** You or a coauthor can export the round from the command line, revise the paper as needed, and reply to each comment.
+
+<details>
+<summary>Reply from a second terminal</summary>
+
+Run these commands in the directory where you ran `git clone`. The first lists the latest submitted comments. If your comment has a different ID, replace `1` in the second command.
+
+```bash
+marglot export --config marglot/config.toml --paper example --print md
+marglot reply --config marglot/config.toml --paper example --id 1 --status addressed --reply "Yes, all three exponents are 2 in both versions."
+```
+
+This reply leaves the equation unchanged. If you edit the `.tex` files, run `marglot rebuild --config marglot/config.toml --paper example` to refresh the text. An AI assistant can also read and reply to comments via [MCP](docs/guide/mcp.md).
+
+</details>
+
+**Once you get a reply**, expand **历史批注** and click **改前 / 改后** to compare the paragraph with its snapshot. Choose **接受** to accept the reply or **再改** to follow up. Here are two rounds of comments on the same paragraph.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/readme/notes-dark.webp">
+  <img src="docs/public/readme/notes-light.webp" width="1564" alt="Two rounds of comments on intro-02. One checks the exponents, the other asks whether to name the theorem. Each reply has buttons to accept or follow up.">
+</picture>
+
+## Use your own manuscript
+
+Marglot pairs paragraphs in the Chinese original and the English translation by ID. For example, put `%%¶ intro-02` on its own line above the corresponding paragraph in [Chinese](examples/demo-paper/manuscript/zh/sections/introduction.tex) and [English](examples/demo-paper/manuscript/sections/introduction.tex). Keep the ID when moving a paragraph so its comments follow it. Edited paragraphs return to unread.
+
+Marglot can discover `my-paper` automatically in a Git repository with this layout.
+
+```text
+my-papers/
+└── my-paper/manuscript/
+    ├── zh/main.tex    # Chinese
+    └── main.tex       # English
+```
+
+<details>
+<summary>Install Marglot without the demo</summary>
+
+With Python 3.11+, Git, and pipx, run the command below. [Other installation options](docs/guide/quick-start.md)
+
+```bash
+pipx install "git+https://github.com/yangtaihong59/marglot.git"
 ```
 
 </details>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/public/review-dark.webp">
-  <img src="docs/public/review-light.webp" width="2304" alt="A fictional manuscript in Marglot with a table of contents, bilingual text, inline diffs, and annotations">
-</picture>
+If the demo is running, stop it with Ctrl+C. From `my-papers/`, check your environment, list the papers Marglot found, and start the server.
 
-## Features
-
-<table>
-  <tr>
-    <td width="50%">
-      <img src="docs/public/readme/bilingual.webp" width="400" alt="Parallel Chinese and English text with a note below the highlighted quote"><br>
-      <strong>Bilingual reading and annotations</strong><br>
-      Read aligned paragraphs and leave notes next to the quoted text.
-    </td>
-    <td width="50%">
-      <img src="docs/public/readme/round-diff.webp" width="400" alt="Inline additions and deletions compared with the previous round"><br>
-      <strong>Round diffs</strong><br>
-      Compare against the previous round’s snapshot to see edits in context.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/public/readme/pdf-synctex.webp" width="400" alt="The same sentence is highlighted in the text and the PDF"><br>
-      <strong>PDF and SyncTeX</strong><br>
-      Jump to the same sentence in the web text and the compiled PDF.
-    </td>
-    <td width="50%">
-      <img src="docs/public/readme/skeleton.webp" width="400" alt="Argument map with blind-reading flags and a red line connecting two sentences"><br>
-      <strong>Argument map and blind reading</strong><br>
-      Expand the argument down to each sentence and overlay gaps a blind reader flagged.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/public/readme/workspaces.webp" width="400" alt="Workspace numbers, a close button, and the undo prompt"><br>
-      <strong>Tiled windows and workspaces</strong><br>
-      Arrange the outline, text, PDF, and notes around the task at hand.
-    </td>
-    <td width="50%">
-      <img src="docs/public/readme/block-edit.webp" width="400" alt="A LaTeX editor with live preview inside a manuscript paragraph"><br>
-      <strong>Block editing</strong><br>
-      Enable the plugin to edit and preview a block of LaTeX in place.
-    </td>
-  </tr>
-</table>
-
-## A review round
-
-```mermaid
-flowchart LR
-  A["Annotate"] --> B["Submit round and snapshot"]
-  B --> C["Revise / AI replies via MCP"]
-  C --> D["Compare and verify"]
-  D --> E["Next round"]
+```bash
+marglot doctor
+marglot list
+marglot serve --paper my-paper --next-free
 ```
 
-[Review workflow](docs/guide/workflow.md) · [CLI and MCP](docs/guide/mcp.md)
+Marglot stores comments, reading progress, and review rounds in `my-paper/paper-session/review/`. Add `paper-session/` to your repository’s `.gitignore`.
 
-## Use your own manuscript
+<details>
+<summary>Set the paper directory and compare with the last round</summary>
 
-Save the following as `config.local.toml` to load `../my-papers/my-paper/manuscript/`:
+To compare against the last submitted round by default, create `config.local.toml` in `my-papers/`. Marglot resolves `repo` relative to the config file and `dir` relative to the repository.
 
 ```toml
-repo = "../my-papers"
+repo = "."
 
 [[papers]]
 id = "my-paper"
 dir = "my-paper"
 manuscript = "manuscript"
+default_base = "last-round"
 ```
 
 ```bash
-marglot serve --config config.local.toml --paper my-paper
+marglot serve --config config.local.toml --paper my-paper --next-free
 ```
 
-Use the same `%%¶` ID for matching paragraphs. For a paper with several documents, list the main text, supplements, and reviewer responses in `paper-review.toml`.
+With `default_base` unset, Marglot chooses a sync point or falls back to Git HEAD. To include supplements or responses to reviewers, list each document in `my-paper/paper-review.toml`.
 
-[Configuration](docs/guide/configuration.md) · [Paragraph IDs and document manifests](docs/guide/manuscript.md) · [Marglot skill](skills/marglot/SKILL.md) · [Manuscript onboarding script](skills/marglot/scripts/onboard_paper.py)
+[Configuration](docs/guide/configuration.md) · [Paragraph IDs and manifests](docs/guide/manuscript.md) · [Onboarding script](skills/marglot/scripts/onboard_paper.py) · [Marglot skill](skills/marglot/SKILL.md)
+
+</details>
+
+## More review tools
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/public/readme/skeleton.webp"><img src="docs/public/readme/skeleton.webp" width="272" alt="A red line on the argument map marks a gap between heating the sample and measuring it again"></a><br>
+      <strong>Argu&shy;ment map</strong><br>
+      Expand a section to see gaps flagged during a <a href="docs/skeleton.md">blind reading</a>.
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/public/readme/pdf-synctex.webp" title="Compile with -synctex=1"><img src="docs/public/readme/pdf-synctex.webp" width="272" alt="The first sentence of the introduction highlighted in both the web view and the compiled PDF"></a><br>
+      <strong>PDF and SyncTeX</strong><br>
+      Alt-click a sentence in the text or PDF to find it in the other view.
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/public/readme/workspaces.webp"><img src="docs/public/readme/workspaces.webp" width="272" alt="The sample paper’s outline, text, and first-round comments tiled side by side"></a><br>
+      <strong>Tiled windows and work&shy;spaces</strong><br>
+      Tile the outline, text, and notes, then click a note to jump to its passage.
+    </td>
+  </tr>
+</table>
+
+Enable the [`block-edit` plugin](docs/guide/block-edit.md) to edit and preview LaTeX one block at a time and save changes to the `.tex` file.
 
 <details>
-<summary>Local deployment and data</summary>
+<summary>Local setup and remote access</summary>
 
-The server listens on loopback by default. KaTeX and the PDF reader come with the package. Notes, read status, and round records live in each paper’s `paper-session/review/` directory. Use SSH port forwarding for remote access. Source editing and manuscript compilation require their respective plugins.
+The server listens on loopback by default. KaTeX and the PDF reader come with the package. No frontend build is required. Use SSH port forwarding for remote access. To compile from the browser, enable the `builds` plugin.
 
-[Security and access](docs/guide/security.md) · [Block editing](docs/guide/block-edit.md)
+[Security and access](docs/guide/security.md)
 
 </details>
 
@@ -134,7 +157,7 @@ The server listens on loopback by default. KaTeX and the PDF reader come with th
 Plugins can add UI, commands, and review event handlers. Plugin commands are also available through MCP.
 
 - [Plugin overview](docs/plugins/index.md) · [Development guide](PLUGINS.md) · [Minimal plugin](examples/marglot-hello/)
-- [Argument skeleton](docs/skeleton.md) · [LaTeX rendering rules](docs/guide/render-rules.md)
+- [CLI and MCP](docs/guide/mcp.md) · [LaTeX rendering rules](docs/guide/render-rules.md)
 - [Upgrade from paper-review](docs/guide/upgrade.md) · [Changelog](CHANGELOG.md)
 
 </details>
@@ -142,7 +165,7 @@ Plugins can add UI, commands, and review event handlers. Plugin commands are als
 <details>
 <summary>Run tests</summary>
 
-In a virtual environment, run:
+Run these commands in a virtual environment from the Marglot source directory.
 
 ```bash
 python -m pip install -e ".[dev]"

@@ -1,130 +1,153 @@
-<p align="center"><strong>中文</strong> | <a href="README.en.md">English</a></p>
+<p align="center"><strong>中文</strong> · <a href="README.en.md">English</a></p>
 
-<p align="center">
-  <img src="docs/public/seal.svg" width="72" height="72" alt="朱批印章">
-</p>
+<h1 align="center"><img src="docs/public/seal.svg" width="40" alt="朱批印章" align="top"> Marglot · 朱批</h1>
 
-<h1 align="center">Marglot · 朱批</h1>
-
-<p align="center">在本地逐段对照中英 LaTeX 论文，写批注，按轮复核改稿。</p>
+<p align="center">在本地浏览器里并排审阅中英双语 LaTeX 论文，对照每条批注核查回复和改动。</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-a83226" alt="License MPL-2.0"></a>
   <img src="https://img.shields.io/badge/Python-%E2%89%A53.11-385c7d" alt="Python ≥3.11">
-  <img src="https://img.shields.io/badge/%E5%89%8D%E7%AB%AF-%E6%97%A0%E9%9C%80%E6%9E%84%E5%BB%BA-57606a" alt="前端无需构建">
 </p>
 
-## 快速开始
+<p align="center">
+  <a href="#用示例稿试一轮">试用示例稿</a> ·
+  <a href="#接入自己的稿件">接入自己的稿件</a> ·
+  <a href="docs/guide/workflow.md">审阅指南</a>
+</p>
 
-准备 Python 3.11+、Git 和 pipx。在论文仓库内运行：
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/review-dark.webp">
+  <img src="docs/public/review-light.webp" width="2304" alt="虚构的城市热环境论文，左侧是目录，中文主稿和英文译稿并排显示增删，段下保留批注和回复">
+</picture>
 
-```bash
-pipx install "git+https://github.com/yangtaihong59/marglot.git"
-marglot doctor
-marglot serve
-```
+引言第二段的批注要求补上误差值。红色删除线标出原文，中英文都用蓝色标出了新增的 **1.8 °C**。
 
-打开 [127.0.0.1:8790](http://127.0.0.1:8790/)。在正文窗口切到「双」，选中文字写第一条批注。[安装说明](docs/guide/quick-start.md)
+## 用示例稿试一轮
 
-<details>
-<summary>从源码运行虚构示例</summary>
+用 Python 3.11+、Git 和 pipx 启动仓库自带的[虚构示例稿](examples/demo-paper/manuscript/)。读稿和批注无需安装 TeX。
 
 ```bash
 git clone https://github.com/yangtaihong59/marglot.git
-cd marglot
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m marglot serve --paper example
+pipx install ./marglot
+marglot serve --config marglot/config.toml --paper example --next-free
+```
+
+打开终端显示的本地地址（默认端口 `8790`）。在正文窗口选「双」，找到第二段的公式。
+
+1. **写批注。** 选中中文的「公式」，点「＋ 批注」，输入“中英文公式里的指数一致吗？”并按 Enter 保存。
+2. **提交本轮。** 点「提交批注」并确认。Marglot 在本地保存稿件快照，之后新写的批注归入下一轮。
+3. **处理批注。** 你或合作者可以从命令行导出本轮批注，按需改稿，再逐条回复。
+
+<details>
+<summary>在另一个终端回复这条批注</summary>
+
+在刚才运行 `git clone` 的目录执行。第一条命令列出最近提交的批注。如果编号不是 `#1`，请替换第二条命令中的 `1`。
+
+```bash
+marglot export --config marglot/config.toml --paper example --print md
+marglot reply --config marglot/config.toml --paper example --id 1 --status addressed --reply "已核对，两版的三个指数都是 2。"
+```
+
+本例只需核对公式。若修改了 `.tex` 文件，运行 `marglot rebuild --config marglot/config.toml --paper example` 刷新正文。也可以让 AI 助手通过 [MCP](docs/guide/mcp.md) 读取和回复批注。
+
+</details>
+
+**收到回复后**，展开「历史批注」，点「改前 / 改后」对照提交时的段落。问题解决就点「接受」，还想追问就点「再改」。下图是示例稿同一段落上的两轮批注。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/readme/notes-dark.webp">
+  <img src="docs/public/readme/notes-light.webp" width="1564" alt="示例稿 intro-02 的两轮批注。中文侧核对公式指数，英文侧讨论是否写出定理名称，两条回复下方都有接受和再改按钮">
+</picture>
+
+## 接入自己的稿件
+
+Marglot 按段落编号对齐中文主稿和英文译稿。例如，在[中文稿](examples/demo-paper/manuscript/zh/sections/introduction.tex)和[英文稿](examples/demo-paper/manuscript/sections/introduction.tex)的对应段落前，各写一行 `%%¶ intro-02`。移动段落时保留编号，批注会跟着段落走。改过的段落会重新标为未读。
+
+如果你的 Git 仓库里有下面这两个文件，Marglot 可以自动找到 `my-paper`。
+
+```text
+my-papers/
+└── my-paper/manuscript/
+    ├── zh/main.tex    # 中文主稿
+    └── main.tex       # 英文译稿
+```
+
+<details>
+<summary>没运行示例？单独安装 Marglot</summary>
+
+准备好 Python 3.11+、Git 和 pipx，再运行以下命令。[其他安装方式](docs/guide/quick-start.md)
+
+```bash
+pipx install "git+https://github.com/yangtaihong59/marglot.git"
 ```
 
 </details>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/public/review-dark.webp">
-  <img src="docs/public/review-light.webp" width="2304" alt="虚构稿件的审阅界面，章节目录、双语正文、行内差异和批注并排显示">
-</picture>
+如果示例仍在运行，按 Ctrl+C 停止服务。进入 `my-papers/`，检查环境、查看论文列表并启动审阅。
 
-## 功能
-
-<table>
-  <tr>
-    <td width="50%">
-      <img src="docs/public/readme/bilingual.webp" width="400" alt="同一段的中英文并排，段下批注对应高亮的引文"><br>
-      <strong>双语对照与批注</strong><br>
-      逐段对照中英稿，把批注留在引文旁。
-    </td>
-    <td width="50%">
-      <img src="docs/public/readme/round-diff.webp" width="400" alt="相对上一轮的行内增删"><br>
-      <strong>轮次差异</strong><br>
-      以上一轮快照为基准，在段落里看增删。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/public/readme/pdf-synctex.webp" width="400" alt="正文和 PDF 高亮同一句"><br>
-      <strong>PDF 与 SyncTeX</strong><br>
-      在网页正文与编译出的 PDF 之间按句定位。
-    </td>
-    <td width="50%">
-      <img src="docs/public/readme/skeleton.webp" width="400" alt="论证骨架导图叠加盲读结果，红线连起断裂的相邻句"><br>
-      <strong>论证骨架与盲读</strong><br>
-      展开全文、节、段、句，叠加盲读者发现的衔接问题。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/public/readme/workspaces.webp" width="400" alt="工作区面板的编号、关闭按钮和撤销提示"><br>
-      <strong>平铺窗口与工作区</strong><br>
-      把目录、正文、PDF 和批注按任务摆在一起。
-    </td>
-    <td width="50%">
-      <img src="docs/public/readme/block-edit.webp" width="400" alt="正文段落内打开 LaTeX 编辑器和即时预览"><br>
-      <strong>按块编辑源码</strong><br>
-      启用插件后，在原位改一段 LaTeX 并预览。
-    </td>
-  </tr>
-</table>
-
-## 一轮审阅
-
-```mermaid
-flowchart LR
-  A["批注"] --> B["提交一轮并保存快照"]
-  B --> C["改稿／AI 经 MCP 回复"]
-  C --> D["对比复核"]
-  D --> E["下一轮"]
+```bash
+marglot doctor
+marglot list
+marglot serve --paper my-paper --next-free
 ```
 
-[审阅流程](docs/guide/workflow.md) · [命令行与 MCP](docs/guide/mcp.md)
+批注、已读状态和轮次记录保存在 `my-paper/paper-session/review/`。建议把 `paper-session/` 加入论文仓库的 `.gitignore`。
 
-## 接入自己的稿件
+<details>
+<summary>指定论文目录，默认与上一轮对比</summary>
 
-以下配置读取 `../my-papers/my-paper/manuscript/`。将它保存为 `config.local.toml`：
+要让正文默认对比最近一次提交批注时的稿件，在 `my-papers/` 下创建 `config.local.toml`。其中 `repo` 相对于配置文件，`dir` 相对于仓库。
 
 ```toml
-repo = "../my-papers"
+repo = "."
 
 [[papers]]
 id = "my-paper"
 dir = "my-paper"
 manuscript = "manuscript"
+default_base = "last-round"
 ```
 
 ```bash
-marglot serve --config config.local.toml --paper my-paper
+marglot serve --config config.local.toml --paper my-paper --next-free
 ```
 
-中英对应段落用同一个 `%%¶` 编号。多文档论文可用 `paper-review.toml` 声明正文、补充材料和审稿回复。
+未设置 `default_base` 时，Marglot 自动选择同步点，找不到时使用 Git HEAD。正文、补充材料和审稿回复可以在 `my-paper/paper-review.toml` 中逐份声明。
 
-[配置参考](docs/guide/configuration.md) · [段落编号与文档清单](docs/guide/manuscript.md) · [Marglot skill](skills/marglot/SKILL.md) · [旧稿接入脚本](skills/marglot/scripts/onboard_paper.py)
+[配置参考](docs/guide/configuration.md) · [编号与文档清单](docs/guide/manuscript.md) · [旧稿接入脚本](skills/marglot/scripts/onboard_paper.py) · [Marglot skill](skills/marglot/SKILL.md)
+
+</details>
+
+## 其他审阅工具
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/public/readme/skeleton.webp"><img src="docs/public/readme/skeleton.webp" width="272" alt="论证导图中，红线标出加热与复测两句之间的衔接问题"></a><br>
+      <strong>论证骨架</strong><br>
+      逐层展开章节、段落和句子，查看<a href="docs/skeleton.md">盲读</a>标出的衔接问题。
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/public/readme/pdf-synctex.webp" title="编译时加上 -synctex=1"><img src="docs/public/readme/pdf-synctex.webp" width="272" alt="网页正文和编译出的 PDF 同时高亮引言第一句"></a><br>
+      <strong>PDF 与 SyncTeX</strong><br>
+      按住 Alt 单击正文或 PDF 中的句子，在另一侧定位原句。
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/public/readme/workspaces.webp"><img src="docs/public/readme/workspaces.webp" width="272" alt="示例论文的工作区从左到右平铺目录、正文和第一轮批注"></a><br>
+      <strong>平铺窗口与工作区</strong><br>
+      在同一工作区平铺目录、正文和批注，点批注跳回原文。
+    </td>
+  </tr>
+</table>
+
+启用 [`block-edit` 插件](docs/guide/block-edit.md)后，可以按块编辑并预览 LaTeX，保存时写回 `.tex` 文件。
 
 <details>
-<summary>本地部署与数据</summary>
+<summary>本地部署与远程访问</summary>
 
-服务默认监听回环地址。KaTeX 和 PDF 阅读器随包分发。批注、已读状态和轮次记录保存在每篇论文的 `paper-session/review/`。可通过 SSH 端口转发远程访问。源码编辑和稿件编译需要启用相应插件。
+服务默认监听回环地址。KaTeX 和 PDF 阅读器随包分发，无需构建前端。可通过 SSH 端口转发远程访问。在页面中编译稿件需启用 `builds` 插件。
 
-[安全与访问](docs/guide/security.md) · [按块编辑源码](docs/guide/block-edit.md)
+[安全与访问](docs/guide/security.md)
 
 </details>
 
@@ -134,7 +157,7 @@ marglot serve --config config.local.toml --paper my-paper
 插件可添加界面、命令和审阅事件处理。插件命令也可通过 MCP 调用。
 
 - [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/)
-- [论证骨架](docs/skeleton.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
+- [命令行与 MCP](docs/guide/mcp.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
 - [从 paper-review 升级](docs/guide/upgrade.md) · [更新日志](CHANGELOG.md)
 
 </details>
@@ -142,7 +165,7 @@ marglot serve --config config.local.toml --paper my-paper
 <details>
 <summary>运行测试</summary>
 
-在虚拟环境中执行：
+在 Marglot 源码目录的虚拟环境中执行以下命令。
 
 ```bash
 python -m pip install -e ".[dev]"
