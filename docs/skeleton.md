@@ -15,8 +15,12 @@
 schema: marglot.skeleton.v1
 doc: main
 thesis: 一句话主旨
-parts: [速度, 精度]   # 可选（支撑链）：把 thesis 拆成几部分，由顶层节的 supports 挂上
-questions: {Q1: 有多快, Q2: 在哪些条件下成立}
+frame: {F: 瓷砖宽度测量}  # 可选：全文框架或方法，可写 F1、F2 等多个编号
+questions:
+  Q1: {q: 如何取基准, a: 取三次读数的中位数}
+  Q2: {q: 如何复测, a: 沿用室温测宽步骤}
+  Q3: 如何保留原始读数     # 只有问题时可写纯字符串
+parts: [F, Q1, Q2, Q3]       # 可选：全文分点，由顶层节的 supports 挂上
 sections:
 - ref: sec:intro            # 节的 \label；没有 label 时为标题文字；第一个节标题之前的段（摘要等）在 ref: front
   title: 引言               # 显示用（extract 写入）
@@ -27,10 +31,10 @@ sections:
   answer: 一句话结论
   takes: 接过什么           # 可选（承接）
   gives: 交出什么           # 可选（承接）
-  takes_from: Q1            # 可选（承接）：接自哪里——节 ref、问题编号或全文 parts 之一，可写列表；不写时为上一个非旁支节
+  takes_from: Q1            # 可选（承接）：接自哪里——节 ref 或全局编号，可写列表；不写时为上一个非旁支节
   branch: true              # 可选：旁支节（如相关工作），不参与节间接力，下一节的默认来源跳过它
-  parts: [因为慢, 因为不稳] # 可选（支撑链）：把 answer 拆成几部分，由本节段或子节的 supports 挂上
-  supports: 速度            # 可选（支撑链）：本节挂到父节（顶层节为全文）parts 的哪一部分
+  parts: [确定测量条件, Q1] # 可选（支撑链）：把 answer 拆成几部分，由本节段或子节的 supports 挂上
+  supports: F               # 可选（支撑链）：本节挂到父节（顶层节为全文）parts 的哪一部分
   paras:
   - id: intro-01            # 段落编号
     zh: 1a2b3c4d            # 中文段指纹
@@ -40,11 +44,12 @@ sections:
     cites: [scale]          # 可选：引用别处主场的 key
     answers: [Q1]           # 可选：本段回答全文的哪个问题
     from: 递进              # 可选（承接）：与上一段的关系（rel 词表加“转折”）
-    link: 代价              # 可选（承接）：接住上一段的什么
-    supports: 因为慢        # 可选（承接 / 支撑链）：支撑本节 answer 的哪一部分；取值为本节 parts 之一即挂上（可写列表）
-    points: [代价高, 来源]   # 可选（要点）：本段要写的几个要点
+    link: 测量条件           # 可选（承接）：接住上一段的什么
+    supports: 确定测量条件   # 可选（支撑链）：支撑本节 answer 的哪一部分（可写列表）
+    points: [记录室温, 确定基准] # 可选（要点）：本段要写的几个要点
     planned: true           # 可选：骨架里先写、尚无正文的段（无指纹，不比对正文）
-    sentences:              # 可选：有它就是句子级段落
+    sentences_zh: 1a2b3c4d  # 可选：写句级计划时的中文段指纹
+    sentences:              # 可选：按需写句级计划
     - role: 主张
       gist: 短概括
       answers: [Q1]         # 可选：本句回答全文的哪个问题
@@ -54,10 +59,19 @@ sections:
       link: 提出            # 可选（承接）：这句接住前文的哪个具体东西
       point: 1              # 可选（要点）：本句服务本段 points 的哪一个（序号从 1 起，或要点文字）
       gist: …
-      hint: 原文前 20 字    # extract --sentences 写入的提示，check 不读
+      hint: 原文前 20 字    # extract --sentences 或 refresh 生成，用于刷新时匹配原句
 ```
 
-粒度由文件决定：段下有 `sentences` 即句子级，否则只到段。
+| 字段 | 格式 |
+|---|---|
+| `frame` | 全文框架或方法的编号与文字，编号以 F 开头，可用 F、F1、F2 等 |
+| `questions` | 问题编号与问题文字，可写成 `{q: 问题, a: 全文答案}`，其中 `a` 选填 |
+| `parts` / `supports` | 全文 `parts` 只用已定义的 F / Q 编号。所有节（含 `summary: true`）的 `parts` 与 `supports` 可用局部分点文字或全局编号 |
+| `sentences_zh` | 句级计划所依据的中文段指纹，算法同 `zh`。只在需要细排句间逻辑时生成句级计划 |
+
+全文分点编号在 `show`、`zoom` 和网页中显示为“Q2 沿用室温测宽步骤”。问题未填答案时显示编号和问题。
+
+已有骨架若用自由文字作全文分点，可先在 `frame` 或 `questions` 中登记编号，再更新全文 `parts` 和引用这些分点的 `supports`、`takes_from`。
 
 **层级**：节平铺成一个列表，按 `level` 嵌套：父节是前面最近的更高层节。`\subsubsection` 也是节（没有 `\label` 时 ref 为标题文字）。节的 `answers` 与 `summary` 由子节继承。
 
@@ -73,15 +87,15 @@ sections:
 | 依赖链 | 方法 → 实验设置 → 结果：后面直接使用前面定义的东西，定义一次、后面引用，不重新介绍 | 默认来源（上一个非旁支节）即可；用到更早节的东西时 `takes_from` 写那一节（可列多个） |
 | 旁支 | 相关工作：只给定位，不向后交东西，可以被越过 | `branch: true`；它的下一节默认接它前面的节 |
 
-`takes_gives` 只把本节 `takes` 与来源交出的文字对照：来源是节时取它的 `gives`，是问题时取问题文字，是全文 parts 时取该部分；任一来源对上即不提示。
+`takes_gives` 只把本节 `takes` 与来源交出的文字对照：来源是节时取它的 `gives`，是问题时取问题文字，是框架编号时取 `frame` 中的文字；任一来源对上即不提示。
 
-**支撑链与要点（全部选填）**：上层每部分有下层支撑、下层不悬空。全文与节用 `parts` 把 thesis / answer 拆成几部分；段与子节的 `supports` 取所在节（顶层节取全文）的 `parts` 之一即挂上。段用 `points` 列出要写的要点，句用 `point` 指向它服务的要点。它们帮作者先把骨架想清楚、再照骨架成文，并让 `check` 用确定性规则找出没展开的部分、悬空的段与多余的句子；不是模板，没填不报。
+**支撑链与要点（全部选填）**：上层每部分有下层支撑、下层不悬空。全文与节用 `parts` 把 thesis / answer 拆成几部分。段与子节的 `supports` 指向所在节（顶层节取全文）的分点时，支撑关系自动挂接。段用 `points` 列出要写的要点，句用 `point` 指向它服务的要点。它们帮作者先把骨架想清楚、再照骨架成文，并让 `check` 用确定性规则找出没展开的部分、悬空的段与多余的句子；不是模板，没填不报。
 
 **先骨后文**：段写 `planned: true` 即可先在骨架里写出尚未成文的段（编号自取，不写 `zh`），`check` 不比对正文、不报过期；`show` / `zoom` 标“〔待写〕”，网页以虚线“待写”标记显示。与用户确认骨架后再成文；正文写好后去掉 `planned`、补上指纹（`check` 会提示）。
 
 **图表块与元信息**：以 `figure` / `table` 环境开头的编号块不是论证段落：`extract` 不写出，`check` 不报它未覆盖；若写进骨架，段 role 可用“图表”。标题、作者、关键词等段用“元信息”。这两种 role 不要求 claim。只有直接含论证段的节要求 question，只含子节的父节不要求。
 
-**段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。正文改了而骨架没跟上时，`check` 报“骨架过期”。
+**段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。段级 `zh` 与正文不一致时，`check` 仍报 `stale`。有句级计划且 `sentences_zh` 缺失或与正文不同时，`check` 报 `sentences_stale`，跳过该计划的 warn / info，词表和引用等 error 继续检查。网页文本给每条过期句子加“过期”小标，文本和导图都把句子变淡。
 
 ## 词表
 
@@ -134,6 +148,8 @@ python -m marglot skeleton show --paper my-paper --by-question
 python -m marglot skeleton show --paper my-paper --claims
 # 金字塔逐级审读：--level 0 全文、1 一节、2 一段、3 一段原文；不给 --block 时列出该层全部块的编号与字数
 python -m marglot skeleton zoom --paper my-paper --level 1 [--block sec:q2]
+# 并排看段的现有句级计划和当前切句；--write 更新 zh 和 sentences_zh，句数变动时重建句级计划
+python -m marglot skeleton refresh --paper my-paper --para intro-01 [--write]
 # 盲读对照：导出只含正文的阅读包（节、段、句编号，纯文本，不含任何骨架内容，附作答说明与 JSON 模板）
 python -m marglot skeleton blind-pack --paper my-paper [--section sec:method] > pack.md
 # 分块导出（每节一块、超长按段拆，每块一个文件，便于每块单独派读者）；打印文件名与字数
@@ -144,6 +160,10 @@ python -m marglot skeleton blind-compare --paper my-paper --reader reader.json [
 python -m marglot skeleton blind-pack --paper my-paper --lang en --section sec:results > pack-en.md
 python -m marglot skeleton blind-compare --paper my-paper --lang en --reader reader-en.json
 ```
+
+| 命令 | 说明 |
+|---|---|
+| `skeleton refresh --paper my-paper --para intro-01 [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹，段列表 `paras` 采用块格式。句数变动时，保留提示相同的旧句的 `role`、`rel`、`gist`、`cites`、`link` |
 
 `PYTHONPATH` 若带有无关路径，用 `env -u PYTHONPATH python -m marglot …`。
 
@@ -162,12 +182,15 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | error | `duplicate_home` | 同一 home key 出现两次（观点只设一个主场） |
 | error | `dangling_cite` | 段或句 cites 的 key 没有对应的 home |
 | error | `unknown_question` | 节、段或句的 answers 引用了 questions 里没有的编号 |
+| error | `unknown_part` | 全文 `parts` 的条目未登记为编号，或 `supports` / `takes_from` 使用了未登记的 F / Q 编号 |
 | warn | `summary_only` | 主张的主场在总结性节（含其子节），而非总结性节里没有任何段或句引用它：主张只在摘要/引言/结论出现，正文没有对应段 |
 | warn | `question_mismatch` | 段或句标了 answers 且引用某 key，而该 key 主场所在节（含祖先节）的 answers 与之毫无交集：问题归属不一致（主场所在节未标问题时不比较） |
 | warn | `no_claim_sentence` | 句子级段落没有“主张”句（路标段除外） |
 | warn | `sentence_count` | 骨架的句数与正文切出的句数不一致 |
 | warn | `missing_rel` | 非首句缺 rel |
 | warn | `stale` | 骨架过期：段指纹与正文不一致 |
+| info | `sentences_stale` | 有句级计划，`sentences_zh` 缺失或与正文指纹不符。改写本段前先刷新 |
+| info | `part_alias` | 节的 `parts` / `supports` 自由文本与某个全局编号的框架、答案或问题文字的字符二元组重叠 ≥ 0.6，可考虑改用编号 |
 | warn | `missing_question` | 直接含段落的节缺 question |
 | warn / info | `blind_loose` | 最近一次中文盲读中读着散的段，附读者理由。正文指纹已变时降为 info，等重新盲读 |
 | warn / info | `blind_break` | 最近一次中文盲读中接不上的相邻句，附读者理由与后一句的编号。正文指纹已变时降为 info，等重新盲读 |
@@ -178,14 +201,14 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | warn | `summary_missing` | 总结性顶层块（摘要/前置、引言、结论各自，含其子节）的段 / 句 answers 合起来没覆盖全文某个问题：“&lt;块&gt; 未总结 Qn”（块内一个 answers 都没标时不查） |
 | warn | `point_missing` | 段写了 `points` 与句子，某要点没有句子的 `point` 指向它：要点没写进正文 |
 | warn | `unknown_point` | 句的 `point` 不是本段 `points` 的序号或文字 |
-| info | `orphan_para` | 疑点：节写了 `parts`，段的 `supports` 为空或不在其中：这段可能没挂到本节结论上（孤段）；路标、元信息、图表段豁免 |
+| info | `orphan_para` | 疑点：节写了 `parts`，段的 `supports` 既未指向其中的分点，也没有用本段允许的全局编号：这段可能没挂到本节结论上（孤段）；路标、元信息、图表段豁免 |
 | info | `summary_roundup` | 疑点：总结性块里同时回答 ≥2 个问题的主张 / 小结句（收束句）没提其余问题 |
 | info | `extra_sentence` | 疑点：段写了 `points`，句未标 `point` 且 role 不是过渡 / 框架：可能不对应任何要点（可删候选） |
 | info | `long_point` | 疑点：某要点由 ≥4 句服务：这个要点可能写长了 |
 | info | `wordy` | 疑点：段写了 `points`，正文字数（纯文本、去空白）/ 要点数 > 120：这段可能写长了 |
 | info | `planned_written` | 待写段（`planned`）在正文里已经有了：可去掉 planned 并补指纹 |
-| error | `unknown_source` | 节的 `takes_from` 不是骨架里的节 ref、问题编号或全文 parts 之一 |
-| info | `en_sentence_drop` | 疑点：文档有英文稿时，同编号段英文比中文少 ≥2 句，或中文 ≥3 句且英文句数 ≤ 中文的 80%：英文可能合并或删去了句子、丢了衔接（同步或压页时）。骨架里该段有句标了 `link` / `point` 时一并列出，最该核对它们在英文里是否还在。列表段（含 `\item`）不比：条目标题在中文自成一句，英文常写成“Prediction:” |
+| error | `unknown_source` | 节的 `takes_from` 指向不存在的节 ref |
+| info | `en_sentence_drop` | 疑点：文档有英文稿时，同编号段英文比中文少 ≥2 句，或中文 ≥3 句且英文句数 ≤ 中文的 80%：英文可能合并或删去了句子、丢了衔接（同步或压页时）。该段有效的句级骨架有句标了 `link` / `point` 时一并列出，最该核对它们在英文里是否还在。列表段（含 `\item`）不比：条目标题在中文自成一句，英文常写成“Prediction:” |
 | info | `takes_gives` | 疑点：节写了 `takes`，而来源（`takes_from`；不写时为同一父节下的上一个非旁支节）没写 `gives`，或两者文字互不包含——请对照两者；旁支节不比对 |
 | info | `question_lead` | 疑点：节的 `takes_from` 写了它所回答的问题编号（“这一问”的入口节，接的是引言提出的问题；总结性节除外；依赖链上的方法、设置小节不报），而第一个子节之前没有自己的段，或首段既没标 `answers`、role 也不是路标 / 引入、首句也不是框架句：这一节可能缺一句点明它回答哪个问题的开头 |
 

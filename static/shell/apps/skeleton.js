@@ -276,17 +276,17 @@
 
     // 断裂记的是后一句。英文报告只有句数对齐时才带骨架 rel / link。
     function alignedBreak(p, b) {
-      return b.sentence >= 2 && b.sentence <= (p.sentences || []).length && b.prev && b.cur &&
+      return !sentencesStale(p.id) && b.sentence >= 2 && b.sentence <= (p.sentences || []).length && b.prev && b.cur &&
         (blindLang === 'en' ? b.rel || b.link : !paraIssues(p.id).some((i) => i.code === 'sentence_count'));
     }
 
     function introHtml() {
       const sk = data.skeleton;
-      const qs = Object.entries(sk.questions || {});
+      const qs = data.views.by_question;
       return `<div class="skel-thesis">${esc(sk.thesis || '（未写 thesis）')}${dotHtml(globalIssues())}</div>` +
         readerHtml(blindReport()?.thesis) +
         (homesOf(sk.parts).length ? `<div class="skel-sec-outline">${outlineHtml(sk)}</div>` : '') +
-        (qs.length ? `<ul class="skel-qs">${qs.map(([k, q]) => `<li><b>${esc(k)}</b> ${esc(q)}</li>`).join('')}</ul>` : '') +
+        (qs.length ? `<ul class="skel-qs">${qs.map(({ q, text }) => `<li><b>${esc(q)}</b> ${esc(text)}</li>`).join('')}</ul>` : '') +
         issuesHtml(globalIssues());
     }
 
@@ -304,17 +304,25 @@
       }
       return cites.map((k) => `<span class="skel-cite"${home(k)} title="${esc(keyTip(k))}">→${esc(keyLabel(k))}</span>`).join('');
     }
+    const partLabel = (value) => Object.hasOwn(data.views.part_labels, value) ? data.views.part_labels[value] : value;
+    const partList = (values, sep) => homesOf(values).map(partLabel).join(sep);
+    const partNotes = (x) => [
+      [x.parts, '分', ' · '], [x.takes_from, '接自', '、'], [x.supports, '支撑', '、'],
+    ].filter(([values]) => homesOf(values).length).map(([values, label, sep]) => `${label}：${partList(values, sep)}`);
+    const sentencesStale = (pid) => paraIssues(pid).some((i) => i.code === 'sentences_stale');
     const qTags = (qs) => (qs || []).map((q) => `<span class="skel-q">${esc(q)}</span>`).join('');
 
     // 选填承接字段：承上（与上一段的关系）、接（接住前文的什么）、支撑（本节 answer 的哪部分）
     function linksHtml(x) {
-      const parts = [['from', '承上'], ['link', '接'], ['supports', '支撑']].filter(([f]) => x[f]).map(([f, k]) => `${k}：${esc(homesOf(x[f]).join('、'))}`);
-      return parts.length ? `<span class="skel-links">${parts.join('；')}</span>` : '';
+      const parts = [['from', '承上'], ['link', '接']].filter(([f]) => x[f]).map(([f, k]) => `${k}：${homesOf(x[f]).join('、')}`);
+      if (x.takes_from) parts.push(`接自：${partList(x.takes_from, '、')}`);
+      if (x.supports) parts.push(`支撑：${partList(x.supports, '、')}`);
+      return parts.length ? `<span class="skel-links">${esc(parts.join('；'))}</span>` : '';
     }
     // 选填支撑链与要点：全文 / 节的 parts（答案拆成几部分）、段的 points（本段要点），紧凑小字
     function outlineHtml(x) {
       const parts = [];
-      if (homesOf(x.parts).length) parts.push(`分：${homesOf(x.parts).map(esc).join(' · ')}`);
+      if (homesOf(x.parts).length) parts.push(`分：${esc(partList(x.parts, ' · '))}`);
       if (homesOf(x.points).length) parts.push(`要点：${homesOf(x.points).map((v, k) => `<b>${k + 1}</b> ${esc(v)}`).join(' · ')}`);
       return parts.length ? `<span class="skel-outline">${parts.join('；')}</span>` : '';
     }
@@ -328,7 +336,7 @@
       if (onlyIssues && !paras.length && !secIssues(sec.ref).length && !inner) return '';
       const title = sec.title || sec.ref;
       const qa = sectionQa(sec);
-      const outline = outlineHtml(sec) || sec.supports ? `<div class="skel-sec-outline skel-ann">${outlineHtml(sec)}${linksHtml(sec)}</div>` : '';
+      const outline = outlineHtml(sec) || sec.supports || sec.takes_from ? `<div class="skel-sec-outline skel-ann">${outlineHtml(sec)}${linksHtml(sec)}</div>` : '';
       return `<details class="skel-sec d${LEVEL_DEPTH[sec.level] || 0}" data-open="s:${esc(sec.ref)}"${onlyIssues || isOpen('text', 's:' + sec.ref, true) ? ' open' : ''}>` +
         `<summary><span class="skel-title">${esc(title)}</span>` +
         `<span class="skel-ann">${qTags(sec.answers)}${sec.summary ? '<span class="skel-sum" title="总结性节（摘要/前置、引言、结论）">总结性</span>' : ''}` +
@@ -367,19 +375,21 @@
       const sents = p.sentences || [];
       if (!sents.length) return `<div class="${cls}" data-para="${esc(p.id)}">${headHtml}</div>${notes}`;
       const open = (onlyIssues && (notes || inLine.length)) || isOpen('text', 'p:' + p.id, false);
+      const stale = sentencesStale(p.id);
       return `<details class="${cls}" data-open="p:${esc(p.id)}"${open ? ' open' : ''}>` +
         `<summary data-para="${esc(p.id)}">${headHtml}</summary>${notes}<ol class="skel-sents">` +
         sents.map((s, k) => {
           const gap = inLine.filter((b) => b.sentence === k + 1).map(breakHtml).join('');
-          return (gap ? `<li class="skel-blind-gap">${gap}</li>` : '') + sentHtml(p.id, s, k + 1);
+          return (gap ? `<li class="skel-blind-gap">${gap}</li>` : '') + sentHtml(p.id, s, k + 1, stale);
         }).join('') + '</ol></details>';
     }
 
-    function sentHtml(pid, s, n) {
-      return `<li data-para="${esc(pid)}" data-sent="${n}" title="${esc([s.role, s.rel].filter(Boolean).join(' · '))}">` +
+    function sentHtml(pid, s, n, stale) {
+      return `<li${stale ? ' class="skel-sent-stale"' : ''} data-para="${esc(pid)}" data-sent="${n}" title="${esc([s.role, s.rel].filter(Boolean).join(' · '))}">` +
           `<span class="skel-srole rc-${esc(s.role || 'none')}">${esc(s.role || '?')}</span>` +
           (s.rel ? `<span class="skel-rel skel-ann">${esc(s.rel)}</span>` : '') +
           `<span class="skel-gist">${esc(s.gist || s.hint || '—')}</span>${dotHtml(sentIssues(pid, n))}` +
+          (stale ? '<span class="skel-stale-tag">过期</span>' : '') +
           (s.point != null ? `<span class="skel-outline skel-ann" title="本句服务的要点">→要点 ${esc(s.point)}</span>` : '') +
           ((s.answers || []).length || (s.cites || []).length
             ? `<span class="skel-tags skel-stags skel-ann">${qTags(s.answers)}${citesHtml(s.cites)}</span>` : '') +
@@ -396,9 +406,10 @@
         const reading = blindPara(p.id);
         const breaks = reading?.breaks || [];
         const aligned = breaks.filter((b) => alignedBreak(p, b));
+        const stale = sentencesStale(p.id);
         const kids = (p.sentences || []).map((s, k) => ({
           key: `t:${p.id}:${k + 1}`, kind: 'sent', para: p.id, text: s.gist || s.hint || '—', badge: s.role || '?',
-          tip: [s.role, s.rel].filter(Boolean).join(' · '), own: sentIssues(p.id, k + 1), kids: [],
+          tip: [s.role, s.rel, stale && '过期'].filter(Boolean).join(' · '), stale, own: sentIssues(p.id, k + 1), kids: [],
           breaks: aligned.filter((b) => b.sentence === k + 1),
           blindIssue: aligned.some((b) => b.sentence === k + 1 || b.sentence === k + 2),
         }));
@@ -406,21 +417,22 @@
         const flags = reading ? blindFlags(reading) : [];
         const overlap = reading?.reader ? (blindLow(reading) ? 'low' : 'match') : '';
         const tip = reading ? [`骨架：${text}`, reading.reader && `读者：${reading.reader}`,
-          overlap && `重叠 ${reading.overlap}`, reading.loose && `读着散：${reading.loose.why}`, ...breaks.flatMap(breakLines)] : [];
-        return { key: `p:${p.id}`, kind: 'para', para: p.id, badge: p.role || '?', text, tip: tip.filter(Boolean).join('\n'),
+          overlap && `重叠 ${reading.overlap}`, reading.loose && `读着散：${reading.loose.why}`, ...breaks.flatMap(breakLines)] : [`${p.role || '?'}：${text}`];
+        return { key: `p:${p.id}`, kind: 'para', para: p.id, badge: p.role || '?', text,
+          tip: [...tip, ...partNotes(p)].filter(Boolean).join('\n'),
           own: paraIssues(p.id).filter((i) => !i.sentence || i.sentence > kids.length),
           kids, dflt: false, overlap, flags, blindIssue: flags.length };
       };
       const sec = (n) => ({ key: `s:${n.sec.ref}`, kind: 'sec', text: n.sec.title || n.sec.ref, tip: sectionMindTip(n.sec), own: secIssues(n.sec.ref),
         dflt: n.sec.level === 'section', kids: [...(n.sec.paras || []).map(para), ...n.children.map(sec)] });
       const reader = blindReport()?.thesis;
-      return { key: 'root', kind: 'root', text: sk.thesis || '（未写 thesis）', tip: reader ? `读者：${reader}` : '', own: globalIssues(), dflt: true,
+      return { key: 'root', kind: 'root', text: sk.thesis || '（未写 thesis）', tip: [...partNotes(sk), reader && `读者：${reader}`].filter(Boolean).join('\n'), own: globalIssues(), dflt: true,
         kids: sectionTree(sk.sections).map(sec) };
     }
     function sectionMindTip(sec) {
       const reader = blindSection(sec.ref);
-      if (!reader) return sec.answer || '';
-      const lines = [];
+      const lines = partNotes(sec);
+      if (!reader) return [sec.answer, ...lines].filter(Boolean).join('\n');
       if (!sec.takes && !sec.gives) {
         if (sec.question) lines.push(`骨架问：${sec.question}`);
         if (sec.answer) lines.push(`骨架答：${sec.answer}`);
@@ -508,7 +520,7 @@
         const flags = (n.flags || []).map(([kind, label], i) =>
           `<text class="skel-mblind skel-blind-${kind}" x="${badgeRight - (n.flags.length - 1 - i) * 14}" y="${MIND_NODE_H / 2}" aria-label="${label}">${symbols[kind]}</text>`).join('');
         const overlap = n.overlap ? ` blind-${n.overlap}` : '';
-        return `<g class="skel-mn k-${n.kind}${lv ? ` has-${lv}` : ''}${overlap}" data-key="${esc(n.key)}"${n.para ? ` data-para="${esc(n.para)}"` : ''}` +
+        return `<g class="skel-mn k-${n.kind}${lv ? ` has-${lv}` : ''}${overlap}${n.stale ? ' skel-sent-stale' : ''}" data-key="${esc(n.key)}"${n.para ? ` data-para="${esc(n.para)}"` : ''}` +
           ` data-dflt="${n.dflt ? 1 : 0}" transform="translate(${n.x},${n.y})"><title>${esc(tip)}</title>` +
           `<rect width="${n.w}" height="${MIND_NODE_H}" rx="6"/>${text}${flags}${toggle}${dot}</g>`;
       };

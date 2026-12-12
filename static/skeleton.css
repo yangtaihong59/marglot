@@ -46,6 +46,8 @@ div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { backgrou
 
 .skel-sents { margin: 2px 0 var(--s-2) var(--s-5); padding: 0; list-style: none; }
 .skel-sents li { cursor: pointer; padding: 1px var(--s-1); border-radius: var(--r-xs); display: flex; flex-wrap: wrap; gap: 0 var(--s-2); align-items: baseline; }
+.skel-sent-stale { opacity: .55; }
+.skel-stale-tag { padding: 0 4px; border: 1px solid var(--sep-strong); border-radius: var(--r-xs); color: var(--text-2); font-size: 11px; }
 .skel-srole { flex-shrink: 0; width: 2.6em; text-align: center; border-radius: var(--r-xs); font-size: var(--t-11); line-height: 17px;
   color: var(--rc, var(--text-2)); background: color-mix(in srgb, var(--rc, var(--text-2)) var(--soft), transparent); }
 .skel-rel { flex-shrink: 0; max-width: 6em; color: var(--muted); font-size: var(--t-11); }

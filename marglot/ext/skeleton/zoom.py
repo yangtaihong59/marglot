@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from .blind import LIMIT
-from .skeleton import chains, homes_of, link_text, outline_text, sources
+from .skeleton import chains, homes_of, link_text, outline_text, part_labels, question_text, sources
 from .source import Section, plain
 
 
@@ -41,20 +41,20 @@ def crumb(skel: dict, chain: list[dict], with_self: bool) -> str:
     qs = skel.get("questions") or {}
     scope = sorted({q for s in chain for q in s.get("answers") or []})
     if scope:
-        parts.append("问题：" + "；".join(f"{q} {qs.get(q, '')}" for q in scope))
+        parts.append("问题：" + "；".join(f"{q} {question_text(qs.get(q, ''))}".rstrip() for q in scope))
     parts += [f"{_title(s)}：{s['answer']}" for s in (chain if with_self else chain[:-1]) if s.get("answer")]
     return "面包屑：" + " → ".join(parts) + "\n"
 
 
-def _para_line(p: dict) -> str:
+def _para_line(p: dict, labels: dict[str, str]) -> str:
     return f"- [{p.get('role') or '?'}] {p.get('claim') or '—'}（{p.get('id')}）" + \
-        (f" ⌂{','.join(homes_of(p))}" if p.get("home") else "") + link_text(p) + outline_text(p) + "\n"
+        (f" ⌂{','.join(homes_of(p))}" if p.get("home") else "") + link_text(p, labels) + outline_text(p, labels) + "\n"
 
 
-def _qa(s: dict) -> str:
+def _qa(s: dict, labels: dict[str, str]) -> str:
     """节的问 / 答 / 接 / 交与 parts、supports（没填的不写）。"""
     return "".join(f"- {k}：{s[f]}\n" for f, k in (("question", "问"), ("answer", "答"), ("takes", "接"), ("gives", "交"))
-                   if s.get(f)) + (f"-{outline_text(s)}{link_text(s)}\n" if s.get("parts") or s.get("supports") else "")
+                   if s.get(f)) + (f"-{outline_text(s, labels)}{link_text(s, labels)}\n" if s.get("parts") or s.get("supports") else "")
 
 
 def _split(bid: str, head: str, items: list[str], tail: str) -> list[tuple[str, str]]:
@@ -73,43 +73,49 @@ def _split(bid: str, head: str, items: list[str], tail: str) -> list[tuple[str, 
 def blocks(skel: dict, sections: list[Section], level: int) -> list[tuple[str, str]]:
     """该层全部块 [(编号, 文本)]。level 0 只有一块“全文”，1 以节 ref 编号，2、3 以段编号。"""
     nodes = _nodes(skel)
+    labels = part_labels(skel)
     if level == 0:
         qs = skel.get("questions") or {}
-        lines = [f"# 全文\n主旨：{skel.get('thesis') or '—'}{outline_text(skel)}\n"]
-        lines += [f"- {k} {v}\n" for k, v in qs.items()]
+        lines = [f"# 全文\n主旨：{skel.get('thesis') or '—'}{outline_text(skel, labels)}\n"]
+        lines += [f"- {k} {question_text(v)}\n" for k, v in qs.items()]
         for n in nodes:
             if n["parent"] is None:
                 s = n["sec"]
-                lines.append(f"## {_title(s)}\n" + _qa(s))
+                lines.append(f"## {_title(s)}\n" + _qa(s, labels))
                 if not (s.get("question") or s.get("answer")):  # 自身无问答、只有子节的顶层节：列子节的问答
-                    lines += [f"### {_title(c)}\n" + _qa(c) for c in n["children"]]
+                    lines += [f"### {_title(c)}\n" + _qa(c, labels) for c in n["children"]]
         return [("全文", "".join(lines))]
     if level == 1:
         out, src = [], sources(skel)
         for n in nodes:
             s = n["sec"]
-            head = crumb(skel, n["chain"], False) + f"# {_title(s)}（{s.get('ref', '')}）\n" + _qa(s)
-            head += "".join(f"- 接自 {x['name']}：{x['gives'] or '—'}\n" for x in src.get(id(s), []) if x["name"])
+            head = crumb(skel, n["chain"], False) + f"# {_title(s)}（{s.get('ref', '')}）\n" + _qa(s, labels)
+            for x in src.get(id(s), []):
+                if not x["name"]:
+                    continue
+                label = x["name"] if x["sec"] is not None else labels.get(x["name"], x["name"])
+                detail = f"：{x['gives'] or '—'}" if label != f"{x['name']} {x['gives']}" else ""
+                head += f"- 接自 {label}{detail}\n"
             if s.get("branch"):
                 head += "- 旁支（不参与节间接力）\n"
             tail = "".join(f"- 子节 {_title(c)}：{c.get('answer') or '—'}\n" for c in n["children"])
             if n["next"] is not None:
                 tail += f"- 下一节 {_title(n['next'])} 接过：{n['next'].get('takes') or '—'}\n"
-            out += _split(s.get("ref", ""), head, [_para_line(p) for p in s.get("paras") or []], tail)
+            out += _split(s.get("ref", ""), head, [_para_line(p, labels) for p in s.get("paras") or []], tail)
         return out
     real = {p.id: p for sec in sections for p in sec.paras}
     flat = [(p, n) for n in nodes for p in n["sec"].get("paras") or []]
     out = []
     for i, (p, n) in enumerate(flat):
         pid = str(p.get("id"))
-        text = crumb(skel, n["chain"], True) + f"# {pid}（{_title(n['sec'])}）\n" + _para_line(p)
+        text = crumb(skel, n["chain"], True) + f"# {pid}（{_title(n['sec'])}）\n" + _para_line(p, labels)
         sents = p.get("sentences") or []
         tag = lambda s: "|".join(x for x in (s.get("role") or "?", s.get("rel")) if x)  # noqa: E731
         if level == 2:
             for label, j in (("上一段", i - 1), ("下一段", i + 1)):
                 if 0 <= j < len(flat):
                     text += f"- {label} {flat[j][0].get('id')}：{flat[j][0].get('claim') or '—'}\n"
-            text += "".join(f"  {k}. [{tag(s)}] {s.get('gist') or s.get('hint') or '—'}{link_text(s)}\n"
+            text += "".join(f"  {k}. [{tag(s)}] {s.get('gist') or s.get('hint') or '—'}{link_text(s, labels)}\n"
                             for k, s in enumerate(sents, 1))
         else:
             if p.get("planned"):
@@ -117,7 +123,7 @@ def blocks(skel: dict, sections: list[Section], level: int) -> list[tuple[str, s
             for k, raw in enumerate(real[pid].sentences() if pid in real and not p.get("planned") else [], 1):
                 text += f"〔{k}〕{plain(raw)}\n"
                 if k <= len(sents):
-                    text += f"    骨架：[{tag(sents[k - 1])}] {sents[k - 1].get('gist') or '—'}{link_text(sents[k - 1])}\n"
+                    text += f"    骨架：[{tag(sents[k - 1])}] {sents[k - 1].get('gist') or '—'}{link_text(sents[k - 1], labels)}\n"
         out.append((pid, text))
     return out
 

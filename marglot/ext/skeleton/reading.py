@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from .skeleton import NO_CLAIM, SIGNPOST, as_list, chains, sources
+from .skeleton import NO_CLAIM, SIGNPOST, as_list, chains, question_text, sources
 from .source import Section
 
 # 段 from（与上一段的关系）→ 连接词；“并列”不加
@@ -53,7 +53,7 @@ def reading(skel: dict) -> dict:
     qs = skel.get("questions") or {}
     lead = _sentence(skel["thesis"]) if skel.get("thesis") else ""
     if qs:
-        lead += f"全文回答{'一两三四五六七八九'[len(qs) - 1] if len(qs) < 10 else len(qs)}个问题：{'、'.join(str(v) for v in qs.values())}。"
+        lead += f"全文回答{'一两三四五六七八九'[len(qs) - 1] if len(qs) < 10 else len(qs)}个问题：{'、'.join(map(question_text, qs.values()))}。"
     return {"lead": lead, "sections": [{"ref": sec.get("ref", ""), "title": sec.get("title") or sec.get("ref", ""),
                                         "depth": len(chain) - 1, "parts": section_text(sec)} for sec, chain in chains(skel)]}
 
@@ -92,7 +92,7 @@ def argument_map(skel: dict) -> dict:
                 links.append({"source": owner[id(s)]["ref"], "target": owner[id(sec)]["ref"], "text": sec.get("takes") or x["gives"]})
     shown = [c for c in order if c["answer"] or c["subs"]]
     columns = [{"q": SHARED, "text": "共用 / 铺垫", "cards": [c for c in shown if SHARED in c["cols"]]}]
-    columns += [{"q": q, "text": str(t), "cards": [c for c in shown if q in c["cols"]]} for q, t in qs.items()]
+    columns += [{"q": q, "text": question_text(t), "cards": [c for c in shown if q in c["cols"]]} for q, t in qs.items()]
     refs = {c["ref"] for c in shown}
     return {"columns": columns, "links": [x for x in links if x["source"] in refs and x["target"] in refs]}
 

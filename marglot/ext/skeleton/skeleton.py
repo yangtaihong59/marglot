@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import re
+from collections import defaultdict, deque
+from itertools import zip_longest
+from pathlib import Path
+from unicodedata import east_asian_width
 
 import yaml
 
@@ -28,6 +30,7 @@ HINT_CHARS = 20
 EN_DROP = 2                          # 英文比中文少这么多句，或
 EN_MIN_ZH, EN_RATIO = 3, 0.8         # 中文 ≥3 句且英文句数 ≤ 中文的 80% 时，提示英文可能合并 / 删去了句子
 LEVELS = ("error", "warn", "info")
+PART_ID = re.compile(r"[FQ][A-Za-z0-9_-]*")
 
 HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 Marglot 文档的“论证骨架”一节。
 # 节 level：{"、".join(SECTION_LEVELS)}；answers：本节服务的问题；summary: true 为总结性节（摘要/前置、引言、结论）
@@ -35,7 +38,8 @@ HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 Marglot 文档的“论证
 # 句 role：{"、".join(SENTENCE_ROLES)}；rel（与上一句的关系，首句可省）：{"、".join(RELS)}
 # 选填承接：节 takes / gives（接过什么 / 交出什么）、takes_from（接自哪节或哪个问题，默认上一个非旁支节）、branch: true（旁支）；段 from（与上一段的关系：{"、".join(FROM_RELS)}）、
 #   link（接住上一段的什么）、supports（支撑本节 answer 的哪一部分）；句 link（接住前文的哪个东西）
-# 选填支撑链：全文与节 parts（把 thesis / answer 拆成几部分）；段与子节 supports 取所在节（顶层节取全文）parts 之一
+# 选填支撑链：全文 parts 用 frame（F/F1…）或 questions（Q1…）的编号；节的 parts 与 supports 可用自由文本或编号
+# 句级骨架按需写；sentences_zh 记录写句级时的段指纹
 # 选填要点：段 points（本段要写的几个要点），句 point（要点序号或文字）；段 planned: true 为骨架里先写、尚无正文的段
 """
 
@@ -58,6 +62,23 @@ def load(path: Path) -> dict | None:
 
 # ---------------------------------------------------------------------------- extract
 
+def sentence_template(p: Para) -> list[dict]:
+    return [{"role": "", **({"rel": ""} if k else {}), "gist": "", "hint": s[:HINT_CHARS].strip()}
+            for k, s in enumerate(p.sentences())]
+
+
+class _Dumper(yaml.SafeDumper):
+    """标量列表写成一行（cites: [a, b]），与手写骨架一致。"""
+
+
+_Dumper.add_representer(list, lambda d, v: d.represent_sequence(
+    "tag:yaml.org,2002:seq", v, flow_style=not any(isinstance(x, (dict, list)) for x in v)))
+
+
+def _dump(data) -> str:
+    return yaml.dump(data, Dumper=_Dumper, allow_unicode=True, sort_keys=False, width=1000)
+
+
 def extract(sections: list[Section], doc: str, only: str | None = None, sentences: bool = False) -> str:
     """空骨架 YAML：节结构与层级、段编号与指纹（跳过图表块）；sentences 时每句给原文前 20 字作提示（hint，check 不读）。"""
     out = []
@@ -70,15 +91,84 @@ def extract(sections: list[Section], doc: str, only: str | None = None, sentence
                 continue
             item = {"id": p.id, "zh": p.sha, "role": "", "claim": ""}
             if sentences:
-                item["sentences"] = [{"role": "", **({"rel": ""} if k else {}), "gist": "", "hint": s[:HINT_CHARS].strip()}
-                                     for k, s in enumerate(p.sentences())]
+                item.update(sentences_zh=p.sha, sentences=sentence_template(p))
             paras.append(item)
         out.append({"ref": sec.ref, "title": sec.title, "level": SECTION_LEVELS[max(sec.level, 1) - 1],
                     "question": "", "answer": "", "paras": paras})
     if only and not out:
         raise KeyError(f"正文里没有节 {only}")
     data = {"schema": SCHEMA, "doc": doc, "thesis": "", "questions": {"Q1": ""}, "sections": out}
-    return HEADER + yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=1000)
+    return HEADER + _dump(data)
+
+
+def refresh(path: Path, real: Para, write: bool) -> str:
+    """并排展示旧句级计划和当前切句；写回时只替换目标段的 YAML。"""
+    source = path.read_text(encoding="utf-8")
+    skel = yaml.safe_load(source)
+    for sec_index, sec in enumerate(skel.get("sections") or []):
+        for para_index, p in enumerate(sec.get("paras") or []):
+            if str(p.get("id")) == real.id:
+                break
+        else:
+            continue
+        break
+    else:
+        raise KeyError(f"骨架里没有段 {real.id}")
+
+    old, current = p.get("sentences") or [], sentence_template(real)
+    rows = [(f"现有句级骨架（{p.get('sentences_zh') or '无指纹'}）", f"当前正文切句（{real.sha}）")]
+    for before, after in zip_longest(old or [{}], current or [{}]):
+        left = _dump([before] if before else []).splitlines() if before is not None else []
+        right = _dump([after] if after else []).splitlines() if after is not None else []
+        rows.extend(zip_longest(left, right, fillvalue=""))
+
+    def columns(line: str) -> int:
+        return sum(2 if east_asian_width(char) in "FW" else 1 for char in line)
+
+    width = max(columns(a) for a, _ in rows)
+    preview = "".join(f"{a}{' ' * (width - columns(a))} │ {b}\n" for a, b in rows)
+    if write:
+        p.update(zh=real.sha, sentences_zh=real.sha)
+        if len(old) != len(current):
+            by_hint = defaultdict(deque)
+            for s in old:
+                by_hint[s.get("hint")].append(s)
+            for s in current:
+                matches = by_hint[s["hint"]]
+                if matches:
+                    match = matches.popleft()
+                    s.update({key: match[key] for key in ("role", "rel", "gist", "cites", "link") if key in match})
+            p["sentences"] = current
+        _write_para(path, source, sec_index, para_index, p)
+    return f"段 {real.id}\n{preview}"
+
+
+def _yaml_field(node: yaml.MappingNode, key: str):
+    return next(value for name, value in node.value if name.value == key)
+
+
+def _yaml_end(node) -> int:
+    # 块节点的 end_mark 可能指到下一段。行内集合的 end_mark 包含闭合符。
+    if not isinstance(node, (yaml.MappingNode, yaml.SequenceNode)) or node.flow_style or not node.value:
+        return node.end_mark.index
+    if isinstance(node, yaml.MappingNode):
+        return _yaml_end(node.value[-1][1])
+    return _yaml_end(node.value[-1])
+
+
+def _write_para(path: Path, source: str, sec_index: int, para_index: int, p: dict) -> None:
+    sec = _yaml_field(yaml.compose(source), "sections").value[sec_index]
+    paras = _yaml_field(sec, "paras")
+    if paras.flow_style:
+        raise ValueError("refresh --write 需要将 paras 写成块列表")
+    node = paras.value[para_index]
+    start, end = node.start_mark.index, _yaml_end(node)
+    first, *rest = _dump(p).splitlines()
+    margin = " " * node.start_mark.column
+    block = "\n".join([first, *(margin + line for line in rest)])
+    if source[end - 1] == "\n":
+        block += "\n"
+    path.write_text(source[:start] + block + source[end:], encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------- 节树与位置记录
@@ -141,8 +231,27 @@ def by_question(skel: dict, recs: list[dict] | None = None) -> list[dict]:
                 for sec, _ in chains(skel) if q in (sec.get("answers") or [])]
         homes = [r for r in recs if r["homes"] and (q in r["answers"] or q in r["scope"])]
         refs = [r for r in recs if q in r["answers"] and not r["homes"]]
-        out.append({"q": q, "text": text, "sections": secs, "homes": homes, "refs": refs})
+        out.append({"q": q, "text": question_text(text), "sections": secs, "homes": homes, "refs": refs})
     return out
+
+
+def question_text(value: str | dict) -> str:
+    return value.get("q", "") if isinstance(value, dict) else value
+
+
+def part_texts(skel: dict) -> dict[str, list[str]]:
+    """编号 → 显示用的首选文字及可供匹配的另一种文字。"""
+    texts = {key: [text] for key, text in (skel.get("frame") or {}).items() if str(key).startswith("F")}
+    for key, value in (skel.get("questions") or {}).items():
+        if not str(key).startswith("Q"):
+            continue
+        q = question_text(value)
+        texts[key] = [value["a"], q] if isinstance(value, dict) and value.get("a") else [q]
+    return texts
+
+
+def part_labels(skel: dict) -> dict[str, str]:
+    return {key: f"{key} {texts[0]}".rstrip() for key, texts in part_texts(skel).items()}
 
 
 def home_labels(index: list[dict]) -> dict[str, str]:
@@ -160,7 +269,8 @@ def views(skel: dict) -> dict:
     """接口给前端的两种视图（与 show --by-question / --claims 同一份数据）与 key 的可读标签。"""
     recs = places(skel)
     index = claims(skel, recs)
-    return {"by_question": by_question(skel, recs), "claims": index, "labels": home_labels(index)}
+    return {"by_question": by_question(skel, recs), "claims": index, "labels": home_labels(index),
+            "part_labels": part_labels(skel)}
 
 
 # ---------------------------------------------------------------------------- check
@@ -176,19 +286,22 @@ def _at(r: dict) -> tuple[str, dict]:
     return "此段", {"para": r["para"]}
 
 
-def _check_sentences(p: dict, actual: list[str] | None, add) -> None:
+def _check_sentences(p: dict, actual: list[str] | None, add, stale: bool) -> None:
     sents = p.get("sentences") or []
     if not sents:
+        return
+    for k, s in enumerate(sents, 1):
+        if s.get("role") and s["role"] not in SENTENCE_ROLES:
+            add("error", "unknown_role", f"第 {k} 句的 role “{s['role']}”不在词表内", sentence=k)
+        if s.get("rel") and s["rel"] not in RELS:
+            add("error", "unknown_rel", f"第 {k} 句的 rel “{s['rel']}”不在词表内", sentence=k)
+    if stale:
         return
     if p.get("role") != SIGNPOST and not any(s.get("role") == "主张" for s in sents):
         add("warn", "no_claim_sentence", "句子级段落没有“主张”句")
     if actual is not None and len(actual) != len(sents):
         add("warn", "sentence_count", f"句数 {len(sents)} 与正文切出的 {len(actual)} 句不一致")
     for k, s in enumerate(sents, 1):
-        if s.get("role") and s["role"] not in SENTENCE_ROLES:
-            add("error", "unknown_role", f"第 {k} 句的 role “{s['role']}”不在词表内", sentence=k)
-        if s.get("rel") and s["rel"] not in RELS:
-            add("error", "unknown_rel", f"第 {k} 句的 rel “{s['rel']}”不在词表内", sentence=k)
         if k > 1 and not s.get("rel"):
             add("warn", "missing_rel", f"第 {k} 句缺 rel（与上一句的关系）", sentence=k)
     _hint_sentences(sents, add)
@@ -237,6 +350,7 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
     if skel.get("schema") != SCHEMA:
         issues.append(issue("error", "schema", f"schema 应为 {SCHEMA}"))
     seen: set[str] = set()
+    stale_sents: set[str] = set()
     for sec in skel.get("sections") or []:
         ref = sec.get("ref", "")
         if sec.get("level") and sec["level"] not in SECTION_LEVELS:
@@ -269,13 +383,18 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
                 add("error", "missing_claim", "段缺 claim（一句话主张）")
             if p.get("from") and p["from"] not in FROM_RELS:
                 add("error", "unknown_rel", f"段 from “{p['from']}”不在词表内")
-            _check_sentences(p, real.sentences() if real else None, add)
-            _check_points(p, real.sentences() if real else None, add)
-    _hint_sections(skel, issues)
+            stale = bool(real and "sentences" in p and p.get("sentences_zh") != real.sha)
+            if stale:
+                stale_sents.add(pid)
+                add("info", "sentences_stale", f"句级骨架写于旧稿（指纹 {p.get('sentences_zh') or '无'}），正文已改，改这段前先刷新")
+            current = real.sentences() if real else None
+            _check_sentences(p, current, add, stale)
+            _check_points(p, current, add, stale)
+    _hint_sections(skel, issues, stale_sents)
     _check_parts(skel, issues)
-    _check_summaries(skel, issues)
+    _check_summaries(skel, issues, stale_sents)
     if en is not None:
-        _check_en(skel, sections, en, issues)
+        _check_en(skel, sections, en, issues, stale_sents)
 
     recs = places(skel)
     for r in recs:
@@ -300,6 +419,8 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
                                 para=homes[0]["para"], home=key))
         scope = sorted({q for h in homes for q in h["scope"]})
         for r in c["refs"]:  # 引用处标的问题与主场所在节服务的问题毫无交集
+            if r["sentence"] and r["para"] in stale_sents:
+                continue
             if scope and r["answers"] and not set(r["answers"]) & set(scope):
                 here, where = _at(r)
                 issues.append(issue("warn", "question_mismatch",
@@ -315,11 +436,11 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
 
 
 def sources(skel: dict) -> dict[int, list[dict]]:
-    """节 id → 本节接过的来源 [{name, gives, sec}]（sec 为来源节，问题与全文 parts 为 None）。
-    takes_from 显式给（节 ref、问题编号或全文 parts 之一，可写列表）；不写时为同一父节下的上一节（跳过旁支节）。
-    旁支节不在其中；对不上的 takes_from 值记 name=None（check 报 unknown_source）。"""
-    qs = skel.get("questions") or {}
-    parts = [str(x) for x in as_list(skel.get("parts"))]
+    """节 id → 本节接过的来源 [{name, gives, sec}]（sec 为来源节，全局编号为 None）。
+    takes_from 显式给（节 ref 或全局编号，可写列表）；不写时为同一父节下的上一节（跳过旁支节）。
+    旁支节不在其中；对不上的 takes_from 值记 name=None。"""
+    qs = {key: question_text(value) for key, value in (skel.get("questions") or {}).items()}
+    texts = part_texts(skel)
     by_ref = {s.get("ref"): s for s in skel.get("sections") or []}
     out: dict[int, list[dict]] = {}
     prev: dict[int, dict] = {}  # 父节 id → 已见的最后一个非旁支子节
@@ -334,23 +455,23 @@ def sources(skel: dict) -> dict[int, list[dict]]:
             src = [by_ref.get(v, v) for v in as_list(sec["takes_from"])]
         out[id(sec)] = [{"name": s.get("title") or s.get("ref", ""), "gives": (s.get("gives") or "").strip(), "sec": s}
                         if isinstance(s, dict) else
-                        {"name": s, "gives": str(qs[s]), "sec": None} if s in qs else
-                        {"name": f"全文“{s}”", "gives": str(s), "sec": None} if str(s) in parts else
+                        {"name": s, "gives": qs[s], "sec": None} if s in qs else
+                        {"name": s, "gives": texts[s][0], "sec": None} if s in texts else
                         {"name": None, "gives": str(s), "sec": None} for s in src]
     return out
 
 
-def _hint_sections(skel: dict, issues: list[dict]) -> None:
+def _hint_sections(skel: dict, issues: list[dict], stale_sents: set[str]) -> None:
     """节写了 takes 时，与来源（takes_from，默认同一父节下的上一个非旁支节）交出的文字对照：没写或文字不同（互不包含）给 info；
     服务新问题的入口节开头没点明问题给 info。"""
     src = sources(skel)
     for sec, chain in chains(skel):
         ref = sec.get("ref", "")
         for x in src.get(id(sec), []):
-            if x["name"] is None:
-                issues.append(issue("error", "unknown_source", f"节 {ref} 的 takes_from “{x['gives']}”不是节 ref、问题编号或全文 parts",
+            if x["name"] is None and not PART_ID.fullmatch(x["gives"]):
+                issues.append(issue("error", "unknown_source", f"节 {ref} 的 takes_from “{x['gives']}”不是节 ref 或全局编号",
                                     section=ref))
-        _question_lead(sec, chain, issues)
+        _question_lead(sec, chain, issues, stale_sents)
         takes = (sec.get("takes") or "").strip()
         got = [x for x in src.get(id(sec), []) if x["name"]]
         if not takes or not got or any(x["gives"] and (takes in x["gives"] or x["gives"] in takes) for x in got):
@@ -367,7 +488,7 @@ def _hint_sections(skel: dict, issues: list[dict]) -> None:
 LEADS = (SIGNPOST, "引入")  # 入口节首段是这些 role 时视为已点明问题
 
 
-def _question_lead(sec: dict, chain: list[dict], issues: list[dict]) -> None:
+def _question_lead(sec: dict, chain: list[dict], issues: list[dict], stale_sents: set[str]) -> None:
     """takes_from 写了问题编号的节（“这一问”的入口节，接的是引言提出的问题），第一个子节之前没有自己的段，
     或首段既没标 answers、role 也不是路标 / 引入、首句也不是框架句：可能缺一句点明它回答哪个问题的开头。
     依赖链上的方法、设置小节不报：它们接的是前文定义，不必重述问题。"""
@@ -375,7 +496,7 @@ def _question_lead(sec: dict, chain: list[dict], issues: list[dict]) -> None:
     if not eff or any(s.get("summary") for s in chain):
         return
     first = (sec.get("paras") or [None])[0]
-    if first and (first.get("answers") or first.get("role") in LEADS
+    if first and (first.get("answers") or first.get("role") in LEADS or str(first.get("id")) in stale_sents
                   or ((first.get("sentences") or [{}])[0].get("role") == "框架")):
         return
     issues.append(issue("info", "question_lead", f"节 {sec.get('title') or sec.get('ref', '')} 是回答 {'、'.join(sorted(eff))} 的入口节，"
@@ -389,7 +510,7 @@ def _point_index(points: list, v) -> int | None:
     return points.index(v) if v in points else None
 
 
-def _check_points(p: dict, actual: list[str] | None, add) -> None:
+def _check_points(p: dict, actual: list[str] | None, add, stale: bool) -> None:
     """段写了 points 时：要点没写进正文（warn）；句不对应要点、要点写长了、段太长（info）。"""
     points = as_list(p.get("points"))
     if not points:
@@ -400,7 +521,7 @@ def _check_points(p: dict, actual: list[str] | None, add) -> None:
             add("info", "wordy", f"这段可能写长了：正文 {chars} 字、{len(points)} 个要点，"
                 f"平均每个要点 {chars // len(points)} 字（超过 {WORDY_CHARS}）")
     sents = p.get("sentences") or []
-    if not sents:
+    if not sents or stale:
         return
     served: list[list[int]] = [[] for _ in points]
     for k, s in enumerate(sents, 1):
@@ -423,9 +544,37 @@ def _check_points(p: dict, actual: list[str] | None, add) -> None:
 
 def _check_parts(skel: dict, issues: list[dict]) -> None:
     """支撑链：全文或节写了 parts 时，每部分要有段或子节的 supports 指向它（warn）；节内段没挂上（info，孤段）。"""
+    from .blind import overlap
+
+    texts = part_texts(skel)
+    labels = part_labels(skel)
+    refs = {sec.get("ref") for sec in skel.get("sections") or []}
+
+    def validate(x: dict, field: str, **where) -> None:
+        for value in as_list(x.get(field)):
+            if value in texts or (field == "takes_from" and value in refs):
+                continue
+            if x is skel or (field != "parts" and PART_ID.fullmatch(str(value))):
+                issues.append(issue("error", "unknown_part", f"{field} 的“{value}”不是 frame 或 questions 中的编号",
+                                    field=field, part=value, **where))
+                continue
+            if field == "takes_from":
+                continue
+            score, match = max(((overlap(str(value), t), key) for key, ts in texts.items() for t in ts),
+                               key=lambda item: item[0], default=(0, ""))
+            if score >= 0.6:
+                issues.append(issue("info", "part_alias", f"{field} 的“{value}”可能是 {match} 的另一种说法，考虑改用编号",
+                                    field=field, part=value, target=match, **where))
+
+    validate(skel, "parts")
     kids: dict[int, list[dict]] = {}
     for sec, chain in chains(skel):
         kids.setdefault(id(chain[-2]) if len(chain) > 1 else id(skel), []).append(sec)
+        where = {"section": sec.get("ref", "")}
+        for field in ("parts", "supports", "takes_from"):
+            validate(sec, field, **where)
+        for p in sec.get("paras") or []:
+            validate(p, "supports", para=str(p.get("id", "")))
     for holder in (skel, *(skel.get("sections") or [])):
         parts = as_list(holder.get("parts"))
         if not parts:
@@ -436,18 +585,19 @@ def _check_parts(skel: dict, issues: list[dict]) -> None:
         where = {} if holder is skel else {"section": holder.get("ref", "")}
         for part in parts:
             if part not in used:
-                issues.append(issue("warn", "part_unsupported", f"{name}的“{part}”这一部分可能没有展开："
+                issues.append(issue("warn", "part_unsupported", f"{name}的“{labels.get(part, part)}”这一部分可能没有展开："
                                     "没有段或子节的 supports 指向它", **where))
+        valid_support = set(parts) | texts.keys()
         for p in paras:
-            if not set(as_list(p.get("supports"))) & set(parts):
+            if not set(as_list(p.get("supports"))) & valid_support:
                 issues.append(issue("info", "orphan_para", f"这段可能没挂到本节结论上（孤段）：supports 不在本节 parts"
-                                    f"（{'、'.join(map(str, parts))}）里", para=str(p.get("id", ""))))
+                                    f"（{'、'.join(labels.get(v, str(v)) for v in parts)}）里", para=str(p.get("id", ""))))
 
 
-def _check_summaries(skel: dict, issues: list[dict]) -> None:
+def _check_summaries(skel: dict, issues: list[dict], stale_sents: set[str]) -> None:
     """总结覆盖：每个总结性顶层块（摘要、引言、结论各自）的段 / 句 answers 合起来要覆盖全文全部问题（块内一个都没标时不查）；
     块内同时回答 ≥2 个问题的主张 / 小结句视为收束句，漏了问题给 info。"""
-    qs = skel.get("questions") or {}
+    qs = {key: question_text(value) for key, value in (skel.get("questions") or {}).items()}
     blocks: dict[int, tuple[dict, set]] = {}
     for sec, chain in chains(skel):
         top = next((s for s in chain if s.get("summary")), None)
@@ -456,6 +606,8 @@ def _check_summaries(skel: dict, issues: list[dict]) -> None:
         got = blocks.setdefault(id(top), (top, set()))[1]
         for p in sec.get("paras") or []:
             got |= set(as_list(p.get("answers")))
+            if str(p.get("id", "")) in stale_sents:
+                continue
             for k, s in enumerate(p.get("sentences") or [], 1):
                 ans = as_list(s.get("answers"))
                 got |= set(ans)
@@ -472,7 +624,7 @@ def _check_summaries(skel: dict, issues: list[dict]) -> None:
                                     section=top.get("ref", "")))
 
 
-def _check_en(skel: dict, sections: list[Section], en: list[Section], issues: list[dict]) -> None:
+def _check_en(skel: dict, sections: list[Section], en: list[Section], issues: list[dict], stale_sents: set[str]) -> None:
     """英文句数明显少于中文（同编号段逐段比）：英文可能合并或删去了句子、丢了衔接（info）。
     列表段不比：条目标题在中文里自成一句（“预测。”），英文常写成“Prediction:”。"""
     skel_paras = {str(p.get("id")): p for sec in skel.get("sections") or [] for p in sec.get("paras") or []}
@@ -485,7 +637,8 @@ def _check_en(skel: dict, sections: list[Section], en: list[Section], issues: li
         if not (n - m >= EN_DROP or (n >= EN_MIN_ZH and m <= EN_RATIO * n)):
             continue
         marked = []  # 骨架里标了 link / point 的句：英文合并后最可能丢的就是它们
-        for k, s in enumerate(skel_paras.get(p.id, {}).get("sentences") or [], 1):
+        sents = [] if p.id in stale_sents else skel_paras.get(p.id, {}).get("sentences") or []
+        for k, s in enumerate(sents, 1):
             tags = ([f"link “{s['link']}”"] if s.get("link") else []) + \
                 ([f"要点 {s['point']}"] if s.get("point") is not None else [])
             if tags:
@@ -526,20 +679,21 @@ def _qs(qs: list[str]) -> str:
     return f" ({','.join(qs)})" if qs else ""
 
 
-def link_text(x: dict) -> str:
+def link_text(x: dict, labels: dict[str, str]) -> str:
     """承接字段：〈承上：递进；接：…；支撑：…〉（没填则空）。"""
-    parts = [f"{k}：{'、'.join(map(str, as_list(x[f])))}" for f, k in (("from", "承上"), ("link", "接"), ("supports", "支撑"))
-             if x.get(f)]
+    parts = [f"{k}：{'、'.join(map(str, as_list(x[f])))}" for f, k in (("from", "承上"), ("link", "接")) if x.get(f)]
+    if x.get("supports"):
+        parts.append(f"支撑：{'、'.join(labels.get(v, str(v)) for v in as_list(x['supports']))}")
     if x.get("point") is not None:
         parts.append(f"要点：{x['point']}")
     return f" 〈{'；'.join(parts)}〉" if parts else ""
 
 
-def outline_text(x: dict) -> str:
+def outline_text(x: dict, labels: dict[str, str]) -> str:
     """节 / 全文的 parts、段的 points：｛分：a · b｝｛要点：1 a · 2 b｝（没填则空）。"""
     out = ""
     if x.get("parts"):
-        out += f" ｛分：{' · '.join(map(str, as_list(x['parts'])))}｝"
+        out += f" ｛分：{' · '.join(labels.get(v, str(v)) for v in as_list(x['parts']))}｝"
     if x.get("points"):
         out += f" ｛要点：{' · '.join(f'{k} {v}' for k, v in enumerate(as_list(x['points']), 1))}｝"
     return out + (" 〔待写〕" if x.get("planned") else "")
@@ -551,10 +705,11 @@ def show(skel: dict, mode: str = "tree") -> str:
     recs = places(skel)
     index = claims(skel, recs)
     labels = home_labels(index)
-    lines = [f"主旨：{skel.get('thesis') or '（未写 thesis）'}{outline_text(skel)}", ""]
+    parts = part_labels(skel)
+    lines = [f"主旨：{skel.get('thesis') or '（未写 thesis）'}{outline_text(skel, parts)}", ""]
     qs = skel.get("questions") or {}
     if qs:
-        lines += ["问题：" + "；".join(f"{k} {v}" for k, v in qs.items()), ""]
+        lines += ["问题：" + "；".join(f"{k} {question_text(v)}".rstrip() for k, v in qs.items()), ""]
     if mode == "question":
         for g in by_question(skel, recs):
             lines.append(f"# {g['q']} {g['text']}")
@@ -583,15 +738,16 @@ def show(skel: dict, mode: str = "tree") -> str:
                 lines.append(f"- 答：{sec.get('answer') or '—'}")
             lines += [f"- {k}：{sec[f]}" for f, k in (("takes", "接"), ("gives", "交")) if sec.get(f)]
             if sec.get("parts") or sec.get("supports"):
-                lines.append(f"-{outline_text(sec)}{link_text(sec)}")
+                lines.append(f"-{outline_text(sec, parts)}{link_text(sec, parts)}")
             for p in sec.get("paras") or []:
                 home = f" ⌂{','.join(homes_of(p))}" if p.get("home") else ""
                 lines.append(f"  - [{p.get('role') or '?'}] {p.get('claim') or '—'}（{p.get('id')}）"
-                             f"{_qs(p.get('answers') or [])}{home}{_cites(p.get('cites') or [], labels)}{link_text(p)}{outline_text(p)}")
+                             f"{_qs(p.get('answers') or [])}{home}{_cites(p.get('cites') or [], labels)}"
+                             f"{link_text(p, parts)}{outline_text(p, parts)}")
                 for s in p.get("sentences") or []:
                     tag = "|".join(x for x in (s.get("role") or "?", s.get("rel")) if x)
                     lines.append(f"    - [{tag}] {s.get('gist') or s.get('hint') or '—'}"
-                                 f"{_qs(s.get('answers') or [])}{_cites(s.get('cites') or [], labels)}{link_text(s)}")
+                                 f"{_qs(s.get('answers') or [])}{_cites(s.get('cites') or [], labels)}{link_text(s, parts)}")
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

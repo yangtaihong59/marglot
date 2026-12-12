@@ -73,7 +73,7 @@ def skeleton_url(demo_cfg, tmp_path):
 
 
 @pytest.fixture
-def blind_demo(demo_cfg, tmp_path, browser):
+def blind_demo(demo_cfg, tmp_path, browser, request):
     """临时 demo 稿件、骨架和批注库，通过实际 API 读取虚构盲读文件。"""
     report = json.loads(BLIND_FIXTURE.read_text())
     paper = demo_cfg.paper("demo")
@@ -97,6 +97,11 @@ def blind_demo(demo_cfg, tmp_path, browser):
             sent.update(role="主张" if not i else "解释", gist=sent["hint"])
             if i:
                 sent["rel"] = "展开"
+    if getattr(request, "param", False):
+        skeleton.update(frame={"F": "统一测量"}, questions={"Q1": {"q": "怎样复测", "a": "同一设置"}, "Q2": "怎样比较"},
+                        parts=["F", "Q1", "Q2"])
+        section.update(parts=["Q1"], supports="F")
+        section["paras"][1].update(supports="Q1", sentences_zh="00000000")
     sk.skeleton_path(doc, "skeleton.yaml").write_text(yaml.safe_dump(skeleton, allow_unicode=True), encoding="utf-8")
     state_root = tmp_path / "state"
     output = blind_file(paper.state_dir(state_root), doc.id)
@@ -132,6 +137,32 @@ def test_only_two_tabs_without_blind_report(blind_demo):
     expect(page.locator(BLIND)).to_be_disabled()
     assert "skeleton blind-compare" in page.locator(BLIND).get_attribute("title")
     expect(page.get_by_role("button", name="盲读", exact=True)).to_have_count(0)
+
+
+@pytest.mark.parametrize("blind_demo", [True], indirect=True)
+def test_part_labels_and_stale_sentences_in_both_views(blind_demo):
+    page, url, _ = blind_demo
+    launch_blind_demo(page, url)
+    expect(page.locator(f"{APP} .skel-sec-outline").first).to_contain_text("F 统一测量 · Q1 同一设置 · Q2 怎样比较")
+    expect(page.locator(f"{APP} .skel-qs")).to_contain_text("Q1 怎样复测")
+    page.check(f"{APP} [data-opt=ann]")
+    stale = page.locator(f'{APP} details[data-open="p:blind-02"]')
+    expect(stale.locator(".skel-links")).to_contain_text("支撑：Q1 同一设置")
+    stale.locator("summary .skel-rb").click()
+    stale_sentence = stale.locator(".skel-sents li.skel-sent-stale")
+    expect(stale_sentence.locator(".skel-stale-tag")).to_have_text("过期")
+    expect(stale_sentence).to_have_css("opacity", "0.55")
+    fresh = page.locator(f'{APP} details[data-open="p:blind-01"]')
+    fresh.locator("summary .skel-rb").click()
+    expect(fresh.locator(".skel-sents li")).to_have_css("opacity", "1")
+
+    page.click(f"{APP} [data-tab=mind]")
+    expect(page.locator(f'{APP} [data-key="root"] > title')).to_contain_text("分：F 统一测量 · Q1 同一设置 · Q2 怎样比较")
+    para = page.locator(f'{APP} [data-key="p:blind-02"]')
+    expect(para.locator("title")).to_contain_text("支撑：Q1 同一设置")
+    para.locator(".skel-mt").click()
+    node = page.locator(f'{APP} [data-key="t:blind-02:1"].skel-sent-stale')
+    expect(node).to_have_css("opacity", "0.55")
 
 
 def test_blind_overlay_in_text_and_mind(blind_demo):

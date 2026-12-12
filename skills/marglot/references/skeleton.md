@@ -14,6 +14,7 @@ python -m marglot skeleton extract --paper P [--doc main] [--section sec:x] [--s
 python -m marglot skeleton check   --paper P [--json]       # 检查；有 error 退出码 1，没有骨架文件退出码 2
 python -m marglot skeleton show    --paper P [--by-question | --claims]    # 结构 / 按问题 / 主张索引
 python -m marglot skeleton zoom    --paper P --level 0|1|2|3 [--block <节ref或段编号>]   # 金字塔逐级审读，不给 --block 列出该层全部块与字数
+python -m marglot skeleton refresh --paper my-paper --para intro-01 [--write]  # 并排看现有句级计划和当前切句
 python -m marglot skeleton blind-pack    --paper P [--section sec:x] [--lang en] [--out <目录>] > pack.md   # 只含正文的阅读包
 python -m marglot skeleton blind-compare --paper P --reader reader.json [--reader reader-2.json …] [--lang en]
 ```
@@ -26,8 +27,8 @@ python -m marglot skeleton blind-compare --paper P --reader reader.json [--reade
 
 ## 改稿时的用法
 
-1. 改稿前 `skeleton show`（或 `zoom --level 1 --block <节>`）读这一节的问答、承接与各段 claim。
-2. 改完 `rebuild`，再 `skeleton check`：`stale` 表示段落正文变了、骨架没跟上，按新正文更新该段的 claim，并换上新指纹（`skeleton extract --section <节> > 临时文件` 得到该段的新 `zh:` 值再抄进去）。
+1. 改稿前用 `skeleton show` 或 `zoom --level 1 --block <节>` 读这一节的问答、承接与各段 claim。有句级计划时用 `refresh` 并排核对旧计划与当前切句，再决定怎样调整。
+2. 改完 `rebuild`，再 `skeleton check`：`stale` 表示段落正文变了、骨架没跟上，按新正文更新该段的 claim。已有句级计划时用 `refresh --write` 更新指纹，仅维护段级时用 `extract --section <节>` 查看新 `zh:` 值。
 3. 骨架里的观点只设一个主场（`home`），别处用 `cites` 引用，不要在多段重复主张。
 
 ## 网页
