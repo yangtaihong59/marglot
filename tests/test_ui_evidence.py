@@ -227,3 +227,44 @@ def test_evidence_decisions_lock_and_retry(ev_url, browser):
     page.wait_for_selector(".win-tools [data-act=confirm]:enabled")
     assert not errors
     ctx.close()
+
+
+@pytest.mark.parametrize("context", [{"viewport": {"width": 930, "height": 840}}, PHONE])
+def test_data_sources_narrow(demo_cfg, tmp_path, monkeypatch, browser, context):
+    from conftest import single_doc_layout
+    from test_evidence_data import bind_cell, sample
+
+    _, _, _, call = sample(demo_cfg, tmp_path, monkeypatch)
+    cid = bind_cell(call)["claim"]
+    nums = call("data-list", "--para", "intro-01")["items"]
+    body = [call("data-bind", "--write", spec={"bindings": [{"ref": "winsA", "position": n["id"]}]})["claim"]
+            for n in nums if n["display"] == "16"]
+    app = create_app(demo_cfg, "demo", tmp_path/"state", plugin_table={"enable": ["evidence", "evidence-ui"]})
+    server, thread, url = serve(app)
+    ctx = browser.new_context(**context)
+    try:
+        single_doc_layout(ctx, "demo")
+        page = ctx.new_page()
+        page.goto(url + "?paper=demo", wait_until="networkidle")
+        mark = page.locator(f'.ev-mark[data-claim="{cid}"]')
+        assert mark.inner_text() == "16"
+        assert [page.locator(f'.ev-mark[data-claim="{c}"]').inner_text() for c in body] == ["16", "16"]
+        mark.click()
+        pane = page.locator(".win:has(.ev-data)")
+        pane.locator(".ev-source").first.wait_for()
+        assert "15 / 22" in pane.inner_text() and "1 / 6" in pane.inner_text()
+        assert "汇总复算一致" in pane.inner_text()
+        pane.locator(".ev-source summary").first.click()
+        pane.locator(".ev-source .ev-params summary").first.click()
+        assert "SHA-256" in pane.inner_text() and str(tmp_path) not in pane.inner_text()
+        assert pane.locator(".ev-body").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        ctl = pane.locator(".win-ctl button:visible")
+        menu, close = (ctl.nth(i).bounding_box() for i in range(2))
+        assert menu["y"] == close["y"] and close["x"] > menu["x"]
+        if context == PHONE:
+            assert "sheet" in pane.get_attribute("class")
+            assert menu["width"] >= 44 and close["height"] >= 44
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=5)

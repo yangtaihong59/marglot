@@ -209,7 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "plugins":
             return list_plugins(host, args)
         if args.command == "doctor":
-            return run_doctor(args)
+            compiler = parse_host.hook_owners("doc.compile")[0]
+            return run_doctor(args, cfg, compiler, host.hook("doc.compile") is not None)
         if args.command == "init-config":
             return run_init_config(cfg, args)
         if args.command == "list":

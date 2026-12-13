@@ -337,6 +337,37 @@ def test_dismissed_blind_marks_in_both_views(blind_demo, demo_cfg, tmp_path):
     expect(mind.locator(".skel-blind-loose, .skel-blind-break, .skel-mbreak, [data-para] .skel-mdot.warn")).to_have_count(0)
 
 
+@pytest.mark.parametrize("delayed", ["zh", "en"])
+@pytest.mark.parametrize(("view", "has_zh", "expected"), [
+    ("dual", True, "中文"),
+    ("en", True, "英文"),
+    ("dual", False, "英文"),
+])
+def test_blind_initial_language_ignores_response_order(blind_demo, delayed, view, has_zh, expected):
+    page, url, output = blind_demo
+    if has_zh:
+        output.write_bytes(BLIND_FIXTURE.read_bytes())
+    english = json.loads(BLIND_FIXTURE.read_text())
+    english["lang"] = "en"
+    output.with_name("blind-main-en.json").write_text(json.dumps(english), encoding="utf-8")
+    page.add_init_script(f"""
+        localStorage.setItem('paper-review:view', JSON.stringify('{view}'));
+        localStorage.setItem('paper-review:plugin:skeleton:blind', 'true');
+    """)
+    held = []
+    path = "/skeleton/blind?doc=main&lang="
+    first = "en" if delayed == "zh" else "zh"
+    page.route("**" + path + delayed, lambda route: held.append(route))
+    with page.expect_request_finished(predicate=lambda r: r.url.endswith(path + first)):
+        launch_blind_demo(page, url)
+    legend = page.locator(".skel-blind-legend")
+    if delayed == ("en" if view == "en" else "zh"):
+        expect(legend).to_have_count(0)
+    with page.expect_request_finished(predicate=lambda r: r.url.endswith(path + delayed)):
+        held[0].continue_()
+    expect(legend).to_contain_text(expected + "盲读")
+
+
 def test_blind_language_and_unaligned_english_break(blind_demo):
     page, url, output = blind_demo
     output.write_bytes(BLIND_FIXTURE.read_bytes())

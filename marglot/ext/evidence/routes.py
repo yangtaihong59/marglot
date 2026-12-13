@@ -8,18 +8,22 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from ...config import PaperConfig
+from ...output import OUTPUT_LIMIT, compact
+from .data import Graph, inputs
 from .evidence import CLAIM_ID, EvidenceError, EvidenceStore, content_hash, payload
 
 
 def evidence_store(paper: PaperConfig, evidence_repo: Path | None = None) -> EvidenceStore:
     """证据库默认在论文目录内；evidence_repo 给出时取 <evidence_repo>/<论文目录名>（预览与测试用）。PDF 总从论文目录读。"""
     base = (evidence_repo / paper.name) if evidence_repo else paper.dir
-    return EvidenceStore(base, pdf_base=paper.dir)
+    return EvidenceStore(base, pdf_base=paper.dir, paper_id=paper.id)
 
 
 def register(app: FastAPI, registry, evidence_repo: Path | None, get_built) -> None:
     def store_for(pid: str) -> EvidenceStore:
-        return evidence_store(registry.paper(pid), evidence_repo)
+        store = evidence_store(registry.paper(pid), evidence_repo)
+        store.read_rows = lambda doc: get_built(registry.state(pid, doc), None, False, True).doc["rows"]
+        return store
 
     def claim_or_404(store: EvidenceStore, cid: str) -> dict:
         if not CLAIM_ID.match(cid):
@@ -35,6 +39,29 @@ def register(app: FastAPI, registry, evidence_repo: Path | None, get_built) -> N
         did = registry.doc(pid, doc).id
         built = get_built(registry.state(pid, did), None, False, False)
         return {**payload(store, built.doc["rows"], did), "has_store": store.root.is_dir()}
+
+    @app.get("/api/papers/{pid}/evidence/data/{key}")
+    def data_item(pid: str, key: str, offset: int = 0):
+        graph = Graph(store_for(pid))
+        try:
+            node = graph.node(key)
+            edges = inputs(node)
+            if offset < 0:
+                raise EvidenceError("offset 不能为负")
+            check = graph.check(key)
+            page = edges[offset:offset + 50]
+            sources = []
+            for edge in page:
+                parent = graph.node(edge["ref"])
+                sources.append({**edge, **{k: parent[k] for k in ("kind", "root", "rel", "metric", "value")
+                                           if k in parent}})
+            result = {"node": {k: v for k, v in node.items() if k != "inputs"}, "check": check,
+                      "sources": sources, "total": len(edges)}
+            if len(compact(result).encode()) > OUTPUT_LIMIT:
+                raise HTTPException(413, "详情超过 32 KiB，请缩小记录")
+            return result
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(404, str(exc) if isinstance(exc, EvidenceError) else "数据项不可用") from None
 
     @app.post("/api/papers/{pid}/evidence/{cid}/author")
     async def author(pid: str, cid: str, request: Request) -> dict:

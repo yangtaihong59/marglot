@@ -59,7 +59,7 @@
   }
 
   // 壳内事件：'focus'（焦点窗口变了，参数为窗口编号）、'review'（批注 / 已读变了，见 review.js）、'progress'（阅读进度变了）、
-  // 'doc'（文档窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
+  // 'doc-select'（窗内切换文档）、'doc'（文档窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
   // 'reload'（{ pid, doc }：该文档要重新载入，如重新解析之后、点了更新提示条）、'evidence'（{ pid }：证据数据变了）、
   // 'wm'（布局变了）、'mode'（形态变了）、'ready'（壳启动完毕，遥控据此连接）。
   const listeners = new Map();
@@ -149,7 +149,7 @@
     paper: () => wsPaper(),   // 当前工作区的论文（§2.3）
     review: (pid) => window.Review.of(pid, env),
     instance: (id) => (W.frames.get(id) || {}).inst || null,
-    focusedDoc, isVisible,
+    focusedDoc, isVisible, urlDoc,
     showDoc: (pid, doc, target) => showDoc(pid, doc, target),
     showApp: (appName, state, target, from) => showApp(appName, state, target, from),
     whenDoc: (pid, doc, fn) => whenDoc(pid, doc, fn),
@@ -330,11 +330,28 @@
     return WS_NUMBERS.find((n) => wsPaper(n) === pid) || WS_NUMBERS.find((n) => !windowCount(n)) || null;
   }
 
+  function urlDoc(q) {
+    return q.get('doc') || (q.get('supp') === '1' ? 'supp' : null);  // supp=1 是早先链接的写法
+  }
+
+  // 与交叉引用链接一致：正文省略 doc。只在论文或文档改变时清除原来的段落锚点。
+  function syncLocation() {
+    const url = new URL(location.href);
+    const q = url.searchParams;
+    const pid = wsPaper();
+    const doc = focusedDoc()?.inst.serialize().doc || 'main';
+    if (q.get('paper') !== pid || (urlDoc(q) || 'main') !== doc) url.hash = '';
+    if (pid) q.set('paper', pid); else q.delete('paper');
+    if (doc !== 'main') q.set('doc', doc); else q.delete('doc');
+    q.delete('supp');
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+  }
+
   // 打开论文（URL ?paper=…&doc=…#目标）：切到它的工作区；还没有就占一个空工作区并开文档（默认正文）。
   // 给了文档或目标（段落 id、L-… 锚点）时在该工作区里显示它（已开着这篇文档的窗口就用它）。
   // 新占的工作区：声明了 startLeft（所占宽度比例）的应用（目录）默认开在文档左侧，焦点留在文档（§6）。
   function openPaper(pid, doc, target) {
-    const n = WS_NUMBERS.find((k) => wsPaper(k) === pid);
+    const n = wsPaper() === pid ? W.state.active : WS_NUMBERS.find((k) => wsPaper(k) === pid);
     if (!n) { firstLayout(pid, doc, target); return; }
     commit(C.switchWorkspace(W.state, n));
     if (doc || target) showDoc(pid, doc || 'main', target);
@@ -840,9 +857,12 @@
     window.addEventListener('pagehide', persist);
     if (!Object.keys(W.state.windows).length) W.state = C.emptyState();
     commit(W.state, { animate: false });
-    const doc = q.get('doc') || (q.get('supp') === '1' ? 'supp' : null);  // supp=1 是早先链接的写法
-    if (match) openPaper(match.id, doc, decodeURIComponent(location.hash.slice(1)) || undefined);
+    if (match) openPaper(match.id, urlDoc(q), decodeURIComponent(location.hash.slice(1)) || undefined);
     else if (!Object.keys(W.state.windows).length) openPaper(info.default);
+    // 先消费启动链接，再跟随工作区、窗口焦点与窗内的文档选择。
+    on('wm', syncLocation);
+    on('doc-select', syncLocation);
+    syncLocation();
     emit('ready');
   }
 

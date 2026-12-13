@@ -30,7 +30,7 @@ INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 BEGIN_END = re.compile(r"\\(begin|end)\s*\{([^{}]+)\}|\\\[|\\\]")
 HEADING = re.compile(r"^\s*\\(part|chapter|section|subsection|subsubsection|paragraph)\*?\s*[\[{]")
 SECTION_TITLE = re.compile(r"\\(?:chapter|section)\*?\s*(?:\[[^\]]*\])?\s*\{([^{}]*)")
-FLOAT_START = re.compile(r"^\s*\\begin\{(?:figure|table|sidewaysfigure|sidewaystable|wrapfigure|wraptable)\*?\}")
+FLOAT_START = re.compile(r"^\s*\\begin\{(?:figure|table|algorithm|sidewaysfigure|sidewaystable|wrapfigure|wraptable)\*?\}")
 DISPLAY_MATH = re.compile(
     r"^\s*(?:\\begin\{(equation|align|gather|multline|eqnarray|flalign|displaymath)\*?\}.*?\\end\{\1\*?\}"
     r"|\\\[.*?\\\])\s*(?:\\label\{[^{}]*\})?\s*$", re.S)

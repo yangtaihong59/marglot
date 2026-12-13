@@ -1,4 +1,4 @@
-"""纯前端的内置插件：目录、阅读进度、批注列表、离线草稿、同步徽标、改动对比。
+"""纯前端的内置插件：目录、阅读进度、字数统计、批注列表、离线草稿、同步徽标、改动对比。
 
 代码在平铺窗口壳里（static/shell/，设计见 static/DESIGN.md）：应用用 ``Tiling.app(name, {plugin})``、文档扩展用
 ``Tiling.docExt(<插件名>, …)`` 登记，壳按页面上的插件清单（``<meta name="marglot-plugins">``）决定加载哪些。
@@ -19,6 +19,9 @@ TOC = Plugin(name="toc", version="1", summary="应用“目录”：条目、节
 READING_PROGRESS = Plugin(name="reading-progress", version="1",
                           summary="逐段已读、阅读进度环、未读跳转（u / p）与“标为已读”（前端；已读数据仍存批注库）",
                           setup=_frontend_only)
+WORD_COUNT = Plugin(name="word-count", version="1",
+                    summary="正文词数 / 字数与字符数统计、选区统计与设置开关（前端）",
+                    setup=_frontend_only)
 RAIL = Plugin(name="rail", version="1", summary="应用“批注”：本论文全部批注按文档分组，点一条跳到该段（前端）",
               setup=_frontend_only)
 SYNC_BADGES = Plugin(name="sync-badges", version="1", default=False, requires=("zh-en-sync",),

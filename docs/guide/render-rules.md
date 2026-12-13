@@ -1,6 +1,6 @@
 # 渲染规则 {#render-rules}
 
-LaTeX 的宏和环境数不胜数，渲染器不可能一一认识。Marglot 不去逐个适配，而是按四层处理不认识的名字，前一层优先：
+Marglot 分四层处理 LaTeX 的宏和环境。论文中的手写规则优先，未指定的名字会使用内置规则或模板定义。
 
 | 层 | 来源 | 作用 |
 |----|------|------|
@@ -10,6 +10,12 @@ LaTeX 的宏和环境数不胜数，渲染器不可能一一认识。Marglot 不
 | 4. 兜底 | 渲染器 | 只显示文字，加一个可点的淡色标记 |
 
 稿件导言区里自己写的 `\newcommand` / `\newenvironment` 照旧按定义展开，排在第 1 层之后、第 3 层之前。
+
+## 内置修订标记与算法
+
+- `\hl{新文字}` 高亮，`\st` 和 `\sout` 加删除线，`\ul` 和 `\uline` 加下划线。`\textcolor{red}{文字}` 使用可识别的颜色，`\colorbox` 用底色标出内容。
+- `\MakeLowercase` 和 `\MakeUppercase` 在页面上转换大小写。`\romannumeral 14` 显示为 `xiv`。正文忽略 `\expandafter`、`\hrulefill` 指令，保留后续内容。
+- `algorithm`、`algorithm*` 按浮动体显示。`\caption` 产生算法标题，算法和插图分别编号。若以往用 `box` 包住算法，移除该规则即可使用内置样式。
 
 ## 第 1 层：书籍类结构 {#book}
 

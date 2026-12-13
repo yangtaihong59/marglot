@@ -101,6 +101,8 @@ marglot list
 marglot serve --paper my-paper --next-free
 ```
 
+用 `marglot init-docs --paper my-paper` 预览探测到的 PDF 目录和各语言的编译命令。核对后加 `--write` 写入文档清单，再用 `marglot doctor` 检查配置。
+
 批注、已读状态和轮次记录保存在 `my-paper/paper-session/review/`。建议把 `paper-session/` 加入论文仓库的 `.gitignore`。
 
 <details>
@@ -151,6 +153,8 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 </table>
 
 在平板上，底栏显示当前文档的阅读进度，右侧两键可跳到上一段或下一段未读。每个窗口右上角的 ▾ 打开菜单，× 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
+
+正文窗口底栏显示全文和选区的字数统计，可在「设置 → 正文」中关闭。启用[证据插件](docs/guide/mcp.md#data)后，点击正文或表格中已绑定的数字，可查看来源和复算结果。
 
 用键盘操作时，焦点移到 ▾ 后按 Enter 或空格打开菜单，按 ↑ 或 ↓ 选择，按 Esc 关闭菜单并回到 ▾。
 

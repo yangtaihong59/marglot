@@ -222,6 +222,35 @@ def test_change_paper_reopens_windows_in_place(browser, site):
     ctx.close()
 
 
+def test_refresh_follows_paper_workspace_and_doc_picker(browser, site):
+    url, _ = site
+    ctx, page, errors = open_paper(browser, url, A)
+    page.goto(url + f"?paper={A}&extra=keep#p-intro-01", wait_until="networkidle")
+    assert page.url.endswith("#p-intro-01")
+    length = page.evaluate("history.length")
+    picker = ".win[data-id=w1] .doc-picker select"
+    page.select_option(picker, "cover_letter")
+    page.wait_for_selector(".win[data-id=w1] .doc-root.view-en > .row")
+    assert page.url == url + f"?paper={A}&extra=keep&doc=cover_letter"
+    assert page.evaluate("history.length") == length
+    page.reload(wait_until="networkidle")
+    assert page.input_value(picker) == "cover_letter"
+
+    page.select_option("#paper-select", B)
+    wait_until(page, f"Tiling.state.workspaces[1].paper === '{B}'")
+    assert page.url == url + f"?paper={B}&extra=keep"
+    page.reload(wait_until="networkidle")
+    assert page.input_value("#paper-select") == B and page.input_value(picker) == "main"
+
+    second_workspace_with(page, A, "Cover")
+    assert page.url == url + f"?extra=keep&paper={A}&doc=cover_letter"
+    page.keyboard.press("Alt+1")
+    page.reload(wait_until="networkidle")
+    assert page.evaluate("Tiling.state.active") == 1 and page.input_value("#paper-select") == B
+    assert errors == []
+    ctx.close()
+
+
 def test_url_doc_and_paragraph_target(browser, site):
     """URL ?paper=…&doc=…#锚点（段落 p-…、L-… 等元素 id）：在该论文的工作区里打开（或改用已开着的）那篇文档并跳过去。"""
     url, _ = site

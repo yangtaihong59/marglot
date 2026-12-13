@@ -13,6 +13,8 @@ import sys
 from .. import config
 from ..plugins import McpAction, Plugin, PluginContext
 
+BUILD_HINT = '编译会执行本机命令。信任稿件并核对 build 后，在服务配置 [plugins] 的 enable 列表中加入 "builds" 并重启服务。'
+
 
 def add_parser(sub, add_common) -> None:
     init = sub.add_parser("init-docs", help="把当前（自动猜测的）文档清单写成 <论文>/paper-review.toml")
@@ -25,6 +27,7 @@ def add_parser(sub, add_common) -> None:
 def run(cfg, paper, args) -> int:
     text = config.declaration_toml(paper)
     target = paper.dir / config.DECLARATION
+    print(f"# {BUILD_HINT}", file=sys.stderr)
     if not args.write:
         print(text)
         print(f"# 写入：python -m marglot init-docs --paper {paper.name} --write", file=sys.stderr)
@@ -44,7 +47,7 @@ def routes(app, services) -> None:
     def declaration(pid: str) -> dict:
         """把当前文档清单写成 paper-review.toml 文本（只返回文本，不写文件；用 CLI init-docs --write 落盘）。"""
         paper = registry.paper(pid)
-        return {"path": paper.name + "/" + config.DECLARATION, "toml": config.declaration_toml(paper),
+        return {"path": paper.name + "/" + config.DECLARATION, "toml": f"# {BUILD_HINT}\n" + config.declaration_toml(paper),
                 "command": f"python -m marglot init-docs --paper {paper.name} --write"}
 
 

@@ -4,6 +4,12 @@
                           [--blind] [--unsigned-by MODEL] [--claim c1,c2] [--para p1,p2] [--limit N] [--offset M] [--json]
   review evidence show    --paper my-paper --doc main --claim c0007             # 单条原件、摘录与核验记录
   （输出写到终端或管道时最多 32 KiB，超出整份不输出并提示；直接重定向到普通文件不限。AI 先看汇总，再按条下钻。）
+  review evidence data-list --paper P [--doc supp] [--para ID] [--status unbound|bound|preview|stale]
+  review evidence data-show --paper P --id ID [--used-by]
+  review evidence data-put  --paper P --file node.json [--hash REV] [--write]
+  review evidence data-bind --paper P --file bind.json [--claim C --hash HASH] [--write]
+  review evidence data-check --paper P (--id ID | --claim C [--write])
+  （数据动作始终限 32 KiB，列表每页最多 50 项。）
   review evidence para    --paper my-paper --para rel-02 [--lang zh]        # 段落的网页文字（anchor.quote 按它写）
   review evidence add     --paper my-paper --file claim.json [--by 会话名]
   review evidence import  --paper my-paper --file claims.jsonl [--by 会话名]  # 先全部校验再写
@@ -23,13 +29,16 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ...output import add_page_args, compact, continuation, emit, navigated, next_step, page, read_step
+from ...output import OUTPUT_LIMIT, add_page_args, compact, continuation, emit, navigated, next_step, page, read_step
 from ...plugins import McpAction
+from .bindings import Bindings, data_items
+from .data import Graph
 from .evidence import STATUS_NAMES, EvidenceError, EvidenceStore, content_hash, mechanical_checks, para_texts, payload, select_claims
 
 
@@ -74,6 +83,13 @@ def mcp_actions():
                           "只读查询用 op=list，可按 status 或 key 筛选。默认 show，缺篇建模板。init 建模板，"
                           "start 开读，force 接手，append 追加 Markdown 文件，done 读完，by 署名。"
                           "建模板时 pdf_search 可复制 PDF。", {"op": "list", "json": True}),
+        "data-list": action("data-list", "doc para lang status limit offset",
+                            "先列段号和缺口，再按 para 查位置 ID。status 为 unbound/bound/preview/stale。"),
+        "data-show": action("data-show(id)", "id used_by limit offset", "单项及直接上游，used_by 反查稿件位置。", required=("id",)),
+        "data-put": action("data-put(file,write*)", "file hash write", "预检一项 JSON，write 写入，更新带旧 rev 作 hash。", required=("file",)),
+        "data-bind": action("data-bind(file,write*)", "file doc lang claim hash by write",
+                            "一个数字或一个复合格的 bindings 数组，每项含 position 和 ref。更新带 claim 和 hash。", required=("file",)),
+        "data-check": action("data-check(id/claim)", "doc id claim write", "复核一个数据项或主张，记录结果需 claim 与 write。"),
         "migrate": action("migrate(paper) write* 追加", "write", "预览 v2 到 v3 的哈希映射，write 追加迁移记录。"),
     }
 
@@ -82,12 +98,14 @@ def add_parser(sub, add_common) -> None:
     ev = sub.add_parser("evidence", help="结构化证据与双重核实：主张、AI 签名、机械检查、候选抽取",
                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ev.add_argument("action", choices=("list", "show", "para", "add", "import", "sign", "check", "crop", "extract",
-                                        "sources", "refnote", "migrate"))
+                                        "sources", "refnote", "migrate", "data-list", "data-show", "data-put", "data-bind", "data-check"))
     add_common(ev)
     ev.add_argument("--paper", required=True)
     ev.add_argument("--doc", default=None, help="文档 id（默认 main）")
     ev.add_argument("--evidence-repo", type=Path, default=None,
                     help="证据库所在的 papers checkout（默认同 --repo，即论文目录下的 evidence/）")
+    ev.add_argument("--id", help="数据项 ID")
+    ev.add_argument("--used-by", action="store_true", help="反查直接或间接引用此项的主张")
     ev.add_argument("--claim", default=None, help="主张 ID，list 可用逗号分隔多个")
     ev.add_argument("--para", default=None, help="段 ID，list 或 extract 可用逗号分隔多个")
     ev.add_argument("--lang", default="zh", choices=("zh", "en"))
@@ -123,9 +141,12 @@ def add_parser(sub, add_common) -> None:
                          "找到的复制到 paper-session/evidence/pdfs/")
 
 
-def store_for(paper, args) -> EvidenceStore:
+def store_for(paper, args, cfg) -> EvidenceStore:
     base = (args.evidence_repo.resolve() / paper.name) if args.evidence_repo else paper.dir
-    return EvidenceStore(base, pdf_base=paper.dir)
+    from ...document import build_doc
+
+    return EvidenceStore(base, pdf_base=paper.dir, paper_id=paper.id,
+                         read_rows=lambda doc: build_doc(cfg, paper, args.state_dir, doc=doc)[1].doc["rows"])
 
 
 def rows_for(cfg, paper, args) -> list[dict]:
@@ -147,7 +168,13 @@ def read_items(path: Path) -> list[dict]:
 
 def run(cfg, paper, args) -> int:
     try:
-        return ACTIONS[args.action](cfg, paper, args, store_for(paper, args))
+        store = store_for(paper, args, cfg)
+        if args.action.startswith("data-"):
+            try:
+                return do_data(paper, args, store)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+                raise EvidenceError(str(exc)[:500]) from exc
+        return ACTIONS[args.action](cfg, paper, args, store)
     except EvidenceError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
@@ -295,12 +322,18 @@ def do_check(cfg, paper, args, store) -> int:
         args.doc = claims[0].get("doc", "main")  # 按主张所在文档取段落文字
     else:
         claims = [c for c in store.claims()[0] if c.get("doc", "main") == doc]
-    texts = para_texts(rows_for(cfg, paper, args))
+    rows = rows_for(cfg, paper, args)
+    texts = para_texts(rows)
+    bindings = Bindings(store, rows, paper.doc(args.doc).id)
     records = []
     lines = []
     bad = 0
     for claim in claims:
         ok, notes = mechanical_checks(store, claim, texts)
+        if data_items(claim):
+            check = bindings.check(claim)
+            ok &= check["ok"]
+            notes.append(check.get("reason", "汇总复算一致"))
         bad += not ok
         reason = "；".join(notes)
         if not (ok and args.failed_only):
@@ -484,3 +517,108 @@ def do_refnote(cfg, paper, args, store) -> int:
 ACTIONS = {"list": do_list, "show": do_show, "para": do_para, "add": do_add, "import": do_add, "sign": do_sign,
            "check": do_check, "crop": do_crop, "extract": do_extract, "sources": do_sources,
            "refnote": do_refnote, "migrate": do_migrate}
+
+
+def do_data(paper, args, store):
+    from .extract import data_index
+
+    graph = Graph(store)
+    steps = []
+    code = 0
+
+    def response(out):
+        text = compact({**out, "nextSteps": steps}) + "\n"
+        if len(text.encode()) > OUTPUT_LIMIT:
+            raise EvidenceError("超过 32 KiB，请缩小范围或减少 --limit")
+        return text
+
+    def paged(items, **filters):
+        if args.limit is not None and args.limit > 50:
+            raise EvidenceError("每页最多 50 项")
+        chunk = page(items, args)
+        offset = args.offset + len(chunk)
+        if chunk and offset < len(items):
+            steps.append(step(args, args.action, offset=offset, limit=args.limit, **filters))
+        return {"total": len(items), "offset": args.offset, "items": chunk}
+
+    if args.action == "data-list":
+        doc = paper.doc(args.doc).id
+        bindings = Bindings(store, store.read_rows(doc), doc)
+        entries = list(data_index(bindings, store.claims()[0], args.lang, args.para, args.status))
+        filters = dict(doc=doc, lang=args.lang, status=args.status)
+        if args.para:
+            out = paged(entries, para=args.para, **filters)
+            first = next((item for item in out["items"] if item.get("ref")), None)
+            if first:
+                steps.append(step(args, "data-show", id=first["ref"]))
+        else:
+            counts = {}
+            for entry in entries:
+                counts.setdefault(entry["para"], Counter())[entry["status"]] += 1
+            out = paged([dict(para=k, **v) for k, v in counts.items()], **filters)
+            if out["items"]:
+                steps.append(step(args, "data-list", para=out["items"][0]["para"], **filters))
+        out["counts"] = Counter(x["status"] for x in entries)
+        out["blocking"] = len(entries) - out["counts"]["bound"]
+    elif args.action == "data-show":
+        node = graph.node(args.id)
+        if args.used_by:
+            out = paged(graph.used_by(args.id), id=args.id, used_by=True)
+            if out["items"]:
+                dest = out["items"][0]
+                steps.append(step(args, "show", doc=dest["doc"], claim=dest["claim"], blind=True))
+        else:
+            out = {"node": node, "rev": graph.rev(args.id)}
+            if node.get("inputs"):
+                out["node"] = {k: v for k, v in node.items() if k != "inputs"}
+                out["inputs"] = paged(node["inputs"], id=args.id)
+                if out["inputs"]["items"]:
+                    steps.append(step(args, "data-show", id=out["inputs"]["items"][0]["ref"]))
+            elif node.get("producer"):
+                steps.append(step(args, "data-show", id=node["producer"]))
+            steps.append(step(args, "data-check", id=args.id))
+    elif args.action in ("data-put", "data-bind"):
+        if not args.file:
+            raise EvidenceError("需要 --file")
+        spec = json.loads(args.file.read_text(encoding="utf-8"))
+        with store.locked() if args.write else nullcontext():
+            if args.action == "data-put":
+                out = graph.put(spec, args.hash, args.write)
+                if args.write:
+                    steps.append(step(args, "data-show", id=out["id"]))
+            else:
+                doc = paper.doc(args.doc).id
+                bindings = Bindings(store, store.read_rows(doc), doc)
+                claim = bindings.bind(spec, args.lang, args.claim, args.hash)
+                out = {"written": args.write, "hash": content_hash(claim), "statement": claim["statement"],
+                       "refs": [item["ref"] for item in data_items(claim)]}
+                if args.write:
+                    out["claim"], = store.save_locked([claim], args.by)
+                    steps.append(step(args, "data-check", claim=out["claim"]))
+    else:
+        if args.claim:
+            claim = store.claim(args.claim)
+            items = data_items(claim)
+            if not items or (args.id and not any(x["ref"] == args.id for x in items)):
+                raise EvidenceError("该主张没有对应的数据绑定")
+            doc = claim["doc"]
+            bindings = Bindings(store, store.read_rows(doc), doc)
+            out = bindings.check(claim)
+            out.pop("marks", None)
+            out.update(claim=args.claim, hash=content_hash(claim),
+                       results=[{"id": i["ref"], **bindings.graph.check(i["ref"])} for i in items])
+            steps.append(step(args, "show", doc=doc, claim=args.claim, blind=True))
+            if args.write:
+                response(out)
+                store.append([{"claim": args.claim, "hash": out["hash"], "kind": "tool",
+                               "tool": "marglot.data-check.v1", "verdict": "pass" if out["ok"] else "fail",
+                               "reason": out.get("reason", "预览值，汇总复算一致，禁止发布" if out.get("preview") else "汇总复算与稿件一致"),
+                               "results": out["results"]}])
+        elif args.id and not args.write:
+            out = {"id": args.id, **graph.check(args.id)}
+            steps.append(step(args, "data-show", id=args.id, used_by=True))
+        else:
+            raise EvidenceError("需要 --id 或 --claim，--write 需要 --claim")
+        code = 0 if out["ok"] else 1
+
+    return emit(response(out), code=code)

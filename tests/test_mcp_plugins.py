@@ -94,3 +94,22 @@ def test_shared_group_and_conflicts(demo_cfg, tmp_path, monkeypatch):
     action, kind, fragment = "greet", str, ""
     config.write_text(config.read_text() + '\n[plugins]\ndisable=["extra"]\n')
     assert mcp.Toolbox(config).list() == before.list()
+
+
+def test_evidence_data_actions_and_replay(demo_cfg, tmp_path, monkeypatch):
+    from test_evidence_data import bind_cell, sample
+
+    _, _, _, call = sample(demo_cfg, tmp_path, monkeypatch)
+    bind_cell(call)
+    box = mcp.Toolbox(tmp_path/"config.toml", state_dir=tmp_path/"state")
+    for action in ("data-list", "data-show", "data-check", "data-put", "data-bind"):
+        assert box.argv(**box.help("evidence", action)["example"])[:2] == ["evidence", action]
+    page = box.call("evidence", dict(action="data-list", paper="demo", para="intro-03", limit=1))
+    assert not page["isError"]
+    steps = json.loads(page["content"][0]["text"])["nextSteps"]
+    assert [s["arguments"]["action"] for s in steps] == ["data-list", "data-show"]
+    for step in steps:
+        assert "write" not in step["arguments"]
+        assert not box.call(**step)["isError"]
+    with pytest.raises(ValueError):
+        box.argv("evidence", {"action":"data-show", "paper":"demo", "id":"winsA", "write":True})

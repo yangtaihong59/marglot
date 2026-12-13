@@ -225,19 +225,19 @@ def test_ledger_parsing_and_matching(tmp_path):
 
 | Key | Path |
 |---|---|
-| E11 | `/data/e11/REPORT.md` |
+| A01 | `/path/to/results/report.md` |
 
 ## Section 3 (method)
 
 | Value | Meaning | Source |
 |---|---|---|
-| 100 m | divergence threshold | E11 l.48 |
+| 100 m | divergence threshold | A01 l.48 |
 | 0.0041 | demo gate | X2 |
 """, encoding="utf-8")
     rows, keys = parse_ledger(ledger)
-    assert keys == {"E11": "`/data/e11/REPORT.md`"} and len(rows) == 2
+    assert keys == {"A01": "`/path/to/results/report.md`"} and len(rows) == 2
     hit = ledger_matches("100", rows)
-    assert hit[0]["value"] == "100 m" and hit[0]["paths"] == [{"key": "E11", "path": "/data/e11/REPORT.md"}]
+    assert hit[0]["value"] == "100 m" and hit[0]["paths"] == [{"key": "A01", "path": "/path/to/results/report.md"}]
     assert ledger_matches("10", rows) == [] and ledger_matches("0.0041", rows)[0]["meaning"] == "demo gate"
 
 
@@ -706,3 +706,16 @@ def test_sources_search_copy_and_recheck(demo_cfg, tmp_path, monkeypatch, capsys
     assert cli.main([*cmd, "--claim", ids[1]]) == 0
     assert "PDF 齐" in capsys.readouterr().out and len(copies) == 1
     assert all("sources" not in store.claim(cid) for cid in ids)
+
+
+def test_legacy_data_remains_literal_and_refs_are_signed():
+    old = claim(evidence=[{"kind": "data", "path": "/example/source", "value": "16"}])
+    ev.validate_claim(old)
+    for version in (2, 3):
+        signed = {"kind":"ai", "model":"test", "claim":"c0010", "hash_v":version,
+                  "hash":ev.content_hash(old, version), "verdict":"support"}
+        assert ev.summarize(dict(old, id="c0010"), [signed])["status"] == "awaiting-author"
+    item = {"kind":"data", "ref":"wins", "rev":"a"*64, "uses":[{"display":"16"}]}
+    h = ev.content_hash(claim(evidence=[item]))
+    assert ev.content_hash(claim(evidence=[dict(item, rev="b"*64)])) != h
+    assert ev.content_hash(claim(evidence=[dict(item, uses=[{"display":"17"}])])) != h

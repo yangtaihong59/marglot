@@ -15,7 +15,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 
-from . import tools
+from . import config, tools
 
 # 版本探测的参数：个别程序（poppler 系）用 -v，其余用 --version。
 VERSION_FLAGS = {"latexmk": "--version", "xelatex": "--version", "pdflatex": "--version", "bibtex": "--version",
@@ -110,15 +110,41 @@ def run_checks() -> list[dict]:
 
 
 def add_doctor(sub, add_common) -> None:
-    doctor = sub.add_parser("doctor", help="环境自检：Python、依赖、git、TeX、poppler 是否可用，缺失时给安装提示")
+    doctor = sub.add_parser("doctor", help="检查运行环境、文档 PDF 位置与编译配置")
+    add_common(doctor)
     doctor.add_argument("--json", action="store_true", help="以 JSON 输出")
 
 
-def run_doctor(args) -> int:
+def document_hints(cfg: config.Config, compiler: str, enabled: bool) -> list[str]:
+    """只读检查清单与本地文件，不执行稿件中的命令。"""
+    hints = []
+    for paper in cfg.papers:
+        docs, _ = paper.docs()
+        for doc in docs:
+            where = f"{paper.id}/{doc.id}"
+            directory = doc.build_dir
+            for lang in doc.langs():
+                pdf = doc.pdf(lang)
+                if not pdf.is_file() and (doc.lang_dir(lang) / pdf.name).is_file():
+                    hints.append(f'{where}.{lang} 找不到 {doc.build_dir}/{pdf.name}，同名 PDF 在主文件旁，请在 '
+                                 f'{config.DECLARATION} 的该 [[docs]] 中设 build_dir = "."。')
+                    directory = "."
+            if doc.build and not enabled:
+                hints.append(f'{where} 已配置 build，但未启用 {compiler}。核对本机命令后，在服务配置 [plugins] '
+                             f'的 enable 列表中加入 "{compiler}" 并重启服务。')
+            elif enabled and not all(lang in doc.build for lang in doc.langs()):
+                hints.append(f"{where} 已启用 {compiler}，但缺少 build 命令。请在 {config.DECLARATION} 的该 [[docs]] "
+                             f"中设置 {config.build_toml(doc, directory)}")
+    return hints
+
+
+def run_doctor(args, cfg: config.Config, compiler: str, enabled: bool) -> int:
     rows = run_checks()
+    hints = document_hints(cfg, compiler, enabled)
     missing = [r["name"] for r in rows if r["required"] and not r["found"]]
     if args.json:
-        print(json.dumps({"ok": not missing, "platform": platform_key(), "missing_required": missing, "checks": rows},
+        print(json.dumps({"ok": not missing, "platform": platform_key(), "missing_required": missing, "checks": rows,
+                          "hints": hints},
                          ensure_ascii=False, indent=2))
         return 1 if missing else 0
     width = max(len(r["name"]) for r in rows)
@@ -131,6 +157,8 @@ def run_doctor(args) -> int:
     for r in rows:
         if not r["found"]:
             print(f"  安装 {r['name']}：{r['install'][system]}")
+    for hint in hints:
+        print(f"  提示：{hint}")
     if missing:
         print(f"必需项缺失：{'、'.join(missing)}")
         return 1

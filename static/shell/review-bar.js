@@ -26,8 +26,14 @@
   function updateProgress(i) {
     const group = $('#unread-group');
     const p = i && i.progress;
-    group.hidden = !p;
-    if (!p) return;
+    const c = i && i.counts;
+    const showStat = !!c && env.mode() !== 'desk';
+    group.hidden = !p && !showStat;
+    $('#progress').hidden = !p;
+    $('#unread-prev').hidden = !p;
+    $('#unread-next').hidden = !p;
+    updateCounts(c);
+    if (!p) { $('#stale-next').hidden = true; return; }
     const done = p.read === p.total;
     const empty = done || p.filteredOut;
     const reason = done ? '已全部读完' : (empty ? '筛选内无未读' : '');
@@ -49,6 +55,24 @@
     stale.hidden = !p.stale;
     stale.innerHTML = `<span class="lbl-long">${p.stale} 段读后有改动</span><span class="lbl-short">读后改 ${p.stale}</span>`;
     stale.title = `${p.stale} 段在标为已读之后被改过（按未读计）。点击或按 i 逐段跳过去并展开“标为已读时 → 现在”的差异，看完点“重新标为已读”`;
+  }
+
+  function updateCounts(c) {
+    const el = $('#doc-stat');
+    const show = !!c && env.mode() !== 'desk';
+    el.hidden = !show;
+    if (!show) { el.classList.remove('has-sel'); el.title = ''; return; }
+    el.querySelector('.wc-full').textContent = c.doc.full;
+    el.querySelector('.wc-mid').textContent = c.doc.mid;
+    el.querySelector('.wc-short').textContent = c.doc.short;
+    const selEl = el.querySelector('.wc-sel');
+    selEl.hidden = !c.sel;
+    el.classList.toggle('has-sel', !!c.sel);
+    if (c.sel) {
+      el.querySelector('.wc-sel-full').textContent = c.sel.full;
+      el.querySelector('.wc-sel-short').textContent = c.sel.short;
+    }
+    el.title = c.sel ? `${c.doc.title}；${c.sel.full}` : c.doc.title;
   }
 
   // 待处理计已提交批注，待确认也计本轮批注。
@@ -169,6 +193,8 @@
   env.on('doc', (e) => { if (e.kind === 'render' && target()?.id === e.id) updatePending(info()); });
   window.addEventListener('resize', () => updateProgress(info()));
   env.on('progress', (id) => { const t = target(); if (t && t.id === id) updateProgress(info()); });
+  env.on('counts', (id) => { const t = target(); if (t && t.id === id) updateProgress(info()); });
+  env.on('mode', () => updateProgress(info()));
   env.on('review', update);
   document.addEventListener('DOMContentLoaded', () => {
     $('#submit-round').addEventListener('click', submitRound);

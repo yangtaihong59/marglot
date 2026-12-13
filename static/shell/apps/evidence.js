@@ -115,7 +115,17 @@
           const quote = (claim.anchor.quote || {})[lang];
           const root = rowEl.querySelector(`.cells > .cell[data-lang="${lang}"] > .content`);
           if (!quote || !root || root.querySelector(`[data-claim="${claim.id}"]`)) continue;
-          const hit = window.Quote.find(root, quote, { ignore: E.ignore });
+          const marks = claim.check.data?.marks?.filter((m) => m.lang === lang);
+          if (claim.check.data && !marks?.length) continue;
+          const first = marks?.[0];
+          const scope = first?.cell != null ? root.querySelectorAll('td,th')[first.cell] : root;
+          if (!scope) continue;
+          const hit = window.Quote.find(scope, first?.quote || quote, first ? {} : { ignore: E.ignore });
+          if (hit && first && marks.length === 1) {
+            hit.start += first.offset;
+            hit.end = hit.start + first.display.length;
+            if (hit.flat.text.slice(hit.start, hit.end) !== first.display) continue;
+          }
           if (!hit) continue;
           const nodes = wrap(hit, claim);
           nodes[nodes.length - 1].after(badge(claim));
@@ -194,7 +204,11 @@
       // 返回 false：同处的批注高亮照常响应（点一下既打开证据也聚焦批注）。
       onClick(ev, t) {
         const hit = t.closest('.ev-badge[data-claim], .ev-mark[data-claim], .ev-math[data-claim]');
-        if (hit) openClaim(hit.dataset.claim);
+        if (hit) {
+          openClaim(hit.dataset.claim);
+          // 触屏表格默认全屏查看。点数据时只打开证据面板。
+          if (E.byId.get(hit.dataset.claim)?.check.data) return true;
+        }
         return false;
       },
       filters: [{
@@ -261,6 +275,7 @@
       const warning = E.error ? failure(E.error) : '';
       if (E.error && !E.claims.length) { host.body.innerHTML = warning; return; }
       host.body.innerHTML = warning + (st.claim && E.byId.has(st.claim) ? claimHtml(E.byId.get(st.claim)) : overviewHtml());
+      host.body.querySelectorAll('.ev-data-node').forEach((el) => loadNode(el));
       host.save();
     }
 
@@ -330,7 +345,68 @@
     }
     const fmtTime = (iso) => (iso ? env.fmtTime(iso) : '');
     const fileUrl = (claim, kind, n) => `api/papers/${encodeURIComponent(st.pid)}/evidence/${claim.id}/${kind}/${n}`;
+    // 每次只取一个节点和紧邻来源，展开下一层时才读取其内容。
+    function nodeHtml(key, rev = '') {
+      return `<div class="ev-data-node" data-key="${esc(key)}" data-rev="${esc(rev)}">正在核对来源…</div>`;
+    }
+
+    async function loadNode(el, offset = 0) {
+      const key = el.dataset.key;
+      try {
+        const path = `papers/${encodeURIComponent(st.pid)}/evidence/data/${encodeURIComponent(key)}`;
+        const { node, check, sources, total } = await env.api(path + '?offset=' + offset);
+        if (!el.isConnected) return;
+        const changed = el.dataset.rev && el.dataset.rev !== check.rev;
+        const reason = check.reason || (changed ? '来源版本已变，请重新核对' : '');
+        if (reason) {
+          const confirm = host.tools.querySelector('[data-act=confirm]');
+          if (confirm) confirm.disabled = true;
+        }
+        const value = node.kind === 'value';
+        const title = value ? node.metric : node.kind === 'file' ? node.root + '/' + node.rel : node.dir;
+        const run = check.sameCheckout ? '版本一致 · 未复跑' : '固定版本一致 · 工作树不同 · 未复跑';
+        const state = reason || (check.preview ? '预览值' : value ? '汇总复算一致' : node.kind === 'file' ? '文件一致' : run);
+        const count = check.counts || [];
+        const lines = sources.map((src, index) => {
+          const label = src.rel ? src.root + '/' + src.rel : src.metric || src.ref;
+          const n = count[index + offset];
+          const amount = n == null ? (src.rows ? src.rows + ' 行' : src.value || '') : n + (src.rows ? ' / ' + src.rows : '');
+          return `<details class="ev-source" data-ref="${esc(src.ref)}"><summary><span>${esc(label)}</span>` +
+            `<strong>${esc(String(amount))}</strong></summary></details>`;
+        }).join('');
+        const fields = [['数据项', key], ['单位', node.unit], ['操作', node.op], ['口径', node.scope],
+          ['选择器', sources.some((s) => s.column || s.pointer != null || s.where) ?
+            sources.map(({ref, column, where, pointer, rows}) => ({ref, column, where, pointer, rows})) : null],
+          ['参数', node.params], ['差值', check.delta], ['绝对容差', node.atol], ['相对容差', node.rtol], ['步骤', node.steps], ['清单', node.manifest], ['SHA-256', node.sha256], ['版本', check.rev]];
+        const details = fields.filter(([, v]) => v != null).map(([k, v]) =>
+          `<dt>${k}</dt><dd>${esc(typeof v === 'string' ? v : JSON.stringify(v))}</dd>`).join('');
+        el.innerHTML = `<div class="ev-data-name"><strong>${esc(title)}</strong>` +
+          `<span class="badge ${reason || check.preview ? 'v-warn' : 'v-ok'}">${esc(state)}</span></div>` +
+          (value ? `<div class="ev-values">登记 <b>${esc(String(node.value))}</b>　复算 <b>${esc(check.actual ?? '—')}</b> ${esc(node.unit)}</div>` : '') +
+          lines + (offset ? `<button class="link" data-page="${offset - 50}">上一页</button>` : '') +
+          (offset + 50 < total ? `<button class="link" data-page="${offset + 50}">下一页</button>` : '') +
+          `<details class="ev-params"><summary>${value ? '查看口径与版本' : '查看来源与版本'}</summary><dl>${details}</dl></details>`;
+        el.querySelectorAll('.ev-source').forEach((d) => {
+          d.ontoggle = () => {
+            if (!d.open || d.children.length > 1) return;
+            d.insertAdjacentHTML('beforeend', nodeHtml(d.dataset.ref));
+            loadNode(d.lastElementChild);
+          };
+        });
+        el.querySelectorAll('[data-page]').forEach((b) => { b.onclick = () => loadNode(el, Number(b.dataset.page)); });
+      } catch (err) {
+        if (!el.isConnected) return;
+        el.innerHTML = `<div role="alert">${esc(err.message)} <button type="button" class="btn">重试</button></div>`;
+        el.querySelector('button').onclick = () => loadNode(el, offset);
+      }
+    }
+
     function itemHtml(claim, item, n) {
+      if (item.kind === 'data' && item.ref) {
+        const use = item.uses[0];
+        return `<section class="ev-item ev-data"><div class="ev-meta">稿件 ${esc(use.display)}` +
+          (use.column ? ` · ${esc(use.column)} · 第 ${use.part} 项` : '') + `</div>${nodeHtml(item.ref, item.rev)}</section>`;
+      }
       const src = item.source || {};
       const where = [src.bib, src.doi && `DOI ${src.doi}`, src.arxiv && `arXiv ${src.arxiv}`, src.page && `第 ${src.page} 页`, src.locator]
         .filter(Boolean).map(esc).join(' · ');
@@ -345,7 +421,7 @@
           (item.caption ? `<figcaption>${esc(item.caption)}</figcaption>` : '') + '</figure>';
       } else if (item.kind === 'data' || item.kind === 'figure-data') {
         const led = item.ledger ? `<div><span class="ev-k">台账</span>${esc([item.ledger.file, item.ledger.section, item.ledger.row].filter(Boolean).join(' · '))}</div>` : '';
-        body = (item.value ? `<div><span class="ev-k">数值</span>${esc(item.value)}</div>` : '') + led +
+        body = '<div class="ev-meta">旧记录 · 未核数据</div>' + (item.value ? `<div><span class="ev-k">数值</span>${esc(item.value)}</div>` : '') + led +
           ((item.path || item.file) ? `<div><span class="ev-k">来源</span><code>${esc(item.path || item.file)}</code>${item.locator ? ' ' + esc(item.locator) : ''}</div>` : '') +
           (item.script ? `<div><span class="ev-k">脚本</span><code>${esc(item.script)}</code></div>` : '') +
           (item.extract ? `<div class="ev-quote"><span class="ev-k">摘录</span>${esc(item.extract)}</div>` : '');
@@ -392,7 +468,7 @@
       host.setTitle('证据');
       host.tools.innerHTML = '<button type="button" class="link" data-act="overview" aria-label="返回证据总览">← 总览</button>' +
         `<strong class="ev-id">${esc(claim.id)}</strong>` +
-        '<span class="ev-decisions"><button type="button" class="btn small primary" data-act="confirm">确认</button>' +
+        `<span class="ev-decisions"><button type="button" class="btn small primary" data-act="confirm"${ck.data && (!ck.data.ok || ck.unanchored) ? ' disabled' : ''}>确认</button>` +
         '<button type="button" class="btn small" data-act="reject">有问题…</button></span>';
       return `<div class="ev-claim-pane ev-pane"><div class="ev-head"><div class="ev-title"><span>${esc(claim.type_name)}</span>` +
         `<span class="ev-meta">${esc(claim.anchor.para)}</span><span class="ev-meta ev-hash" title="内容哈希 ${esc(ck.hash)}">${esc(ck.hash.slice(0, 12))}</span></div>` +
@@ -400,6 +476,8 @@
         '<form class="ev-reject" hidden><textarea rows="3" placeholder="哪里有问题（可选）" aria-label="问题说明"></textarea><div class="ev-actions">' +
         '<button type="submit" class="btn primary">提交</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div></form>' +
         `<section class="ev-claim">${claim.statement ? `<div class="ev-statement">${esc(claim.statement)}</div>` : ''}` +
+        (ck.data?.ok && env.mode() !== 'phone' ? '<button class="link" data-act="locate">定位原文</button>' : '') +
+        (ck.data?.reason ? `<div class="ev-note" role="alert">${esc(ck.data.reason)}</div>` : '') +
         quoteLine('zh', '中') + quoteLine('en', '英') +
         ((claim.anchor.cite || []).length ? `<div class="ev-line"><span class="ev-k">引用</span>${claim.anchor.cite.map(esc).join('，')}</div>` : '') +
         (claim.notes ? `<div class="ev-note">${esc(claim.notes)}</div>` : '') + '</section>' +
@@ -425,7 +503,7 @@
       const { pid, doc } = st;
       const input = host.body.querySelector('.ev-reject textarea');
       if (input.disabled) return;
-      const controls = [input, ...host.tools.querySelectorAll('button'), ...host.body.querySelectorAll('.ev-pane button')];
+      const controls = [input, ...host.tools.querySelectorAll('button'), ...host.body.querySelectorAll('.ev-pane button')].filter((el) => !el.disabled);
       controls.forEach((el) => { el.disabled = true; });
       try {
         await env.api(`papers/${encodeURIComponent(st.pid)}/evidence/${claim.id}/author`, { method: 'POST', body: { verdict, hash: claim.check.hash, note } });
@@ -461,6 +539,7 @@
       if (act) {
         const a = act.dataset.act;
         if (a === 'overview') { st.claim = null; draw(); } else if (a === 'confirm') sendAuthor(claim, 'confirm');
+        else if (a === 'locate') pick(claim.id);
         else if (a === 'revoke') sendAuthor(claim, 'revoke');
         else if (a === 'reject' || a === 'cancel') rejectForm(a === 'reject');
         return;
@@ -494,7 +573,7 @@
         const sameDoc = target.doc === st.doc && E && !E.error;
         st.doc = target.doc;
         st.claim = target.claim;
-        if (sameDoc) draw(); else load();
+        if (sameDoc && !E.byId.get(st.claim)?.check.data) draw(); else load();
       },
       destroy: off,
     };

@@ -98,6 +98,31 @@ env -u TMUX tmux -L marglot kill-session -t marglot     # 停止；重启即先�
 
 `bash --noprofile --norc` 避免交互式 shell 配置干扰服务启动。用 systemd 用户服务等其他方式常驻也可以，只要监听地址保持为回环。
 
+## 常见问题 {#faq}
+
+### 改了 .tex 或 paper-review.toml，怎么在原处看结果？
+
+点文档顶部更新提示条里的「重新载入」。也可以打开「文档管理」，在对应文档旁点「重新解析」。要同时更新 PDF，点「编译并解析」。这个按钮需要启用 `builds`，并为文档配置 `build`。切换论文或文档后，地址栏会跟着更新，刷新仍会打开当前稿件。
+
+### 怎么开启按块编辑和编译？保存后要手动编译吗？
+
+基础预设默认关闭这两个插件。`block-edit` 会写入 `.tex`，`builds` 会执行本机命令。请先确认稿件可信，核对每份文档的 `build` 命令，再在服务实际读取的配置文件（如仓库根的 `marglot.toml`）中加入下面两项，保留已启用的其他插件，然后重启服务。
+
+```toml
+[plugins]
+enable = ["builds", "block-edit"]
+```
+
+在段落上按 `s` 或点「源码」，修改后按 `Ctrl+S`（Mac 上按 `⌘S`）。配置好编译命令后，[按块编辑](./block-edit)默认在后台自动重编 PDF，打开的 PDF 窗口会随之更新。只改了一种语言就只编这一侧，改共享文件会两侧都编。
+
+### 为什么 PDF 菜单里缺一份文档？
+
+先用 `marglot doctor` 检查。若 PDF 和主文件放在一起，在[文档清单](./manuscript#doc-list)中找到对应的 `[[docs]]`，设 `build_dir = "."`，并核对编译命令的 `-outdir`，然后重新载入。阅读器只查配置的目录。
+
+### 修订标记和算法还要手配吗？
+
+`\hl` 已显示为高亮，`\sout`、`\st` 显示为删除线，`\ul`、`\uline` 显示为下划线。`algorithm` 和 `algorithm*` 会显示带编号的算法标题。自定义宏或环境仍可用 [`[render]` 规则](./render-rules#config)。如果以前把 `hl` 加进了 `wrap`，请先移除这一项再重新载入，手写规则优先于内置样式。
+
 ## 下一步
 
 - [稿件组织](./manuscript)：中文主稿、段落编号与文档清单。

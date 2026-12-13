@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -297,6 +298,39 @@ def guess_docs(paper: PaperConfig) -> list[DocConfig]:
     return docs
 
 
+def detected_build_dir(doc: DocConfig) -> str:
+    """仅生成清单时探测。双语共用一个目录，先看 PDF 份数，再看配套的 SyncTeX。"""
+    def score(directory: str) -> tuple[int, int]:
+        pdfs = [doc.lang_dir(lang) / directory / f"{doc.stem(lang)}.pdf" for lang in doc.langs()]
+        found = [pdf for pdf in pdfs if pdf.is_file()]
+        return len(found), sum(pdf.with_suffix(".synctex.gz").is_file() for pdf in found)
+
+    return max(dict.fromkeys((doc.build_dir, "build", ".")), key=score)
+
+
+def latexmk_command(main: Path, directory: str) -> list[str]:
+    """按主文件导言区选引擎，输出目录与 PDF 读取位置一致。"""
+    try:
+        with main.open(encoding="utf-8", errors="replace") as fh:
+            source = fh.read(400_000)
+    except OSError:
+        source = ""
+    preamble = re.sub(r"(?<!\\)%[^\n]*", "", source).partition(r"\begin{document}")[0]
+    imports = re.findall(r"\\(?:documentclass|usepackage|RequirePackage)\s*(?:\[[^]]*\]\s*)?\{([^{}]+)\}", preamble)
+    xe = any(name.strip() in {"ctex", "ctexart", "ctexrep", "ctexbook", "ctexbeamer", "xeCJK", "fontspec"}
+             for group in imports for name in group.split(","))
+    filename = "./" + main.name if main.name.startswith("-") else main.name
+    return ["latexmk", "-xelatex" if xe else "-pdf", "-interaction=nonstopmode", "-synctex=1", f"-outdir={directory}", filename]
+
+
+def build_toml(doc: DocConfig, directory: str) -> str:
+    parts = []
+    for lang in doc.langs():
+        cmd = doc.build.get(lang) or latexmk_command(doc.root / doc.main(lang), directory)
+        parts.append(f"{lang} = {json.dumps(shlex.join(cmd), ensure_ascii=False)}")
+    return "build = { " + ", ".join(parts) + " }"
+
+
 def declaration_toml(paper: PaperConfig) -> str:
     """把当前（猜测或声明的）文档清单写成 paper-review.toml 文本，供用户固定下来。"""
     docs, _ = paper.docs()
@@ -306,17 +340,12 @@ def declaration_toml(paper: PaperConfig) -> str:
              "# 不经 shell）；sync 表示参与 zh_en_sync 同步检查；page_limit 可选。", ""]
     for doc in docs:
         root = doc.root.relative_to(paper.dir).as_posix() if doc.root != paper.dir else "."
-        lines += ["[[docs]]", f'id = "{doc.id}"', f'name = "{doc.name}"', f'kind = "{doc.kind}"', f'root = "{root}"']
-        for lang in ("zh", "en"):
-            if doc.main(lang):
-                lines.append(f'{lang} = "{doc.main(lang)}"')
-        lines.append(f'build_dir = "{doc.build_dir}"')
-        if doc.build:
-            parts = ", ".join(f'{lang} = "{" ".join(cmd)}"' for lang, cmd in doc.build.items())
-            lines.append(f"build = {{ {parts} }}")
-        else:
-            example = ", ".join(f'{lang} = "latexmk {Path(doc.main(lang)).name}"' for lang in doc.langs())
-            lines.append(f"# build = {{ {example} }}")
+        directory = doc.build_dir if doc.build else detected_build_dir(doc)
+        fields = {"id": doc.id, "name": doc.name, "kind": doc.kind, "root": root,
+                  **{lang: doc.main(lang) for lang in doc.langs()}, "build_dir": directory}
+        lines.append("[[docs]]")
+        lines.extend(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in fields.items())
+        lines.append(build_toml(doc, directory))
         lines.append(f"sync = {'true' if doc.sync else 'false'}")
         if doc.page_limit is not None:
             lines.append(f"page_limit = {doc.page_limit}")

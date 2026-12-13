@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
@@ -15,6 +16,13 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     if check and result.returncode:
         raise RuntimeError(result.stderr.strip() or f"git {' '.join(args)} 失败")
     return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def blob_sha256(repo: Path, commit: str, path: str) -> str | None:
+    """从固定版本读取脚本原始字节，保留行尾和空白，不切换工作树。"""
+    result = tools.run("core", ["git", "-C", str(repo), "cat-file", "blob", f"{commit}:{path}"],
+                       timeout=60, text=False)
+    return hashlib.sha256(result.stdout).hexdigest() if result.returncode == 0 else None
 
 
 def resolve(repo: Path, ref: str) -> str | None:

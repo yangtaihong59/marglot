@@ -26,6 +26,8 @@ ENV_SIGNATURES: dict[str, str] = {
     "figure*": "o",
     "table": "o",
     "table*": "o",
+    "algorithm": "o",
+    "algorithm*": "o",
     "itemize": "o",
     "enumerate": "o",
     "description": "o",
@@ -40,7 +42,7 @@ TABULAR_ENVS = {"tabular", "tabular*", "tabularx", "tabulary", "longtable", "arr
 LIST_ENVS = {"itemize", "enumerate", "description", "list"}
 # 可被 \newenvironment 包装成别名的环境：表格类与列表类。
 ALIASABLE_ENVS = TABULAR_ENVS | LIST_ENVS
-FLOAT_ENVS = {"figure", "figure*", "table", "table*", "wrapfigure", "SCfigure"}
+FLOAT_ENVS = {"figure", "figure*", "table", "table*", "algorithm", "algorithm*", "wrapfigure", "SCfigure"}
 MATH_ENVS = {
     "equation",
     "equation*",

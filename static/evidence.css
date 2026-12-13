@@ -120,3 +120,25 @@ body.wm-tablet .ev-table tr[data-claim] { min-height: 52px; }
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   }
 }
+
+/* 单项数据与按需展开的来源树。 */
+.ev-data, .ev-data-node { min-width: 0; overflow-wrap: anywhere; }
+.ev-data-name, .ev-source > summary { display: flex; align-items: baseline; gap: var(--s-2); }
+.ev-data-name { flex-wrap: wrap; }
+.ev-data-name strong, .ev-source > summary span { flex: 1; }
+.ev-values { font-variant-numeric: tabular-nums; margin: var(--s-1) 0 var(--s-2); }
+.ev-values b { font-size: var(--t-17); }
+.ev-data-node summary { cursor: pointer; color: var(--accent); padding: var(--s-1) 0; }
+.ev-source > summary::before { content: "▸"; }
+.ev-source[open] > summary::before { content: "▾"; }
+.ev-source > summary strong { color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ev-source .ev-data-node { padding-left: var(--s-3); border-left: 1px solid var(--sep); }
+.ev-params { font-size: var(--t-13); }
+.ev-params dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--s-2); margin: var(--s-2) 0; }
+.ev-params dt { color: var(--muted); }
+.ev-params dd { margin: 0; font: var(--t-12)/1.6 var(--mono); }
+body.wm-touch .ev-data-node summary { min-height: 44px; box-sizing: border-box; line-height: 2.5; }
+@container win (max-width: 400px) {
+  .ev-claim-pane .ev-hash { display: none; }
+  .ev-source .ev-data-node { padding-left: var(--s-2); }
+}

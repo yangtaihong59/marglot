@@ -29,7 +29,8 @@ def test_demo_config_and_review(tmp_path):
         assert response.status_code == 200
         plugins = client.get('/api/plugins').json()
         names = {p['name'] for p in plugins['plugins']}
-        assert len(names) == 26 and PUBLIC_OFF <= names
+        assert len(names) == 27 and PUBLIC_OFF <= names
+        assert 'word-count' in plugins['enabled']
         assert set(plugins['enabled']) == names - PUBLIC_OFF and not plugins['errors']
 
 

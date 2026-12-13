@@ -42,10 +42,12 @@ def demo_url(demo_cfg, tmp_path):
     thread.join(timeout=10)
 
 
-def open_demo(browser, url):
+def open_demo(browser, url, *, init_script=None):
     ctx = browser.new_context(viewport={"width": 1600, "height": 960})
     single_doc_layout(ctx, "demo")
     page = ctx.new_page()
+    if init_script:
+        page.add_init_script(init_script)
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -59,6 +61,37 @@ def open_reader(page, lang: str = "en") -> None:
     page.wait_for_selector(f"{PICK} option", state="attached")
     page.select_option(PICK, f"{lang}|main")
     page.wait_for_selector(f"{PDF} .pdfViewer .page .textLayer span", timeout=30000)
+
+
+def test_reader_without_recent_apis(demo_url, browser):
+    """模拟 Safari 26.1 主线程缺少的 API。页面初始化脚本不影响独立的 PDF Worker。"""
+    ctx, page, errors = open_demo(browser, demo_url, init_script="""
+        for (const proto of [Map.prototype, WeakMap.prototype]) {
+            delete proto.getOrInsert;
+            delete proto.getOrInsertComputed;
+        }
+        delete Math.sumPrecise;
+        delete RegExp.escape;
+    """)
+    open_reader(page)
+    page.wait_for_selector(f'{PDF} .page[data-page-number="1"] canvas')
+    # 带句点的查询会用到 viewer 中的 RegExp.escape。
+    page.click(f"{PDF} .pdf-find-btn")
+    page.fill(f"{PDF} .pdf-find-q", "opens here.")
+    page.wait_for_selector(f"{PDF} .textLayer .highlight")
+    assert not [e for e in errors if "favicon" not in e], errors
+    ctx.close()
+
+
+def test_reader_init_failure_shows_error(demo_url, browser):
+    ctx, page, _ = open_demo(browser, demo_url)
+    page.route("**/pdfjs/pdf.min.mjs", lambda route: route.fulfill(status=404))
+    open_app(page, "PDF")
+    status = page.locator(f"{PDF} .pdf-status")
+    status.wait_for(state="visible")
+    message = status.inner_text()
+    assert message.startswith("阅读器初始化失败：") and "pdf.min.mjs" in message
+    ctx.close()
 
 
 def test_reader_text_search_zoom_and_pages(demo_url, browser):

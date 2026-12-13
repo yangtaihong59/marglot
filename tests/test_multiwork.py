@@ -254,3 +254,54 @@ def test_init_docs_cli(sandbox, capsys):
     assert cli.main(["init-docs", "--config", str(cfg.path), "--paper", "2030-a", "--write"]) == 2  # 不覆盖
     assert cfg.paper("2030-a").docs()[1]["declared"]
 
+
+@pytest.mark.parametrize("preamble", [
+    r"\documentclass[UTF8]{ctexart}",
+    r"\usepackage{ctex}",
+    r"\usepackage[AutoFakeBold]{xeCJK}",
+    r"\RequirePackage{graphicx, fontspec}",
+])
+def test_init_docs_detects_outputs_and_engines(sandbox, capsys, preamble):
+    repo, cfg, state = sandbox
+    paper = cfg.paper("2030-a")
+    ms = paper.manuscript
+    write(ms / "zh/main.tex", preamble + "\n" + r"\begin{document}中文\end{document}")
+    write(ms / "main.tex", "% \\usepackage{fontspec}\n" + r"\begin{document}ctex\end{document}")
+    write(ms / "build/main.pdf", "")
+    write(ms / "zh/build/main.pdf", "")
+    write(paper.dir / "letters/cover_letter.pdf", "")
+    write(paper.dir / "reply draft.tex", r"\documentclass{article}\begin{document}Reply.\end{document}")
+    write(paper.dir / "build/reply draft.pdf", "")
+    write(paper.dir / "reply draft.pdf", "")
+    write(paper.dir / "reply draft.synctex.gz", "")
+    client = TestClient(create_app(cfg, paper.id, state), base_url="http://127.0.0.1")
+    preview = client.get(f"/api/papers/{paper.id}/docs/declaration").json()["toml"]
+    assert "builds" in preview and "latexmk -xelatex" in preview
+    assert not (paper.dir / "paper-review.toml").exists()
+    assert cli.main(["init-docs", "--config", str(cfg.path), "--paper", paper.id, "--write"]) == 0
+    assert "builds" in capsys.readouterr().err
+    main = paper.doc()
+    assert main.build_dir == "build" and main.pdf("zh").is_file() and main.pdf("en").is_file()
+    assert main.build["zh"][:2] == ["latexmk", "-xelatex"]
+    assert main.build["en"][:3] == ["latexmk", "-pdf", "-interaction=nonstopmode"]
+    assert all("-outdir=build" in cmd for cmd in main.build.values())
+    for did in ("cover_letter", "reply-draft"):
+        doc = paper.doc(did)
+        assert doc.build_dir == "." and doc.pdf("en").is_file()
+        assert "-outdir=." in doc.build["en"] and doc.build["en"][-1] == Path(doc.en).name
+
+
+def test_init_docs_respects_custom_command_and_directory(sandbox):
+    _, cfg, _ = sandbox
+    paper = cfg.paper("2030-a")
+    write(paper.dir / "paper-review.toml", """
+        [[docs]]
+        id = "main"
+        en = "manuscript-ieee/main.tex"
+        build_dir = "out"
+        build = ["latexmk", "-lualatex", "-outdir=out", "main.tex"]
+    """)
+    write(paper.manuscript / "main.pdf", "")
+    before = paper.doc()
+    write(paper.dir / "paper-review.toml", configmod.declaration_toml(paper))
+    assert paper.doc() == before

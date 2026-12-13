@@ -351,7 +351,7 @@
       const q = url.searchParams;
       const goal = decodeURIComponent(url.hash.slice(1));
       const pid = href.startsWith('#') ? st.pid : (q.get('paper') || st.pid);
-      const doc = href.startsWith('#') ? st.doc : (q.get('doc') || 'main');
+      const doc = href.startsWith('#') ? st.doc : (env.urlDoc(q) || 'main');
       return { app: 'doc', state: { pid, doc, view: st.view }, target: goal };
     }
 
@@ -418,6 +418,7 @@
       if (dirty() && !confirm('切换文档将丢失未保存的修改，仍要切换？')) { ev.target.value = st.doc; return; }
       st.doc = ev.target.value;
       st.anchor = null;
+      env.emit('doc-select');
       host.save();
       load();
     });
@@ -465,9 +466,10 @@
       win,
       showBanner,
       keys: Object.assign({}, ...parts.map((p) => p.keys || {})),
-      // 顶栏用：本窗口的论文、文档、行与阅读进度（没有已读扩展或未载入时为 null）。
+      // 顶栏与底栏用：本窗口的论文、文档、行、阅读进度与字数统计（对应扩展关闭或未载入时为 null）。
       info: () => ({ pid: st.pid, doc: st.doc, name: host.tools.querySelector('.picker-label').textContent, base: st.base, data, rows: data ? data.rows : [],
-        progress: provided.reading && data ? provided.reading.progress() : null }),
+        progress: provided.reading && data ? provided.reading.progress() : null,
+        counts: provided.counts && data ? provided.counts.summary() : null }),
       destroy() { closeUnkMenu(); if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
     };
   }

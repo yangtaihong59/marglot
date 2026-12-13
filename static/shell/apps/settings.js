@@ -15,13 +15,14 @@
     synced: (on) => body.classList.toggle('show-synced', on),
     hlUnread: (on) => body.classList.toggle('hl-unread', on),
   };
-  const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, synced: true, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true, autoCompile: true };
+  const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, wordCount: true, synced: true, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true, autoCompile: true };
   for (const [key, fn] of Object.entries(APPLY)) fn(env.prefs.get(key, DEFAULTS[key]));
 
   function setPref(key, value) {
     env.prefs.set(key, value);
     if (APPLY[key]) APPLY[key](value);
     if (key === 'floats') env.emit('floats', value);   // 文档窗口按新的行顺序重画
+    if (key === 'wordCount') env.emit('docCounts', value);
   }
 
   // ---------------------------------------------------------------- 界面
@@ -46,6 +47,7 @@
       seg('size', '字号', [['s', '小'], ['m', '中'], ['l', '大']]) +
       seg('width', '版心', [['s', '窄'], ['m', '标准'], ['l', '宽']]) + '</div>' +
       '<h4>正文</h4><div class="group">' + check('ids', '段落编号') +
+      (has('word-count') ? check('wordCount', '正文显示字数统计') : '') +
       (has('sync-badges') ? check('synced', '“已同步”标记') : '') +
       (has('floats') ? seg('floats', '图表位置', [['logical', '段落逻辑', '图表放在首次引用它的段落之后（或稿件声明的锚点），不跟随 PDF 版面'],
         ['source', 'LaTeX 源码', '按 LaTeX 源码中的位置']]) : '') + '</div>' +

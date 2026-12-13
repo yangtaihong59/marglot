@@ -101,6 +101,8 @@ marglot list
 marglot serve --paper my-paper --next-free
 ```
 
+Run `marglot init-docs --paper my-paper` to preview the detected PDF directory and build commands for each language. Review them, add `--write` to save the manifest, then run `marglot doctor` to check the configuration.
+
 Marglot stores comments, reading progress, and review rounds in `my-paper/paper-session/review/`. Add `paper-session/` to your repository’s `.gitignore`.
 
 <details>
@@ -151,6 +153,8 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
 </table>
 
 On tablets, the bottom bar shows your reading progress. Use the two buttons on the right to jump to the previous or next unread paragraph. Each window has a ▾ menu and a × close button. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
+
+The document footer shows word and character counts for the text and your selection. You can turn counts off in Settings under Document. With the [evidence plugin](docs/guide/mcp.md#data) enabled, click a linked number in the text or a table to inspect its source and see the recalculated value.
 
 With ▾ in focus, press Enter or Space to open the menu. Use ↑ and ↓ to move between items. Press Esc to close the menu and return focus to ▾.
 

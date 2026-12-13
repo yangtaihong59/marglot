@@ -251,7 +251,10 @@ def test_stdio_session(demo_config, tmp_path):
 
 def test_action_scope(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, state_dir=tmp_path / "state")
-    assert box.argv("system", {"action": "doctor"}) == ["doctor"]
+    assert box.argv("system", {"action": "doctor"}, defaults=False) == ["doctor"]
+    # doctor 还要检查文档清单，须使用 MCP 服务选定的配置。
+    assert box.argv("system", {"action": "doctor"}) == [
+        "doctor", "--config", str(demo_config), "--state-dir", str(tmp_path / "state")]
     assert box.argv("ui", {"action": "close-workspace", "n": 2})[:3] == ["ui", "close-workspace", "2"]
     argv = box.argv("skeleton", {"action": "blind-compare", "paper": "demo", "reader": ["a", "b"]})
     assert argv.count("blind-compare") == 1 and argv.count("--reader") == 2

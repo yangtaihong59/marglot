@@ -9,7 +9,7 @@ Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的�
 对每个不认识的名字，渲染器按层处理，前一层优先：
 
 1. **`[render]`**：论文 `paper-review.toml` 里按名字指定，优先于第 2、3 层；
-2. **内置**：常用命令、书籍类结构（`\chapter`、`\frontmatter`、目录索引等）；
+2. **内置**包括修订标记（`\hl`、`\sout`、`\st`、`\ul`、`\uline`）、算法浮动体（`algorithm`、`algorithm*`）和书籍类结构（`\chapter`、`\frontmatter`、目录索引等）。若高亮只显示文字，先检查旧的 `wrap` 规则是否覆盖了 `hl`。
 3. **模板自动归类**：读论文目录内、被 `\documentclass/\usepackage` 引用的 `.cls/.sty/.cfg`，按定义体归类（只存元数据 → 封面键值；只用认识的命令 → 展开；版式命令 → 忽略或只留最后一个参数；开始代码里有 `\chapter*` 之类 → 标题环境；其余环境 → 透明包装）。导言区自己的 `\newcommand/\newenvironment` 照定义展开；
 4. **兜底**：只显示文字，加一个可点的淡色标记，并计入未识别统计。
 
@@ -17,7 +17,7 @@ Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的�
 
 ## 闭环
 
-1. **编译**：`python -m marglot rebuild --paper P --compile`（有虚线编号 = `.aux` 缺标签 = 没编译或 `build_dir` 与 `-outdir` 不一致，先编译；`rebuild --all` 含补充材料）。
+1. **编译与解析**。先用 `doctor` 核对编译配置。启用 `builds` 且已核对命令后运行 `python -m marglot rebuild --paper P --compile`。若由外部工具编译，去掉 `--compile`。加 `--all` 可含补充材料。出现虚线编号时核对 `.aux` 中的标签和 `build_dir` 与 `-outdir` 是否一致。
 2. **列清单**：
 
    ```bash

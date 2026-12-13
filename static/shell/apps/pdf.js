@@ -434,7 +434,12 @@
       const sameFile = P.shown.split('|').slice(0, 3).join('|') === key.split('|').slice(0, 3).join('|');
       const restorePage = !P.shown && P.page;   // 窗口恢复时回到记住的页
       P.shown = key;
-      await ensureViewer();
+      try {
+        await ensureViewer();
+      } catch (err) {
+        setStatus(`阅读器初始化失败：${err.message || err}`);
+        return;
+      }
       const keep = sameFile && V.pdf ? { top: scroll.scrollTop, left: scroll.scrollLeft } : null;
       if (!V.pdf) setStatus('正在载入…');
       const task = V.lib.getDocument({ url: new URL(rawUrl(f), document.baseURI).href, isEvalSupported: false, enableXfa: false });

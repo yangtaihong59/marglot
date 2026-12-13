@@ -230,7 +230,11 @@ TEXT_STYLE = {
     "textsc": ("span", {"class": "sc"}),
     "textsf": ("span", {"class": "sf"}),
     "underline": ("u", {}),
+    "ul": ("u", {}),
     "uline": ("u", {}),
+    "hl": ("mark", {"class": "hl"}),
+    "sout": ("s", {}),
+    "st": ("s", {}),
     "textsuperscript": ("sup", {}),
     "textsubscript": ("sub", {}),
     "textrm": None,
@@ -243,6 +247,7 @@ TEXT_STYLE = {
     "textcircled": ("span", {"class": "circled"}),
     "fbox": ("span", {"class": "fbox"}),
     "MakeUppercase": ("span", {"class": "upper"}),
+    "MakeLowercase": ("span", {"class": "lower"}),
     "uppercase": ("span", {"class": "upper"}),
     "IEEEmembership": ("span", {"class": "member"}),
     "IEEEauthorblockN": None,
@@ -268,6 +273,7 @@ DECLARATIONS = {
     "mdseries": None,
 }
 IGNORE0 = {
+    "expandafter", "hrulefill",
     "centering", "raggedright", "raggedleft", "noindent", "indent", "tiny", "scriptsize", "footnotesize", "small",
     "normalsize", "large", "Large", "LARGE", "huge", "Huge", "relax", "null", "leavevmode", "protect", "nobreak",
     "allowbreak", "hfil", "vfill", "vfil", "smallskip", "medskip", "bigskip", "maketitle", "arraybackslash",
@@ -558,6 +564,9 @@ class Renderer:
 
     # -- 名称 ----------------------------------------------------------------
     def caption_label(self, kind: str, number: str) -> str:
+        if kind == "algorithm":
+            name = "算法" if self.lang == "zh" else "Algorithm"
+            return f"{name} {number}"
         if kind == "table":
             name = self.names.get("table", "TABLE")
             return f"{name} {number}"
@@ -1246,6 +1255,15 @@ class Parser:
         self.r.counters[self.take().strip()] = 0
         self.take_optional()
 
+    def c_romannumeral(self, out, name, star, start):
+        # 只换算常见的整数写法；其他表达式交回正文解析，不展开 TeX 编程原语。
+        match = re.match(r"(?:\{(\d{1,4})\}|(\d{1,4})(?!\d))", self.src[self.pos:])
+        if match:
+            self.pos += match.end()
+            value = int(match[1] or match[2])
+            if value:
+                self.emit(out, roman(value).lower())
+
     def c_arabic(self, out, name, star, start):
         value = self.r.counters[self.take().strip()]
         text = {"arabic": str, "roman": lambda n: roman(n).lower(), "Roman": roman,
@@ -1374,10 +1392,10 @@ class Parser:
             text = f"({text})"
         prefix = ""
         if name in ("autoref", "cref", "Cref", "Autoref"):
-            prefix = {"figure": "Fig. ", "table": "Table ", "equation": "Eq. ", "section": "Sec. ",
+            prefix = {"figure": "Fig. ", "table": "Table ", "algorithm": "Algorithm ", "equation": "Eq. ", "section": "Sec. ",
                       "subsection": "Sec. ", "subsubsection": "Sec. "}.get(resolved.kind, "")
             if self.r.lang == "zh":
-                prefix = {"figure": "图 ", "table": "表 ", "equation": "式 ", "section": "第 ",
+                prefix = {"figure": "图 ", "table": "表 ", "algorithm": "算法 ", "equation": "式 ", "section": "第 ",
                           "subsection": "第 "}.get(resolved.kind, "")
         if resolved.external:
             # xr 外部文档的标签：登记过的文档可点过去（整页跳转到那个文档的锚点），否则只显示编号。
@@ -1818,7 +1836,7 @@ class Parser:
 
     def float_env(self, out, env, body, closed, virtual, parts) -> None:
         r = self.r
-        kind = "table" if env.startswith("table") else "figure"
+        kind = env.rstrip("*") if env.startswith(("table", "algorithm")) else "figure"
         wide = env.endswith("*")
         label = None
         cap = re.search(r"\\caption\b", body)
@@ -2065,22 +2083,32 @@ def match_bracket_safe(spec: str, j: int) -> int:
     return end + 1 if end >= 0 else len(spec)
 
 
-def expand_table_data(parser: Parser, body: str) -> str:
-    def replace(match: re.Match) -> str:
-        key = (match[1].strip(), match[2].strip())
-        data = parser.r.tables.get(key)
-        if data is None:
-            parser.r.warnings.append({"code": "undefined_table_data", "lang": parser.r.lang, "key": "/".join(key)})
-            return match[0]
-        return data
+TD_KEYS = r"\s*\{([^{}]+)\}\s*\{([^{}]+)\}"
 
-    return re.sub(r"\\TD\s*\{([^{}]+)\}\s*\{([^{}]+)\}", replace, body)
+
+def table_cells(parser: Parser, row: str):
+    """先按原稿分格，再展开共享行。保留每个生成格所属的表键和行键。"""
+    for cell in split_top_level(row, "&"):
+        keys = []
+
+        def replace(match: re.Match) -> str:
+            key = (match[1].strip(), match[2].strip())
+            data = parser.r.tables.get(key)
+            if data is None:
+                parser.r.warnings.append({"code": "undefined_table_data", "lang": parser.r.lang, "key": "/".join(key)})
+                return match[0]
+            keys.append(key)
+            return data
+
+        expanded = re.sub(r"\\TD" + TD_KEYS, replace, cell)
+        parts = split_top_level(expanded, "&") if keys else [cell]
+        for part in parts:
+            yield part, keys[0] if len(keys) == 1 else None
 
 
 def build_table(parser: Parser, spec: str, body: str) -> Node | None:
     r = parser.r
     cols = parse_colspec(spec)
-    body = expand_table_data(parser, body)
     # 表体中可能出现 \TD 之外的宏（如 \Lmm）；单元格渲染时再展开。
     segments = split_top_level(body, r"\\")
     rows: list[dict] = []
@@ -2115,10 +2143,9 @@ def build_table(parser: Parser, spec: str, body: str) -> Node | None:
     html_rows = []
     ncols = max(len(cols), 1)
     for index, row in enumerate(rows):
-        cells_src = split_top_level(row["text"], "&")
         cells = []
         col = 0
-        for cell_src in cells_src:
+        for cell_src, td in table_cells(parser, row["text"]):
             while covered.get(col, 0) > 0:
                 covered[col] -= 1
                 col += 1
@@ -2149,6 +2176,8 @@ def build_table(parser: Parser, spec: str, body: str) -> Node | None:
                 cell = content + cell[j:]
             children = r.inline(cell)
             attrs = {"class": f"al-{align}"}
+            if td:
+                attrs.update({"data-td-table": td[0], "data-td-row": td[1]})
             if colspan > 1:
                 attrs["colspan"] = str(colspan)
             if rowspan > 1:

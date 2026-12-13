@@ -21,6 +21,7 @@ from pathlib import Path
 import shutil
 
 from ... import tools
+from .bindings import positions
 from .evidence import _loose, cite_commands, flatten_html, quote_key
 
 SENTENCE_END = {"zh": "。！？；", "en": ""}  # 分号也切：前后两半常引不同文献
@@ -438,3 +439,29 @@ class References:
 
     def sources(self, keys: list[str]) -> list[dict]:
         return [self.source(k) for k in keys]
+
+
+def data_index(bindings, claims, lang, para=None, status=None):
+    """当前文档数字目录。已失锚的绑定单独列出，不能随原数字一起消失。"""
+    from .bindings import data_items
+
+    by_id = {}
+    for claim in claims:
+        if claim.get("doc", "main") != bindings.doc:
+            continue
+        items = data_items(claim)
+        if items:
+            checked = bindings.check(claim)
+            state = "stale" if not checked["ok"] else "preview" if checked["preview"] else "bound"
+            for item in items:
+                for use in item["uses"]:
+                    if use["lang"] == lang:
+                        by_id[use["id"]] = dict(use, claim=claim["id"], ref=item["ref"], status=state)
+    for pos in positions(bindings.rows, bindings.doc, lang, para):
+        bound = by_id.pop(pos["id"], {})
+        entry = {"status": "unbound", **bound, **pos}
+        if not status or entry["status"] == status:
+            yield entry
+    for entry in by_id.values():
+        if (not para or entry["para"] == para) and (not status or status == entry["status"]):
+            yield entry

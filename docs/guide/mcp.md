@@ -51,7 +51,7 @@ env = { PYTHONPATH = "/path/to/marglot" }
 ## 命令与工具
 
 升级后更新客户端白名单、提示模板、skill 和结果解析器，再重连刷新清单。旧名称没有别名。
-author 预设有 9 个领域、61 个业务动作，basic 少 evidence 和 style。CLI 仍用原命令。
+author 预设有 9 个领域、66 个业务动作，basic 少 evidence 和 style。CLI 仍用原命令。
 
 | 旧 MCP 名 | 领域 | action |
 |---|---|---|
@@ -115,6 +115,37 @@ python -m marglot style add --paper P --scope paper --rev 0 --text "比较时先
 ## 证据核验
 
 从 `evidence(action="list",paper=P,doc="main",blind=true,unsigned_by=M,json=true)` 的 paras 选段，传 para 后从 claims 选编号。回放 nextSteps，用相同的 doc 和 blind 按 claim 读原件。按原 PDF 核验并复查完整哈希再签。附录显式传 doc="supp"。来源预览不带 write 或 pdf_search。笔记按键只读取 `action="refnote",op="list",key=K`，默认 show 在缺篇时会写模板。
+
+### 正文与表格的数据来源 {#data}
+
+启用 `evidence` 和 `evidence-ui` 后，用 `python -m marglot evidence 动作 --paper demo` 或 `evidence(action="动作",paper="demo")`。论文内的 `evidence/data/ID.json` 保存节点，`claims/` 保存用法。无需改 TeX。数据文件和代码仓库在外部，本机 `$XDG_CONFIG_HOME/marglot/roots.toml`（默认 `~/.config/marglot/roots.toml`）按论文 ID 配置，例如
+
+```toml
+[demo]
+exp = "/path/to/results"
+code = "/path/to/code"
+```
+
+| 动作 | 用法 |
+|---|---|
+| `data-list` | 默认中文 main 的段目录。按 `--doc supp --lang zh --para 段号` 查看位置 ID、引文、列和分量。`--status` 可选 `unbound`、`bound`、`preview`、`stale`。`blocking` 统计筛选范围内未登记、预览或失效的位置。 |
+| `data-show` | `--id ID` 读单项、完整 rev 和一层输入。`--used-by` 反查直接、间接引用它的主张。 |
+| `data-put` | `--file node.json` 预检一项，先登记上游。加 `--write` 写入，更新另传 `--hash 旧rev`。省略 id 时自动分配。 |
+| `data-bind` | `--file bind.json` 预检一个数或一格。加 `--write` 生成主张。重绑传 `--claim C --hash 旧主张哈希`。 |
+| `data-check` | `--id ID` 只查数据项。`--claim C` 再核对稿件，追加工具记录须同时传 `--write`。复核失败返回非零。 |
+
+五个动作始终限制 32 KiB，列表默认 20 项，`--limit` 最多 50，用 `--offset` 翻页。MCP 参数名用下划线，如 `used_by=true`。先看目录，再按 `nextSteps` 读取。下面三行分别是两个节点和一个绑定的独立文件，替换 SHA 和位置 ID 后使用。
+
+```jsonl
+{"kind":"file","id":"scores","root":"exp","rel":"scores.csv","sha256":"完整64位小写十六进制","format":"csv","access":"private"}
+{"kind":"value","id":"rate","metric":"成功率","scope":{"stage":"formal","model":"A"},"unit":"1","value":"0.731","op":"select","inputs":[{"ref":"scores","where":{"model":"A"},"column":"rate","rows":1}]}
+{"statement":"模型 A 的成功率为 73.1%","bindings":[{"position":"位置ID","ref":"rate"}]}
+```
+
+- CSV 的 `where` 为列名与精确值，`column` 取唯一行中的数，JSON 用 `pointer` 取数。也可引用 value 做 `sum`、`mean`、`min`、`max`。`count_eq` 在各输入内用 `rows` 指定预期行数，在 `params` 中用 `uniqueBy` 跨文件去重检查、`require` 检查口径、`column` 与 `equals` 计数。`count_below_median` 按 `group` 分组和 `key` 标识成员，对 `column` 比较 `mean` 与 `median` 两组的均值和中位数，组内用 `prefix`、`size` 和可选的 `where` 选样。
+- 文件可用 `producer` 指向 `kind=run` 的节点。登记 `root`、`dir`、上游 `inputs` 和 `steps`。每步写 `repo` 别名、完整 `commit`、相对 `script`、`sha256` 与 `argv`。可用 `manifest` 的 `rel`（相对于数据根）与 `sha256` 固定运行清单。核对目录、清单、指定提交和脚本字节，不执行命令。换盘只改本机映射，随后重验。
+- 默认精确比较。浮点可预先声明 `atol` 和 `rtol`，绝对差上限为 `atol + rtol × abs(登记值)`。计数须精确。按稿件精度四舍五入，绑定可指定正数 `scale`，百分号默认乘 100（单位已是 % 时乘 1）。
+- 点文中数字或复合格看来源，展开查看选择器、口径和哈希。作者按用途确认、存疑或撤销。登记变化、文件不符、离线或定位冲突会阻止旧确认生效。重读并人工核对后再更新。工具通过只说明所列层级一致，预览值（`scope.stage=preview`）、未登记和断链须在发布前处理。
 
 ## 遥控页面 {#ui}
 

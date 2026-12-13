@@ -49,6 +49,37 @@ def test_doctor_json_with_everything_present(tmp_path, monkeypatch, capsys):
     assert rows["git"]["required"] and not rows["latexmk"]["required"]
 
 
+def test_doctor_checks_build_config_without_changing_pdf_lookup(tmp_path, monkeypatch, capsys):
+    from marglot.ext.pdf_view import pdf_path
+
+    monkeypatch.setenv("PATH", fake_path(tmp_path, FAKE_COMMANDS))
+    cfg = tmp_path / "marglot.toml"
+    cfg.write_text("", encoding="utf-8")
+    paper = tmp_path / "sample"
+    paper.mkdir()
+    (paper / "answer.tex").write_text(r"\documentclass{article}", encoding="utf-8")
+    (paper / "answer.pdf").touch()
+    path = paper / "paper-review.toml"
+    source = '[[docs]]\nid = "reply"\nen = "answer.tex"\n'
+    path.write_text(source + 'build = "latexmk answer.tex"\n', encoding="utf-8")
+    code, out = run_doctor(capsys, "--config", str(cfg))
+    assert code == 0 and 'sample/reply.en 找不到 build/answer.pdf' in out and 'build_dir = "."' in out
+    assert '未启用 builds' in out and '[plugins]' in out and 'enable 列表中加入 "builds"' in out
+    assert pdf_path(configmod.load(cfg).paper("sample").doc(), "en") is None
+
+    cfg.write_text('[plugins]\nenable = ["builds"]\n', encoding="utf-8")
+    path.write_text(source, encoding="utf-8")
+    code, out = run_doctor(capsys, "--config", str(cfg), "--json")
+    hints = json.loads(out)["hints"]
+    assert code == 0 and len(hints) == 2
+    assert '已启用 builds，但缺少 build' in hints[1] and 'build = { en = "latexmk -pdf' in hints[1]
+    assert "-outdir=. answer.tex" in hints[1] and path.read_text(encoding="utf-8") == source
+    path.write_text(source + 'build_dir = "."\nbuild = "latexmk answer.tex"\n', encoding="utf-8")
+    code, out = run_doctor(capsys, "--config", str(cfg), "--json")
+    assert code == 0 and json.loads(out)["hints"] == []
+    assert pdf_path(configmod.load(cfg).paper("sample").doc(), "en") == paper / "answer.pdf"
+
+
 def test_doctor_missing_required_command_fails(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PATH", fake_path(tmp_path, ()))  # 空 PATH：git 与全部可选命令都缺
     code, out = run_doctor(capsys, "--json")

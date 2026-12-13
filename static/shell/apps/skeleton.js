@@ -49,6 +49,7 @@
     return cache.get(key);
   }
   const BLIND_LANG = { zh: '中文', en: '英文' };
+  const OTHER = { zh: 'en', en: 'zh' };
   const BLIND_PREF = 'plugin:skeleton:blind';
   async function fetchBlind(pid, doc, lang) {
     const q = `papers/${encodeURIComponent(pid)}/skeleton/blind?doc=${encodeURIComponent(doc)}&lang=${lang}`;
@@ -190,7 +191,7 @@
     let data = null;
     let story = null;
     let blindReports = {};
-    let blindLang = 'zh';
+    let blindLang;
     let blindOn = env.prefs.get(BLIND_PREF, false);
     let loadId = 0;
     let claimsByKey = new Map();
@@ -240,7 +241,8 @@
       if (!src || !previous || docKey() !== foldsFor) {
         data = story = null;
         blindReports = {};
-        blindLang = 'zh';
+        const view = src?.win?.view ?? env.prefs.get('view', 'dual');
+        blindLang = view === 'en' ? 'en' : 'zh';
         clearStory();
         legend.replaceChildren();
         host.tools.replaceChildren();
@@ -267,7 +269,9 @@
           if (id !== loadId) return;
           const before = blindReport();
           blindReports[lang] = report;
-          if (!blindReports[blindLang]) blindLang = blindReports.zh || !blindReports.en ? 'zh' : 'en';
+          // 首选报告还在请求时是 undefined，确认缺失（null）才改用另一份。
+          const other = OTHER[blindLang];
+          if (blindReports[blindLang] === null && blindReports[other]) blindLang = other;
           if (data?.skeleton && before !== blindReport() && tab !== 'story') render();
         });
       }
@@ -406,8 +410,7 @@
         env.prefs.set('plugin:skeleton:annotations', showAnn);
         app.classList.toggle('ann', showAnn);
       });
-      const langs = Object.keys(BLIND_LANG).filter((lang) => blindReports[lang]);
-      if (!langs.length) {
+      if (!blindReports[blindLang]) {
         items.push({ info: Object.keys(blindReports).length < 2 ? '正在载入盲读报告…' : '暂无盲读报告。可用 skeleton blind-compare --reader reader.json 生成后重新载入。' });
       } else {
         toggle('盲读对照 · ' + BLIND_LANG[blindLang], blindOn, () => {
@@ -416,8 +419,8 @@
           if (onlyIssues) mindView = null;
           render();
         });
-        if (langs.length === 2) {
-          const other = blindLang === 'zh' ? 'en' : 'zh';
+        const other = OTHER[blindLang];
+        if (blindReports[other]) {
           items.push({ label: '切换到' + BLIND_LANG[other] + '盲读', run() { blindLang = other; render(); } });
         }
       }

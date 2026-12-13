@@ -38,6 +38,8 @@ EVIDENCE = Plugin(
     name="evidence", version="1", default=False, summary="证据与双重核实：主张库、AI 签名、作者确认的接口与命令行",
     setup=_setup_backend, requires=("source-latex",),
     capabilities=("write:<论文>/evidence/attestations.jsonl（作者确认，只追加）",
+                  "read:roots.toml 映射的数据文件和固定提交（经 gitinfo 只读查询）",
+                  "write:<论文>/evidence/data/（仅命令行）",
                   "write:<论文>/evidence/claims/（仅命令行）",
                   "exec:pdftotext、pdftoppm（仅命令行 check/crop/extract）"),
 )

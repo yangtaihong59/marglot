@@ -282,7 +282,7 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 
 | 插件 | 前端 |
 |---|---|
-| katex、figures、floats、sync-badges、diff-view、reading-progress | 文档扩展 `ext/*.js`：公式、PDF 插图懒加载、“PDF 中位于…”说明、同步徽标、改动徽标与段内对比 / 对比基准 / 改动筛选 / 批注改前改后、已读与读后对比 / 未读跳转 / 顶栏进度 |
+| katex、figures、floats、sync-badges、diff-view、reading-progress、word-count | 文档扩展 `ext/*.js`：公式、PDF 插图懒加载、“PDF 中位于…”说明、同步徽标、改动徽标与段内对比 / 对比基准 / 改动筛选 / 批注改前改后、已读与读后对比 / 未读跳转 / 顶栏进度、正文词数与字符数统计 |
 | toc、rail、pdf-view、evidence-ui | 应用“目录”“批注”“PDF”“证据”（`apps/*.js`；PDF 与证据另带文档扩展：按句定位、`f`；主张标记、证据筛选、`e` / Shift+E、顶栏“证据 n”） |
 | builds、pages、init-docs | 应用“文档管理”里的构建、页数、清单声明；顶栏页数胶囊 |
 | drafts | 壳级服务 `drafts.js`（离线暂存、顶栏“待发送”） |

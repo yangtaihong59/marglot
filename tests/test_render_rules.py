@@ -6,6 +6,7 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from marglot import config as configmod
@@ -38,6 +39,52 @@ def headings(rendered) -> list[tuple[str, str, str]]:
 
 def html_of(rendered) -> str:
     return "\n".join(i.html for i in rendered.items)
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    (r"\hl{new \emph{words}}", '<mark class="hl">new <em>words</em></mark>'),
+    (r"\sout{old}", "<s>old</s>"),
+    (r"\st{old}", "<s>old</s>"),
+    (r"\ul{line}", "<u>line</u>"),
+    (r"\uline{line}", "<u>line</u>"),
+    (r"\textcolor{red}{text}", '<span style="color:#c0392b">text</span>'),
+    (r"\colorbox{yellow}{text}", '<span class="colorbox">text</span>'),
+    (r"\MakeLowercase{AbC}", '<span class="lower">AbC</span>'),
+    (r"\MakeUppercase{AbC}", '<span class="upper">AbC</span>'),
+    (r"\romannumeral 14, \romannumeral{9}", "xiv, ix"),
+    (r"A\hrulefill{}B", "AB"),
+    (r"\expandafter\textbf{kept}", "<strong>kept</strong>"),
+])
+def test_builtin_revision_commands(source, expected):
+    r = renderer()
+    assert to_html(r.render_block(source, []).nodes) == f"<p>{expected}</p>"
+    assert not r.unknown and not r.unknown_envs
+
+
+def test_algorithm_floats_and_render_overrides(tmp_path):
+    write(tmp_path / "main.tex", r"""
+        \documentclass{article}
+        \begin{document}
+        %%¶ a
+        \begin{algorithm}[H]\caption{First}\label{alg:a}\hl{Step one}\end{algorithm}
+        %%¶ b
+        \begin{algorithm*}[t]\caption{Next}\label{alg:b}Step two\end{algorithm*}
+        %%¶ c
+        \begin{figure}\caption{Result}\end{figure}
+        \end{document}
+        """)
+    _, rendered = build(tmp_path)
+    html = html_of(rendered)
+    assert '<figure class="float algorithm">' in html and '<figure class="float algorithm wide">' in html
+    assert "Algorithm 1</span> First" in html and "Algorithm 2</span> Next" in html
+    assert "Figure 1</span> Result" in html and "[H]" not in html
+    assert rendered.renderer.source_labels["alg:b"] == ("2", "algorithm")
+    assert not rendered.renderer.unknown and not rendered.renderer.unknown_envs
+
+    _, custom = build(tmp_path, {"wrap": ["hl"], "box": ["algorithm"], "drop": ["algorithm*"]})
+    html = html_of(custom)
+    assert 'class="r-box"' in html and "Step one" in html and "<mark" not in html and "Step two" not in html
+    assert not custom.renderer.unknown and not custom.renderer.unknown_envs
 
 
 # ---------------------------------------------------------------------------

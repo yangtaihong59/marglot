@@ -68,7 +68,7 @@ onboard number <论文> --write    # 写入；写完自动 verify
 
 - 只处理“结构文件”：主文件 `\begin{document}` 之后的正文，以及沿 `\input` 引入的 `sections/`、`supp/` 下的文件、含 `%%¶` 或章节命令的文件、独占一行的 `\input`；`shared/` 与浮动体/表格里的 `\input` 不编。`\begin{document}` 之前、`\end{document}` 之后不插入。
 - 空行分段：花括号与环境（含 `figure/table/itemize/verbatim` 等）内部的空行不切；环境内部、`%` 注释、verbatim 内都不插入。
-- 一个浮动体（`figure`、`table` 及 `*` 版本）整体一块；`equation/align/\[…\]` 等 display 数学独立成段时并入上一段，不单独切。
+- 一个浮动体（`figure`、`table`、`algorithm` 及 `*` 版本）整体一块。`equation/align/\[…\]` 等 display 数学独立成段时并入上一段，不单独切。
 - 章节标题（连同 `\label`）不单独成块，与其后的第一段合并，编号行放在标题前；文件末尾孤立的标题不编。
 - 只有注释、`\maketitle`、`\bibliography`、`\newcommand` 之类不可见内容的段不编。`abstract`、`IEEEkeywords` 环境内的段落单独编号（编号行放在 `\begin{…}` 之后）。
 - 已有 `%%¶` 的文件整体跳过并报告；已用过的 id 不会重用。
@@ -93,12 +93,15 @@ onboard verify <论文>
 
 ```bash
 cd /path/to/marglot
-python -m marglot init-docs --paper <论文> [--repo <仓库>] --write      # 生成 paper-review.toml（先不带 --write 看一眼）
-# 编辑 paper-review.toml：把 build 一行取消注释并写成实际编译命令，见下
-python -m marglot rebuild --paper <论文> [--repo <仓库>] --compile      # 编译并解析；加 --all 含补充材料
+python -m marglot init-docs --paper <论文> [--repo <仓库>]          # 预览
+python -m marglot init-docs --paper <论文> [--repo <仓库>] --write  # 核对后写入
+python -m marglot doctor [--repo <仓库>]                          # 检查 PDF 位置和编译配置
+python -m marglot rebuild --paper <论文> [--repo <仓库>] --all      # 启用编译后可加 --compile
 ```
 
-`build` 命令在主文件所在目录运行、不经 shell，需启用 `builds` 插件。例：中文 `build = { zh = "latexmk -xelatex -outdir=build -interaction=nonstopmode main.tex", en = "latexmk -outdir=build -interaction=nonstopmode main.tex" }`，同时 `build_dir = "build"`（与 `-outdir` 一致）。
+`init-docs` 会生成每份文档的 `build_dir` 和分语言的 `build` 命令。核对正文、补充材料和回复稿各自的同名 PDF 在 `build/` 还是主文件旁（`build_dir = "."`）。中英文共用一个相对目录，优先选有更多 PDF 的位置，同数时优先有 SyncTeX 的位置。`-outdir` 应与 `build_dir` 一致。主文件导言区直接加载 `ctex`、`xeCJK`、`fontspec` 时选 `latexmk -xelatex`，其余选 `latexmk -pdf`。若由模板间接加载，请人工核对引擎。已有清单时按 `doctor` 提示逐项修正，保留手写配置。
+
+基础预设默认关闭 `builds` 和 `block-edit`。前者执行本机命令，后者写入源码。只在信任稿件并核对命令后，按需把插件名加入服务配置的 `[plugins]` 下的 `enable` 列表，重启服务。各命令使用与服务相同的 `--config` 和 `--repo`。
 
 然后：
 

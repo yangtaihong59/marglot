@@ -21,7 +21,7 @@ from . import diff as diffmod
 from .auxdata import AuxData, parse_aux, parse_bbl, parse_bib_titles
 from .macros import Macro, UserEnv, parse_definitions, parse_env_aliases, parse_user_envs
 from .rules import RenderRules, user_rules
-from .render import BibResolver, BlockRender, Node, RefResolver, Renderer, anchor_id, has_visible_content, to_html, visible_text
+from .render import TD_KEYS, BibResolver, BlockRender, Node, RefResolver, Renderer, anchor_id, has_visible_content, to_html, visible_text
 from .structure import Block, Heading, LangWalk, preamble_sources, walk_language
 from .texutil import TexError, fingerprint, match_brace, toc_title_source, uncomment
 
@@ -58,7 +58,7 @@ class LangEnv:
 def parse_tddefs(text: str) -> dict[tuple[str, str], str]:
     rows = {}
     text = uncomment(text)
-    for match in re.finditer(r"\\TDdef\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{", text):
+    for match in re.finditer(r"\\TDdef" + TD_KEYS + r"\s*\{", text):
         try:
             end = match_brace(text, match.end() - 1)
         except TexError:
@@ -272,6 +272,8 @@ def classify(zh: Item | None, en: Item | None) -> tuple[str, bool]:
         kind = "figure"
     elif "float-table" in flags:
         kind = "table"
+    elif "float-algorithm" in flags:
+        kind = "algorithm"
     elif "float-part" in flags or any(e.name in ("table", "table*", "figure", "figure*") for e in env):
         kind = "float-part"
     elif "title" in flags:

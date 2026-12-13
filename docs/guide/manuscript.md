@@ -75,7 +75,7 @@ root = "manuscript"         # 相对论文目录
 zh = "zh/main.tex"          # 主文件，相对 root；zh / en 可只写一侧
 en = "main.tex"
 build_dir = "build"         # .aux/.bbl/.pdf 在 <主文件所在目录>/<build_dir>/ 下
-build = { zh = "latexmk main.tex", en = "latexmk main.tex" }   # 可选，需启用 builds 插件
+build = { zh = "latexmk -xelatex -interaction=nonstopmode -synctex=1 -outdir=build main.tex", en = "latexmk -pdf -interaction=nonstopmode -synctex=1 -outdir=build main.tex" }
 sync = true                 # 参与中英同步检查（只对两种语言都有的文档有效）
 page_limit = 12             # 可选：页数上限
 
@@ -85,6 +85,8 @@ name = "审稿回复"
 kind = "response"
 root = "letters"
 en = "response.tex"
+build_dir = "."             # 回复稿的 PDF 与 response.tex 放在一起
+build = { en = "latexmk -pdf -interaction=nonstopmode -synctex=1 -outdir=. response.tex" }
 ```
 
 不想手写时，用 `init-docs` 生成：
@@ -93,6 +95,12 @@ en = "response.tex"
 python -m marglot init-docs --paper my-paper            # 打印推测出的清单
 python -m marglot init-docs --paper my-paper --write    # 写入 paper-review.toml
 ```
+
+`init-docs` 会逐份检查主文件旁和 `build/` 下的同名 PDF。双语文档共用一个 `build_dir`，优先选包含更多语言版本 PDF 的目录，数量相同时优先选配有同名 `.synctex.gz` 的目录。若仍相同或尚未编译，沿用原目录（默认 `build`）。中英文产物分散在两种位置时，核对生成的目录后把两侧都编到各自主文件下的相同相对位置。
+
+每种语言单独选引擎。主文件导言区直接使用 `ctex` 文档类或宏包、`xeCJK`、`fontspec` 时生成 `latexmk -xelatex`，其余生成 `latexmk -pdf`。命令包含 `-interaction=nonstopmode`、`-synctex=1` 和与 `build_dir` 一致的 `-outdir`。模板间接加载宏包时请核对引擎。已有的编译命令会保留。
+
+用 `marglot doctor` 检查 PDF 位置、编译命令和插件是否匹配，`--json` 结果中的 `hints` 列出修改建议。生成清单和检查配置都不会编译，也不会启用插件。需要编译时见[常见问题](./quick-start#faq)。
 
 **没有声明文件时**，Marglot 会自动猜：稿件目录里的 `main.tex`、`supplementary.tex`（中文版在 `zh/` 下同名），以及论文目录里文件名含 cover、response、rebuttal、reply、letter、appendix、attach，且含 `\begin{document}` 的 `.tex`（中文版放在同级 `zh/`，或文件名带 `_zh` / `-zh`）。`archive/`、`materials/`、`video/` 等目录不会被搜索。猜出来的清单在“设置 → 信息 → 文档与构建”里标“自动识别”；声明文件有错时也会退回猜测，并显示原因。
 

@@ -358,7 +358,9 @@ def para_texts(rows: list[dict]) -> dict[str, dict[str, str]]:
 class EvidenceStore:
     """一篇论文的证据库。root = <论文>/evidence；media = <论文>/paper-session/evidence；pdf_base = 论文目录（只读）。"""
 
-    def __init__(self, paper_dir: Path, pdf_base: Path | None = None):
+    def __init__(self, paper_dir: Path, pdf_base: Path | None = None, *, paper_id=None, read_rows=None):
+        self.paper_id = paper_id or paper_dir.name
+        self.read_rows = read_rows
         self.paper_dir = paper_dir.resolve()
         self.root = self.paper_dir / "evidence"
         self.claims_dir = self.root / "claims"
@@ -417,32 +419,39 @@ class EvidenceStore:
     def save_claims(self, claims: list[dict], by: str = "") -> list[str]:
         """新增（无 id）或覆盖（有 id）主张；先全部校验再写。返回 id 列表。"""
         with self.locked():
-            self.claims_dir.mkdir(parents=True, exist_ok=True)
-            existing = [int(p.stem[1:]) for p in self.claims_dir.glob("c*.json") if CLAIM_ID.match(p.stem)]
-            next_no = max(existing, default=0) + 1
-            prepared = []
-            for claim in claims:
-                claim = dict(claim)
-                claim.setdefault("schema", SCHEMA)
-                if not claim.get("id"):
-                    claim["id"] = f"c{next_no:04d}"
-                    next_no += 1
-                    claim.setdefault("created", {"by": by, "at": now()})
-                else:
-                    claim["updated"] = {"by": by, "at": now()}
-                validate_claim(claim)
-                self.check_paths(claim)
-                prepared.append(claim)
-            for claim in prepared:
-                atomic_write(self.claims_dir / f"{claim['id']}.json",
-                             json.dumps(claim, ensure_ascii=False, indent=2) + "\n")
-            return [c["id"] for c in prepared]
+            return self.save_locked(claims, by)
+
+    def save_locked(self, claims, by):
+        self.claims_dir.mkdir(parents=True, exist_ok=True)
+        existing = [int(p.stem[1:]) for p in self.claims_dir.glob("c*.json") if CLAIM_ID.match(p.stem)]
+        next_no = max(existing, default=0) + 1
+        prepared = []
+        for claim in claims:
+            claim = dict(claim)
+            claim.setdefault("schema", SCHEMA)
+            if not claim.get("id"):
+                claim["id"] = f"c{next_no:04d}"
+                next_no += 1
+                claim.setdefault("created", {"by": by, "at": now()})
+            else:
+                claim["updated"] = {"by": by, "at": now()}
+            validate_claim(claim)
+            self.check_paths(claim)
+            prepared.append(claim)
+        for claim in prepared:
+            atomic_write(self.claims_dir / f"{claim['id']}.json",
+                         json.dumps(claim, ensure_ascii=False, indent=2) + "\n")
+        return [c["id"] for c in prepared]
 
     def append(self, records: list[dict]) -> list[dict]:
         """校验后追加核实记录（整批校验，任何一条不合法则不写）。hash 必须等于主张的当前哈希。"""
+        from .bindings import Bindings, data_items
+
         with self.locked():
             current: dict[str, str] = {}
             english: dict[str, str] = {}
+            bindings = {}
+            checks = {}
             ready = []
             for rec in records:
                 rec = {k: v for k, v in rec.items() if v not in (None, "")}
@@ -451,6 +460,11 @@ class EvidenceStore:
                     claim = self.claim(cid)
                     current[cid] = content_hash(claim)
                     english[cid] = en_hash(claim)
+                    if data_items(claim):
+                        doc = claim.get("doc", "main")
+                        if doc not in bindings:
+                            bindings[doc] = Bindings(self, self.read_rows(doc) if self.read_rows else None, doc)
+                        checks[cid] = bindings[doc].check(claim)
                 kind = rec.get("kind")
                 if kind not in VERDICTS:
                     raise EvidenceError(f"kind 只能是 ai / tool / author：{kind}")
@@ -465,6 +479,10 @@ class EvidenceStore:
                     raise EvidenceError(f"{cid}：AI 签名必须写 reason")
                 if kind == "tool" and not rec.get("tool"):
                     raise EvidenceError(f"{cid}：机械检查必须写 tool")
+                if cid in checks:
+                    check = checks[cid]
+                    if not check["ok"] and rec["verdict"] in ("support", "confirm", "pass"):
+                        raise EvidenceError(check["reason"])
                 rec.setdefault("at", now())
                 rec["hash_v"] = HASH_VERSION
                 rec["en_hash"] = english[cid]  # 签名时的英文引文；之后英文变了只提示，不失效
@@ -545,6 +563,12 @@ def validate_claim(claim: dict) -> None:
     for n, item in enumerate(evidence, 1):
         if not isinstance(item, dict) or item.get("kind") not in EVIDENCE_KINDS:
             raise EvidenceError(f"evidence[{n}].kind 只能是 {' / '.join(EVIDENCE_KINDS)}")
+        if item["kind"] == "data" and "ref" in item:
+            if not (isinstance(item["ref"], str) and item["ref"] and item.get("rev") and
+                    isinstance(item.get("uses"), list) and item["uses"] and
+                    all(isinstance(u, dict) and all(u.get(k) for k in ("id", "display", "lang", "unit", "scale"))
+                        for u in item["uses"])):
+                raise EvidenceError(f"证据 {n} 需要 ref、rev 和已绑定的 uses")
         if item["kind"] == "image" and not (item.get("file") and item.get("sha256")):
             raise EvidenceError(f"evidence[{n}]：图片必须有 file 与 sha256")
 
@@ -634,7 +658,10 @@ def select_claims(data, store, *, status=None, claim=None, para=None, unsigned_b
 
 
 def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = None, blind: bool = False) -> dict:
+    from .bindings import Bindings, data_items
+
     claims, errors = store.claims()
+    bindings = Bindings(store, rows, doc or "main")
     records = store.attestations()
     texts = para_texts(rows) if rows is not None else None
     out = []
@@ -643,6 +670,12 @@ def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = Non
         if doc and claim.get("doc", "main") != doc:
             continue
         info = summarize(claim, records, texts)
+        if data_items(claim):
+            check = bindings.check(claim)
+            info["data"] = check
+            if not check["ok"] or info["unanchored"]:
+                info.update(status="stale", status_name="无法校验" if check.get("unavailable") else "已失效",
+                            accepted=[], unanchored=info["unanchored"] or check.get("unanchored", False))
         if blind:
             info.update(ai=[], ai_latest={}, stale=[], tool=[], author=None, author_history=[],
                         status="blind", status_name="盲审隐藏", en_changed=False,
