@@ -53,11 +53,14 @@
     const row = (c) => {
       const keys = K.bindings(c.id, env.mainMod, over);
       const changed = Array.isArray(over[c.id]) && !sameList(over[c.id], K.defaults(c.id, env.mainMod));
-      const chips = keys.map((k) => `<span class="kchip" data-chord="${esc(k)}">${caps(k, platform)}` +
-        `<button type="button" class="k-del" data-id="${c.id}" data-chord="${esc(k)}" aria-label="删除这个组合" title="删除这个组合">×</button></span>`).join('');
+      const chips = keys.map((k) => {
+        const name = K.keycaps(k, platform).join('+');
+        return `<span class="kchip" data-chord="${esc(k)}">${caps(k, platform)}` +
+          `<button type="button" class="k-del" data-id="${c.id}" data-chord="${esc(k)}" aria-label="删除组合 ${esc(name)}" title="删除组合 ${esc(name)}">×</button></span>`;
+      }).join('');
       const add = recording === c.id
         ? '<span class="k-rec" role="status">按下新组合…（Esc 取消）</span>'
-        : `<button type="button" class="k-add" data-id="${c.id}" title="录入新组合">＋</button>`;
+        : `<button type="button" class="k-add" data-id="${c.id}" aria-label="给「${esc(c.label)}」录入组合" title="给「${esc(c.label)}」录入组合">＋</button>`;
       return `<dt data-id="${c.id}"${changed ? ' class="changed"' : ''}>${chips || '<span class="muted small">未设置</span>'}${add}</dt>` +
         `<dd>${esc(c.label)}${changed ? ` <button type="button" class="link k-reset" data-id="${c.id}">恢复默认</button>` : ''}</dd>`;
     };
@@ -69,10 +72,8 @@
       const open = list.some((c) => over[c.id] || recording === c.id);
       return `<details class="kgroup"${open ? ' open' : ''}><summary><h4>工作区（1–9 逐个可改）</h4></summary>${body}</details>`;
     };
-    const dirty = Object.keys(over).length > 0;
     return '<div class="khead"><p class="muted small">点 ＋ 后按下新的组合键录入，点键帽上的 × 删除；只按 Shift 或不带修饰键的组合在输入框里不生效。' +
-      '改动记在本浏览器。</p>' +
-      `<button type="button" class="btn small k-reset-all"${dirty ? '' : ' disabled'}>全部恢复默认</button></div>` + groups.map(block).join('');
+      '改动记在本浏览器。</p></div>' + groups.map(block).join('');
   }
 
   window.Tiling.app('help', {
@@ -134,9 +135,6 @@
           env.keymap.set(id, K.bindings(id, env.mainMod, env.keymap.get()).filter((k) => k !== b.dataset.chord));
         } else if (b.classList.contains('k-reset')) {
           env.keymap.set(id, null);
-        } else if (b.classList.contains('k-reset-all')) {
-          env.keymap.reset();
-          env.toast('快捷键已全部恢复默认');
         }
       });
       const off = env.on('keymap', render);
@@ -144,6 +142,14 @@
       return {
         serialize: () => ({}),
         focused: render,
+        menuItems() {
+          const count = Object.entries(env.keymap.get()).filter(([id, keys]) => !sameList(keys, K.defaults(id, env.mainMod))).length;
+          return count ? [{ label: '全部恢复默认…', run() {
+            if (!confirm(`将本浏览器中自定义的 ${count} 个命令的快捷键全部恢复默认？`)) return;
+            env.keymap.reset();
+            env.toast('快捷键已全部恢复默认');
+          } }] : [];
+        },
         destroy() { off(); window.removeEventListener('keydown', onRecord, true); },
       };
     },

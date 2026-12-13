@@ -481,10 +481,21 @@ def test_customize_keys_and_restore_defaults(browser, live_url):
     page.wait_for_selector(".win .help-pane .kedit")
     page.click('.help-pane .k-reset[data-id="float"]')
     wait_until(page, "!JSON.parse(localStorage.getItem('paper-review:keymap')).float")
-    page.click(".help-pane .k-reset-all")
+    more = page.locator(".win:has(.help-pane) .win-more")
+    reset = page.locator("#win-menu button", has_text="全部恢复默认")
+    more.click()
+    messages = []
+    page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
+    reset.click()
+    assert "本浏览器" in messages[0] and "1 个命令" in messages[0]
+    assert page.evaluate("JSON.parse(localStorage.getItem('paper-review:keymap')).close") == ["Alt+KeyW"]
+    more.click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    reset.click()
     wait_until(page, "localStorage.getItem('paper-review:keymap') === '{}'")
     assert page.locator(close_row + ' .kchip[data-chord="Alt+KeyQ"]').count() == 1
-    assert page.is_disabled(".help-pane .k-reset-all")
+    more.click()
+    assert not reset.count()
     assert errors == []
     ctx.close()
 
@@ -549,4 +560,28 @@ def test_workspace_close_button_and_undo(browser, rich_url):
     assert page.evaluate("document.body.classList.contains('ws-reordering')") is False
     assert page.evaluate(snap) == order
     assert errors == []
+    ctx.close()
+
+
+def test_window_menu_keyboard(browser, live_url):
+    ctx, page, errors = open_shell(browser, live_url)
+    more = page.locator(".win-more")
+    menu = page.locator("#win-menu")
+    items = menu.locator("button:enabled, a, select")
+    more.press("Enter")
+    assert more.get_attribute("aria-expanded") == "true"
+    assert items.first.evaluate("e => e === document.activeElement")
+    for key, index in [("ArrowDown", 1), ("ArrowUp", 0), ("ArrowUp", -1), ("ArrowDown", 0)]:
+        page.keyboard.press(key)
+        assert items.nth(index).evaluate("e => e === document.activeElement")
+    page.keyboard.press("Escape")
+    assert more.evaluate("e => e === document.activeElement")
+    assert more.get_attribute("aria-expanded") == "false"
+    more.press("Space")
+    page.locator(".win-ctl [data-wm=close]").focus()
+    assert menu.is_hidden()
+    more.press("Enter")
+    items.last.press("Tab")
+    assert menu.is_hidden() and more.get_attribute("aria-expanded") == "false"
+    assert not errors
     ctx.close()

@@ -67,7 +67,7 @@
     let pick = null;      // 头部手动选的语言；null 为跟随视图
     let shape = '';       // 上次渲染的口径（文档 + 语言 + 是否双栏）与载入结果：都没变时只刷新计数
     let shownData = null;
-    host.body.innerHTML = '<div class="toc-app"><div class="toc-head"><span class="toc-src"></span><span class="toc-langs"></span></div>' +
+    host.body.innerHTML = '<div class="toc-app">' +
       '<nav class="toc" aria-label="目录"></nav>' +
       '<div class="toc-legend">右侧<span class="cnt cnt-unread">蓝色数字</span>是本节未读段数；“改 n”“注 n”是本轮修改的段数和批注条数。' +
       '<button class="link legend-toggle" type="button" title="收起这段说明">收起</button></div>' +
@@ -98,7 +98,8 @@
 
     // ---------------------------------------------------------------- 渲染
     function render() {
-      if (!src) { nav.innerHTML = '<p class="muted toc-empty">先在这个工作区打开一篇论文。</p>'; shape = ''; return; }
+      host.setSub(src && src.pid !== env.paper() ? env.paperName(src.pid) : '');
+      if (!src) { host.tools.replaceChildren(); nav.innerHTML = '<p class="muted toc-empty">先在这个工作区打开一篇论文。</p>'; shape = ''; return; }
       lang = tocLang();
       const dual = src.view === 'dual';
       const next = `${src.id}|${src.pid}|${src.doc}|${lang}|${dual}`;
@@ -108,7 +109,6 @@
       entries = entriesOf(src.data, lang);
       const rows = src.data.rows;
       host.setTitle(src.id ? '目录' : '目录（正文）');
-      host.body.querySelector('.toc-src').textContent = env.paperName(src.pid);
       nav.classList.toggle('has-chapters', entries.some((e) => e.level === 'chapter'));  // 书籍类：节以下各缩进一级
       nav.innerHTML = entries.map((e, k) => {
         const target = e.index < 0 ? R().rowDomId(rows[0], 0) : R().rowDomId(rows[e.index], e.index);
@@ -116,7 +116,7 @@
         return `<a href="#${esc(target)}" class="lvl-${e.level}" data-index="${e.index}" data-k="${k}"><span class="tnum">${esc(tocNum(e))}</span>` +
           `<span class="ttl" data-lang="${lang}">${titleHtml(e.title)}</span><span class="tun"></span>${sub}<span class="cnts"></span></a>`;
       }).join('');
-      host.body.querySelector('.toc-langs').innerHTML = hasEntries('zh') && hasEntries('en')
+      host.tools.innerHTML = hasEntries('zh') && hasEntries('en')
         ? `<span class="seg toc-lang" role="group" aria-label="目录语言">${['zh', 'en'].map((l) =>
           `<button type="button" data-toc-lang="${l}" aria-pressed="${l === lang}" title="目录用${LANG_NAME[l]}标题${pick ? '' : '（跟随视图）'}">${l === 'zh' ? '中' : '英'}</button>`).join('')}</span>`
         : '';
@@ -212,18 +212,18 @@
       src.win.flash(el);
       spy();
     }
+    host.tools.addEventListener('click', (ev) => {
+      const lb = ev.target.closest('button[data-toc-lang]');
+      if (!lb) return;
+      pick = lb.dataset.tocLang === (src.view === 'en' ? 'en' : 'zh') ? null : lb.dataset.tocLang;
+      render();
+    });
     host.body.addEventListener('click', (ev) => {
       const t = ev.target;
       if (t.closest('.legend-toggle, .legend-show')) {
         const shown = document.body.classList.contains('legend-hidden');
         document.body.classList.toggle('legend-hidden', !shown);
         env.prefs.set('legendShown', shown);
-        return;
-      }
-      const lb = t.closest('button[data-toc-lang]');
-      if (lb) {
-        pick = lb.dataset.tocLang === (src.view === 'en' ? 'en' : 'zh') ? null : lb.dataset.tocLang;
-        render();
         return;
       }
       const a = t.closest('a[data-k]');

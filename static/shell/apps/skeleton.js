@@ -86,6 +86,8 @@
       let index = new Map();
       return {
         async load() {
+          // 文档的 render 也要等待骨架。选择器换文档时先通知旁窗。
+          env.emit('skeleton-load', win.id);
           data = await fetchSkeleton(win.pid, win.doc);
           index = paraIndex(data.skeleton);
         },
@@ -105,8 +107,8 @@
         clicks: { '.skel-margin': (rowEl, t) => env.showApp('skeleton', {}, { para: t.closest('.skel-margin').dataset.skelPara }, win.id) },
         panel: () => ({
           order: 70,
-          html: `<h4>骨架</h4><label class="set-row"><input type="checkbox" class="skel-margin-on"${env.prefs.get(MARGIN_PREF, true) ? ' checked' : ''}>` +
-            ' 段首显示骨架主张</label>',
+          html: '<h4>骨架</h4><label class="check set-row"><span>段首显示骨架主张</span>' +
+            `<input type="checkbox" class="skel-margin-on"${env.prefs.get(MARGIN_PREF, true) ? ' checked' : ''}></label>`,
           bind: (box) => box.querySelector('.skel-margin-on').addEventListener('change', (ev) => {
             env.prefs.set(MARGIN_PREF, ev.target.checked);
             setMargin(ev.target.checked);
@@ -200,11 +202,11 @@
     let onlyIssues = !!env.prefs.get('plugin:skeleton:onlyIssues', false);
     let showAnn = !!env.prefs.get('plugin:skeleton:annotations', false);
     let tab = TABS.some(([k]) => k === env.prefs.get('plugin:skeleton:view', 'text')) ? env.prefs.get('plugin:skeleton:view', 'text') : 'text';  // 旧版的 read/tree/map/issues… 一律回到文本
-    host.body.innerHTML = '<div class="skel-app"><div class="skel-head"></div>' +
+    host.body.innerHTML = '<div class="skel-app"><div class="skel-legend"></div>' +
       '<section class="skel-story" aria-label="主旨" hidden></section><div class="skel-tree"></div></div>';
     const app = host.body.querySelector('.skel-app');
     const card = app.querySelector('.skel-story');
-    const head = host.body.querySelector('.skel-head');
+    const legend = app.querySelector('.skel-legend');
     const tree = host.body.querySelector('.skel-tree');
     const docKey = () => `${src.pid}|${src.doc}`;
     const foldKey = (view) => `plugin:skeleton:fold:${view}:${docKey()}`;
@@ -233,38 +235,48 @@
       else src = null;
       // 工作区切换或其他窗口换文档时，未保存的主旨留在原文档上。
       if (dirty() && (previous.pid !== src?.pid || previous.doc !== src.doc)) { src = previous; return; }
-      if (!src) {
-        loadId += 1;
-        data = null;
-        clearStory();
-        head.innerHTML = ''; host.tools.innerHTML = '';
-        tree.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>';
-        return;
-      }
-      if (!refresh && previous?.pid === src.pid && previous.doc === src.doc) return;
+      if (src && !refresh && previous?.pid === src.pid && previous.doc === src.doc) return;
       const id = ++loadId;
-      if (docKey() !== foldsFor) {
+      if (!src || !previous || docKey() !== foldsFor) {
+        data = story = null;
+        blindReports = {};
+        blindLang = 'zh';
+        clearStory();
+        legend.replaceChildren();
+        host.tools.replaceChildren();
+        host.setTitle('骨架');
+        host.setSub(src?.doc || '');
+        app.classList.remove('is-mind');
+        tree.hidden = false;
+        tree.innerHTML = src ? '<p class="muted" role="status">正在载入骨架…</p>' : '<p class="muted">先在这个工作区打开一篇论文。</p>';
+        if (!src) return;
         foldsFor = docKey();
         folds = { text: new Set(env.prefs.get(foldKey('text'), [])), mind: new Set(env.prefs.get(foldKey('mind'), [])) };
         mindView = null;
-        data = null;
-        clearStory();
-        head.innerHTML = ''; host.tools.innerHTML = '';
-        tree.innerHTML = '';
       }
       const { pid, doc } = src;
-      const [next, zh, en, nextStory] = await Promise.all([
-        fetchSkeleton(pid, doc), fetchBlind(pid, doc, 'zh'), fetchBlind(pid, doc, 'en'),
-        env.api(storyPath(src)).catch((err) => ({ error: err.message })),
-      ]);
+      // 各自到达就更新本次请求的视图。主旨晚到时不重画树，保留折叠和阅读位置。
+      const main = fetchSkeleton(pid, doc);
+      env.api(storyPath(src)).catch((err) => ({ error: err.message })).then((result) => {
+        if (id !== loadId || card.querySelector('form')) return;
+        story = result;
+        if (data) renderStory();
+      });
+      for (const lang of Object.keys(BLIND_LANG)) {
+        fetchBlind(pid, doc, lang).then((report) => {
+          if (id !== loadId) return;
+          const before = blindReport();
+          blindReports[lang] = report;
+          if (!blindReports[blindLang]) blindLang = blindReports.zh || !blindReports.en ? 'zh' : 'en';
+          if (data?.skeleton && before !== blindReport() && tab !== 'story') render();
+        });
+      }
+      const next = await main;
       if (id !== loadId) return;
       data = next;
-      story = nextStory;
-      blindReports = { zh, en };
-      if (!blindReports[blindLang]) blindLang = zh || !en ? 'zh' : 'en';
       claimsByKey = new Map(((data.views && data.views.claims) || []).map((c) => [c.key, c]));
       if (!card.querySelector('form')) renderStory();
-      render();
+      renderTree();
       if (pending) { const t = pending; pending = null; reveal(t); }
     }
 
@@ -274,29 +286,20 @@
     }
 
     const storyStale = () => !!(story && story.text != null && data && data.skeleton && !story.acked);
-    function storyHeader(button = '') {
-      const stale = storyStale();
-      return '<header class="skel-story-head"><h2>主旨</h2>' +
-        (stale ? '<span class="badge warn skel-story-stale">骨架待对齐</span>' : '') + button + '</header>';
-    }
-
     function renderStory() {
       const status = '<p class="doc-error skel-story-status" role="status" hidden></p>';
-      if (story.error) {
-        card.innerHTML = storyHeader() + `<p class="doc-error">载入失败：${esc(story.error)}</p>`;
-      } else if (story.text === null) {
-        card.innerHTML = storyHeader('<button type="button" data-story="new">新建</button>') +
-          '<p class="muted">还没有主旨文件</p>' + status;
-      } else {
-        card.innerHTML = storyHeader('<button type="button" data-story="edit">编辑</button>') +
-          '<div class="skel-story-markdown">' + storyMarkdown(story.text) + '</div>' + status;
-      }
+      const stale = storyStale() ? '<span class="badge warn skel-story-stale">骨架待对齐</span>' : '';
+      if (!story) card.innerHTML = '<p class="muted" role="status">正在载入主旨…</p>';
+      else if (story.error) card.innerHTML = `<p class="doc-error">主旨载入失败，${esc(story.error)}</p>`;
+      else if (story.text === null) card.innerHTML = '<p class="muted">还没有主旨文件</p>' + status;
+      else card.innerHTML = stale + '<div class="skel-story-markdown">' + storyMarkdown(story.text) + '</div>' + status;
+      renderTools();
     }
 
     function editStory() {
-      card.innerHTML = storyHeader() + '<form><textarea rows="24" aria-label="主旨 Markdown"></textarea>' +
-        '<div class="skel-story-actions"><button type="submit">保存</button><button type="button" data-story="cancel">取消</button></div>' +
+      card.innerHTML = '<form><textarea rows="24" aria-label="主旨 Markdown"></textarea>' +
         '<p class="doc-error skel-story-status" role="status" hidden></p></form>';
+      renderTools();
       const input = card.querySelector('textarea');
       input.defaultValue = story.text;
       input.focus();
@@ -304,7 +307,7 @@
 
     async function writeStory(method, body) {
       const key = docKey();
-      const controls = [...card.querySelectorAll('button, textarea')];
+      const controls = [...host.tools.querySelectorAll('button'), ...card.querySelectorAll('textarea')];
       const status = card.querySelector('.skel-story-status');
       controls.forEach((el) => { el.disabled = true; });
       status.hidden = true;
@@ -325,14 +328,15 @@
       follow(true);
     }
 
-    card.addEventListener('click', (ev) => {
+    host.tools.addEventListener('click', (ev) => {
       const action = ev.target.dataset.story;
+      if (action === 'save') card.querySelector('form').requestSubmit();
       if (action === 'new') writeStory('POST');
       if (action === 'edit') editStory();
       if (action === 'cancel') {
         if (dirty() && !confirm('放弃未保存的主旨修改？')) return;
         renderStory();
-        card.querySelector('[data-story="edit"]').focus();
+        host.tools.querySelector('[data-story="edit"]').focus();
         follow();
       }
     });
@@ -341,58 +345,90 @@
       writeStory('PUT', { text: card.querySelector('textarea').value });
     });
 
+    function renderTools() {
+      const hasTree = !!data.skeleton;
+      const viewingStory = !hasTree || tab === 'story';
+      host.setTitle(hasTree ? '骨架' : '主旨');
+      const tabs = hasTree ? '<span class="seg skel-tabs" role="group" aria-label="视图">' +
+        TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}` +
+          (k === 'story' && storyStale() ? '<span class="skel-tab-stale" title="骨架待对齐">●</span>' : '') + '</button>').join('') + '</span>' : '';
+      let actions = '';
+      if (!viewingStory) {
+        const label = `只看有问题的，共 ${data.issues.length} 个问题`;
+        actions = `<button type="button" class="btn small skel-filter" title="${label}" aria-label="${label}" aria-pressed="${onlyIssues}">问题 ${data.issues.length}</button>`;
+      } else if (story && !story.error) {
+        if (card.querySelector('form')) {
+          actions = '<button type="button" class="btn small primary" data-story="save">保存</button>' +
+            '<button type="button" class="btn small ghost" data-story="cancel">取消</button>';
+        } else actions = story.text === null ? '<button type="button" class="btn small" data-story="new">新建</button>' :
+          '<button type="button" class="btn small" data-story="edit">编辑</button>';
+      }
+      host.tools.innerHTML = viewingStory ? tabs + actions : actions + tabs + (tab === 'mind' ? mindTools() : '');
+    }
+
     function render() {
-      host.setTitle(`骨架 · ${src.doc}`);
+      renderTools();
+      renderTree();
+    }
+    function renderTree() {
       app.classList.toggle('is-mind', tab === 'mind' && !!data.skeleton);
-      // 主旨与文本、导图并列为一个视图；还没有骨架文件时没有视图切换，主旨卡片直接显示在提示上方。
       const storyView = tab === 'story' && !!data.skeleton;
-      card.hidden = !story || (!!data.skeleton && !storyView);
+      card.hidden = !!data.skeleton && !storyView;
       tree.hidden = storyView;
-      if (data.error) { head.innerHTML = ''; host.tools.innerHTML = ''; tree.innerHTML = `<p class="doc-error">载入失败：${esc(data.error)}</p>`; return; }
+      legend.innerHTML = !card.hidden || !blindReport() ? '' : blindLegend();
+      if (data.error) { tree.innerHTML = `<p class="doc-error">骨架载入失败，${esc(data.error)}</p>`; return; }
       if (!data.skeleton) {
-        head.innerHTML = ''; host.tools.innerHTML = '';
         tree.innerHTML = `<p class="muted skel-empty">这个文档还没有骨架文件（${esc(data.file)}）。用命令生成空骨架：<br>` +
           `<code>python -m marglot skeleton extract --paper ${esc(src.pid)} --doc ${esc(src.doc)} [--sentences] &gt; ${esc(data.file)}</code></p>`;
         return;
       }
-      const counts = { error: 0, warn: 0, info: 0 };
-      for (const i of data.issues) counts[i.level] += 1;
-      // 视图切换放在窗口标题栏（同文档窗口的中 / 双 / 英），下面一行只留问题计数、筛选与导图工具
-      host.tools.innerHTML = `<div class="seg skel-tabs" role="group" aria-label="视图">` +
-        TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}` +
-          (k === 'story' && storyStale() ? '<span class="skel-tab-stale" title="骨架待对齐">●</span>' : '') + '</button>').join('') + '</div>';
-      head.innerHTML = Object.entries(counts).filter(([, c]) => c).map(([lv, c]) => `<span class="badge ${statusCls(lv) || 'plain'}">${LEVEL_NAME[lv]} ${c}</span>`).join('');
       if (storyView) return;
-      head.innerHTML +=
-        `<label class="skel-opt"><input type="checkbox" data-opt="only"${onlyIssues ? ' checked' : ''}> 只看有问题的</label>` +
-        (tab === 'text' ? `<label class="skel-opt"><input type="checkbox" data-opt="ann"${showAnn ? ' checked' : ''}> 显示标注</label>` : '') +
-        blindControls() + (tab === 'mind' ? mindTools() : '');
       app.classList.toggle('ann', showAnn);
       if (tab === 'mind') { tree.innerHTML = mindShell(); drawMind(); }
       else tree.innerHTML = introHtml() + sectionTree(data.skeleton.sections).map(nodeHtml).join('');
     }
 
     function mindTools() {
-      const btn = (act, label, tip) => `<button type="button" data-mind="${act}" title="${tip}">${label}</button>`;
-      return '<div class="skel-mind-tools">' + btn('in', '＋', '放大') + btn('out', '－', '缩小') + btn('fit', '适应窗口', '适应窗口') +
-        btn('all', '全部展开', '展开全部节点') + btn('reset', '默认折叠', '恢复默认的展开状态') + '</div>';
+      const btn = (act, label, tip) => `<button type="button" class="btn small" data-mind="${act}" aria-label="${tip}" title="${tip}">${label}</button>`;
+      return '<span class="skel-mind-tools">' + btn('in', '＋', '放大') + btn('out', '－', '缩小') + btn('fit', '适应', '适应窗口') + '</span>';
     }
 
-    function blindControls() {
+    function menuItems() {
+      if (!data?.skeleton || tab === 'story') return [];
+      const items = [];
+      const toggle = (label, on, run) => items.push({ label: label + (on ? ' · 开' : ' · 关'), run });
+      const filter = host.tools.querySelector('.skel-filter');
+      if (!filter.offsetWidth) toggle('只看有问题的', onlyIssues, () => filter.click());
+      if (tab === 'mind') {
+        items.push({ label: '全部展开', run: () => mindAction('all') }, { label: '默认折叠', run: () => mindAction('reset') });
+      } else toggle('显示标注', showAnn, () => {
+        showAnn = !showAnn;
+        env.prefs.set('plugin:skeleton:annotations', showAnn);
+        app.classList.toggle('ann', showAnn);
+      });
       const langs = Object.keys(BLIND_LANG).filter((lang) => blindReports[lang]);
-      const available = langs.length > 0;
-      const checked = available && blindOn ? ' checked' : '';
-      const help = available ? '' : ' title="用 skeleton blind-compare --reader reader.json 生成盲读结果后重新载入"';
-      const lang = langs.length === 2
-        ? `<select data-opt="blind-lang" aria-label="盲读语言">${langs.map((k) =>
-          `<option value="${k}"${k === blindLang ? ' selected' : ''}>${BLIND_LANG[k]}</option>`).join('')}</select>`
-        : BLIND_LANG[langs[0]] || '';
+      if (!langs.length) {
+        items.push({ info: Object.keys(blindReports).length < 2 ? '正在载入盲读报告…' : '暂无盲读报告。可用 skeleton blind-compare --reader reader.json 生成后重新载入。' });
+      } else {
+        toggle('盲读对照 · ' + BLIND_LANG[blindLang], blindOn, () => {
+          blindOn = !blindOn;
+          env.prefs.set(BLIND_PREF, blindOn);
+          if (onlyIssues) mindView = null;
+          render();
+        });
+        if (langs.length === 2) {
+          const other = blindLang === 'zh' ? 'en' : 'zh';
+          items.push({ label: '切换到' + BLIND_LANG[other] + '盲读', run() { blindLang = other; render(); } });
+        }
+      }
+      return items;
+    }
+
+    function blindLegend() {
       const overlapHelp = blindLang === 'en' ? ' title="英文作答与中文骨架的词面重叠通常较低，请按原意核对"' : '';
-      const legend = checked ? `<span class="skel-blind-legend"><span class="skel-blind-low"${overlapHelp}>◇ 可能读偏</span>` +
+      return `<span class="skel-blind-legend">${BLIND_LANG[blindLang]}盲读<span class="skel-blind-low"${overlapHelp}>◇ 可能读偏</span>` +
         (tab === 'mind' ? '<span class="skel-blind-match">蓝框 较高重叠</span>' : '') +
-        '<span class="skel-blind-loose">□ 读着散</span><span class="skel-blind-break">× 有断裂</span></span>' : '';
-      return `<div class="skel-blind-controls"><label class="skel-opt"${help}><input type="checkbox" data-opt="blind"${help}${available ? '' : ' disabled'}${checked}> 盲读对照</label>` +
-        `<span class="skel-blind-lang">${lang}</span>${legend}</div>`;
+        '<span class="skel-blind-loose">□ 读着散</span><span class="skel-blind-break">× 有断裂</span></span>';
     }
 
     // ---- 疑点小圆点：每处只留一个点（颜色按最严重级别），悬停看问题文字；“只看有问题的”时问题文字直接展开
@@ -762,10 +798,16 @@
     host.tools.addEventListener('click', (ev) => {
       const b = ev.target.closest('.skel-tabs button');
       if (b) setTab(b.dataset.tab);
+      if (ev.target.dataset.mind) mindAction(ev.target.dataset.mind);
+      if (ev.target.matches('.skel-filter')) {
+        onlyIssues = !onlyIssues;
+        env.prefs.set('plugin:skeleton:onlyIssues', onlyIssues);
+        mindView = null;
+        render();
+        host.tools.querySelector('.skel-filter').focus({ preventScroll: true });
+      }
     });
     host.body.addEventListener('click', (ev) => {
-      const tool = ev.target.closest('[data-mind]');
-      if (tool) { mindAction(tool.dataset.mind); return; }
       const node = ev.target.closest('.skel-mn');
       if (node) { if (!dragged) clickMindNode(node, ev); return; }
       const t = ev.target.closest('[data-para]');
@@ -776,28 +818,6 @@
       }
       jump(t.dataset.para);
     });
-    host.body.addEventListener('change', (ev) => {
-      const opt = ev.target.dataset && ev.target.dataset.opt;
-      if (opt === 'ann') {
-        showAnn = ev.target.checked;
-        env.prefs.set('plugin:skeleton:annotations', showAnn);
-        app.classList.toggle('ann', showAnn);
-        return;
-      }
-      if (opt === 'only') {
-        onlyIssues = ev.target.checked;
-        env.prefs.set('plugin:skeleton:onlyIssues', onlyIssues);
-        mindView = null;
-      } else if (opt === 'blind') {
-        blindOn = ev.target.checked;
-        env.prefs.set(BLIND_PREF, blindOn);
-      } else if (opt === 'blind-lang') {
-        blindLang = ev.target.value;
-      } else return;
-      if (onlyIssues) mindView = null;
-      render();
-      head.querySelector(`[data-opt="${opt}"]`).focus({ preventScroll: true });
-    });
     host.body.addEventListener('toggle', (ev) => {  // 记住文本视图里与默认相反的节与段（toggle 不冒泡，用捕获）
       const key = ev.target.dataset && ev.target.dataset.open;
       if (!key || onlyIssues) return;
@@ -806,12 +826,13 @@
 
     const offs = [
       env.on('focus', () => follow()),
+      env.on('skeleton-load', (id) => { if (id === env.focusedDoc()?.id) follow(); }),
       env.on('doc', (e) => { if (e.kind !== 'scroll' && e.kind !== 'filter' && e.id === (env.focusedDoc() || {}).id) follow(); }),
       env.on('reload', (e) => { if (src && e.pid === src.pid) follow(true); }),
     ];
     follow();
     return {
-      dirty, serialize: () => ({}),
+      dirty, menuItems, serialize: () => ({}),
       open: (target) => { if (target && target.para) reveal(target); },
       resized: () => { if (tree.querySelector('.skel-mind-svg')) mindFit(); },
       destroy: () => { loadId += 1; src = null; offs.forEach((off) => off()); },

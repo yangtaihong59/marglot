@@ -451,3 +451,29 @@ def test_tablet_pdf_header_and_search(demo_url, browser):
     page.select_option('#win-menu select:has(option[value="en|supp"])', 'en|supp')
     assert page.input_value(PICK) == "en|supp"
     ctx.close()
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_narrow_pdf_menu(demo_url, browser, phone):
+    size = {"width": 320, "height": 740} if phone else {"width": 1440, "height": 900}
+    ctx = browser.new_context(viewport=size, is_mobile=phone, has_touch=phone, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    page.goto(demo_url, wait_until="networkidle")
+    open_reader(page)
+    if not phone:
+        page.eval_on_selector(PDF, "el => el.style.width = '360px'")
+    more = page.locator(f"{PDF} .win-more")
+    assert page.is_visible(PICK) and page.is_visible(f"{PDF} .pdf-page")
+    assert page.is_hidden(f"{PDF} .pdf-zoom") and page.is_hidden(f"{PDF} .pdf-sync")
+    more.press("Enter")
+    menu = page.locator("#win-menu")
+    assert all(text in menu.inner_text() for text in ["main.pdf", "下载 PDF", "重新读取 PDF", "在新标签页打开原 PDF"])
+    menu.locator("select").select_option("0.75")
+    assert page.input_value(f"{PDF} .pdf-zoom select") == "0.75"
+    more.click()
+    menu.locator("button", has_text="同步滚动：开").click()
+    more.click()
+    assert "同步滚动：关" in menu.inner_text()
+    assert page.get_attribute(f"{PDF} .pdf-sync", "aria-pressed") == "false"
+    ctx.close()

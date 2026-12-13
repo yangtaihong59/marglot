@@ -20,8 +20,7 @@ from marglot.server import create_app  # noqa: E402
 
 APP = ".skel-app"
 PARA = "front-03"  # 示例摘要前的段落，带逐句骨架
-BLIND = f"{APP} [data-opt=blind]"
-FILTER = f"{APP} [data-opt=only]"
+FILTER = ".win-tools .skel-filter"
 BLIND_FIXTURE = Path(__file__).with_name("fixtures") / "skeleton-blind.json"
 
 
@@ -65,6 +64,9 @@ def skeleton_url(demo_cfg, tmp_path):
     front["claim"] = "给每份样本分配编号，分别记录两次测量读数，再将编号与读数一同写入登记表，方便复核。"
     sections["sec:record"]["paras"][0]["sentences"][1].pop("rel")
     sk.skeleton_path(doc, "skeleton.yaml").write_text(yaml.safe_dump(skeleton, allow_unicode=True), encoding="utf-8")
+    (paper.manuscript / "supplementary.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nSample records.\n\\end{document}\n", encoding="utf-8"
+    )
     server, thread, url = serve(create_app(demo_cfg, paper.id, tmp_path / "state"))
     try:
         yield url
@@ -122,6 +124,11 @@ def blind_demo(demo_cfg, tmp_path, browser, request):
         thread.join(timeout=10)
 
 
+def skeleton_menu(page, label):
+    page.click(".win:has(.skel-app) .win-more")
+    return page.locator("#win-menu button", has_text=label)
+
+
 def launch_blind_demo(page, url):
     page.goto(url, wait_until="networkidle")
     page.wait_for_selector(".win[data-id=w1] .row")
@@ -135,8 +142,9 @@ def test_only_two_tabs_without_blind_report(blind_demo):
     tabs = page.eval_on_selector_all(".win-tools .skel-tabs button", "els => els.map((e) => e.textContent)")
     assert tabs == ["主旨", "文本", "导图"]
     assert page.get_attribute(".win-tools .skel-tabs [data-tab=text]", "aria-pressed") == "true"
-    expect(page.locator(BLIND)).to_be_disabled()
-    assert "skeleton blind-compare" in page.locator(BLIND).get_attribute("title")
+    page.wait_for_load_state("networkidle")
+    expect(skeleton_menu(page, "盲读对照")).to_have_count(0)
+    expect(page.locator("#win-menu")).to_contain_text("skeleton blind-compare")
     expect(page.get_by_role("button", name="盲读", exact=True)).to_have_count(0)
 
 
@@ -150,15 +158,15 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     page.locator(".win-tools .skel-tabs [data-tab=story]").click()
     expect(page.locator(f"{APP} .skel-tree")).to_be_hidden()
     expect(card.get_by_text("还没有主旨文件")).to_be_visible()
-    card.get_by_role("button", name="新建", exact=True).click()
+    page.locator(".win-tools").get_by_role("button", name="新建", exact=True).click()
     editor = card.get_by_role("textbox", name="主旨 Markdown")
     expect(editor).to_have_value(story.TEMPLATE)
     assert path.read_text(encoding="utf-8") == story.TEMPLATE
-    card.get_by_role("button", name="取消", exact=True).click()
+    page.locator(".win-tools").get_by_role("button", name="取消", exact=True).click()
     expect(card.get_by_role("heading", name="一句话主旨")).to_be_visible()
     expect(card.get_by_text("用一句话写清文章要让读者接受什么。")).to_have_count(0)
 
-    card.get_by_role("button", name="编辑", exact=True).click()
+    page.locator(".win-tools").get_by_role("button", name="编辑", exact=True).click()
     text = ("## 一句话主旨\n\n复测采用同一设置。\n\n## 故事怎么展开\n\n"
             "- 保存原始测量\n- 保留复测记录\n- 比较两次结果\n- 报告差异\n- 说明限度\n- 复核结论\n")
     editor.fill(text)
@@ -171,11 +179,11 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     page.on("dialog", dismiss)
     page.keyboard.press("Alt+q")
     page.click(".win:has(.skel-story) [data-wm=close]")
-    card.get_by_role("button", name="取消", exact=True).click()
+    page.locator(".win-tools").get_by_role("button", name="取消", exact=True).click()
     assert len(asked) == 3 and all("未保存" in msg for msg in asked)
     expect(editor).to_have_value(text)
     page.remove_listener("dialog", dismiss)
-    card.get_by_role("button", name="保存", exact=True).click()
+    page.locator(".win-tools").get_by_role("button", name="保存", exact=True).click()
     expect(card.get_by_text("复测采用同一设置。")).to_be_visible()
     expect(card.get_by_text("骨架待对齐")).to_be_visible()
     expect(card.get_by_role("listitem")).to_have_count(6)
@@ -198,7 +206,7 @@ def test_part_labels_and_stale_sentences_in_both_views(blind_demo):
     launch_blind_demo(page, url)
     expect(page.locator(f"{APP} .skel-sec-outline").first).to_contain_text("F 统一测量 · Q1 同一设置 · Q2 怎样比较")
     expect(page.locator(f"{APP} .skel-qs")).to_contain_text("Q1 怎样复测")
-    page.check(f"{APP} [data-opt=ann]")
+    skeleton_menu(page, "显示标注 · 关").click()
     stale = page.locator(f'{APP} details[data-open="p:blind-02"]')
     expect(stale.locator(".skel-links")).to_contain_text("支撑：Q1 同一设置")
     stale.locator("summary .skel-rb").click()
@@ -222,9 +230,8 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     page, url, output = blind_demo
     output.write_bytes(BLIND_FIXTURE.read_bytes())
     launch_blind_demo(page, url)
-    expect(page.locator(f"{APP} .skel-blind-lang")).to_have_text("中文")
     expect(page.locator(f"{APP} .skel-reader")).to_have_count(0)
-    page.check(BLIND)
+    skeleton_menu(page, "盲读对照 · 中文 · 关").click()
     text = page.locator(f"{APP} .skel-tree")
     expect(text.locator(".skel-thesis + .skel-reader")).to_contain_text("读者认为全文")
     expect(text.locator(".skel-qa .skel-reader")).to_have_text([
@@ -259,7 +266,7 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     broken.locator(".skel-mt").click()
     expect(mind.locator(".skel-mbreak title")).to_contain_text("句 1 → 2 有断裂")
 
-    page.check(FILTER)
+    page.click(FILTER)
     expect(mind.locator(".skel-mn.k-para")).to_have_count(3)
     expect(mind.locator('[data-para="blind-03"].k-sent')).to_have_count(2)
     page.click(".win-tools .skel-tabs [data-tab=text]")
@@ -267,11 +274,11 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
         "blind-01", "blind-02", "blind-03",
     ]
     page.reload(wait_until="networkidle")
-    expect(page.locator(BLIND)).to_be_checked()
-    expect(page.locator(FILTER)).to_be_checked()
+    expect(page.locator(".skel-blind-legend")).to_contain_text("中文盲读")
+    expect(page.locator(FILTER)).to_have_attribute("aria-pressed", "true")
     assert page.evaluate("localStorage.getItem('paper-review:plugin:skeleton:blind')") == "true"
     expect(text.locator(".skel-thesis + .skel-reader")).to_be_visible()
-    page.uncheck(BLIND)
+    skeleton_menu(page, "盲读对照 · 中文 · 开").click()
     assert text.locator(".skel-para > summary").evaluate_all("(els) => els.map((e) => e.dataset.para)") == [
         "blind-02", "blind-03",
     ]
@@ -283,7 +290,7 @@ def test_blind_issue_marks_in_both_views(blind_demo):
     report["breaks"].append({**report["breaks"][0], "id": "blind-04", "why": "旧报告标出的衔接。"})
     output.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     launch_blind_demo(page, url)
-    expect(page.locator(BLIND)).not_to_be_checked()
+    expect(page.locator(".skel-blind-legend")).to_have_count(0)
 
     text = page.locator(f"{APP} .skel-tree")
     expect(text.locator('summary[data-para="blind-01"] .skel-dot')).to_have_count(0)
@@ -313,7 +320,7 @@ def test_dismissed_blind_marks_in_both_views(blind_demo, demo_cfg, tmp_path):
         assert main(["skeleton", "dismiss", "--config", str(demo_cfg.path), "--paper", "demo",
                      "--state-dir", str(tmp_path / "state"), "--para", target, "--reason", "前文已说明"]) == 0
     launch_blind_demo(page, url)
-    page.check(BLIND)
+    skeleton_menu(page, "盲读对照 · 中文 · 关").click()
     text = page.locator(f"{APP} .skel-tree")
     for pid in ("blind-02", "blind-03"):
         summary = text.locator(f'summary[data-para="{pid}"]')
@@ -339,8 +346,16 @@ def test_blind_language_and_unaligned_english_break(blind_demo):
     english["breaks"][0].update(prev="Measure again.", cur="Compare the results.", rel="")
     output.with_name("blind-main-en.json").write_text(json.dumps(english), encoding="utf-8")
     launch_blind_demo(page, url)
-    page.check(BLIND)
-    page.locator(f"{APP} [data-opt=blind-lang]").select_option("en")
+    # 两份报告并行载入，先到的语言不固定。先选定中文，再验证切换到英文。
+    page.wait_for_load_state("networkidle")
+    to_zh = skeleton_menu(page, "切换到中文盲读")
+    if to_zh.is_visible():
+        to_zh.click()
+    else:
+        page.keyboard.press("Escape")
+    skeleton_menu(page, "盲读对照 · 中文 · 关").click()
+    expect(page.locator(f"{APP} .skel-thesis + .skel-reader")).to_contain_text("读者认为全文")
+    skeleton_menu(page, "切换到英文盲读").click()
     expect(page.locator(f"{APP} .skel-thesis + .skel-reader")).to_contain_text("The reader")
     assert "词面重叠" in page.locator(f"{APP} .skel-blind-legend .skel-blind-low").get_attribute("title")
     page.locator(f'{APP} [data-open="p:blind-03"] > summary .skel-rb').click()
@@ -394,7 +409,7 @@ def test_issue_marks_in_both_views(browser, skeleton_url):
     title = page.get_attribute(f"{APP} .skel-dot >> nth=0", "title")
     assert title.startswith("[")
     # “只看有问题的”：只留有问题的节 / 段，并把问题文字直接展开。
-    page.check(f"{APP} [data-opt=only]")
+    page.click(FILTER)
     wait_until(page, f"document.querySelectorAll('{APP} .skel-issue').length > 0")
     assert 0 < page.locator(f"{APP} .skel-para").count() < 5
     page.click(".win-tools .skel-tabs [data-tab=mind]")
@@ -437,7 +452,7 @@ def test_mind_map_pan_and_zoom(browser, skeleton_url):
     page.wait_for_selector(f"{APP} .skel-mn")
     g = f"{APP} .skel-mind-g"
     before = page.get_attribute(g, "transform")
-    page.click(f'{APP} [data-mind=in]')
+    page.click(".win-tools [data-mind=in]")
     zoomed = page.get_attribute(g, "transform")
     assert zoomed != before
     # 拖动平移；拖动结束时落在节点上不触发点击。
@@ -447,7 +462,7 @@ def test_mind_map_pan_and_zoom(browser, skeleton_url):
     page.mouse.move(svg["x"] + 120, svg["y"] + 90, steps=4)
     page.mouse.up()
     assert page.get_attribute(g, "transform") != zoomed
-    page.click(f"{APP} [data-mind=fit]")
+    page.click(".win-tools [data-mind=fit]")
     assert page.get_attribute(g, "transform") == before
     page.mouse.move(svg["x"] + svg["width"] / 2, svg["y"] + svg["height"] / 2)
     page.mouse.wheel(0, -300)
@@ -462,4 +477,31 @@ def test_margin_click_opens_text_view_at_para(browser, skeleton_url):
     page.click(f'.win[data-id=w1] .skel-margin[data-skel-para="{PARA}"]')
     page.wait_for_selector(f'{APP} .skel-para > summary[data-para="{PARA}"].skel-flash, {APP} .skel-para[data-para="{PARA}"].skel-flash')
     assert page.get_attribute(".win-tools .skel-tabs [data-tab=text]", "aria-pressed") == "true"
+    ctx.close()
+
+
+def test_skeleton_progressive_loading_and_document_change(browser, skeleton_url):
+    ctx, page, errors = open_shell(browser, skeleton_url, paper="demo")
+    story_requests = []
+    blind_requests = []
+    main_requests = []
+    page.route("**/skeleton/story?doc=main", lambda r: story_requests.append(r))
+    page.route("**/skeleton/blind?doc=main*", lambda r: blind_requests.append(r))
+    page.route("**/skeleton?doc=supp", lambda r: main_requests.append(r))
+    launch(page, "骨架")
+    page.wait_for_selector(".skel-thesis")
+    page.click(".skel-tabs [data-tab=story]")
+    expect(page.locator(".skel-story")).to_contain_text("正在载入主旨")
+    page.select_option(".doc-picker select", "supp")
+    expect(page.locator(".skel-tree")).to_contain_text("正在载入骨架")
+    expect(page.locator(".skel-story")).to_be_hidden()
+    main_requests[0].fulfill(status=503, json={"detail": "补充材料暂不可用"})
+    expect(page.locator(".skel-tree")).to_contain_text("补充材料暂不可用")
+    assert len(blind_requests) == 2
+    for r in blind_requests:
+        r.continue_()
+    story_requests[0].fulfill(json={"text": "上一份文档的主旨"})
+    page.wait_for_load_state("networkidle")
+    expect(page.locator(".skel-story")).not_to_contain_text("上一份文档")
+    assert not errors
     ctx.close()

@@ -242,10 +242,11 @@
     async function load() {
       const seq = ++request;
       E = null;
+      host.tools.replaceChildren();
+      host.setTitle('证据');
       st.pid = env.paper();
       if (!st.pid) { host.body.innerHTML = '<div class="app-pane muted">先在这个工作区打开一篇论文。</div>'; return; }
       const doc = st.doc;
-      host.setTitle(`证据 · ${env.paperName(st.pid)}`);
       host.body.innerHTML = '<div class="app-pane muted">正在载入证据…</div>';
       try {
         const got = await Promise.all([fetchEvidence(st.pid, doc), env.loadDocument(st.pid, doc)]);
@@ -311,11 +312,12 @@
           `<span class="ev-meta">${g.items.length} 条${detail ? ' · ' + esc(detail) : ''}</span></th></tr>${g.items.map(rowHtml).join('')}</tbody>`;
       }
       const opts = FILTERS.filter(([v]) => v !== 'any').map(([v, name]) => `<option value="${v}"${v === ov.filter ? ' selected' : ''}>${esc(name)}</option>`).join('');
-      return `<div class="ev-overview ev-pane"><header class="ev-head"><div class="ev-title">证据总览（${E.error ? '已载入 ' : ''}${E.claims.length} 条）</div></header>` +
-        '<div class="ev-tools"><div class="seg" role="group" aria-label="分组">' +
+      host.setTitle(`证据 · ${E.error ? '已载入 ' : ''}${E.claims.length} 条`);
+      host.tools.innerHTML = '<span class="seg ev-groups" role="group" aria-label="分组">' +
         ['section', 'status'].map((g) => `<button type="button" data-group="${g}" aria-pressed="${g === ov.group}">${g === 'section' ? '按节' : '按状态'}</button>`).join('') +
-        `</div><select class="ev-filter" aria-label="按状态筛选">${opts}</select><span class="ev-meta ev-shown">${ov.filter ? `显示 ${list.length} 条` : ''}</span></div>` +
-        '<div class="ev-scroll">' + (list.length
+        `</span><select class="ev-filter" aria-label="按状态筛选">${opts}</select>` +
+        (ov.filter ? `<span class="ev-shown">显示 ${list.length} 条</span>` : '');
+      return '<div class="ev-overview ev-pane"><div class="ev-scroll">' + (list.length
         ? '<table class="ev-table"><thead><tr><th class="ev-col-st">状态</th><th class="ev-col-id">编号</th><th class="ev-col-para">段落</th>' +
           '<th class="ev-col-cite">引用</th><th class="num ev-col-pdf">PDF</th><th>引文</th><th class="num ev-col-ai">AI 签名</th></tr></thead>' + body + '</table>'
         : `<p class="ev-meta ev-empty">${E.claims.length ? '没有符合筛选的主张' : E.hasStore ? '本文档暂无主张' : '尚未建立证据库'}</p>`) + '</div></div>';
@@ -387,34 +389,55 @@
       const author = ck.author
         ? `<div class="ev-author-state">${verdictTag(ck.author.verdict)}<span class="ev-meta">${esc(fmtTime(ck.author.at))}</span>${ck.author.note ? `<div class="ev-reason">${esc(ck.author.note)}</div>` : ''}</div>`
         : '<div class="ev-author-state ev-meta">尚未确认当前版本</div>';
-      return `<div class="ev-claim-pane ev-pane"><header class="ev-head"><button type="button" class="link" data-act="overview">← 总览</button>` +
-        `<div class="ev-title"><strong class="ev-id">${esc(claim.id)}</strong><span>${esc(claim.type_name)}</span>` +
+      host.setTitle('证据');
+      host.tools.innerHTML = '<button type="button" class="link" data-act="overview" aria-label="返回证据总览">← 总览</button>' +
+        `<strong class="ev-id">${esc(claim.id)}</strong>` +
+        '<span class="ev-decisions"><button type="button" class="btn small primary" data-act="confirm">确认</button>' +
+        '<button type="button" class="btn small" data-act="reject">有问题…</button></span>';
+      return `<div class="ev-claim-pane ev-pane"><div class="ev-head"><div class="ev-title"><span>${esc(claim.type_name)}</span>` +
         `<span class="ev-meta">${esc(claim.anchor.para)}</span><span class="ev-meta ev-hash" title="内容哈希 ${esc(ck.hash)}">${esc(ck.hash.slice(0, 12))}</span></div>` +
-        `${statusBadge(claim)}</header><div class="ev-body">` +
+        `${statusBadge(claim)}</div><div class="ev-body">` +
+        '<form class="ev-reject" hidden><textarea rows="3" placeholder="哪里有问题（可选）" aria-label="问题说明"></textarea><div class="ev-actions">' +
+        '<button type="submit" class="btn primary">提交</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div></form>' +
         `<section class="ev-claim">${claim.statement ? `<div class="ev-statement">${esc(claim.statement)}</div>` : ''}` +
         quoteLine('zh', '中') + quoteLine('en', '英') +
         ((claim.anchor.cite || []).length ? `<div class="ev-line"><span class="ev-k">引用</span>${claim.anchor.cite.map(esc).join('，')}</div>` : '') +
         (claim.notes ? `<div class="ev-note">${esc(claim.notes)}</div>` : '') + '</section>' +
         sourcesHtml(claim) + (claim.evidence || []).map((item, i) => itemHtml(claim, item, i + 1)).join('') + signaturesHtml(ck) +
         `<section class="ev-author"><h5>作者</h5>${author}` +
-        '<div class="ev-actions"><button type="button" class="btn primary" data-act="confirm">确认</button>' +
-        '<button type="button" class="btn" data-act="reject">有问题…</button>' +
-        (ck.author ? '<button type="button" class="btn ghost" data-act="revoke">撤销</button>' : '') + '</div>' +
-        '<form class="ev-reject" hidden><textarea rows="3" placeholder="哪里有问题（可选）" aria-label="问题说明"></textarea><div class="ev-actions">' +
-        '<button type="submit" class="btn primary">提交</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div></form>' +
+        (ck.author ? '<button type="button" class="btn ghost" data-act="revoke">撤销</button>' : '') +
         '</section></div></div>';
     }
 
     // 作者确认 / 存疑 / 撤销：写入后重取证据，文档窗口重画标记（'reload' 不丢文档缓存，只重跑各部分的载入）。
+    function rejectForm(show) {
+      const form = host.body.querySelector('.ev-reject');
+      form.hidden = !show;
+      host.tools.querySelector('.ev-decisions').hidden = show;
+      const revoke = host.body.querySelector('[data-act="revoke"]');
+      if (revoke) revoke.hidden = show;
+      if (show) {
+        host.body.scrollTop = 0;
+        form.querySelector('textarea').focus();
+      } else host.tools.querySelector('[data-act="reject"]').focus();
+    }
     async function sendAuthor(claim, verdict, note = '') {
+      const { pid, doc } = st;
+      const input = host.body.querySelector('.ev-reject textarea');
+      if (input.disabled) return;
+      const controls = [input, ...host.tools.querySelectorAll('button'), ...host.body.querySelectorAll('.ev-pane button')];
+      controls.forEach((el) => { el.disabled = true; });
       try {
         await env.api(`papers/${encodeURIComponent(st.pid)}/evidence/${claim.id}/author`, { method: 'POST', body: { verdict, hash: claim.check.hash, note } });
         env.toast(verdict === 'confirm' ? '已确认' : verdict === 'reject' ? '已标记有问题' : '已撤销');
       } catch (err) {
+        controls.forEach((el) => { el.disabled = false; });
+        if (verdict === 'reject') input.focus();
         env.toast(String(err.message || err), true);
+        return;
       }
-      await load();
-      env.emit('reload', { pid: st.pid, doc: st.doc });
+      if (E?.byId.get(st.claim) === claim) await load();
+      env.emit('reload', { pid, doc });
     }
 
     // 总览里点一行：本窗口显示这条主张，文档窗口跳到它的标记。
@@ -425,7 +448,7 @@
       env.whenDoc(st.pid, st.doc, (inst) => inst.win.part('evidence').reveal(id));
     }
 
-    host.body.addEventListener('click', (ev) => {
+    function onClick(ev) {
       const t = ev.target;
       if (t.closest('.ev-retry')) {
         load();
@@ -439,15 +462,17 @@
         const a = act.dataset.act;
         if (a === 'overview') { st.claim = null; draw(); } else if (a === 'confirm') sendAuthor(claim, 'confirm');
         else if (a === 'revoke') sendAuthor(claim, 'revoke');
-        else if (a === 'reject') { const f = host.body.querySelector('.ev-reject'); f.hidden = false; f.querySelector('textarea').focus(); } else if (a === 'cancel') host.body.querySelector('.ev-reject').hidden = true;
+        else if (a === 'reject' || a === 'cancel') rejectForm(a === 'reject');
         return;
       }
       const g = t.closest('[data-group]');
       if (g) { ov.group = g.dataset.group; env.prefs.set('ev-overview', ov); draw(); return; }
       const row = t.closest('tr[data-claim]');
       if (row) pick(row.dataset.claim);
-    });
-    host.body.addEventListener('change', (ev) => {
+    }
+    host.tools.addEventListener('click', onClick);
+    host.body.addEventListener('click', onClick);
+    host.tools.addEventListener('change', (ev) => {
       if (ev.target.matches('.ev-filter')) { ov.filter = ev.target.value; env.prefs.set('ev-overview', ov); draw(); }
     });
     host.body.addEventListener('submit', (ev) => {

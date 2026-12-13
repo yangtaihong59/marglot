@@ -68,12 +68,12 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     # e：跳到下一条待作者确认的主张并在应用“证据”里打开它
     page.click(f"{W1} .win-title")
     page.keyboard.press("e")
-    wait_until(page, f"(document.querySelector('{EV} .ev-id') || {{}}).innerText === '{ids[0]}'")
+    wait_until(page, f"(document.querySelector('.win-tools .ev-id') || {{}}).innerText === '{ids[0]}'")
     page.click(f'{W1} .ev-badge[data-claim="{ids[0]}"]')
-    page.wait_for_selector(f"{EV} .ev-id")
+    page.wait_for_selector(".win-tools .ev-id")
     assert "待作者确认" in page.inner_text(f"{EV} .ev-head")
     assert "m1" in page.inner_text(EV) and "调整权重" in page.inner_text(EV)
-    page.click(f'{EV} [data-act="confirm"]')
+    page.click('.win-tools [data-act="confirm"]')
     wait_until(page, f"document.querySelector('{EV} .ev-head')?.innerText.includes('已核实')")
     assert store.attestations()[-1]["kind"] == "author"
     wait_until(page, "document.querySelector('#ev-chip').title.includes('待作者确认 0')")  # 正文窗口异步重载后再按 e
@@ -98,14 +98,14 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     # 默认按节分组：组标题是节名与条数；切到按状态后每个状态一组；状态筛选只留一条。
     heads = page.eval_on_selector_all(f"{ov} .ev-group-head", "els => els.map((e) => e.innerText)")
     assert len(heads) == 1 and "结果" in heads[0] and "2 条" in heads[0]
-    page.click(f'{ov} [data-group="status"]')
+    page.click('.win-tools [data-group="status"]')
     assert page.locator(f"{ov} .ev-group-head").count() == 2
-    page.select_option(f"{ov} .ev-filter", "unverified")
+    page.select_option(".win-tools .ev-filter", "unverified")
     assert page.locator(f"{ov} tr[data-claim]").count() == 1
-    page.select_option(f"{ov} .ev-filter", "")
+    page.select_option(".win-tools .ev-filter", "")
     assert page.inner_text(f'{ov} tr[data-claim="{ids[0]}"] .ev-col-pdf') == "0/1"
     page.click(f'{ov} tr[data-claim="{ids[1]}"]')
-    wait_until(page, f"(document.querySelector('{EV} .ev-id') || {{}}).innerText === '{ids[1]}'")
+    wait_until(page, f"(document.querySelector('.win-tools .ev-id') || {{}}).innerText === '{ids[1]}'")
     assert errors == []
     ctx.close()
 
@@ -141,7 +141,7 @@ def test_phone_evidence_is_bottom_sheet(ev_url, browser):
     page.wait_for_selector(badge)
     page.evaluate(f"document.querySelector('{badge}').scrollIntoView({{block: 'center'}})")
     page.locator(badge).first.click()
-    page.wait_for_selector(".win.sheet .ev-pane .ev-id")
+    page.wait_for_selector(".win.sheet .win-tools .ev-id")
     page.wait_for_timeout(350)
     box = page.locator(".win.sheet").bounding_box()
     assert box["width"] >= 389 and box["y"] > 100 and abs(box["y"] + box["height"] - 844) < 2, box
@@ -192,5 +192,38 @@ def test_evidence_error_and_retry(ev_url, browser):
     pane.locator(".ev-overview").wait_for()
     assert "2 条" in pane.inner_text()
     page.wait_for_selector(f"{W1} .ev-badge")
+    assert not errors
+    ctx.close()
+
+
+def test_evidence_decisions_lock_and_retry(ev_url, browser):
+    url, _, ids, _ = ev_url
+    ctx, page, errors = open_shell(browser, url)
+    page.click(f'{W1} .ev-badge[data-claim="{ids[0]}"]')
+    head = page.locator(".win-tools:has(.ev-id)")
+    form = page.locator(".ev-reject")
+    head.locator("[data-act=reject]").click()
+    assert head.locator("[data-act=confirm]").is_hidden()
+    assert page.locator(".ev-pane [data-act=revoke]").is_hidden()
+    form.locator("textarea").fill("请复核原文")
+    pending = []
+    page.route("**/evidence/*/author", lambda r: pending.append(r))
+    with page.expect_request("**/evidence/*/author"):
+        form.locator("[type=submit]").click()
+    assert form.locator("button:enabled, textarea:enabled").count() == 0
+    assert head.locator("button:enabled").count() == 0
+    form.evaluate("f => f.requestSubmit()")
+    assert len(pending) == 1
+    pending[0].fulfill(status=503, json={"detail": "保存失败"})
+    page.wait_for_selector(".ev-reject textarea:enabled")
+    assert form.locator("textarea").input_value() == "请复核原文"
+    assert head.locator("[data-act=confirm]").is_hidden()
+    form.locator("[data-act=cancel]").click()
+    assert form.is_hidden()
+    with page.expect_request("**/evidence/*/author"):
+        head.locator("[data-act=confirm]").click()
+    assert head.locator("[data-act=reject]").is_disabled()
+    pending[1].fulfill(status=503, json={"detail": "保存失败"})
+    page.wait_for_selector(".win-tools [data-act=confirm]:enabled")
     assert not errors
     ctx.close()

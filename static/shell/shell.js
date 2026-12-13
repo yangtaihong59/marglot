@@ -620,7 +620,10 @@
     // 极窄窗的整组视图切换复用原按钮的动作。
     const seg = frame.host.tools.querySelector('.seg');
     if (seg && !seg.offsetWidth) {
-      for (const b of seg.querySelectorAll('button')) commands.push({ label: b.textContent, disabled: b.disabled, run: () => b.click() });
+      for (const b of seg.querySelectorAll('button')) {
+        const label = (b.getAttribute('aria-pressed') === 'true' ? '✓ ' : '') + b.textContent;
+        commands.push({ label, disabled: b.disabled, run: () => b.click() });
+      }
     }
     const app = commands.map(({ label, disabled, href, info, select }, i) => {
       if (info) return `<div class="menu-info">${esc(info)}</div>`;
@@ -679,6 +682,8 @@
     const outside = (ev) => { if (opener && !opener.contains(ev.target) && !menu.contains(ev.target)) closeMenu(false); };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside);
+    // Tab 进入浏览器工具栏或主动失焦时，页面内没有下一次 focusin。
+    menu.addEventListener('focusout', (ev) => { if (!ev.relatedTarget) closeMenu(false); });
     window.addEventListener('resize', () => closeMenu(false));
     on('wm', () => closeMenu(false));
   }

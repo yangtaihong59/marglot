@@ -159,8 +159,11 @@
       const f = current();
       const doc = followedDoc();
       b.setAttribute('aria-pressed', String(P.sync));
-      b.disabled = !(f && f.doc === doc && f.synctex);
-      b.title = !f ? '同步滚动' : f.doc !== doc ? '同步滚动：PDF 与焦点文档窗口不是同一文档'
+      // 手机单窗也能预设同步。实际联动仍由 canSync 限定在可见的同一文档。
+      const preset = env.mode() === 'phone' && !doc;
+      b.disabled = !f?.synctex || (!preset && f.doc !== doc);
+      b.title = !f ? '同步滚动' : preset && f.synctex ? `同步滚动：${P.sync ? '开' : '关'}（同一文档可见时生效）`
+        : !preset && f.doc !== doc ? '同步滚动：PDF 与焦点文档窗口不是同一文档'
         : !f.synctex ? '同步滚动：这份 PDF 没有 SyncTeX（编译时加 -synctex=1）'
           : P.sync ? '同步滚动：开（⌘/Ctrl + 单击可按句互相定位）' : '同步滚动：关';
       b.setAttribute('aria-label', b.title);

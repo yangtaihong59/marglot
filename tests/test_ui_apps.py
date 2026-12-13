@@ -52,7 +52,7 @@ def test_toc_follows_view_language_and_dual_subtitles(live_url, browser):
     set_view(page, "zh")
     wait_until(page, f"document.querySelectorAll('{TOC} .tsub').length === 0")
     assert len(titles(page)) == len(zh)
-    assert page.get_attribute(f'{TOC} [data-toc-lang="zh"]', "aria-pressed") == "true"
+    assert page.get_attribute('.win-tools [data-toc-lang="zh"]', "aria-pressed") == "true"
 
     set_view(page, "dual")
     paired = sum(1 for e in outline["zh"]["entries"] if e["pair"] is not None)
@@ -67,7 +67,7 @@ def test_toc_follows_view_language_and_dual_subtitles(live_url, browser):
     wait_until(page, f"document.querySelectorAll('{TOC} a[data-k]:not(.lvl-front)').length === {len(en)}")
     assert page.locator(f"{TOC} .tsub").count() == 0
     # 目录头部的语言切换：英文视图下切到中文；换视图后恢复跟随视图。
-    page.click(f'{TOC} [data-toc-lang="zh"]')
+    page.click('.win-tools [data-toc-lang="zh"]')
     assert len(titles(page)) == len(zh)
     set_view(page, "dual")
     set_view(page, "en")
@@ -101,8 +101,8 @@ def test_toc_single_side_and_cross_language_jump(live_url, browser):
         assert "active" in link.get_attribute("class")
     # 中文视图里把目录切到英文：只在英文里的标题看不见时，跳到本节第一行看得见的内容
     set_view(page, "zh")
-    page.click(f'{TOC} [data-toc-lang="en"]')
-    assert page.get_attribute(f'{TOC} [data-toc-lang="en"]', "aria-pressed") == "true"
+    page.click('.win-tools [data-toc-lang="en"]')
+    assert page.get_attribute('.win-tools [data-toc-lang="en"]', "aria-pressed") == "true"
     page.evaluate(f"document.querySelectorAll('{ROWS}.flash').forEach((r) => r.classList.remove('flash'))")
     page.locator(f"{TOC} a.lvl-section").nth(1).click()
     wait_until(page, f"!!document.querySelector('{ROWS}.flash')")
@@ -164,7 +164,7 @@ def test_notes_list_jumps_to_window_and_paragraph(live_url, browser):
     open_app(page, "批注")
     item = '.win .notes-pane .nl-item:has-text("批注列表跳转用")'
     page.wait_for_selector(item)
-    assert "条" in page.inner_text(".win .notes-pane .nl-count")
+    assert "条" in page.inner_text(".win-tools .nl-count")
     page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
     page.click(item)
     wait_until(page, f"!!document.querySelector('{ROWS}[data-pid=\"intro-03\"] .note.active')")
@@ -172,16 +172,16 @@ def test_notes_list_jumps_to_window_and_paragraph(live_url, browser):
     wait_until(page, f"""(() => {{ const r = document.querySelector('{ROWS}[data-pid="intro-03"]').getBoundingClientRect();
         const b = document.querySelector('{W1} .win-body').getBoundingClientRect(); return r.bottom > b.top && r.top < b.bottom; }})()""")
     # 状态筛选：待确认的没有这条
-    page.select_option(".win .notes-pane .nl-status", "replied")
+    page.select_option(".win .nl-status", "replied")
     assert page.locator(item).count() == 0
-    page.select_option(".win .notes-pane .nl-status", "")
+    page.select_option(".win .nl-status", "")
     assert page.locator(item).count() == 1
     # “上一轮”：只看最近一次已提交轮次的批注
     prev = '.win .notes-pane .nl-item:has-text("上一轮 UI 测试批注")'
-    page.select_option(".win .notes-pane .nl-round", "prev")
+    page.select_option(".win .nl-round", "prev")
     page.wait_for_selector(prev)
     assert page.locator(item).count() == 0
-    page.select_option(".win .notes-pane .nl-round", "focus")
+    page.select_option(".win .nl-round", "focus")
     page.wait_for_selector(item)
     assert errors == []
     ctx.close()
@@ -312,7 +312,8 @@ def test_docs_list_and_declaration(multi, browser):
     page.wait_for_selector(f"{pane} .doc-item")
     assert page.eval_on_selector_all(f"{pane} .doc-item", "els => els.map((e) => e.dataset.doc)") == ["main", "cover_letter"]
     assert "自动识别" in page.inner_text(pane)
-    page.click(f"{pane} [data-act=declaration]")
+    page.click(".win:has(.docs-pane) .win-more")
+    page.locator("#win-menu button", has_text="生成 paper-review.toml").click()
     page.wait_for_selector(f"{pane} .toml-box:not([hidden]) textarea")
     assert 'id = "cover_letter"' in page.input_value(f"{pane} .toml-box textarea")
     page.click(f'{pane} .doc-item[data-doc=cover_letter] [data-act=open]')
@@ -366,3 +367,44 @@ def test_each_plugin_off(cfg, tmp_path, browser, name):
         server.should_exit = True
         thread.join(timeout=10)
 
+
+
+def test_notes_loading_error_retry(live_url, browser):
+    ctx, page, errors = open_shell(browser, live_url)
+    route = "**/api/papers/*/annotations"
+    page.route(route, lambda r: r.fulfill(status=503, json={"detail": "批注暂不可用"}))
+    page.reload(wait_until="networkidle")
+    open_app(page, "批注")
+    page.select_option(".nl-round", "all")
+    page.wait_for_selector('.nl-list [role=alert]:has-text("批注暂不可用")')
+    assert not page.inner_text(".nl-count") and "没有符合" not in page.inner_text(".nl-list")
+    page.unroute(route)
+    pending = []
+    page.route(route, lambda r: pending.append(r))
+    page.click(".nl-list button")
+    page.wait_for_selector('.nl-list [role=status]:has-text("正在载入批注")')
+    assert not page.inner_text(".nl-count")
+    pending[0].continue_()
+    page.wait_for_selector(".nl-item")
+    assert page.input_value(".nl-round") == "all"
+    assert "条" in page.inner_text(".nl-count")
+    assert not errors
+    ctx.close()
+
+
+def test_docs_loading_error_retry(live_url, browser):
+    ctx, page, errors = open_shell(browser, live_url)
+    pending = []
+    page.route("**/api/papers/*/docs", lambda r: pending.append(r), times=1)
+    open_app(page, "文档管理")
+    page.wait_for_selector('.docs-list [role=status]:has-text("正在载入文档清单")')
+    info = page.inner_text(".docs-info")
+    assert "提交" in info and "渲染" in info
+    pending[0].fulfill(status=503, json={"detail": "清单暂不可用"})
+    page.wait_for_selector('.docs-list [role=alert]:has-text("清单暂不可用")')
+    assert page.inner_text(".docs-info") == info
+    page.click(".docs-list button")
+    page.wait_for_selector(".docs-list .doc-item.current")
+    assert page.inner_text(".docs-info") == info
+    assert not errors
+    ctx.close()

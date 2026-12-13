@@ -18,20 +18,41 @@
     const { env } = host;
     const esc = env.esc;
     const view = { round: host.state.round || 'focus', status: STATUS_NAME[host.state.status] ? host.state.status : '' };
-    host.body.innerHTML = '<div class="app-pane notes-pane"><div class="nl-tools">' +
+    host.body.innerHTML = '<div class="app-pane notes-pane"><div class="nl-panel" hidden></div><div class="nl-list"></div></div>';
+    host.tools.innerHTML = '<button class="btn small nl-toggle" aria-expanded="false" type="button"></button><span class="nl-tools">' +
       `<select class="nl-round" aria-label="轮次">${ROUNDS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` +
       `<select class="nl-status" aria-label="状态"><option value="">全部状态</option>${Object.entries(STATUS_NAME).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` +
-      '<span class="nl-count muted"></span></div><div class="nl-list"></div></div>';
+      '</span><span class="nl-count muted"></span>';
+    const toggle = host.tools.querySelector('.nl-toggle');
+    const tools = host.tools.querySelector('.nl-tools');
+    const count = host.tools.querySelector('.nl-count');
+    const panel = host.body.querySelector('.nl-panel');
+    // 宽窄两种布局共用同一对选择器，缩放时保留当前条件。
+    const resize = new ResizeObserver(() => {
+      const compact = !!toggle.offsetWidth;
+      if (compact === panel.contains(tools)) return;
+      if (compact) panel.append(tools);
+      else host.tools.insertBefore(tools, count);
+      panel.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+    });
+    resize.observe(toggle);
+    toggle.onclick = () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute('aria-expanded', String(!panel.hidden));
+      if (!panel.hidden) host.body.scrollTop = 0;
+    };
     const list = host.body.querySelector('.nl-list');
     let shownPid = null;
     // 轮次号（遥控 ui open --round 28）不在固定选项里：临时补一个“第 N 轮”选项。
     function syncTools() {
-      const sel = host.body.querySelector('.nl-round');
+      const sel = tools.querySelector('.nl-round');
       if (/^\d+$/.test(view.round) && !sel.querySelector(`option[value="${view.round}"]`)) {
         sel.insertAdjacentHTML('beforeend', `<option value="${view.round}">第 ${view.round} 轮</option>`);
       }
       sel.value = view.round;
-      host.body.querySelector('.nl-status').value = view.status;
+      tools.querySelector('.nl-status').value = view.status;
+      toggle.textContent = ['筛选', sel.selectedOptions[0]?.text, STATUS_NAME[view.status]].filter(Boolean).join(' · ');
     }
     syncTools();
 
@@ -44,11 +65,25 @@
     }
 
     // 一个文档里的批注按正文顺序（该文档已载入时用它的行顺序，否则按段落编号）。
+    let request = 0;
     async function render() {
+      const seq = ++request;
       const pid = env.paper();
       shownPid = pid;
+      host.setSub(pid ? env.paperName(pid) : '');
+      count.textContent = '';
       if (!pid) { list.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
-      host.setTitle(`批注 · ${env.paperName(pid)}`);
+      list.innerHTML = '<p role="status" class="muted">正在载入批注…</p>';
+      try {
+        const { html, total } = await notesHtml(pid);
+        if (seq !== request) return;
+        list.innerHTML = html || '<p class="muted">没有符合筛选的批注。</p>';
+        count.textContent = `${total} 条`;
+      } catch (err) {
+        if (seq === request) list.innerHTML = `<p class="doc-error" role="alert">批注载入失败，${esc(err.message)} <button class="btn" data-act="retry">重试</button></p>`;
+      }
+    }
+    async function notesHtml(pid) {
       const store = env.review(pid);
       const [docs] = await Promise.all([env.docsOf(pid), store.loadNotes()]);
       const kids = new Map();
@@ -62,8 +97,7 @@
         mine.sort((a, b) => (order.get(a.para_id) ?? 1e9) - (order.get(b.para_id) ?? 1e9) || a.id - b.id);
         html += `<section class="nl-doc"><h4>${esc(d.name)}（${mine.length} 条）</h4>` + mine.map((n) => itemHtml(n, kids.get(n.id))).join('') + '</section>';
       }
-      list.innerHTML = html || '<p class="muted">没有符合筛选的批注。</p>';
-      host.body.querySelector('.nl-count').textContent = `${roots.length} 条`;
+      return { html, total: roots.length };
     }
     async function rowOrder(pid, doc) {
       const data = await env.loadDocument(pid, doc);
@@ -83,15 +117,17 @@
 
     // ---------------------------------------------------------------- 点条目：到文档窗口里显示这条批注
     list.addEventListener('click', (ev) => {
+      if (ev.target.matches('[data-act="retry"]')) { render(); return; }
       const b = ev.target.closest('.nl-item');
       if (!b) return;
       const pid = env.paper();
       env.showDoc(pid, b.dataset.doc, null);
       env.whenDoc(pid, b.dataset.doc, (inst) => inst.win.part('notes').show(+b.dataset.id));
     });
-    host.body.querySelector('.nl-tools').addEventListener('change', (ev) => {
+    tools.addEventListener('change', (ev) => {
       if (ev.target.matches('.nl-round')) view.round = ev.target.value;
       if (ev.target.matches('.nl-status')) view.status = ev.target.value;
+      syncTools();
       host.save();
       render();
     });
@@ -111,7 +147,7 @@
         render();
       },
       serialize: () => ({ round: view.round, status: view.status }),
-      destroy: () => offs.forEach((off) => off()),
+      destroy() { resize.disconnect(); offs.forEach((off) => off()); },
     };
   }
 })();

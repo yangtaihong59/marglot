@@ -152,6 +152,8 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
 
 On tablets, the bottom bar shows your reading progress. Use the two buttons on the right to jump to the previous or next unread paragraph. Each window has a ▾ menu and a × close button. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
 
+With ▾ in focus, press Enter or Space to open the menu. Use ↑ and ↓ to move between items. Press Esc to close the menu and return focus to ▾.
+
 Enable the [`block-edit` plugin](docs/guide/block-edit.md) to edit and preview LaTeX one block at a time and save changes to the `.tex` file.
 
 <details>

@@ -1,6 +1,6 @@
 // 应用“文档管理”：当前工作区论文的文档清单与构建。
 // 每个文档一项：种类与语言、构建状态与 PDF / 解析 / 编译时间（builds）、本轮与待处理批注数、
-// “重新解析”“编译并解析”（builds）；底部“重新解析全部文档”与“生成 / 查看 paper-review.toml”（init-docs，在窗口里显示清单文本）。
+// “重新解析”“编译并解析”（builds）；窗头“重新解析全部文档”与菜单“生成 / 查看 paper-review.toml”（init-docs，在窗口里显示清单文本）。
 // 上方“信息”是焦点文档窗口那篇文档的提交号、同步点、对比基准、页数、渲染与 PDF 时间。
 // 顶栏页数胶囊（pages）也在这里：跟随焦点文档窗口。
 'use strict';
@@ -116,9 +116,7 @@
       (info.errors || []).map((e) => `<div class="warn small">${esc(e)}</div>`).join('') +
       (info.declared ? `<div class="muted small">清单取自 <code>${esc(info.declaration)}</code></div>`
         : `<div class="muted small">没有 <code>${esc(info.declaration)}</code>，以上文档为自动识别。</div>`) +
-      '<div class="doc-line"><button class="link" type="button" data-act="rebuild-all">重新解析全部文档</button>' +
-      (has('init-docs') ? `<button class="link" type="button" data-act="declaration">${info.declared ? '查看' : '生成'} paper-review.toml</button>` : '') +
-      '</div></div><div class="toml-box" hidden></div>';
+      '</div><div class="toml-box" hidden></div>';
   }
 
   window.Tiling.app('docs', {
@@ -135,14 +133,30 @@
       const i = focusedData();
       $('.docs-info').innerHTML = i && i.pid === env.paper() ? infoHtml(i) : '';
     }
+    const list = $('.docs-list');
+    let request = 0;
+    let declaration = '';
     async function render() {
       const pid = env.paper();
-      if (!pid) { $('.docs-list').innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
-      host.setTitle(`文档管理 · ${env.paperName(pid)}`);
-      const info = await env.api(`papers/${pid}/docs`);
-      const i = focusedData();
-      $('.docs-list').innerHTML = docsHtml(info, i ? i.doc : '');
+      const seq = ++request;
+      declaration = '';
       renderInfo();
+      host.setSub(pid ? env.paperName(pid) : '');
+      if (!pid) { host.tools.replaceChildren(); list.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
+      host.tools.innerHTML = '<button class="btn small" type="button" data-act="rebuild-all">重新解析全部文档</button>';
+      list.innerHTML = '<p role="status" class="muted">正在载入文档清单…</p>';
+      try {
+        const info = await env.api(`papers/${pid}/docs`);
+        if (seq !== request) return;
+        list.innerHTML = docsHtml(info, focusedData()?.doc);
+        declaration = info.declared ? '查看' : '生成';
+      } catch (err) {
+        if (seq === request) list.innerHTML = `<p role="alert" class="doc-error">文档清单载入失败，${esc(err.message)} <button class="btn" data-act="retry">重试</button></p>`;
+      }
+    }
+    function menuItems() {
+      if (!declaration || !has('init-docs')) return [];
+      return [{ label: `${declaration} paper-review.toml`, run: () => showDeclaration(env.paper()).catch((err) => env.toast(err.message, true)) }];
     }
 
     // 重新解析（compile 时先编译）：完成后打开着该文档的窗口保持位置重载。
@@ -169,9 +183,10 @@
         `或在 Marglot 源码仓库根目录运行：<br><code>${esc(d.command)}</code><br>网页不写稿件目录；保存后刷新页面即生效，无需重启服务。` +
         'id 是批注库的文档维度，定下后不要改。</p><textarea class="toml-text" rows="18" readonly spellcheck="false"></textarea>';
       box.querySelector('textarea').value = d.toml;
+      box.scrollIntoView({ block: 'nearest' });
     }
 
-    host.body.addEventListener('click', async (ev) => {
+    async function onAction(ev) {
       const b = ev.target.closest('button[data-act]');
       if (!b) return;
       const pid = env.paper();
@@ -181,13 +196,15 @@
       if (act === 'open') { env.showDoc(pid, did, null); return; }
       b.disabled = true;
       try {
-        if (act === 'declaration') { await showDeclaration(pid); return; }
+        if (act === 'retry') return render();
         if (act === 'rebuild-all') await rebuildAll(pid);
         else await rebuild(pid, did, act === 'compile');
         env.reloadDoc(pid, act === 'rebuild-all' ? '' : did);
         await render();
       } catch (err) { env.toast(err.message, true); } finally { b.disabled = false; }
-    });
+    }
+    host.tools.addEventListener('click', onAction);
+    host.body.addEventListener('click', onAction);
 
     let shownPid = null;
     const offs = [
@@ -197,6 +214,6 @@
     ];
     shownPid = env.paper();
     render();
-    return { serialize: () => ({}), destroy: () => offs.forEach((off) => off()) };
+    return { menuItems, serialize: () => ({}), destroy: () => offs.forEach((off) => off()) };
   }
 })();

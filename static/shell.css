@@ -281,11 +281,11 @@ body.drag-h .doc-root > .row, body.drag-v .doc-root > .row { content-visibility:
 .keys dd { margin: 0; color: var(--text-2); }
 kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(--r-xs); background: var(--fill-2); box-shadow: inset 0 -1px 0 var(--sep-strong); }
 /* 快捷键自定义（应用“快捷键”） */
-.khead { display: flex; align-items: flex-start; gap: var(--s-3); }
-.khead p { flex: 1; margin: 0; }
+.khead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-3); }
+.khead p { flex: 1; min-width: 0; margin: 0; }
 .kedit dt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: normal; }
 .kedit dt.changed .kchip kbd { box-shadow: inset 0 -1px 0 var(--accent); }
-.kchip { position: relative; display: inline-flex; align-items: center; gap: 1px; padding-right: 2px; }
+.kchip { position: relative; display: inline-flex; align-items: center; gap: 1px; padding-right: 2px; white-space: nowrap; }
 .k-del { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--faint); font: 600 12px/16px var(--ui); cursor: pointer; opacity: 0; }
 .kchip:hover .k-del, .k-del:focus-visible { opacity: 1; }
 .k-del:hover { background: var(--fill-2); color: var(--red); }
@@ -307,16 +307,23 @@ kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(
 
 /* ============================================================ 目录 */
 .toc-app { display: flex; flex-direction: column; min-height: 100%; padding: var(--s-2) var(--s-2) var(--s-4); font-family: var(--ui); }
-.toc-app .toc-head { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-2) var(--s-2); color: var(--muted); font-size: var(--t-12); }
-.toc-app .toc-langs { margin-left: auto; }
 .toc-app .toc-empty { padding: var(--s-4); }
 .toc-app .legend-show { align-self: flex-start; margin: var(--s-2); color: var(--muted); font-size: var(--t-11); }
 body:not(.legend-hidden) .toc-app .legend-show { display: none; }
 
 /* ============================================================ 批注列表 */
 .notes-pane { max-width: none; padding-top: var(--s-2); }
-.nl-tools { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2) 0; background: var(--bg); }
-.nl-tools .nl-count { margin-left: auto; font-size: var(--t-12); }
+.nl-tools { display: flex; gap: var(--s-2); margin-left: auto; }
+.nl-count { white-space: nowrap; }
+.win-tools .nl-toggle { display: none; margin-left: auto; }
+.nl-panel .nl-tools { flex-wrap: wrap; }
+.win-tools .nl-tools select { height: 24px; }
+body.wm-touch .nl-tools select { height: 44px; font-size: 16px; }
+body.wm-touch .nl-toggle { height: 44px; }
+:is(.notes-pane, .docs-pane) .doc-error { margin: var(--s-4) 0; overflow-wrap: anywhere; }
+@container win (max-width: 510px) {
+  .win-tools .nl-toggle { display: block; overflow: hidden; text-overflow: ellipsis; min-width: 44px; }
+}
 .nl-doc h4 { margin: var(--s-4) 0 var(--s-1); }
 .nl-item { display: grid; gap: 2px; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-md); background: none; color: var(--text);
   text-align: left; font: var(--t-13)/1.45 var(--ui); cursor: pointer; }
@@ -329,11 +336,10 @@ body:not(.legend-hidden) .toc-app .legend-show { display: none; }
 .ev-error { margin: var(--s-3); padding: var(--s-3); border-radius: var(--r-md); background: var(--fill-1); overflow-wrap: anywhere; }
 body.wm-touch .ev-retry { min-height: 44px; }
 .ev-pane { font-family: var(--ui); color: var(--text); }
-.ev-pane .ev-head .link { flex: none; }
-.ev-pane.ev-overview { width: auto; max-height: none; }
-.ev-pane .ev-scroll { max-height: none; }
 
 /* ============================================================ 文档管理 */
+.win-tools [data-act="rebuild-all"] { margin-left: auto; }
+body.wm-touch :is(.docs-pane [data-act], .win-tools [data-act="rebuild-all"], .nl-list .btn) { min-width: 44px; min-height: 44px; }
 .docs-pane .meta > div { padding: 2px 0; color: var(--text-2); font-size: var(--t-13); }
 .docs-pane .doc-item { padding: var(--s-2) 0; box-shadow: inset 0 -.5px 0 var(--sep); }
 .docs-pane .doc-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); }
@@ -356,6 +362,18 @@ body.wm-touch .ev-retry { min-height: 44px; }
   .win-sub { display: none; }
   .win-tools { gap: var(--s-1); }
   .doc-root { padding-left: 12px; padding-right: 12px; }
+  body.hl-unread .row.block.is-unread > .row-head::before { left: -10px; width: 6px; height: 6px; margin-top: -3px; }
+  .help-pane { padding-inline: var(--s-4); }
+  .keys { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .keys dt { white-space: normal; min-width: 0; }
+  .keys dt:not(:first-child) { margin-top: var(--s-3); padding-top: var(--s-2); border-top: .5px solid var(--sep); }
+  .keys dd { margin-top: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
+}
+@container win (max-width: 680px) {
+  body.wm-touch .keys { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  body.wm-touch .keys dt { white-space: normal; min-width: 0; }
+  body.wm-touch .keys dt:not(:first-child) { margin-top: var(--s-3); padding-top: var(--s-2); border-top: .5px solid var(--sep); }
+  body.wm-touch .keys dd { margin-top: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
 }
 @container win (max-width: 380px) {
   .win-head:has(.doc-picker) .win-title { display: none; }
@@ -373,6 +391,17 @@ body.wm-touch #win-menu select { max-width: 65%; font-size: 16px; }
 body.wm-touch #win-menu .menu-ws { display: grid; grid-template-columns: repeat(5, 44px); }
 body.wm-touch #win-menu .menu-ws span { grid-column: 1 / -1; }
 body.wm-touch #win-menu .menu-ws button { justify-content: center; width: 44px; }
+body.wm-touch .doc-panel .set-row { min-height: var(--tap); padding: 4px var(--s-2); }
+body.wm-touch .doc-panel select,
+body.wm-touch .settings-pane select { height: var(--tap); font-size: 16px; }
+body.wm-touch .doc-panel .seg button,
+body.wm-touch .settings-pane .seg button { min-height: var(--tap); min-width: var(--tap); padding: 0 var(--s-2); }
+body.wm-touch .doc-panel .link { min-height: var(--tap); display: inline-flex; align-items: center; padding: 0 var(--s-2); }
+body.wm-touch .kedit dt { gap: var(--s-2); }
+body.wm-touch .kchip { gap: 0; padding: 0 0 0 var(--s-2); border-radius: var(--r-md); background: var(--fill-1); }
+body.wm-touch .k-del { width: var(--tap); height: var(--tap); display: inline-flex; align-items: center; justify-content: center; font-size: var(--t-17); line-height: 1; opacity: 1; }
+body.wm-touch .k-add { min-width: var(--tap); height: var(--tap); display: inline-flex; align-items: center; justify-content: center; font-size: var(--t-17); }
+body.wm-touch .k-reset { min-height: var(--tap); display: inline-flex; align-items: center; padding: 0 var(--s-2); }
 @container win (max-width: 370px) {
   body.wm-touch .win-tools .seg { display: none; }
 }
@@ -431,10 +460,12 @@ body.m-sheet-open #mbar, body:has(.win.sheet) #mbar, body:has(.win:not(.behind) 
   font: var(--t-15)/1.35 var(--ui);
   animation: sheet-in var(--dur-3) var(--ease);
 }
-.m-sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: var(--s-2); padding: 22px var(--s-1) var(--s-2); background: var(--surface); }
+.m-sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--s-2); padding: 18px 0 var(--s-2) var(--s-1); background: var(--surface); }
 .m-sheet-head strong { font-size: var(--t-17); }
 .m-sheet-head .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-13); }
-.m-sheet-head .ib { align-self: center; margin-left: auto; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--fill-2); }
+.m-sheet-head .ib { position: relative; align-self: center; margin-left: auto; flex: none; width: var(--tap); height: var(--tap); border-radius: 50%; background: none; }
+.m-sheet-head .ib::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--fill-2); }
+.m-sheet-head .ib svg { position: relative; }
 .m-sheet-head::before, .win.sheet .win-head::before {
   content: ""; position: absolute; top: var(--s-2); left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--fill-3);
 }
@@ -551,7 +582,7 @@ body.wm-phone .win.sheet {
   box-shadow: var(--shadow-3);
 }
 body.wm-phone .win.sheet:has(.pdf-app) { height: min(88dvh, calc(var(--vvh, 100dvh) - var(--safe-top) - 12px)); }
-body.wm-phone .win.sheet .win-head { position: relative; height: 56px; padding-top: 12px; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); }
+body.wm-phone .win.sheet .win-head { position: relative; height: 58px; padding-top: 14px; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface); }
 body.wm-phone .win.sheet .win-body { background: var(--bg); }
 .sheet-enter { animation: sheet-in var(--dur-3) var(--ease); }
 .sheet-leave { animation: sheet-out 200ms var(--ease) forwards; pointer-events: none; }
@@ -564,8 +595,6 @@ body.wm-touch #launcher-list li { min-height: var(--tap); align-items: center; }
 #launcher-list .li-label { flex: none; }
 #launcher-list .li-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.wm-touch #launcher-input { font-size: 17px; }
-/* 目录在面板里：不用 content.css 触屏一节的吸顶大标题 */
-body.wm-touch .toc-app .toc-head { position: static; margin: 0; padding: 0 var(--s-2) var(--s-2); font: var(--t-13)/1.3 var(--ui); color: var(--muted); }
 
 /* ============================================================ 平板（§7）：最多两格（横屏左右、竖屏上下），触屏控件，底部栏 */
 .tablet-label, .doc-pending { display: none; }

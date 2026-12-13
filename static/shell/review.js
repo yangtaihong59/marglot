@@ -32,8 +32,8 @@
     store.loadNotes = () => { if (!notesLoad) notesLoad = fetchNotes().catch((err) => { notesLoad = null; throw err; }); return notesLoad; };
     // 写操作之后：重新取一次并通知所有窗口。
     store.refreshNotes = async () => {
-      notesLoad = fetchNotes();
-      await notesLoad;
+      notesLoad = null;
+      await store.loadNotes();
       env.emit('review', { pid, kind: 'notes' });
     };
     store.notesOf = (doc) => store.notes.filter((n) => (n.doc || 'main') === doc);

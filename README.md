@@ -152,6 +152,8 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 
 在平板上，底栏显示当前文档的阅读进度，右侧两键可跳到上一段或下一段未读。每个窗口右上角的 ▾ 打开菜单，× 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
 
+用键盘操作时，焦点移到 ▾ 后按 Enter 或空格打开菜单，按 ↑ 或 ↓ 选择，按 Esc 关闭菜单并回到 ▾。
+
 启用 [`block-edit` 插件](docs/guide/block-edit.md)后，可以按块编辑并预览 LaTeX，保存时写回 `.tex` 文件。
 
 <details>
