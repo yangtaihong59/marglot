@@ -281,6 +281,7 @@ class PluginHost:
         table = dict(table or {})
         self.order = resolve_order(self.available, enabled_names(self.available, table))
         self.enabled = [p.name for p in self.order]
+        self.signature = repr([(p.name, p.version, table.get(p.name, {})) for p in self.order])
         self.options = dict(options or {})
         self.services: dict[tuple[str, str], Any] = {}
         self.errors: list[dict] = []

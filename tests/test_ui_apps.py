@@ -312,7 +312,11 @@ def test_docs_list_and_declaration(multi, browser):
     page.wait_for_selector(f"{pane} .doc-item")
     assert page.eval_on_selector_all(f"{pane} .doc-item", "els => els.map((e) => e.dataset.doc)") == ["main", "cover_letter"]
     assert "自动识别" in page.inner_text(pane)
-    page.click(".win:has(.docs-pane) .win-more")
+    win = page.locator(".win:has(.docs-pane)")
+    win.evaluate("el => el.style.width = '280px'")
+    assert win.locator('[data-act="rebuild-all"]').is_hidden()
+    win.locator(".win-more").click()
+    assert "重新解析全部文档" in page.inner_text("#win-menu")
     page.locator("#win-menu button", has_text="生成 paper-review.toml").click()
     page.wait_for_selector(f"{pane} .toml-box:not([hidden]) textarea")
     assert 'id = "cover_letter"' in page.input_value(f"{pane} .toml-box textarea")

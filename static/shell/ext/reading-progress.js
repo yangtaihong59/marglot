@@ -2,7 +2,7 @@
 // “标为已读”、未读标记、“读后有改动”徽标（有改动对比扩展时可点，原位显示标为已读时 → 现在的差异）、
 // 窗口键 u / p 跳到下一段 / 上一段未读、读完自动跳下一段（设置项）、筛选“未读”，并把阅读进度（含读后有改动段数）交给顶栏；
 // 窗口键 r 切换当前段已读 / 未读（读后有改动的段按未读，即重新标为已读）；标为已读时开着的本轮对比一并收起。
-// 窗口键 i 逐段过“读后有改动”的段：跳过去并原位展开读时 → 现在的差异，看完在差异说明行点“重新标为已读”。
+// 窗口键 i 逐段过“读后有改动”的段：跳过去并原位展开读时 → 现在的差异，看完点段落右上角的“重新标为已读”或按 r。
 // 每个文档窗口一份；已读记录由同一论文的窗口共用（review.js），一个窗口标了已读，同一文档的其他窗口一起更新。
 // 进度与跳转的纯函数在 static/readscope.js。
 'use strict';
@@ -14,7 +14,6 @@
   const READ_MARK = '<span class="badge read read-mark" hidden>已读</span>';
   const READ_MARK_BTN = '<button type="button" class="badge read read-mark act-readdiff" aria-expanded="false" hidden>已读</button>';
   const READ_BTN = '<button class="btn ghost act-read" type="button">标为已读</button>';
-  const REREAD_BTN = '<button class="btn primary small act-reread" type="button">重新标为已读</button>';
   const pidOf = (row) => row.id || row.key;
   const prefs = () => window.Tiling.env.prefs;
 
@@ -41,6 +40,39 @@
       stale: window.ReadScope.count(win.data.rows, win.view, isStale) });
     const paraDiff = () => win.part('paraDiff');
 
+    // 每窗口只预取仍在视口里的段，至多一个后台请求。点击复用已返回或正在进行的核验。
+    const bases = new WeakMap();
+    const visible = new Set();
+    let busy = false;
+    function readBase(el) {
+      const pid = el.dataset.pid;
+      const mark = store().readsOf(win.doc)[pid];
+      const stamp = JSON.stringify(mark);
+      let entry = bases.get(el);
+      if (entry && entry.stamp === stamp) return entry;
+      const docQ = win.doc !== 'main' ? '&doc=' + encodeURIComponent(win.doc) : '';
+      entry = { stamp, hint: mark && mark.commit_sha };
+      entry.promise = env.api(`papers/${win.pid}/read-base?para=${encodeURIComponent(pid)}${docQ}`)
+        .then((d) => { entry.hint = d.base; return d; })
+        .catch((err) => { if (bases.get(el) === entry) bases.delete(el); throw err; });
+      bases.set(el, entry);
+      return entry;
+    }
+    function prefetch() {
+      if (busy || !visible.size) return;
+      const el = visible.values().next().value;
+      visible.delete(el);
+      busy = true;
+      readBase(el).promise.catch(() => {}).finally(() => { busy = false; prefetch(); });
+    }
+    const observer = window.IntersectionObserver && new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting && target.isConnected && isStale(win.rowOf(target))) visible.add(target);
+        else visible.delete(target);
+      }
+      prefetch();
+    }, { root: scroller });
+
     function updateReadState(el) {
       const row = win.rowOf(el);
       if (row.type !== 'block' || row.deleted) return;
@@ -51,6 +83,10 @@
       const badge = el.querySelector('.read-mark');
       badge.hidden = state !== 'stale';
       const clickable = badge.tagName === 'BUTTON';
+      if (observer && clickable) {
+        if (state === 'stale') observer.observe(el);
+        else { observer.unobserve(el); visible.delete(el); bases.delete(el); }
+      }
       if (state === 'stale') {
         const changed = window.DocRender.isChanged(row);
         badge.textContent = clickable ? (changed ? '读后有改动 · 本轮' : '读后有改动 · 之前轮次') : '读后有改动';
@@ -109,7 +145,8 @@
       const n = progress().stale;
       if (!el) { env.toast(n ? '没有可跳转的读后有改动段落（可能被筛选隐藏）' : '没有读后有改动的段落'); return null; }
       if (paraDiff()) setReadDiff(el, true, { manual: true });
-      env.toast(`读后有改动 ${n} 段：看完差异点“重新标为已读”`);
+      const hint = env.mode() === 'desk' ? '点段落右上角的“重新标为已读”或按 r' : '轻点段落，在操作条点“已读”';
+      env.toast(`读后有改动 ${n} 段。看完差异后，${hint}`);
       return el;
     }
 
@@ -142,16 +179,18 @@
       const svc = paraDiff();
       const want = on == null ? !svc.isOpen(el, 'read') : !!on;
       if (manual) el.dataset.manualReadDiff = want ? '1' : '';
+      const entry = bases.get(el);
+      const mark = store().readsOf(win.doc)[el.dataset.pid];
+      const hint = entry && entry.stamp === JSON.stringify(mark) ? entry.hint : mark && mark.commit_sha;
       return svc.set(el, 'read', want, async () => {
-        const docQ = win.doc !== 'main' ? '&doc=' + encodeURIComponent(win.doc) : '';
-        const d = await env.api(`papers/${win.pid}/read-base?para=${encodeURIComponent(el.dataset.pid)}${docQ}`);
+        const d = await readBase(el).promise;
         const t = (v) => env.esc(env.fmtTime(v));
         const head = d.exact
           ? ''
           : `找不到标为已读时（${t(d.read_at)}）的那一版（当时有未提交改动、未记下版本），改为相对读之前最近一次提交` +
             `（${env.esc(String(d.base).slice(0, 7))}，${t(d.base_time)}）→ 现在，改动可能多于读后的改动`;
-        return { base: d.base, head, actions: REREAD_BTN };
-      });
+        return { base: d.base, head };
+      }, hint);
     }
     const toggleReadDiff = (el) => setReadDiff(el, null, { manual: true });
 
@@ -161,6 +200,11 @@
       updateAll();
       win.applyFilters();
     });
+
+    function disconnect() {
+      if (observer) observer.disconnect();
+      visible.clear();
+    }
 
     return {
       provides: { reading: { countable, isRead, isStale, readState, toggleReadDiff, setReadDiff, progress } },
@@ -178,15 +222,15 @@
       },
       rowBadges: () => (paraDiff() ? READ_MARK_BTN : READ_MARK),
       rowActions: () => READ_BTN,
-      clicks: { '.act-read': (el) => toggleRead(el), '.act-reread': (el) => toggleRead(el, true), '.act-readdiff': (el) => toggleReadDiff(el) },
+      clicks: { '.act-read': (el) => toggleRead(el), '.act-readdiff': (el) => toggleReadDiff(el) },
       keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1), KeyI: () => jumpStale(), KeyR: toggleReadKey },
       filters: [{
-        key: 'unread', order: 30, control: { type: 'check', label: '未读' },
+        key: 'unread', order: 10, control: { type: 'check', label: '未读' },
         test: (row) => countable(row) && !isRead(row), chip: () => '未读',
       }],
-      rendered() { jumpPid = null; updateAll(); },
+      rendered() { disconnect(); jumpPid = null; updateAll(); },
       viewChanged() { jumpPid = null; updateAll(); },
-      destroy: off,
+      destroy() { disconnect(); off(); },
     };
   }
 })();

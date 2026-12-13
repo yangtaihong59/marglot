@@ -206,7 +206,7 @@
       P.zoom = value;
       if (V && V.pdf) V.viewer.currentScaleValue = value;
     }
-    zoomSel.addEventListener('change', () => { setZoom(zoomSel.value); scroll.focus(); });
+    zoomSel.addEventListener('change', () => { setZoom(zoomSel.value); if (!host.menu) scroll.focus(); });
     function showZoom(scale, preset) {
       zoomSel.value = preset || '';
       const named = ZOOMS.find(([v]) => v === preset);
@@ -279,7 +279,7 @@
     }
     document.addEventListener('keydown', onDocKey);
 
-    // 随窗口宽度收起的控件与文件命令统一放进 ▾。
+    // 随窗口宽度收起的控件与文件命令统一放进 ⋯。
     function menuItems() {
       const f = current();
       const items = f ? [{ info: fileInfo(f) }] : [];
@@ -288,10 +288,11 @@
         if (!b.offsetWidth) items.push({ label, disabled: b.disabled, run: () => b.click() });
       }
       collapsed('.pdf-outline-btn', '目录（PDF 书签）');
-      if (!$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select') });
+      if (!$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select'), refresh: true });
       if (!zoomSel.offsetWidth) items.push({ label: '缩放', select: zoomSel });
       collapsed('.pdf-find-btn', '查找 PDF');
-      collapsed('.pdf-sync', $('.pdf-sync').title);
+      const sync = $('.pdf-sync');
+      if (!sync.offsetWidth) items.push({ label: sync.disabled ? sync.title : '同步滚动', checked: P.sync, disabled: sync.disabled, run: () => sync.click() });
       if (f) collapsed('.pdf-dl', '下载 PDF');
       items.push({ label: '重新读取 PDF', run: refresh });
       if (f) items.push({ label: '在新标签页打开原 PDF', href: rawUrl(f) });

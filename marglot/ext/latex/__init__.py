@@ -15,6 +15,7 @@ from __future__ import annotations
 from ...plugins import Plugin, PluginContext
 from . import pipeline as latex
 from .auxdata import parse_bib_entries
+from .diff import pack_tokens, unpack_tokens
 from .macros import katex_macros
 
 
@@ -26,6 +27,7 @@ def _setup_source(ctx: PluginContext) -> None:
 
 def _setup_render(ctx: PluginContext) -> None:
     ctx.add_hook("doc.render", latex.render)
+    ctx.provide("diff_tokens", (pack_tokens, unpack_tokens))
 
 
 SOURCE_LATEX = Plugin(

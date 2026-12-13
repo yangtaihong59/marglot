@@ -2,7 +2,7 @@
 
 规则（DESIGN-plugins.md 第 6 节）：
 - 只执行调用方（核心或某个插件）在 ``capabilities`` 里用 ``exec:`` 声明过的可执行文件；未声明即拒绝（``ToolDenied``）；
-- 参数是列表，从不经 shell；``stdin`` 固定为 DEVNULL；必须给超时；cwd 由调用方显式给出（默认不改）；
+- 参数是列表，从不经 shell；``stdin`` 默认 DEVNULL，批处理可显式给定输入；必须给超时；cwd 由调用方显式给出（默认不改）；
 - 每次调用记入内存日志（``recent()``，``/api/plugins`` 可见）与 logging 的 ``marglot.tools``。
 
 ``exec:`` 声明的写法：``exec:<名字>[、<名字>…][（说明）]``，名字是可执行文件的基名（如 ``pdfinfo``），
@@ -89,8 +89,8 @@ def _program_name(program: str) -> str:
 
 def run(owner: str, argv: Sequence[str], *, cwd: Path | str | None = None, timeout: float,
         check: bool = False, text: bool = True, env: dict | None = None,
-        extra: frozenset[str] = frozenset()) -> subprocess.CompletedProcess:
-    """执行外部命令并捕获输出（不经 shell、stdin=DEVNULL）；``owner`` 未声明 ``argv[0]`` 时抛 ``ToolDenied``。
+        extra: frozenset[str] = frozenset(), input_data: str | bytes | None = None) -> subprocess.CompletedProcess:
+    """执行外部命令并捕获输出（不经 shell、默认 stdin=DEVNULL）；``owner`` 未声明 ``argv[0]`` 时抛 ``ToolDenied``。
 
     ``extra``：本次宿主中用户为该插件追加的命令（``PluginContext.allow_tools``，只对这个宿主有效）。"""
     if isinstance(argv, (str, bytes)):
@@ -105,7 +105,8 @@ def run(owner: str, argv: Sequence[str], *, cwd: Path | str | None = None, timeo
     started = time.time()
     try:
         proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=text, timeout=timeout, check=check,
-                              stdin=subprocess.DEVNULL, env=env, shell=False)
+                              stdin=subprocess.DEVNULL if input_data is None else None, input=input_data,
+                              env=env, shell=False)
     except subprocess.TimeoutExpired:
         _note(owner, argv, cwd, None, time.time() - started, "timeout")
         raise

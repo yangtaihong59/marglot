@@ -91,6 +91,12 @@ body.wm-touch .pdf-scroll .textLayer { -webkit-touch-callout: none; -webkit-user
   body.wm-touch .win-tools .picker.pdf-file { display: none; }
   body.wm-touch .pdf-pageno input { margin-right: 0; }
 }
+@container tools (max-width: 115px) {
+  body.wm-desk .win-tools .pdf-find-btn { display: none; }
+}
+@container tools (max-width: 85px) {
+  body.wm-desk .win-tools .picker.pdf-file { display: none; }
+}
 body.wm-touch .win-tools:has(.pdf-file) .ib, body.wm-touch .pdf-findbar .ib { width: 44px; min-width: 44px; height: 44px; }
 body.wm-touch .pdf-pageno input { width: 44px; height: 44px; font-size: 16px; }
 body.wm-touch .pdf-findbar input { height: 44px; font-size: 16px; }

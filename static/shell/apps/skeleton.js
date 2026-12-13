@@ -1,6 +1,6 @@
 // 插件 skeleton 的前端：应用“骨架”（三个视图：主旨 = 作者的 story.md，可新建和编辑；文本 = 全文主张 → 节 → 段 → 句逐级折叠；
 // 导图 = 同一棵树画成横向思维导图。文本与导图共用盲读对照与问题筛选。跟随焦点文档窗口，点段跳到正文）
-// 与文档扩展（段头的段作用徽标；段首一行淡色的骨架主张 = 页边对照，可在漏斗面板关闭，点它跳到骨架该段）。
+// 与文档扩展（段头的段作用徽标；段首一行淡色的骨架主张 = 页边对照，可在正文 ⋯ 的“显示”组关闭，点它跳到骨架该段）。
 // 数据：skeleton 提供骨架视图，skeleton/story 提供主旨文件的读取与编辑。
 'use strict';
 (function () {
@@ -79,12 +79,12 @@
 
   // ---------------------------------------------------------------- 文档扩展：段头徽标与页边对照
   const MARGIN_PREF = 'plugin:skeleton:margin';
-  const setMargin = (on) => document.documentElement.classList.toggle('skel-margin-off', !on);
-  setMargin(env.prefs.get(MARGIN_PREF, true));
   window.Tiling.docExt('skeleton', {
     attach(win) {
       let data = null;
       let index = new Map();
+      const setMargin = (on) => win.scroller.classList.toggle('skel-margin-off', !on);
+      setMargin(env.prefs.get(MARGIN_PREF, true));
       return {
         async load() {
           // 文档的 render 也要等待骨架。选择器换文档时先通知旁窗。
@@ -106,10 +106,10 @@
           return `<div class="skel-margin" data-skel-para="${esc(row.id)}" title="骨架主张；点击到骨架里的这一段">${esc(hit.para.claim)}</div>`;
         },
         clicks: { '.skel-margin': (rowEl, t) => env.showApp('skeleton', {}, { para: t.closest('.skel-margin').dataset.skelPara }, win.id) },
-        panel: () => ({
+        displayOptions: () => ({
           order: 70,
-          html: '<h4>骨架</h4><label class="check set-row"><span>段首显示骨架主张</span>' +
-            `<input type="checkbox" class="skel-margin-on"${env.prefs.get(MARGIN_PREF, true) ? ' checked' : ''}></label>`,
+          html: '<label class="check set-row"><span>骨架主张</span>' +
+            `<input type="checkbox" class="skel-margin-on"${win.scroller.classList.contains('skel-margin-off') ? '' : ' checked'}></label>`,
           bind: (box) => box.querySelector('.skel-margin-on').addEventListener('change', (ev) => {
             env.prefs.set(MARGIN_PREF, ev.target.checked);
             setMargin(ev.target.checked);
@@ -400,9 +400,9 @@
     function menuItems() {
       if (!data?.skeleton || tab === 'story') return [];
       const items = [];
-      const toggle = (label, on, run) => items.push({ label: label + (on ? ' · 开' : ' · 关'), run });
+      const toggle = (label, checked, run) => items.push({ label, checked, run });
       const filter = host.tools.querySelector('.skel-filter');
-      if (!filter.offsetWidth) toggle('只看有问题的', onlyIssues, () => filter.click());
+      if (!filter.offsetWidth) toggle('只看有问题的', onlyIssues, () => host.tools.querySelector('.skel-filter').click());
       if (tab === 'mind') {
         items.push({ label: '全部展开', run: () => mindAction('all') }, { label: '默认折叠', run: () => mindAction('reset') });
       } else toggle('显示标注', showAnn, () => {
@@ -807,7 +807,7 @@
         env.prefs.set('plugin:skeleton:onlyIssues', onlyIssues);
         mindView = null;
         render();
-        host.tools.querySelector('.skel-filter').focus({ preventScroll: true });
+        if (!host.menu) host.tools.querySelector('.skel-filter').focus({ preventScroll: true });
       }
     });
     host.body.addEventListener('click', (ev) => {

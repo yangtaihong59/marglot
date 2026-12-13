@@ -1,5 +1,5 @@
 """浏览器端：文档窗口的批注旁注（doc-rail.js）。宽窗口下卡片在正文右侧、与引文同高、连线两端落在引文与卡片上，
-多张卡片不重叠；窄窗口退回段后；面板里切换“批注位置”生效并被记住；旁注里回复（再改）、接受照常。
+多张卡片不重叠；窄窗口退回段后；设置里切换“批注位置”生效并被记住；旁注里回复（再改）、接受照常。
 只用 tests/fixtures/demo-repo 的虚构稿件与临时 state 里的虚构批注。"""
 
 from __future__ import annotations
@@ -125,25 +125,26 @@ def test_setting_switches_and_is_remembered(demo, browser):
     url, ids = demo
     ctx, page, errors = open_doc(browser, url)
     wait_side(page, True)
-    page.click(f"{W1} .f-btn")
-    page.click('.doc-panel button[data-place="below"]')
+    def choose(value):
+        page.click("#settings-btn")
+        group = page.locator('.settings-pane [data-pref="notesPlace"]')
+        button = group.locator(f'[data-v="{value}"]')
+        button.click()
+        assert button.get_attribute("aria-pressed") == "true"
+        assert page.evaluate("localStorage.getItem('paper-review:notesPlace')") == f'"{value}"'
+        page.click('.win:has(.settings-pane) [data-wm="close"]')
+
+    choose("below")
     wait_side(page, False)
-    assert page.get_attribute('.doc-panel button[data-place="below"]', "aria-pressed") == "true"
-    assert page.evaluate("localStorage.getItem('paper-review:notesPlace')") == '"below"'
     page.reload(wait_until="networkidle")
     page.wait_for_selector(f"{ROOT} .note")
     wait_side(page, False)
     g = card_geometry(page, ids["quoted"])
     assert g["card"]["top"] >= g["cells"]["bottom"]
-    page.click(f"{W1} .f-btn")
-    page.click('.doc-panel button[data-place="side"]')
+    choose("side")
     wait_side(page, True)
-    # 想要旁注但放不下：面板里说明暂时在段后
     page.set_viewport_size({"width": 1100, "height": 900})
     wait_side(page, False)
-    page.click(f"{W1} .f-btn")
-    page.click(f"{W1} .f-btn")
-    assert page.is_visible(".doc-panel .rail-fallback")
     assert errors == []
     ctx.close()
 
@@ -233,5 +234,84 @@ def test_history_expands_while_collapsed(demo, browser):
     wait_until(page, "document.body.classList.contains('notes-collapsed')")
     assert page.locator(row + " .note.hist").count() == 0
     assert not page.evaluate(f"document.querySelector('{row}').classList.contains('notes-open')")
+    assert errors == []
+    ctx.close()
+
+
+def test_composer_layout_and_auto_height(demo, browser):
+    """新建批注与追问共用卡片。旁注、窄格和再放宽时，提示和按钮始终在同一行。"""
+    url, ids = demo
+    ctx, page, errors = open_doc(browser, url)
+    page.click(f'{W1} .win-tools [data-view="zh"]')
+    wait_side(page, True)
+    row = page.locator(f'{ROOT} > .row[data-pid="intro-01"]')
+    for action in ("保存", "发送"):
+        if action == "保存":
+            row.locator(".row-head").hover()
+            row.locator(".act-note").click()
+        else:
+            row.locator(f'.note[data-id="{ids["a"]}"] .act-redo').click()
+        card = row.locator(".composer")
+        field = card.locator("textarea")
+        bar = card.locator(".composer-bar")
+        submit = bar.get_by_role("button", name=f"{action}（Enter）")
+        assert submit.get_attribute("title") == f"{action}（Enter）"
+        assert submit.is_disabled() and field.evaluate("t => t === document.activeElement")
+        assert field.evaluate("t => getComputedStyle(t).boxShadow === 'none' && getComputedStyle(t).borderWidth === '0px'")
+        assert bar.locator(".composer-hint").is_visible()
+        start = field.bounding_box()["height"]
+        field.fill("换行\n" * 6)
+        grown = field.bounding_box()["height"]
+        field.fill("长文\n" * 80)
+        assert start < grown < field.bounding_box()["height"]
+        assert field.evaluate("t => t.scrollHeight > t.clientHeight")
+        field.fill("草稿")
+        assert field.bounding_box()["height"] == start
+        for width in (360, 240, 1580):
+            page.locator(W1).evaluate("(w, width) => w.style.width = width + 'px'", width)
+            wait_side(page, width == 1580)
+            assert card.evaluate("""el => {
+              const rect = sel => el.querySelector(sel).getBoundingClientRect();
+              const hint = rect('.composer-hint'), cancel = rect('.composer-cancel'), submit = rect('[type=submit]');
+              const box = el.getBoundingClientRect();
+              return el.scrollWidth <= el.clientWidth && box.left <= cancel.left && cancel.right <= submit.left &&
+                submit.right <= box.right && submit.bottom <= box.bottom && cancel.top === submit.top &&
+                (!hint.width || (hint.top >= submit.top && hint.bottom <= submit.bottom && hint.right <= cancel.left));
+            }""")
+            assert field.input_value() == "草稿"
+        field.press("Escape")
+        assert card.count() == 0
+    assert errors == []
+    ctx.close()
+
+
+def test_composer_ime_and_retry(demo, browser):
+    """输入法确认不提交，⌘+Enter 发送。请求期间防连发，失败后原文和请求 ID 都保留。"""
+    url, ids = demo
+    ctx, page, errors = open_doc(browser, url)
+    note = page.locator(f'{ROOT} .note[data-id="{ids["a"]}"]')
+    note.locator(".act-redo").click()
+    field = note.locator(".composer textarea")
+    field.fill("第一行")
+    field.press("Shift+Enter")
+    page.keyboard.insert_text("第二行")
+    pending = []
+    route = "**/annotations/*/followup"
+    page.route(route, lambda r: pending.append(r))
+    for ime in ({"isComposing": True}, {"keyCode": 229}):
+        field.dispatch_event("keydown", {"key": "Enter", "code": "Enter", **ime})
+    assert note.locator("[type=submit]").is_enabled()
+    with page.expect_request(route):
+        field.press("Meta+Enter")
+    field.press("Enter")
+    assert len(pending) == 1 and note.locator(".composer button:enabled").count() == 0
+    pending[0].fulfill(status=400, json={"detail": "发送失败"})
+    note.locator("[type=submit]:enabled").wait_for()
+    assert field.input_value() == "第一行\n第二行"
+    with page.expect_request(route):
+        note.get_by_role("button", name="发送（Enter）").click()
+    assert pending[0].request.post_data_json == pending[1].request.post_data_json
+    pending[1].continue_()
+    note.locator(".note-child").wait_for()
     assert errors == []
     ctx.close()

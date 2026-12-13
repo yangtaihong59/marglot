@@ -350,13 +350,10 @@
     function editorHtml(el, note, captured, paras) {
       const where = el.dataset.pid && !el.dataset.pid.startsWith('h:') ? el.dataset.pid : '';
       const spanHint = !note && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
-      return `<div class="ed-head sheet-grab"><button type="button" class="btn ed-cancel">取消</button>` +
+      return `<div class="ed-head sheet-grab">` +
         `<div class="ed-title">${note ? `编辑批注 #${note.id}` : '新批注'}${where ? `<span class="ed-sub">${esc(where)}</span>` : ''}</div>` +
-        '<button type="submit" class="btn ed-save">保存</button></div>' + spanHint +
-        (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '') +
-        `<textarea name="text" rows="3" placeholder="写批注…" aria-label="批注内容" required>${esc(note ? note.text : '')}</textarea>` +
-        '<div class="ed-actions"><span class="hint">Enter 保存 · Shift+Enter 换行 · Esc 取消</span>' +
-        '<button type="button" class="btn ghost cancel">取消</button><button type="submit" class="btn primary">保存</button></div>';
+        '</div>' + spanHint +
+        (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '');
     }
 
     // 只有一个文本框；引文取自选中的文字（编辑时沿用原引文）。本窗口里内容为空的其他编辑框先关掉。
@@ -376,18 +373,9 @@
       form.classList.toggle('q-en', (note ? note.lang : lang) === 'en');
       box.appendChild(form);
       el.classList.add('has-editor');
-      const text = form.querySelector('textarea');
-      form.querySelectorAll('.cancel, .ed-cancel').forEach((b) => b.addEventListener('click', () => closeEditor(form)));
-      const syncSave = () => { form.querySelector('.ed-save').disabled = !text.value.trim(); };
-      text.addEventListener('input', syncSave);
-      syncSave();
-      form.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(form); return; }
-        // Enter 保存（输入法确认候选词时不算），Shift+Enter 换行；Ctrl+Enter 也保存。
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.isComposing && ev.keyCode !== 229) {
-          ev.preventDefault();
-          form.requestSubmit();
-        }
+      const text = window.Composer(form, {
+        label: '批注内容', placeholder: '写批注…', action: '保存', value: note ? note.text : '',
+        cancel: () => closeEditor(form),
       });
       form.addEventListener('submit', (ev) => { ev.preventDefault(); saveNote(el, form, note); });
       if (!note && captured) markLive(el, lang || 'auto', captured);
@@ -456,16 +444,11 @@
       if (form) { form.querySelector('textarea').focus(); return; }
       form = document.createElement('form');
       form.className = 'followup-form';
-      form.innerHTML = '<textarea rows="2" placeholder="继续追问或说明还要怎么改…" aria-label="追问内容" required></textarea>' +
-        '<div class="ed-actions"><span class="hint">Enter 发送 · Shift+Enter 换行 · Esc 取消</span><button type="button" class="btn ghost cancel">取消</button><button type="submit" class="btn primary">发送</button></div>';
       art.appendChild(form);
-      const ta = form.querySelector('textarea');
-      ta.focus();
-      form.querySelector('.cancel').addEventListener('click', () => form.remove());
-      form.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') { ev.preventDefault(); form.remove(); return; }
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); form.requestSubmit(); }
+      const ta = window.Composer(form, {
+        label: '追问内容', placeholder: '继续追问或说明还要怎么改…', action: '发送', cancel: () => form.remove(),
       });
+      ta.focus();
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const text = ta.value.trim();
@@ -579,13 +562,15 @@
     }
     SELECTION.register(root, { readSelection, noteFromSelection });
 
-    // ---------------------------------------------------------------- 筛选与面板
-    const filters = [
-      { key: 'notes', order: 20, control: { type: 'check', label: '有批注' }, chip: () => '有批注',
-        test: (row) => (byPara.get(pidOf(row)) || []).length > 0 },
-      { key: 'status', order: 40, control: { type: 'select', label: '批注状态', options: [['', '全部'], ...Object.entries(STATUS_NAME)] },
-        chip: (v) => `状态 ${STATUS_NAME[v] || v}`, test: (row, v) => (byPara.get(pidOf(row)) || []).some((n) => displayStatus(n) === v) },
-    ];
+    // ---------------------------------------------------------------- 筛选与显示
+    // 指定状态必然要求段内有批注，两种条件共用一个选择器。
+    const noteLabel = (v) => v === 'any' ? '有批注' : `有${STATUS_NAME[v]}批注`;
+    const filters = [{
+      key: 'notes', order: 30,
+      control: { type: 'select', label: '段落批注', options: [['', '全部段落'], ...['any', ...Object.keys(STATUS_NAME)].map((v) => [v, noteLabel(v)])] },
+      chip: noteLabel,
+      test: (row, v) => (byPara.get(pidOf(row)) || []).some((n) => v === 'any' || displayStatus(n) === v),
+    }];
     function setNv(round, status) {
       NV.round = round;
       NV.status = status;
@@ -593,18 +578,17 @@
       env.prefs.set('noteFilter', { round: NV.round, status: NV.status });
       rerenderAll();
     }
-    // 面板里的“批注显示”：轮次与状态（不是段落筛选，只决定哪些批注展开显示）。
-    function panel() {
+    // 显示组的轮次与状态只决定哪些批注展开。
+    function displayOptions() {
       const rounds = Object.entries(NV_ROUNDS).map(([k, v]) => [k, v])
         .concat(store().rounds.map((r) => [String(r.round), `第 ${r.round} 轮${r.submitted_at ? '' : '（本轮）'}`]));
       const opts = (list, cur) => list.map(([v, t]) => `<option value="${esc(v)}"${String(cur) === v ? ' selected' : ''}>${esc(t)}</option>`).join('');
       return {
         order: 10,
-        html: '<h4>批注显示</h4>' +
-          `<div class="set-row"><span class="set-label">轮次</span><select class="nv-round" aria-label="批注轮次">${opts(rounds, NV.round)}</select></div>` +
-          `<div class="set-row"><span class="set-label">状态</span><select class="nv-status" aria-label="批注显示状态">${opts([['', '全部'], ...Object.entries(STATUS_NAME)], NV.status)}</select></div>` +
-          '<p class="set-note">默认只显示“本轮 + 待处理”；其余历史批注在段落旁折叠为“历史批注 n”，点正文里的高亮会临时显示它。' +
-          '<button class="link nv-reset" type="button">恢复默认</button></p>',
+        html: `<div class="set-row"><span class="set-label">批注轮次</span><select class="nv-round" aria-label="批注轮次">${opts(rounds, NV.round)}</select></div>` +
+          `<div class="set-row"><span class="set-label">批注状态</span><select class="nv-status" aria-label="批注状态">${opts([['', '全部'], ...Object.entries(STATUS_NAME)], NV.status)}</select></div>` +
+          '<p class="set-note">其余批注折叠显示' +
+          '<button class="link nv-reset" type="button" aria-label="恢复默认批注显示">恢复默认批注显示</button></p>',
         bind(box) {
           box.querySelector('.nv-round').addEventListener('change', (ev) => setNv(ev.target.value, NV.status));
           box.querySelector('.nv-status').addEventListener('change', (ev) => setNv(NV.round, ev.target.value));
@@ -657,7 +641,7 @@
       rendered() { sticky = null; hover = null; rerenderAll(); },
       onClick,
       filters,
-      panel,
+      displayOptions,
       keys: {
         KeyC: () => {
           const sel = window.getSelection();

@@ -32,6 +32,16 @@ def resolve(repo: Path, ref: str) -> str | None:
     return out or None
 
 
+def resolve_many(repo: Path, refs: list[str]) -> dict[str, str]:
+    """一次解析所有候选，以输入顺序配对；缺失、歧义和非提交均忽略。"""
+    names = list(dict.fromkeys(r for r in refs if r and not r.startswith("-") and not re.search(r"[\s\x00]", r)))
+    if not names:
+        return {}
+    result = tools.run("core", ["git", "-C", str(repo), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                       input_data="".join(r + "^{commit}\n" for r in names), timeout=60)
+    return {ref: line.split()[0] for ref, line in zip(names, result.stdout.splitlines()) if line.endswith(" commit")}
+
+
 def head(repo: Path) -> dict:
     line = git(repo, "log", "-1", "--format=%H%x09%h%x09%cI%x09%s", check=False)
     parts = line.split("\t", 3) if line else ["", "", "", ""]

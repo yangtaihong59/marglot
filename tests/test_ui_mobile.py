@@ -65,6 +65,7 @@ def test_phone_bar_pbar_and_editor_sheet(live_url, browser):
     """底部栏在拇指区、按钮 ≥ 44 px；轻点段落浮出操作条（已读 / 批注）；批注编辑框是贴底的面板，跟随键盘。"""
     ctx, page, errors = open_phone(browser, live_url)
     assert "wm-phone" in body_class(page)
+    assert not page.locator('.win-ctl [data-wm^="split-"]:visible').count()
     assert "view-zh" in view_of(page), "手机首次打开默认中文单语"
     # 底部栏：窗口与工作区、目录、阅读进度与未读上下、启动器；点击目标不小于 44 px，贴屏幕底。
     ids = page.eval_on_selector_all("#mbar > :not(.mb-slot)", "els => els.filter((e) => !e.hidden).map((e) => e.id)")
@@ -114,11 +115,25 @@ def test_phone_bar_pbar_and_editor_sheet(live_url, browser):
     assert page.evaluate(f"parseFloat(getComputedStyle(document.querySelector('{form} textarea')).fontSize)") >= 16
     assert box(page, "#mbar")["y"] >= 843, "写批注时底部栏让位"
     assert not page.is_visible("#pbar")
+    card = page.locator(f"{form} .composer")
+    assert card.locator(".composer-hint").is_hidden()
+    assert page.locator(f"{form} button").count() == card.locator(".composer-bar button").count() == 2
     page.evaluate("document.documentElement.style.setProperty('--kb', '300px')")
+    page.evaluate("document.documentElement.style.setProperty('--vvh', '544px')")
+    card.locator("textarea").fill("长批注\n" * 30)
+    for button in card.locator("button").all():
+        hit = button.bounding_box()
+        assert min(hit["height"], hit["width"]) >= 44
+        assert hit["y"] + hit["height"] <= 544
+        assert button.evaluate("""el => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }""")
     assert box(page, form)["y"] + box(page, form)["height"] == pytest.approx(544, abs=1)
     page.evaluate("document.documentElement.style.setProperty('--kb', '0px')")
+    page.evaluate("document.documentElement.style.removeProperty('--vvh')")
     page.fill(f"{form} textarea", "手机上写的批注")
-    page.click(f"{form} .ed-save")
+    page.locator(form).get_by_role("button", name="保存（Enter）").click()
     page.wait_for_selector(f'{W1} .doc-root > .row[data-pid="{pid}"] .note .note-text >> text=手机上写的批注')
     assert page.locator(f"{W1} .note-editor").count() == 0
     no_hscroll(page)
@@ -197,6 +212,10 @@ def test_phone_xref_sheet_window_list_and_launcher(rich_url, browser):
     page.click(f'{W1} .doc-root a.xref[href^="#L-zh-fig:"] >> nth=0')
     page.wait_for_selector(".win.sheet .doc-root .row")
     page.click(".win.sheet .win-more")
+    assert_hit(page, ".win.sheet .win-more")
+    assert page.locator("#win-menu .menu-window button").all_inner_texts() == ["在新窗口打开", "收起"]
+    assert page.locator("#win-menu .menu-app h4").all_inner_texts() == ["显示", "筛选"]
+    assert not page.locator('.win.sheet [data-wm^="split-"]:visible, #win-menu [data-wm^="split-"]').count()
     page.click('#win-menu [data-wm="promote"]')
     page.wait_for_function("() => !document.querySelector('.win.sheet') && Tiling.state.workspaces[1].focus === 'w3'")
     assert box(page, ".win[data-id=w3]")["width"] == 390 and not page.is_visible(W1)
@@ -341,7 +360,7 @@ def test_tablet_reading_bar(live_url, browser):
     reads("stale")
     assert page.is_visible("#stale-next") and centers() == [552, 672]
     progress = page.inner_text("#progress-text")
-    page.evaluate("Tiling.env.focusedDoc().inst.win.setFilter('notes', true)")
+    page.evaluate("Tiling.env.focusedDoc().inst.win.setFilter('notes', 'any')")
     assert "筛选内无未读" in page.inner_text(".f-summary")
     assert all(page.is_disabled(b) for b in buttons) and page.inner_text("#progress-text") == progress
     page.click(".chip-f button")
@@ -356,9 +375,10 @@ def test_tablet_reading_bar(live_url, browser):
     assert page.is_hidden("#stale-next") and page.inner_text("#unread-next") == "↓ 未读"
     assert "下一段未读" in page.get_attribute("#unread-next", "aria-label")
     page.tap(".win-more")
-    items = page.inner_text("#win-menu")
-    assert items.index("读后改 1") < items.index("全屏") and "下一条待处理批注" in items
-    assert "浮动" not in items
+    upper = page.inner_text("#win-menu .menu-window")
+    lower = page.inner_text("#win-menu .menu-app")
+    assert "全屏" in upper and "浮动" not in upper
+    assert "读后改 1" in lower and "下一条待处理批注" in lower
     page.keyboard.press("Escape")
     assert page.evaluate("document.activeElement.matches('.win-more')")
     page.tap(".win-more")
@@ -375,9 +395,9 @@ def test_tablet_visible_target_and_pbar(live_url, browser):
     assert page.inner_text("#progress-side") == "下"
     page.set_viewport_size({"width": 1180, "height": 820})
     page.wait_for_function("document.querySelector('#progress-side').textContent === '右'")
-    page.tap(f"{W1} .f-btn")
+    page.tap(f"{W1} .win-more")
     assert page.inner_text("#progress-side") == "左"
-    page.tap(f"{W1} .f-btn")
+    page.tap(f"{W1} .win-more")
     # 选中贴近下沿的段，仅左格向上让开操作条。
     row = page.evaluate("""() => {
       const {win} = Tiling.env.focusedDoc().inst, {scroller} = win;

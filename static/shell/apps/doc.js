@@ -5,7 +5,7 @@
 // 一个文档窗口由几部分组成：文档扩展（katex、figures……；带 attach 的扩展每个窗口一份，如已读、改动对比）、
 // 批注（DocNotes）、旁注（DocRail）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
 //   rowBadges / rowActions / headingActions / rowPrefix / foldMarks（渲染段头）、clicks（选择器 → 处理函数）、
-//   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / panel（筛选面板）、afterFilter、load、rendered、viewChanged、
+//   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / displayOptions（⋯ 中的筛选与显示）、afterFilter、load、rendered、viewChanged、
 //   resized（窗口尺寸变了，拖分隔条松手后）、menuItems（收纳项）、dirty（关窗前确认）、destroy、provides；批注部件另发 notesChanged / noteFocus。
 // 段落 DOM id 在同一文档的多个窗口里会重复，所以一律在本窗口的 root 内查找，不用 document.getElementById。
 'use strict';
@@ -42,7 +42,7 @@
     const banner = scroller.querySelector('.doc-banner');
     const issuesBar = scroller.querySelector('.doc-issues');
     host.tools.innerHTML = '<span class="picker doc-picker"><span class="picker-label"></span><select class="picker-native" aria-label="切换文档"></select></span>' +
-      `<div class="seg" role="group" aria-label="视图：中 / 双 / 英">${VIEWS.map(([v, t]) => `<button type="button" data-view="${v}">${t}</button>`).join('')}</div>`;
+      `<div class="seg" role="group" aria-label="语言视图">${VIEWS.map(([v, t]) => `<button type="button" data-view="${v}">${t}</button>`).join('')}</div>`;
     const viewCtx = () => ({ pid: st.pid, doc: st.doc, data, view: st.view, root, scroller });
 
     // ---------------------------------------------------------------- 窗口上下文（给各部分用）
@@ -65,7 +65,7 @@
       renderMath: (el) => renderMath(el),
       applyFilters: () => filter.apply(),
       setFilter: (key, value) => filter.set(key, value),
-      setBase: (ref) => { st.base = ref; st.anchor = topAnchor(); host.save(); filter.close(); load(); },
+      setBase: (ref) => { st.base = ref; st.anchor = topAnchor(); host.save(); load(); },
       part: (name) => provided[name] || null,
       parts: () => parts,
     };
@@ -126,17 +126,27 @@
     const each = (hook, ...args) => { for (const p of parts) if (p[hook]) p[hook](...args); };
 
     // ---------------------------------------------------------------- 载入与渲染
+    // 在菜单内连续切换对比基准时，只显示最后一次选择的结果。
+    let loadId = 0;
     async function load() {
+      const request = ++loadId;
       root.innerHTML = '<div class="loading">正在载入…</div>';
       try {
         const [docs, payload] = await Promise.all([env.docsOf(st.pid), env.loadDocument(st.pid, st.doc, st.base),
           ...parts.map((p) => p.load && p.load())]);
+        if (request !== loadId) return;
         data = ordered(payload);
         fillPicker(docs);
+        const lower = host.menu?.querySelector('.menu-app');
+        if (lower && !lower.querySelector('.doc-display')) {
+          lower.querySelector('h3').textContent = host.tools.querySelector('.picker-label').textContent;
+          filter.menuSettings(lower);
+        }
         render();
         showBanner(data.header.base.note || '');
         showIssues();
       } catch (err) {
+        if (request !== loadId) return;
         root.innerHTML = `<div class="doc-error">载入失败：${env.esc(err.message)}</div>`;
       }
     }
@@ -456,12 +466,9 @@
       },
       resized: () => { each('resized'); restoreAnchor(); },
       dirty,
-      menuItems() {
-        const items = parts.flatMap((p) => p.menuItems?.() || []);
-        const btn = host.tools.querySelector('.f-btn');
-        if (!btn.offsetWidth) items.push({ label: '显示与筛选', run: () => btn.click() });
-        return items;
-      },
+      menuTitle: () => host.tools.querySelector('.picker-label').textContent,
+      menuItems: () => parts.flatMap((p) => p.menuItems?.() || []),
+      menuSettings: filter.menuSettings,
       setView,
       win,
       showBanner,

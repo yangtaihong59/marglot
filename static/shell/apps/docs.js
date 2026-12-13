@@ -155,8 +155,13 @@
       }
     }
     function menuItems() {
-      if (!declaration || !has('init-docs')) return [];
-      return [{ label: `${declaration} paper-review.toml`, run: () => showDeclaration(env.paper()).catch((err) => env.toast(err.message, true)) }];
+      const items = [];
+      const all = host.tools.querySelector('[data-act="rebuild-all"]');
+      if (all && !all.offsetWidth) items.push({ label: all.textContent, disabled: all.disabled, run: () => all.click() });
+      if (declaration && has('init-docs')) {
+        items.push({ label: `${declaration} paper-review.toml`, run: () => showDeclaration(env.paper()).catch((err) => env.toast(err.message, true)) });
+      }
+      return items;
     }
 
     // 重新解析（compile 时先编译）：完成后打开着该文档的窗口保持位置重载。

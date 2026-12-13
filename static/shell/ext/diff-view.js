@@ -1,7 +1,7 @@
 // 文档扩展 diff-view（依赖后端插件 diff-rounds）：改动对比，每个文档窗口一份。
 // 段头“本轮新增 / 修改 / 删除”徽标与“对比”按钮；段内对比（在段落原位显示“某版本 → 现在”，key 为 base 本轮对比或
-// read 读后对比，一段同时只显示一种）；服务 paraDiff（给已读扩展的“读后有改动”用）；筛选面板里的对比基准、
-// “改动段落显示对比”与筛选“只看本轮改过的段落”；批注卡片的“改前 / 改后”。对比基准是窗口状态（base），各窗口独立。
+// read 读后对比，一段同时只显示一种）；服务 paraDiff（给已读扩展的“读后有改动”用）；正文 ⋯ 里的对比基准、
+// “展开改动对比”与筛选“本轮修改”；批注卡片的“改前 / 改后”。对比基准是窗口状态（base），各窗口独立。
 'use strict';
 (function () {
   const LANG_NAME = { zh: '中文', en: '英文' };
@@ -29,8 +29,8 @@
   function diffPart(win) {
     const { env } = win;
     const esc = env.esc;
-    let showDiff = false;  // “改动段落显示对比”（显示选项，不是筛选；清除筛选时保留）
-    const baseRef = () => win.data.header.base.ref;
+    let showDiff = false;  // “展开改动对比”（显示选项，不是筛选；清除筛选时保留）
+    const baseRef = () => win.base || win.data.header.base.ref;
     const reading = () => win.part('reading');
     const isStale = (row) => !!(reading() && reading().isStale(row));
     const isOpen = (el, key) => el.dataset.diff === key;
@@ -39,11 +39,9 @@
 
     // ---------------------------------------------------------------- 段内对比
     // 在各语言栏内放一份 .diff[data-key]（载入过的保留）。legend 只放读者需要的话（载入中、出错、基准不准的提醒），
-    // 没有话也没有按钮时不出说明行；diff 为空时下面照常显示正文。
-    // actions（按钮 HTML）只放一份：在看得见的那一栏（英文视图或缺中文时放英文栏，否则中文栏）的说明行末。
-    function fillDiff(el, key, legend, diff, actions = '') {
+    // 没有提示时省去说明行。diff 为空时下面照常显示正文。
+    function fillDiff(el, key, legend, diff) {
       const row = win.rowOf(el);
-      const home = win.view === 'en' || !row.zh ? 'en' : 'zh';
       for (const cell of el.querySelectorAll('.cells > .cell')) {
         const lang = cell.dataset.lang;
         if (!row[lang]) continue;
@@ -56,9 +54,8 @@
           cell.appendChild(div);
         }
         const d = diff && diff[lang];
-        const tail = lang === home ? actions : '';
         const note = d ? legend : (legend || (diff ? '无改动' : ''));
-        div.innerHTML = (note || tail ? `<div class="diff-legend">${note}${tail}</div>` : '') + (d || row[lang].html);
+        div.innerHTML = (note ? `<div class="diff-legend">${note}</div>` : '') + (d || row[lang].html);
       }
       win.renderMath(el);
       const figs = env.exts.find((x) => x.figuresIn);
@@ -112,16 +109,21 @@
       env.toast(open.length ? `已关闭 ${open.length} 处对比` : '没有打开的对比');
     }
 
-    // 服务 paraDiff：在段落原位开合“某版本 → 现在”的对比。load() 返回 { base, head, actions }（head 为说明，actions 为说明行末的按钮，HTML）。
-    async function setParaDiff(el, key, on, load) {
+    // 服务 paraDiff：在段落原位开合“某版本 → 现在”的对比。load() 返回基准 base 和提示 head。
+    async function setParaDiff(el, key, on, load, hint) {
       if (!on) { if (isOpen(el, key)) openDiff(el, ''); return false; }
       if (hasDiff(el, key)) { openDiff(el, key); return true; }
-      fillDiff(el, key, '载入中…（首次需要按当时的版本解析稿件，约数秒）', null);
+      fillDiff(el, key, '载入中…', null);
       openDiff(el, key);
       try {
-        const { base, head, actions } = await load();
-        const d = await paraDiff(el.dataset.pid, base);
-        fillDiff(el, key, head, d.diff || {}, actions);
+        // 已读记录里的提交可提前请求，但只有指纹核验通过、基准一致才使用。
+        const pid = el.dataset.pid;
+        const pending = hint && paraDiff(pid, hint).catch(() => null);
+        const { base, head } = await load();
+        if (!el.isConnected) return false;
+        const d = (hint === base && await pending) || await paraDiff(pid, base);
+        if (!el.isConnected) return false;
+        fillDiff(el, key, head, d.diff || {});
       } catch (err) {
         fillDiff(el, key, `<span class="warn">${esc(err.message)}</span>`, null);
       }
@@ -138,7 +140,7 @@
       if (box) { box.hidden = !box.hidden; return; }
       box = document.createElement('div');
       box.className = 'note-diff';
-      box.textContent = '载入中…（首次需要按当时的提交解析稿件，约数秒）';
+      box.textContent = '载入中…';
       art.appendChild(box);
       const base = noteBase(note);
       try {
@@ -151,7 +153,7 @@
       }
     }
 
-    // ---------------------------------------------------------------- 面板：对比基准、改动段落显示对比
+    // ---------------------------------------------------------------- 显示组：对比基准、展开改动对比
     function baseOptions(refs) {
       const base = win.data.header.base;
       const groups = new Map();
@@ -166,22 +168,25 @@
       }
       return html + '<option value="__custom">其他 ref…</option>';
     }
-    function panel() {
+    function displayOptions() {
       const base = win.data.header.base;
       return {
         order: 20,
-        html: '<h4>对比</h4>' +
-          `<div class="set-row"><span class="set-label">对比基准</span><select class="base-select" aria-label="对比基准" title="“本轮修改”相对 ${esc(base.ref)}（${esc(base.short || '')}）">` +
+        html: `<div class="set-row"><span class="set-label">对比基准</span><select class="base-select" aria-label="对比基准" title="“本轮修改”相对 ${esc(base.ref)}（${esc(base.short || '')}）">` +
           `<option value="${esc(base.ref)}">${esc(base.ref)}</option></select></div>` +
-          `<label class="check set-row"><span>改动段落显示对比</span><input type="checkbox" class="f-diff"${showDiff ? ' checked' : ''}></label>`,
+          `<label class="check set-row"><span>展开改动对比</span><input type="checkbox" class="f-diff"${showDiff ? ' checked' : ''}></label>`,
         async bind(box) {
           const sel = box.querySelector('.base-select');
           box.querySelector('.f-diff').addEventListener('change', (ev) => { showDiff = ev.target.checked; win.applyFilters(); });
           sel.addEventListener('change', () => {
             let value = sel.value;
             if (value === '__custom') value = (window.prompt('对比基准：输入 Git tag、分支或提交号', baseRef()) || '').trim();
-            if (value && value !== baseRef()) win.setBase(value);
-            else sel.value = baseRef();
+            if (value && value !== baseRef()) {
+              if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(value, value), sel.lastElementChild);
+              sel.value = value;
+              sel.title = `“本轮修改”相对 ${value}`;
+              win.setBase(value);
+            } else sel.value = baseRef();
           });
           const refs = await env.api(`papers/${win.pid}/refs`).then((d) => d.options).catch(() => []);
           sel.innerHTML = baseOptions(refs);
@@ -190,7 +195,7 @@
       };
     }
 
-    // 筛选之后：勾了“改动段落显示对比”的展开全部改动段（含只是读后有改动的段）的对比，否则收起（手动点开的除外）。
+    // 筛选之后：勾了“展开改动对比”的展开全部改动段（含只是读后有改动的段）的对比，否则收起（手动点开的除外）。
     function afterFilter() {
       for (const el of win.rowEls()) {
         const row = win.rowOf(el);
@@ -210,7 +215,23 @@
       for (const btn of win.root.querySelectorAll('.act-diff[data-readdiff]')) btn.hidden = !isStale(win.rowOf(btn.closest('.row')));
     });
 
+    let warmTimer;
+    function rendered() {
+      clearTimeout(warmTimer);
+      const data = win.data;
+      const warm = () => {
+        if (data === win.data && win.root.isConnected) {
+          env.api(`papers/${win.pid}/diff-warm?doc=${encodeURIComponent(win.doc)}`).catch(() => {});
+        }
+      };
+      warmTimer = setTimeout(() => {
+        if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout: 1500 });
+        else warm();
+      }, 250);
+    }
+
     return {
+      rendered,
       provides: { paraDiff: { set: setParaDiff, isOpen } },
       rowBadges: badge,
       rowActions: (row) => (isChanged(row) ? DIFF_BTN : (isStale(row) ? READ_DIFF_BTN : '')),
@@ -222,14 +243,14 @@
       },
       noteClicks: { '.act-ndiff': toggleNoteDiff },
       filters: [{
-        key: 'changed', order: 10,
-        control: { type: 'select', label: '只看本轮改过的段落', options: [['', '不筛选'], ['any', '中英任一侧'], ['zh', '仅中文改动'], ['en', '仅英文改动']] },
+        key: 'changed', order: 20,
+        control: { type: 'select', label: '本轮修改', options: [['', '全部段落'], ['any', '中英任一侧'], ['zh', '中文有改动'], ['en', '英文有改动']] },
         test: (row, v) => (v === 'zh' || v === 'en' ? !!(row.changed && row.changed[v]) : isChanged(row)),
-        chip: (v) => '只看本轮改过的段落' + (v === 'zh' || v === 'en' ? `（仅${LANG_NAME[v]}）` : ''),
+        chip: (v) => '本轮修改' + (v === 'zh' || v === 'en' ? `（${LANG_NAME[v]}）` : ''),
       }],
-      panel,
+      displayOptions,
       afterFilter,
-      destroy: off,
+      destroy() { clearTimeout(warmTimer); off(); },
     };
   }
 })();

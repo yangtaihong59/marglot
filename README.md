@@ -71,6 +71,8 @@ marglot reply --config marglot/config.toml --paper example --id 1 --status repli
 
 Marglot 按段落编号对齐中文主稿和英文译稿。例如，在[中文稿](examples/demo-paper/manuscript/zh/sections/introduction.tex)和[英文稿](examples/demo-paper/manuscript/sections/introduction.tex)的对应段落前，各写一行 `%%¶ intro-02`。移动段落时保留编号，批注会跟着段落走。改过的段落会重新标为未读。
 
+点击「读后有改动」可对照上次阅读时的段落。看完按 `r` 或点段落右上角的「重新标为已读」。
+
 如果你的 Git 仓库里有下面这两个文件，Marglot 可以自动找到 `my-paper`。
 
 ```text
@@ -152,11 +154,13 @@ marglot serve --config config.local.toml --paper my-paper --next-free
   </tr>
 </table>
 
-在平板上，底栏显示当前文档的阅读进度，右侧两键可跳到上一段或下一段未读。每个窗口右上角的 ▾ 打开菜单，× 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
+在平板上，底栏显示当前文档的阅读进度，右侧两键可跳到上一段或下一段未读。
+
+桌面平铺窗右上角有两个分栏按钮，可在右侧或下方新开窗口。点 ⋯ 打开菜单，上半部管理窗口，下半部调整本窗配置。正文的「显示」和「筛选」也在这里。点 × 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
 
 正文窗口底栏显示全文和选区的字数统计，可在「设置 → 正文」中关闭。启用[证据插件](docs/guide/mcp.md#data)后，点击正文或表格中已绑定的数字，可查看来源和复算结果。
 
-用键盘操作时，焦点移到 ▾ 后按 Enter 或空格打开菜单，按 ↑ 或 ↓ 选择，按 Esc 关闭菜单并回到 ▾。
+用键盘操作时，焦点移到 ⋯ 后按 Enter 或空格打开菜单，按 ↑ 或 ↓ 选择，按 Esc 关闭菜单并回到 ⋯。
 
 启用 [`block-edit` 插件](docs/guide/block-edit.md)后，可以按块编辑并预览 LaTeX，保存时写回 `.tex` 文件。
 

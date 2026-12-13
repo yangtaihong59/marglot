@@ -28,7 +28,7 @@ SYNC_BADGES = Plugin(name="sync-badges", version="1", default=False, requires=("
                      summary="同步徽标：逐段同步状态、缺段折叠条的状态、“已同步”标记开关与文档管理里的同步点（前端）",
                      setup=_frontend_only)
 DIFF_VIEW = Plugin(name="diff-view", version="1", requires=("diff-rounds",),
-                   summary="改动对比界面：本轮修改徽标、段落“对比”、对比基准与“只看本轮改过的段落”筛选、批注“改前 / 改后”（前端）",
+                   summary="改动对比界面：本轮修改徽标、段落“对比”、对比基准与“本轮修改”筛选、批注“改前 / 改后”（前端）",
                    setup=_frontend_only)
 DRAFTS = Plugin(name="drafts", version="1", summary="离线草稿：网络失败时暂存新批注、恢复后补发、顶栏“待发送”（前端）",
                 setup=_frontend_only,

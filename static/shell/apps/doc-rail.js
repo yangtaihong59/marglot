@@ -10,7 +10,6 @@
 (function () {
   const GAP = 10;        // 卡片之间
   const CARD_Y = 16;     // 线落在卡片头一行的高度
-  const PLACES = [['side', '旁注'], ['below', '段后']];
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const dragging = () => document.body.classList.contains('drag-h') || document.body.classList.contains('drag-v');
 
@@ -20,7 +19,6 @@
     let sticky = null;       // 点选粘住的批注：精确对齐，前面的卡片向上让位
     let focus = null;        // 悬停或粘住的批注：线加强
     let queued = false;
-    let panelBox = null;
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'rail-lines');
     svg.setAttribute('aria-hidden', 'true');
@@ -44,10 +42,6 @@
       const room = fits();
       const side = want === 'side' && !!win.data && room && anyCard();
       root.classList.toggle('notes-side', side);
-      if (panelBox && panelBox.isConnected) {
-        panelBox.querySelectorAll('button[data-place]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.place === want)));
-        panelBox.querySelector('.rail-fallback').hidden = !(want === 'side' && !room);
-      }
       return side;
     }
     function schedule() {
@@ -124,10 +118,6 @@
       for (const p of svg.querySelectorAll(`path[data-key="${focus}"]`)) { p.classList.add('strong'); svg.appendChild(p); }
     }
 
-    function setPlace(value) {
-      env.prefs.set('notesPlace', value);
-      env.emit('notesPlace', value);
-    }
     const off = env.on('notesPlace', (value) => { want = value; place(); schedule(); });
     const offCollapse = env.on('notesCollapsed', () => { place(); schedule(); });
 
@@ -140,21 +130,6 @@
         focus = id;
         if (stick !== sticky) { sticky = stick; schedule(); } else mark();
       },
-      panel: () => ({
-        order: 15,
-        html: '<h4>批注位置</h4>' +
-          `<div class="set-row"><span class="set-label">批注卡</span><div class="seg rail-place" role="group" aria-label="批注位置">${
-            PLACES.map(([v, t]) => `<button type="button" data-place="${v}">${t}</button>`).join('')}</div></div>` +
-          '<p class="set-note rail-fallback" hidden>窗口太窄，暂时显示在段后；加宽窗口后回到旁注。</p>',
-        bind(box) {
-          panelBox = box;
-          box.querySelector('.rail-place').addEventListener('click', (ev) => {
-            const b = ev.target.closest('button[data-place]');
-            if (b) setPlace(b.dataset.place);
-          });
-          place();
-        },
-      }),
       destroy() { off(); offCollapse(); ro.disconnect(); },
     };
   };

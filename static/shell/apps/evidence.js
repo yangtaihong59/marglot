@@ -212,15 +212,10 @@
         return false;
       },
       filters: [{
-        key: 'evidence', order: 35, control: { type: 'select', label: '证据', options: FILTERS },
+        key: 'evidence', order: 40, control: { type: 'select', label: '证据', options: FILTERS },
         test: (row, value) => !!E.error || (E.byPara.get(row.id) || []).some((c) => matches(c, value)),
         chip: (value) => E.error ? '证据筛选暂停' : `证据 ${(FILTERS.find(([v]) => v === value) || [0, value])[1]}`,
       }],
-      panel: () => ({
-        order: 60,
-        html: '<h4>证据</h4><div class="set-row"><button class="link ev-overview-btn" type="button">证据总览</button></div>',
-        bind: (box) => box.querySelector('.ev-overview-btn').addEventListener('click', () => env.showApp('evidence', {}, { doc: win.doc, claim: null }, win.id)),
-      }),
       keys: { KeyE: () => jump(1), 'Shift+KeyE': () => jump(-1) },
       provides: { evidence: { reveal } },
       destroy: off,
@@ -275,6 +270,10 @@
       const warning = E.error ? failure(E.error) : '';
       if (E.error && !E.claims.length) { host.body.innerHTML = warning; return; }
       host.body.innerHTML = warning + (st.claim && E.byId.has(st.claim) ? claimHtml(E.byId.get(st.claim)) : overviewHtml());
+      const form = host.body.querySelector('.ev-reject');
+      if (form) window.Composer(form, {
+        label: '问题说明', placeholder: '哪里有问题（可选）', action: '提交', required: false, cancel: () => rejectForm(false),
+      });
       host.body.querySelectorAll('.ev-data-node').forEach((el) => loadNode(el));
       host.save();
     }
@@ -473,8 +472,7 @@
       return `<div class="ev-claim-pane ev-pane"><div class="ev-head"><div class="ev-title"><span>${esc(claim.type_name)}</span>` +
         `<span class="ev-meta">${esc(claim.anchor.para)}</span><span class="ev-meta ev-hash" title="内容哈希 ${esc(ck.hash)}">${esc(ck.hash.slice(0, 12))}</span></div>` +
         `${statusBadge(claim)}</div><div class="ev-body">` +
-        '<form class="ev-reject" hidden><textarea rows="3" placeholder="哪里有问题（可选）" aria-label="问题说明"></textarea><div class="ev-actions">' +
-        '<button type="submit" class="btn primary">提交</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div></form>' +
+        '<form class="ev-reject" hidden></form>' +
         `<section class="ev-claim">${claim.statement ? `<div class="ev-statement">${esc(claim.statement)}</div>` : ''}` +
         (ck.data?.ok && env.mode() !== 'phone' ? '<button class="link" data-act="locate">定位原文</button>' : '') +
         (ck.data?.reason ? `<div class="ev-note" role="alert">${esc(ck.data.reason)}</div>` : '') +
@@ -541,7 +539,7 @@
         if (a === 'overview') { st.claim = null; draw(); } else if (a === 'confirm') sendAuthor(claim, 'confirm');
         else if (a === 'locate') pick(claim.id);
         else if (a === 'revoke') sendAuthor(claim, 'revoke');
-        else if (a === 'reject' || a === 'cancel') rejectForm(a === 'reject');
+        else if (a === 'reject') rejectForm(true);
         return;
       }
       const g = t.closest('[data-group]');

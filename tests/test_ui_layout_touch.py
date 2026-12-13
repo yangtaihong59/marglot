@@ -52,22 +52,24 @@ def test_narrow_desktop_unread_dot_filter_checkbox_help_and_evidence(cfg, tmp_pa
         }}""")
         assert dot_left >= 1, dot_left
 
-        # 筛选面板：段首显示骨架主张与相邻勾选框对齐（先标签后控件）
-        page.click(f"{W1} .f-btn")
-        page.wait_for_selector(f"{W1} .doc-panel .skel-margin-on")
-        skel = page.evaluate(f"""() => {{
-            const panel = document.querySelector('{W1} .doc-panel');
+        # 正文菜单：骨架主张与相邻勾选框对齐（先标签后控件）
+        page.click(f"{W1} .win-more")
+        page.wait_for_selector("#win-menu .menu-app .skel-margin-on")
+        skel = page.evaluate("""() => {
+            const panel = document.querySelector('#win-menu .menu-app');
             const cb = panel.querySelector('.skel-margin-on');
             const lbl = cb.closest('label');
             const span = lbl.querySelector('span');
             const ref = panel.querySelector('.f-diff');
-            return {{
+            return {
                 ok: lbl.classList.contains('check') && span.compareDocumentPosition(cb) === Node.DOCUMENT_POSITION_FOLLOWING,
                 dx: Math.abs(cb.getBoundingClientRect().x - ref.getBoundingClientRect().x),
-            }};
-        }}""")
+            };
+        }""")
+        assert page.eval_on_selector("#win-menu", "m => m.scrollWidth <= m.clientWidth && m.clientWidth <= 360")
+        assert page.locator("#win-menu .menu-app h4").all_text_contents() == ["显示", "筛选"]
         assert skel["ok"] and skel["dx"] <= 2, skel
-        page.click(f"{W1} .f-btn")
+        page.click(f"{W1} .win-more")
 
         # 右侧快捷键窗拖窄至 ~360 px：上下排、无横向溢出、aria-label 写清命令和组合
         drag_h_split_to_x(page, 1440 - 374)
@@ -112,27 +114,33 @@ def test_narrow_desktop_unread_dot_filter_checkbox_help_and_evidence(cfg, tmp_pa
 
 
 def test_phone_touch_targets_and_tablet_menu(live_url, browser):
-    """手机：窗头分段与漏斗、筛选选择器、底部面板收起键、设置与快捷键按钮均达 44 px 且字号 ≥ 16；平板菜单不含浮动。"""
+    """手机：窗头分段与菜单、筛选选择器、底部面板收起键、设置与快捷键按钮均达 44 px 且字号 ≥ 16；平板菜单不含浮动。"""
     ctx, page, errors = open_phone(browser, live_url, reduced_motion="reduce")
     for sel in (
         f'{W1} .win-tools .seg [data-view="zh"]',
         f'{W1} .win-tools .seg [data-view="dual"]',
         f'{W1} .win-tools .seg [data-view="en"]',
-        f"{W1} .win-tools .f-btn",
         f"{W1} .win-more",
         f'{W1} [data-wm="close"]',
     ):
         assert_hit(page, sel)
 
-    # 筛选面板选择器：高 ≥ 44，字号 ≥ 16
-    page.tap(f"{W1} .f-btn")
-    page.wait_for_selector(f"{W1} .doc-panel .nv-round")
+    # 正文菜单选择器：高 ≥ 44，字号 ≥ 16
+    page.tap(f"{W1} .win-more")
+    page.wait_for_selector("#win-menu .menu-app .nv-round")
     sels = page.eval_on_selector_all(
-        f"{W1} .doc-panel select",
+        "#win-menu .menu-app select",
         "els => els.map(e => ({h: e.getBoundingClientRect().height, fs: parseFloat(getComputedStyle(e).fontSize)}))",
     )
+    assert page.eval_on_selector("#win-menu", """m => m.scrollWidth <= m.clientWidth &&
+        m.getBoundingClientRect().bottom === innerHeight && m.firstElementChild.matches('.menu-window') &&
+        m.lastElementChild.matches('.menu-app')""")
+    page.tap('#win-menu [data-f="unread"]')
+    assert page.is_visible("#win-menu") and page.is_visible(f"{W1} .win-more.filtered")
+    page.tap("#win-menu .f-clear")
+    assert not page.locator(".win-more.filtered").count()
     assert sels and all(s["h"] >= 44 and s["fs"] >= 16 for s in sels), sels
-    page.tap(f"{W1} .f-btn")
+    page.tap(f"{W1} .win-more")
 
     # 窗口与工作区底部面板收起键 ≥ 44×44
     page.tap("#m-wins")
@@ -169,6 +177,28 @@ def test_phone_touch_targets_and_tablet_menu(live_url, browser):
     assert_hit(page2, ".win:has(.toc-app) .win-more")
     page2.tap(".win:has(.toc-app) .win-more")
     menu_text = page2.inner_text("#win-menu")
-    assert "全屏" in menu_text and "浮动" not in menu_text and "左右切开" not in menu_text, menu_text
+    assert not page2.locator('.win-ctl [data-wm^="split-"]:visible').count()
+    assert "全屏" in menu_text and all(t not in menu_text for t in ("浮动", "切开", "切换分割方向")), menu_text
     assert errors2 == []
     ctx2.close()
+
+
+def test_short_phone_doc_menu_scroll(live_url, browser):
+    """短屏上的 ⋯ 在底部内滚，语言选择收入下节，切换后仍能操作最后一项。"""
+    ctx, page, errors = open_phone(browser, live_url, viewport={"width": 320, "height": 568}, reduced_motion="reduce")
+    page.tap(f"{W1} .win-more")
+    menu = page.locator("#win-menu")
+    assert menu.evaluate("""m => m.scrollHeight > m.clientHeight && m.scrollWidth === m.clientWidth &&
+        m.getBoundingClientRect().bottom === innerHeight""")
+    assert_hit(page, f"{W1} .win-more")
+    menu.get_by_role("combobox", name="语言视图").select_option(label="英")
+    assert page.is_visible(f"{W1} .view-en")
+    menu.locator('[data-f="evidence"]').scroll_into_view_if_needed()
+    assert menu.evaluate("m => m.scrollTop > 0")
+    menu.locator('[data-f="evidence"]').select_option("problem")
+    assert menu.is_visible() and page.is_visible(f"{W1} .win-more.filtered")
+    assert_hit(page, '#win-menu [data-f="evidence"]')
+    page.tap(f"{W1} .win-more")
+    assert menu.is_hidden() and page.is_visible(f"{W1} .doc-chips")
+    assert not errors
+    ctx.close()

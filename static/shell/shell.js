@@ -407,6 +407,21 @@
   }
 
   // ---------------------------------------------------------------- 窗口框架与应用实例
+  function systemButton(action, label, icon, cls = '', attrs = '') {
+    return `<button type="button" class="ib ${cls}" data-wm="${action}" title="${label}" aria-label="${label}"${attrs}>` +
+      `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${icon}</svg></button>`;
+  }
+  const splitIcon = (divider) => '<g fill="none" stroke="currentColor" stroke-width="1.3">' +
+    `<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="${divider}"/></g>`;
+  const moreIcon = '<g fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></g>';
+  const closeIcon = '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
+  const controls = '<span class="win-ctl">' +
+    systemButton('split-h', '左右切开新开…', splitIcon('M8 2.5v11'), 'win-split') +
+    systemButton('split-v', '上下切开新开…', splitIcon('M1.5 8h13'), 'win-split') +
+    systemButton('menu', '窗口操作', moreIcon, 'win-more', ' aria-haspopup="dialog" aria-expanded="false"') +
+    systemButton('close', '关闭', closeIcon) +
+    systemButton('sheet-close', '收起', closeIcon, '', ' data-sheet-close') + '</span>';
+
   // 窗口元素（懒创建：第一次被渲染时才建框架、实例化应用）。
   function frameOf(id) {
     if (W.frames.has(id)) return W.frames.get(id).el;
@@ -414,9 +429,7 @@
     el.className = 'win';
     el.dataset.id = id;
     el.innerHTML = '<div class="win-head"><span class="win-title"></span><span class="win-sub"></span><span class="win-tools"></span>' +
-      '<span class="win-ctl"><button type="button" class="ib win-more" data-wm="menu" aria-label="窗口操作" aria-haspopup="menu" aria-expanded="false">▾</button>' +
-      '<button type="button" class="ib" data-wm="close" aria-label="关闭">×</button>' +
-      '<button type="button" class="ib" data-sheet-close data-wm="sheet-close" aria-label="收起">×</button></span></div><div class="win-body"></div>' +
+      controls + '</div><div class="win-body"></div>' +
       ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => `<div class="win-edge" data-edge="${e}" aria-hidden="true"></div>`).join('');
     const frame = { el, host: null, inst: null };
     W.frames.set(id, frame);
@@ -445,6 +458,13 @@
       env,
       setTitle: (text) => { frame.el.querySelector('.win-title').textContent = text; },
       setSub: (text) => { frame.el.querySelector('.win-sub').textContent = text; },
+      get menu() { return opener && frame.el.contains(opener) ? menu : null; },
+      setMenuActive(active) {
+        const more = frame.el.querySelector('.win-more');
+        more.classList.toggle('filtered', active);
+        more.title = active ? '窗口操作（已筛选）' : '窗口操作';
+        more.setAttribute('aria-label', more.title);
+      },
       save: saveSoon,
       openBeside: (req, opts) => openWindow(req, { ...opts, from: id, beside: true }),
     };
@@ -547,6 +567,8 @@
       return;
     }
     if (editable || menu.contains(ev.target)) return;
+    // 系统键保留原生激活行为，避免 PDF 用空格翻页。
+    if (ev.target.closest('.win-ctl') && (ev.key === ' ' || ev.key === 'Enter')) return;
     if (ev.key === 'Escape') { closeLauncher(); closeMenu(); tooltip.hide(); return; }
     if (blocked) return;
     // 应用命令只发给焦点窗口：按用户的快捷键找到应用 keys 表里的键名（默认组合，如 'KeyJ'、'Shift+KeyE'）。
@@ -558,16 +580,16 @@
 
   // 帮助、设置这类应用同一工作区只开一个：已开着就把焦点给它。
   // 设置从启动器以外的地方打开时默认浮动；启动器里 Enter 平铺、Shift+Enter 浮动。
-  function openSingleton(appName, float = appName === 'settings') {
+  function openSingleton(appName, opts = { float: appName === 'settings' }) {
     const ws = curWs();
     const open = C.allIds(ws).find((id) => W.state.windows[id].app === appName);
     if (open) commit(C.updateWorkspace(W.state, W.state.active, (w) => C.focusWindow(w, open)));
-    else openWindow({ app: appName, state: {} }, { float });
+    else openWindow({ app: appName, state: {} }, opts);
   }
 
   // ---------------------------------------------------------------- 启动器（mainMod+Enter）
   let launchItems = [];
-  let launchOpts = {};   // 从标题栏“横切 / 竖切新开”打开时：{ from, dir }
+  let launchOpts = {};   // 从标题栏切开新开时记录 { from, dir }
   async function openLauncher(opts = {}) {
     launchOpts = opts;
     closeMenu();
@@ -600,8 +622,9 @@
   function pickLauncher(li, float) {
     const it = launchItems[+li.dataset.i];
     closeLauncher();
-    if (it.single) openSingleton(it.app, float);
-    else openWindow({ app: it.app, state: it.state }, { ...launchOpts, float });
+    const opts = { ...launchOpts, float };
+    if (it.single) openSingleton(it.app, opts);
+    else openWindow({ app: it.app, state: it.state }, opts);
   }
   function bindLauncher() {
     const input = $('#launcher-input');
@@ -614,71 +637,133 @@
       if (ev.key === 'ArrowDown') { ev.preventDefault(); sel(Math.min(items.length - 1, cur + 1)); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); sel(Math.max(0, cur - 1)); }
       else if (ev.key === 'Enter' && items[cur] && !K.match(ev, W.mainMod, W.keymap, { editable: true })) { ev.preventDefault(); pickLauncher(items[cur], ev.shiftKey); }
-      else if (ev.key === 'Escape') closeLauncher();
+      else if (ev.key === 'Escape') {
+        closeLauncher();
+        const { from, dir } = launchOpts;
+        if (from) W.frames.get(from)?.el.querySelector(`[data-wm="split-${dir}"]`)?.focus({ preventScroll: true });
+      }
     });
     list.addEventListener('click', (ev) => { const li = ev.target.closest('li'); if (li) pickLauncher(li, ev.shiftKey); });
     $('#launcher').addEventListener('click', (ev) => { if (ev.target.id === 'launcher') closeLauncher(); });
   }
 
-  // ▾ 与右键共用。应用按当前格宽提供收纳项，命令始终绑定开菜单的窗口。
+  // ⋯ 与右键共用。应用按当前格宽提供收纳项，命令始终绑定开菜单的窗口。
   const menu = $('#win-menu');
   let opener = null;
+  const menuTargets = 'button:enabled, a, select:enabled, input:enabled';
+  const menuButton = (action, text, arg = '', off = false) =>
+    `<button type="button" data-wm="${action}" data-arg="${arg}"${off ? ' disabled' : ''}>${esc(text)}</button>`;
+
+  function windowCommands(id) {
+    if (id === W.sheet?.id) return menuButton('promote', '在新窗口打开') + menuButton('sheet-close', '收起');
+    const ws = curWs();
+    const desk = W.mode === 'desk';
+    const floating = C.isFloating(ws, id);
+    return (desk ? menuButton('float', floating ? '取消浮动' : '浮动') : '') +
+      (W.mode === 'phone' ? '' : menuButton('fullscreen', ws.fullscreen === id ? '还原' : '全屏')) +
+      (desk && !floating ? menuButton('togglesplit', '切换分割方向') : '') +
+      '<div class="menu-ws"><span>移到工作区</span>' +
+      WS_NUMBERS.map((n) => menuButton('movetows', String(n), n, !C.canMoveTo(W.state, id, n))).join('') +
+      '</div>' + menuButton('close', '关闭');
+  }
+
+  // 下节中收纳的控件复用窗头动作。切换视图或文件可能改变可用命令，重新读取并保留焦点。
+  function appCommands(frame, box) {
+    const commands = [...(frame.inst.menuItems?.() || [])];
+    const seg = frame.host.tools.querySelector('.seg');
+    if (seg && !seg.offsetWidth) {
+      const buttons = [...seg.querySelectorAll('button')];
+      commands.unshift({ label: seg.getAttribute('aria-label') || '视图', buttons, refresh: true });
+    }
+    box.innerHTML = commands.map(({ label, disabled, href, info, select, buttons, checked }, i) => {
+      if (info) return `<div class="menu-info">${esc(info)}</div>`;
+      if (href) return `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+      if (select || buttons) return `<label class="set-row">${esc(label)}<select data-index="${i}"></select></label>`;
+      if (checked != null) return `<label class="check set-row"><span>${esc(label)}</span><input type="checkbox" data-index="${i}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}></label>`;
+      return menuButton('app', label, i, disabled);
+    }).join('');
+    box.querySelectorAll('[data-index]').forEach((control) => {
+      const i = control.dataset.index;
+      const { select, buttons, run, refresh } = commands[i];
+      if (buttons) {
+        buttons.forEach((b, index) => {
+          const option = new Option(b.textContent, index, false, b.getAttribute('aria-pressed') === 'true');
+          option.disabled = b.disabled;
+          control.add(option);
+        });
+      } else if (select) {
+        control.innerHTML = select.innerHTML;
+        control.value = select.value;
+        control.disabled = select.disabled;
+      }
+      control.onchange = () => {
+        if (buttons) buttons[control.value].click();
+        else if (select) {
+          select.value = control.value;
+          select.dispatchEvent(new Event('change'));
+        } else run(control.checked);
+        if (refresh && box.isConnected) {
+          appCommands(frame, box);
+          box.querySelector(`[data-index="${i}"]`)?.focus({ preventScroll: true });
+        }
+      };
+    });
+    box.onclick = (ev) => {
+      const button = ev.target.closest('[data-wm="app"]');
+      if (!button || !isVisible(frame.host.id)) return;
+      closeMenu();
+      commands[button.dataset.arg].run();
+    };
+  }
+
   function openMenu(id, x, y) {
     const frame = W.frames.get(id);
     const button = frame.el.querySelector('.win-more');
     if (opener === button && x == null) { closeMenu(); return; }
     closeMenu();
-    const ws = curWs();
-    const desk = W.mode === 'desk';
-    const floating = C.isFloating(ws, id);
-    const item = (action, text, arg = '', off = false) =>
-      `<button type="button" role="menuitem" data-wm="${action}" data-arg="${arg}"${off ? ' disabled' : ''}>${text}</button>`;
-    const commands = frame.inst.menuItems?.() || [];
-    // 极窄窗的整组视图切换复用原按钮的动作。
-    const seg = frame.host.tools.querySelector('.seg');
-    if (seg && !seg.offsetWidth) {
-      for (const b of seg.querySelectorAll('button')) {
-        const label = (b.getAttribute('aria-pressed') === 'true' ? '✓ ' : '') + b.textContent;
-        commands.push({ label, disabled: b.disabled, run: () => b.click() });
-      }
+    const app = W.state.windows[id].app;
+    const name = frame.inst.menuTitle?.() || APPS.get(app)?.label || app;
+    menu.innerHTML = `<section class="menu-window" aria-label="窗口命令">${windowCommands(id)}</section>` +
+      `<section class="menu-app" aria-label="${esc(name)}"><h3>${esc(name)}</h3><div class="menu-commands"></div></section>`;
+    const lower = menu.querySelector('.menu-app');
+    appCommands(frame, lower.querySelector('.menu-commands'));
+    frame.inst.menuSettings?.(lower);
+    if (!lower.querySelector('.menu-commands').childElementCount && !frame.inst.menuSettings) {
+      lower.querySelector('h3').insertAdjacentHTML('beforeend', '<span>暂无其他操作</span>');
     }
-    const app = commands.map(({ label, disabled, href, info, select }, i) => {
-      if (info) return `<div class="menu-info">${esc(info)}</div>`;
-      if (href) return `<a role="menuitem" href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>`;
-      if (select) return `<label>${esc(label)}<select data-index="${i}">${select.innerHTML}</select></label>`;
-      return item('app', esc(label), i, disabled);
-    }).join('');
-    const layout = (desk ? item('split-h', '左右切开新开…') + item('split-v', '上下切开新开…') + '<hr>' +
-      item('float', floating ? '取消浮动' : '浮动') : '') +
-      (W.mode === 'phone' ? '' : item('fullscreen', ws.fullscreen === id ? '还原' : '全屏')) +
-      (desk && !floating ? item('togglesplit', '切换分割方向') : '');
-    const move = '<div class="menu-ws"><span>移到工作区</span>' +
-      WS_NUMBERS.map((n) => item('movetows', String(n), n, !C.canMoveTo(W.state, id, n))).join('') + '</div>';
-    menu.innerHTML = (app ? app + '<hr>' : '') + (id === W.sheet?.id
-      ? item('promote', '在新窗口打开') + item('sheet-close', '收起')
-      : layout + move + '<hr>' + item('close', '关闭'));
-    menu.querySelectorAll('select').forEach((sel) => {
-      const src = commands[sel.dataset.index].select;
-      sel.value = src.value;
-      sel.onchange = () => { src.value = sel.value; closeMenu(); src.dispatchEvent(new Event('change')); };
-    });
     menu.onclick = (ev) => {
-      const b = ev.target.closest('button, a');
+      const b = ev.target.closest('.menu-window button, a');
       if (!b) return;
       closeMenu();
       if (!isVisible(id) || b.tagName === 'A') return;
       const { wm, arg } = b.dataset;
-      if (wm === 'app') commands[arg].run();
-      else run({ action: wm, arg: arg ? +arg : null }, id);
+      run({ action: wm, arg: arg ? +arg : null }, id);
     };
     opener = button;
     opener.setAttribute('aria-expanded', 'true');
     menu.hidden = false;
     menu.scrollTop = 0;
     const r = button.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(x ?? r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + 'px';
-    menu.style.top = Math.max(8, Math.min(y ?? r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
-    menu.querySelector('button:enabled, a, select')?.focus({ preventScroll: true });
+    menu.style.maxHeight = '';
+    if (W.mode === 'phone') {
+      menu.style.inset = 'auto 0 0';
+      menu.style.maxHeight = (innerHeight - r.bottom - 4) + 'px';
+    } else {
+      menu.style.inset = 'auto';
+      menu.style.left = Math.max(8, Math.min(x ?? r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + 'px';
+      if (y != null) {
+        menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+      } else {
+        // 长菜单朝空间大的一侧展开，保留 ⋯ 再次点按收起的位置。
+        const below = innerHeight - r.bottom - 12;
+        const above = r.top - 12;
+        const down = menu.offsetHeight <= below || below >= above;
+        menu.style.maxHeight = (down ? below : above) + 'px';
+        if (down) menu.style.top = (r.bottom + 4) + 'px';
+        else menu.style.bottom = (innerHeight - r.top + 4) + 'px';
+      }
+    }
+    menu.querySelector(menuTargets)?.focus({ preventScroll: true });
   }
   function closeMenu(restore = true) {
     if (!opener) return;
@@ -686,21 +771,27 @@
     opener = null;
     menu.hidden = true;
     menu.onclick = null;
+    menu.replaceChildren();
     button.setAttribute('aria-expanded', 'false');
     if (restore) button.focus({ preventScroll: true });
   }
   function bindMenu() {
+    const closeIfOutside = (target) => {
+      if (target && opener && !opener.contains(target) && !menu.contains(target)) closeMenu(false);
+    };
     menu.addEventListener('keydown', (ev) => {
-      if (ev.target.matches('select') || !['ArrowDown', 'ArrowUp'].includes(ev.key)) return;
+      // Tab 进入浏览器工具栏时没有下一次 focusin，等默认跳转完成再检查焦点。
+      if (ev.key === 'Tab') setTimeout(() => closeIfOutside(document.activeElement), 0);
+      if (ev.altKey || !['ArrowDown', 'ArrowUp'].includes(ev.key)) return;
       ev.preventDefault();
-      const items = [...menu.querySelectorAll('button:enabled, a, select')];
+      const items = [...menu.querySelectorAll(menuTargets)];
       items[(items.indexOf(ev.target) + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
     });
-    const outside = (ev) => { if (opener && !opener.contains(ev.target) && !menu.contains(ev.target)) closeMenu(false); };
+    const outside = (ev) => closeIfOutside(ev.target);
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside);
-    // Tab 进入浏览器工具栏或主动失焦时，页面内没有下一次 focusin。
-    menu.addEventListener('focusout', (ev) => { if (!ev.relatedTarget) closeMenu(false); });
+    // Safari 按下菜单按钮时原项会失焦，relatedTarget 为空，需等 click 执行命令。
+    menu.addEventListener('focusout', (ev) => closeIfOutside(ev.relatedTarget));
     window.addEventListener('resize', () => closeMenu(false));
     on('wm', () => closeMenu(false));
   }

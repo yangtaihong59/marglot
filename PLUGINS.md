@@ -122,7 +122,8 @@ window.Tiling.docExt('hello-x', {
     return {
       rowActions: (row) => '<button class="btn ghost act-x" type="button">…</button>',
       clicks: { '.act-x': (el, ev) => {} },
-      filters: [{ key: 'x', order: 60, control: '…', chip: '…', test: (row) => true }],
+      filters: [{ key: 'x', order: 60, control: { type: 'check', label: '有英文' },
+                  chip: () => '有英文', test: (row) => !!row.en }],
       keys: { KeyX: () => {} },          // 窗口单键：焦点窗口、无修饰键、不在输入框里
     };
   },
@@ -130,9 +131,11 @@ window.Tiling.docExt('hello-x', {
 ```
 
 应用接口（`host`、`serialize / open / resized / focused / keys / destroy`）、文档扩展与窗口部件的全部钩子
-（`rowBadges / rowPrefix / rowActions / headingActions / foldMarks`、`clicks`、`keys`、`filters`、`panel`、生命周期、`provides`）
+（`rowBadges / rowPrefix / rowActions / headingActions / foldMarks`、`clicks`、`keys`、`filters`（段落筛选）、`displayOptions`（本窗显示）、生命周期、`provides`）
 与共享服务 `env`（`api`、`prefs`、`review(pid)`、`on / emit`、`focusedDoc`、`showDoc`、`showApp`、`toast`、`tooltip` 等）见
 `static/DESIGN.md` 第 4 节。同一钩子按插件顺序（服务端的依赖顺序）调用。
+
+正文扩展通过 `displayOptions() → { order, html, bind(el) }` 把控件放进 ⋯ 下节的“显示”组，绑定事件时只查找传入的 `el`。隐藏段落的条件交给 `filters`，由“筛选”组统一处理标签和清除。其他应用用 `menuItems()` 提供本窗命令和配置，见 `static/DESIGN.md` 第 5.4 节。
 
 插件状态存在 localStorage 时，键名用 `paper-review:plugin:<名字>:<键>`（`env.prefs` 已带 `paper-review:` 前缀）。
 

@@ -34,6 +34,12 @@ body.wm-touch .skel-story textarea { font-size: 16px; }
 @container win (max-width: 330px) {
   .win-tools:has([data-mind], [data-story="save"]) .skel-tabs { display: none; }
 }
+@container tools (max-width: 258px) {
+  .win-tools:has([data-mind], [data-story="save"]) .skel-tabs { display: none; }
+}
+@container tools (max-width: 206px) {
+  .win-tools .skel-tabs { display: none; }
+}
 .skel-tab-stale { margin-left: 3px; color: var(--orange); font-size: 0.7em; vertical-align: super; }
 .skel-story textarea { display: block; box-sizing: border-box; width: 100%; margin: var(--s-2) 0; padding: var(--s-2);
   color: var(--text); background: var(--surface); border: 1px solid var(--sep-strong); border-radius: var(--r-sm);
@@ -135,7 +141,7 @@ div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { backgrou
 .skel-flash { animation: skel-flash 1.4s ease-out; }
 @keyframes skel-flash { from { background: var(--accent-soft); } to { background: transparent; } }
 
-/* 页边对照：正文段首一行淡色小字的骨架主张，点它到骨架该段；漏斗面板可关 */
+/* 页边对照：正文段首一行淡色小字的骨架主张，点它到骨架该段；正文 ⋯ 的“显示”组可关 */
 .skel-margin { margin: 0 0 2px; font: var(--t-12)/1.5 var(--ui); color: var(--faint); cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skel-margin::before { content: '骨架 · '; color: var(--muted); }

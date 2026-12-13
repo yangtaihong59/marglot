@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 
 from . import tools
@@ -62,17 +63,49 @@ class WorktreeProvider(FileProvider):
 
 
 class GitProvider(FileProvider):
-    """读取某个提交中的稿件文件（git ls-tree / git show；参数列表调用，不经 shell）。"""
+    """读取某个提交中的稿件文件（git ls-tree / cat-file / show；参数列表调用，不经 shell）。"""
 
-    def __init__(self, repo: Path, commit: str, prefix: str):
+    def __init__(self, repo: Path, commit: str, prefix: str, *, prefetch: tuple[str, ...] = ()):
         self.repo = repo
         self.commit = commit
         self.prefix = prefix.rstrip("/") + "/" if prefix else ""
         self.label = commit
-        out = tools.run("core", ["git", "-C", str(repo), "ls-tree", "-r", "--name-only", commit, "--", self.prefix or "."],
-                        check=True, timeout=120).stdout
-        self.files = {line.removeprefix(self.prefix) for line in out.splitlines() if line}
         self.cache: dict[str, str] = {}
+        out = tools.run("core", ["git", "-C", str(repo), "ls-tree", "-rz", "-l" if prefetch else "--name-only",
+                                 commit, "--", self.prefix or "."], check=True, timeout=120).stdout
+        self.files = set()
+        batch = []
+        remaining = 4 * 1024 * 1024
+        for line in out.rstrip("\0").split("\0"):
+            if not line:
+                continue
+            info, _, path = line.partition("\t") if prefetch else ("", "", line)
+            rel = path.removeprefix(self.prefix)
+            self.files.add(rel)
+            if prefetch and rel.endswith(prefetch) and len(batch) < 256:
+                _, kind, oid, size = info.split()
+                if kind == "blob" and int(size) <= remaining:
+                    batch.append((rel, oid, int(size)))
+                    remaining -= int(size)
+        if batch:
+            self._prefetch(batch)
+
+    def _prefetch(self, batch: list[tuple[str, str, int]]) -> None:
+        """按对象号批读小文件。未预取的文件（含无法解码的非正文文件）仍走按需读取。"""
+        proc = tools.run("core", ["git", "-C", str(self.repo), "cat-file", "--batch"], text=False,
+                         input_data="".join(oid + "\n" for _, oid, _ in batch).encode(), timeout=120)
+        stream = BytesIO(proc.stdout)
+        for rel, oid, size in batch:
+            if stream.readline() != f"{oid} blob {size}\n".encode():
+                break
+            content = stream.read(size)
+            if stream.read(1) != b"\n":
+                break
+            try:
+                # 与 subprocess 的 text=True 相同，统一换行符。
+                self.cache[rel] = content.decode().replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeDecodeError:
+                continue
 
     def exists(self, rel: str) -> bool:
         return str(PurePosixPath(rel)) in self.files

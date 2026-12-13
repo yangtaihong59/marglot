@@ -37,7 +37,7 @@
 .win-tools .ev-filter { height: 24px; min-width: 44px; }
 body.wm-touch :is(.ev-decisions, .ev-pane) .btn,
 body.wm-touch .win-tools [data-act="overview"] { min-height: 44px; min-width: 44px; }
-body.wm-touch .ev-filter, body.wm-touch .ev-reject textarea { min-height: 44px; font-size: 16px; }
+body.wm-touch .ev-filter { min-height: 44px; font-size: 16px; }
 @container win (max-width: 480px) {
   .win-tools .seg.ev-groups { display: none; }
   .ev-filter { margin-left: auto; }
@@ -72,11 +72,7 @@ body.wm-touch .ev-head { padding-top: var(--s-2); }
 .ev-sig.stale { opacity: .55; }
 .ev-model { font-weight: 600; font-size: var(--t-13); }
 .ev-author-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); }
-.ev-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
-.ev-reject textarea {
-  width: 100%; box-sizing: border-box; margin-top: var(--s-2); padding: var(--s-2); font: inherit;
-  border: 0; border-radius: var(--r-md); background: var(--fill-1); color: var(--text);
-}
+.ev-reject { margin-top: var(--s-2); }
 
 /* ---- 证据总览 ---- */
 .ev-overview { overflow: hidden; }

@@ -29,7 +29,7 @@ description: 用户要安装 Marglot（朱批）、选择起步预设或学习�
 |---|---|---|
 | 1 读稿 | 切“中 / 双 / 英”，用“目录”跳节。在文档窗口按 `u` 到下一未读段，`r` 切换已读状态 | 用 `ui layout` 看布局，`ui goto --paper P --para intro-01` 定位示例段 |
 | 2 批注 | 选中文字按 `c`，写完点“保存”。点顶栏“提交批注”，核对后点“提交” | 用 `note list --paper P --round latest` 核对刚提交的一轮，再用 `note show --paper P --id N` 读整串 |
-| 3 看改稿 | 刷新网页，在“显示与筛选”里设置“只看本轮改过的段落”，勾“改动段落显示对比”。点批注跳到正文，读回复后点“接受”或“再改”追问 | `export --paper P --round latest --status open` → 按回执读取导出文件 → 改示例稿 → `rebuild --paper P` → `reply --paper P --id N --status replied --reply "…" --by "模型名"` → `ui open --app notes --round all --status replied` |
+| 3 看改稿 | 刷新网页，点正文 ⋯，在“显示”勾“展开改动对比”，在“筛选 → 本轮修改”选“中英任一侧”。点批注跳到正文，读回复后点“接受”或“再改”追问 | `export --paper P --round latest --status open` → 按回执读取导出文件 → 改示例稿 → `rebuild --paper P` → `reply --paper P --id N --status replied --reply "…" --by "模型名"` → `ui open --app notes --round all --status replied` |
 | 4 接入论文 | 核对自己的段落、公式和表格 | 问清语种、Git 状态和改稿分工。按 `../marglot/references/onboard.md` 存原稿、编号、逐字节核对。在论文仓库根按第 0 步生成或保留 `marglot.toml`，照同目录 `render-tuning.md` 调校，说明剩余问题再启动。调校脚本用绝对路径指定 `--repo` 和 `--config` |
 | 5 主旨与骨架 | 在“骨架”的“主旨”里写 `story.md`，用“文本 / 导图”查看节、段、句和问题标记 | 有中文主稿才做。缺主旨时用 `skeleton story --paper P --init` 建模板。缺骨架时用 `skeleton extract --paper P --sentences > draft.yaml` 生成模板，核对后存为稿件目录的 `skeleton.yaml`，补齐各段 `claim`、对齐主旨后跑 `skeleton check --paper P` |
 | 6 选插件 | 按下表试一个需要的功能 | 编辑 `marglot.toml` 的 `[plugins]` 下的 `enable`，依赖一起开，重启服务。A 已开启的直接演示 |

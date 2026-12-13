@@ -71,6 +71,8 @@ This reply leaves the equation unchanged. If you edit the `.tex` files, run `mar
 
 Marglot pairs paragraphs in the Chinese original and the English translation by ID. For example, put `%%¶ intro-02` on its own line above the corresponding paragraph in [Chinese](examples/demo-paper/manuscript/zh/sections/introduction.tex) and [English](examples/demo-paper/manuscript/sections/introduction.tex). Keep the ID when moving a paragraph so its comments follow it. Edited paragraphs return to unread.
 
+Click **读后有改动** to compare a paragraph with the version you last read. Press `r` or click **重新标为已读** at the top right of the paragraph to mark it as read again.
+
 Marglot can discover `my-paper` automatically in a Git repository with this layout.
 
 ```text
@@ -152,11 +154,13 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
   </tr>
 </table>
 
-On tablets, the bottom bar shows your reading progress. Use the two buttons on the right to jump to the previous or next unread paragraph. Each window has a ▾ menu and a × close button. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
+On tablets, the bottom bar shows your reading progress. Use the two buttons on the right to jump to the previous or next unread paragraph.
+
+On desktop, use the two split buttons to open a window to the right or below. Open ⋯ for window commands at the top and settings for this window below. In a document, this is where you choose what to display and filter. Click × to close the window. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
 
 The document footer shows word and character counts for the text and your selection. You can turn counts off in Settings under Document. With the [evidence plugin](docs/guide/mcp.md#data) enabled, click a linked number in the text or a table to inspect its source and see the recalculated value.
 
-With ▾ in focus, press Enter or Space to open the menu. Use ↑ and ↓ to move between items. Press Esc to close the menu and return focus to ▾.
+With ⋯ in focus, press Enter or Space to open the menu. Use ↑ and ↓ to move between items. Press Esc to close the menu and return focus to ⋯.
 
 Enable the [`block-edit` plugin](docs/guide/block-edit.md) to edit and preview LaTeX one block at a time and save changes to the `.tex` file.
 

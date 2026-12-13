@@ -349,11 +349,12 @@ def drag(page, src: str, x: float, y: float):
 def test_mouse_paths(browser, rich_url):
     ctx, page, errors = open_shell(browser, rich_url, paper="demo")
     # 标题栏“左右切开新开” → 启动器点选；“上下切开新开”
-    page.click('.win[data-id=w1] .win-more')
-    page.click('#win-menu [data-wm="split-h"]')
+    page.click('.win[data-id=w1] [data-wm="split-h"]')
+    page.wait_for_selector('#launcher-input[placeholder="在右侧新开…"]')
     page.click('#launcher-list li:has-text("补充材料")')
-    page.click('.win[data-id=w2] .win-more')
-    page.click('#win-menu [data-wm="split-v"]')
+    assert ws_state(page)["tree"] == {"split": "h", "ratio": 0.5, "a": {"win": "w1"}, "b": {"win": "w2"}}
+    page.click('.win[data-id=w2] [data-wm="split-v"]')
+    page.wait_for_selector('#launcher-input[placeholder="在下方新开…"]')
     page.click('#launcher-list li:has-text("扩展结果")')
     page.wait_for_selector(".win[data-id=w3]")
     assert ws_state(page)["tree"]["b"] == {"split": "v", "ratio": 0.5, "a": {"win": "w2"}, "b": {"win": "w3"}}
@@ -391,10 +392,11 @@ def test_mouse_paths(browser, rich_url):
     page.dblclick('.ws:not(.off) > .split[data-path=""]')
     assert ws_state(page)["tree"]["ratio"] == 0.5
 
-    # 右键菜单：全部操作；切换分割方向、浮动
+    # 右键菜单只保留已有分割的方向切换，不重复切开新窗。
     page.click(".win[data-id=w1] .win-title", button="right")
     items = page.inner_text("#win-menu")
-    for text in ("左右切开新开", "上下切开新开", "浮动", "全屏", "切换分割方向", "移到工作区", "关闭"):
+    assert "左右切开" not in items and "上下切开" not in items
+    for text in ("浮动", "全屏", "切换分割方向", "移到工作区", "关闭"):
         assert text in items
     page.click('#win-menu [data-wm="togglesplit"]')
     assert ws_state(page)["tree"]["a"]["split"] == "v"
@@ -410,6 +412,9 @@ def test_mouse_paths(browser, rich_url):
     page.mouse.up()
     f = ws_state(page)["floats"]
     assert [x["id"] for x in f] == ["w2"]
+    floating = page.locator('.win[data-id=w2].floating')
+    assert floating.locator(".win-more").is_visible()
+    assert not floating.locator('[data-wm^="split-"]:visible').count()
     page.wait_for_timeout(300)
     se = page.locator('.win[data-id=w2] .win-edge[data-edge="se"]').bounding_box()
     page.mouse.move(se["x"] + 6, se["y"] + 6)
@@ -563,11 +568,93 @@ def test_workspace_close_button_and_undo(browser, rich_url):
     ctx.close()
 
 
+def test_split_buttons_keyboard_and_narrow_window(browser, live_url):
+    ctx, page, errors = open_shell(browser, live_url, reduced_motion="reduce")
+    pane = page.locator(".win[data-id=w1]")
+    more = pane.locator(".win-more")
+    more.focus()
+    for action, label, key, prompt in [
+        ("split-v", "上下切开新开…", "Space", "在下方新开…"),
+        ("split-h", "左右切开新开…", "Enter", "在右侧新开…"),
+    ]:
+        page.keyboard.press("Shift+Tab")
+        button = pane.locator(f'[data-wm="{action}"]')
+        assert button.get_attribute("aria-label") == button.get_attribute("title") == label
+        assert button.evaluate("b => b.matches(':focus-visible') && getComputedStyle(b).boxShadow !== 'none'")
+        page.keyboard.press(key)
+        page.wait_for_selector(f'#launcher-input[placeholder="{prompt}"]:focus')
+        page.keyboard.press("Escape")
+        assert button.evaluate("b => b === document.activeElement")
+
+    # 全屏窗的启动器仍可点击。宽窗默认左右分，新开单例应用也要按指定方向上下分。
+    pane.locator(".win-title").dblclick()
+    assert ws_state(page)["fullscreen"] == "w1"
+    pane.locator('[data-wm="split-v"]').click()
+    page.click('#launcher-list li:has-text("快捷键")')
+    assert ws_state(page)["tree"]["split"] == "v"
+    assert ws_state(page)["focus"] == "w2"
+    for width in (360, 240):
+        pane.evaluate("(w, width) => w.style.width = width + 'px'", width)
+        actions = pane.locator(".win-ctl button:visible").evaluate_all("""buttons => buttons.map(b => {
+            const r = b.getBoundingClientRect(), head = b.closest('.win-head').getBoundingClientRect();
+            const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+            if (r.right > head.right || Math.abs(cy - (head.y + head.height / 2)) > 1 ||
+                !b.contains(document.elementFromPoint(cx, cy))) return null;
+            return b.dataset.wm;
+        })""")
+        assert actions == ["split-h", "split-v", "menu", "close"]
+    assert pane.locator(".win-tools .seg").is_hidden()
+    more.press("Enter")
+    assert not page.locator('#win-menu [data-wm^="split-"]').count()
+    assert "切换分割方向" in page.inner_text("#win-menu")
+    view = page.locator("#win-menu .menu-app .menu-commands select")
+    assert view.locator("option").all_text_contents() == ["中", "双", "英"]
+    view.select_option(label="英")
+    assert page.is_visible("#win-menu") and pane.locator(".view-en").count() == 1
+    page.keyboard.press("Escape")
+    # 键盘操作非焦点窗，切开的仍然是该窗。
+    pane.locator('[data-wm="split-h"]').press("Enter")
+    page.click('#launcher-list li:has-text("目录")')
+    assert ws_state(page)["tree"]["a"] == {"split": "h", "ratio": 0.5, "a": {"win": "w1"}, "b": {"win": "w3"}}
+    assert not errors
+    ctx.close()
+
+
+def test_window_menu_click_without_button_focus(browser, live_url):
+    ctx, page, errors = open_shell(browser, live_url)
+    more = page.locator(".win-more")
+    menu = page.locator("#win-menu")
+    more.click()
+    # 模拟 Safari：按下另一项时原项失焦（relatedTarget 为 null），按钮本身不获焦。
+    assert menu.locator(":focus").count() == 1
+    fullscreen = menu.locator('[data-wm="fullscreen"]')
+    fullscreen.evaluate("""button => button.addEventListener('mousedown', ev => {
+        ev.preventDefault();
+        document.activeElement.blur();
+    }, {once: true})""")
+    fullscreen.click()
+    assert ws_state(page)["fullscreen"] == "w1"
+    assert menu.is_hidden() and more.evaluate("e => e === document.activeElement")
+    assert not errors
+    ctx.close()
+
+
+def test_window_menu_outside_click(browser, live_url):
+    ctx, page, errors = open_shell(browser, live_url)
+    more = page.locator(".win-more")
+    more.click()
+    assert page.is_visible("#win-menu")
+    page.click("#wbar", position={"x": 2, "y": 2})
+    assert page.is_hidden("#win-menu") and more.get_attribute("aria-expanded") == "false"
+    assert not errors
+    ctx.close()
+
+
 def test_window_menu_keyboard(browser, live_url):
     ctx, page, errors = open_shell(browser, live_url)
     more = page.locator(".win-more")
     menu = page.locator("#win-menu")
-    items = menu.locator("button:enabled, a, select")
+    items = menu.locator("button:enabled, a, select:enabled, input:enabled")
     more.press("Enter")
     assert more.get_attribute("aria-expanded") == "true"
     assert items.first.evaluate("e => e === document.activeElement")
@@ -578,10 +665,45 @@ def test_window_menu_keyboard(browser, live_url):
     assert more.evaluate("e => e === document.activeElement")
     assert more.get_attribute("aria-expanded") == "false"
     more.press("Space")
+    page.keyboard.press("Tab")
+    assert items.nth(1).evaluate("e => e === document.activeElement")
+    more.focus()
+    assert menu.is_visible()
     page.locator(".win-ctl [data-wm=close]").focus()
     assert menu.is_hidden()
     more.press("Enter")
     items.last.press("Tab")
-    assert menu.is_hidden() and more.get_attribute("aria-expanded") == "false"
+    menu.wait_for(state="hidden")
+    assert more.get_attribute("aria-expanded") == "false"
+    assert not errors
+    ctx.close()
+
+
+def test_menu_sections_across_apps(browser, live_url):
+    """同形态窗口共用上节，下节由发起窗口决定。"""
+    ctx, page, errors = open_shell(browser, live_url, reduced_motion="reduce")
+    menu = page.locator("#win-menu")
+    baseline = None
+    for app, label in [
+        ("doc", "正文"), ("toc", "目录"), ("pdf", "PDF"), ("notes", "批注"), ("skeleton", "骨架"),
+        ("settings", "设置"), ("evidence", "证据"), ("style", "写作倾向"), ("docs", "文档管理"), ("help", "快捷键"),
+    ]:
+        wid = "w1" if app == "doc" else page.evaluate("app => Tiling.open({app, state:{}})", app)
+        win = page.locator(f'.win[data-id="{wid}"]')
+        win.locator(".win-more").click()
+        assert menu.locator(":scope > section").evaluate_all("els => els.map(el => el.className)") == ["menu-window", "menu-app"]
+        assert menu.locator(".menu-app h3").inner_text().startswith(label)
+        actions = menu.locator(".menu-window button").evaluate_all("bs => bs.map(b => b.dataset.wm)")
+        assert actions == ["float", "fullscreen", "togglesplit", *(["movetows"] * 9), "close"]
+        upper = menu.locator(".menu-window").inner_text()
+        if baseline is None:
+            baseline = upper
+        assert upper == baseline
+        if app == "doc":
+            assert not win.locator(".f-btn, .doc-panel").count()
+            page.keyboard.press("Escape")
+        else:
+            menu.locator('[data-wm="close"]').click()
+            assert menu.is_hidden()
     assert not errors
     ctx.close()

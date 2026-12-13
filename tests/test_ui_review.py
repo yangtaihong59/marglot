@@ -35,9 +35,9 @@ def set_view(page, win: str, view: str) -> None:
 
 
 def open_panel(page, win: str = W1) -> str:
-    page.click(f"{win} .f-btn")
-    page.wait_for_selector(f"{win} .doc-panel")
-    return f"{win} .doc-panel"
+    page.click(f"{win} .win-more")
+    page.wait_for_selector("#win-menu .menu-app")
+    return "#win-menu .menu-app"
 
 
 def test_note_form_enter_saves_and_ctrl_enter_edits(live, browser):
@@ -214,7 +214,7 @@ def test_thread_followup_accept_and_note_diff(live, browser):
     set_view(page, W1, "zh")
     panel = open_panel(page)
     page.select_option(f"{panel} .nv-round", "all")
-    page.click(f"{W1} .f-btn")
+    page.click(f"{W1} .win-more")
     card = f'{row(W1, pid)} .note[data-id="{old}"]'
     center(page, card)
     assert "措辞" in page.inner_text(card)
@@ -368,7 +368,7 @@ def test_save_retries_with_same_request_id(live, browser):
 
 
 def test_changed_filter_chips_and_clear(live, browser):
-    """段落筛选的小标签与“只看本轮改过的段落”。"""
+    """段落筛选的小标签与“本轮修改”。"""
     url, *_ = live
     ctx, page, errors = open_shell(browser, url)
     total = page.locator(f"{W1} .doc-root > .row.block").count()
@@ -378,18 +378,21 @@ def test_changed_filter_chips_and_clear(live, browser):
     page.select_option(f'{panel} [data-f="changed"]', "any")
     shown_any = page.locator(f"{W1} .doc-root > .row.block:not([hidden])").count()
     assert shown_zh <= shown_any < total
-    page.check(f'{panel} [data-f="notes"]')
+    page.select_option(f'{panel} [data-f="notes"]', "any")
     page.mouse.click(400, 600)  # 点面板外关闭
-    assert page.locator(f"{W1} .doc-panel").count() == 0
+    assert page.locator("#win-menu .menu-app").count() == 0
     chips = page.locator(f"{W1} .doc-chips .chip-f").all_inner_texts()
-    assert chips[0].startswith("只看本轮改过的段落") and chips[1].startswith("有批注")
+    assert chips[0].startswith("本轮修改") and chips[1].startswith("有批注")
     assert "显示" in page.inner_text(f"{W1} .doc-chips .f-summary")
-    assert page.get_attribute(f"{W1} .f-btn", "aria-pressed") == "true"
+    assert page.is_visible(f"{W1} .win-more.filtered")
+    assert "已筛选" in page.get_attribute(f"{W1} .win-more", "aria-label")
     page.click(f'{W1} .doc-chips .chip-f[data-filter="changed"] button')
     assert page.locator(f"{W1} .doc-chips .chip-f").count() == 1
     panel = open_panel(page)
     assert page.eval_on_selector(f'{panel} [data-f="changed"]', "el => el.value") == ""
     page.click(f"{panel} .f-clear")
+    assert page.is_visible(panel) and page.is_disabled(f"{panel} .f-clear")
+    assert not page.locator(".win-more.filtered").count()
     assert page.is_hidden(f"{W1} .doc-chips") and page.locator(f"{W1} .doc-root > .row.block[hidden]").count() == 0
     assert errors == []
     ctx.close()
@@ -505,3 +508,47 @@ def test_far_note_jump_lands_on_quote_after_lazy_render(live, browser):
     finally:
         store.delete(note["id"])
         ctx.close()
+
+
+def test_doc_menu_keyboard_and_independent_filters(live, browser):
+    url, pid, *_ = live
+    ctx, page, errors = open_shell(browser, url, reduced_motion="reduce")
+    page.evaluate("Tiling.open({app:'doc',state:{pid:'example',doc:'main'}})")
+    page.wait_for_selector(f"{W2} .doc-root > .row")
+    page.click(f"{W1} .win-head", button="right")
+    menu = page.locator("#win-menu")
+    assert menu.locator(".menu-app h4").all_inner_texts() == ["显示", "筛选"]
+    assert not menu.locator("[data-pref], .rail-place, .ev-overview-btn, .doc-display [data-f]").count()
+    assert menu.locator(".doc-filters [data-f]").evaluate_all("els => els.map(e => e.dataset.f)") == [
+        "unread", "changed", "notes", "evidence",
+    ]
+    menu.locator(".nv-round").select_option("all")
+    menu.locator(".nv-status").select_option("closed")
+    assert not page.locator(f"{W1} .row.block[hidden]").count()
+    assert not page.locator(".win-more.filtered").count()
+    menu.locator(".base-select").focus()
+    page.keyboard.press("ArrowDown")
+    assert menu.locator(".f-diff:focus").count() == 1
+    page.keyboard.press("Space")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Space")
+    assert menu.locator(".f-diff").is_checked() and not menu.locator(".skel-margin-on").is_checked()
+    assert page.locator(f"{W1} .skel-margin-off").count() and not page.locator(f"{W2} .skel-margin-off").count()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Space")
+    assert menu.locator('[data-f="unread"]').is_checked()
+    menu.locator('[data-f="notes"]').select_option("replied")
+    assert page.is_visible(row(W1, pid)) and page.locator(f"{W1} .row.block[hidden]").count()
+    assert "有待确认批注" in page.inner_text(f"{W1} .doc-chips")
+    assert page.is_visible(f"{W1} .win-more.filtered") and not page.locator(f"{W2} .win-more.filtered").count()
+    assert menu.is_visible()
+    menu.locator(".f-clear").press("Space")
+    assert menu.is_visible() and not page.locator(".win-more.filtered").count()
+    assert menu.locator(".nv-round").input_value() == "all" and menu.locator(".nv-status").input_value() == "closed"
+    assert menu.locator(".f-diff").is_checked() and not menu.locator(".skel-margin-on").is_checked()
+    menu.locator(".nv-reset").click()
+    assert menu.locator(".nv-round").input_value() == "focus" and menu.locator(".nv-status").input_value() == ""
+    page.keyboard.press("Escape")
+    assert menu.is_hidden() and page.locator(f"{W1} .win-more:focus").count() == 1
+    assert not errors
+    ctx.close()

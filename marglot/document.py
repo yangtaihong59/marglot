@@ -1,7 +1,7 @@
 """文档流水线（核心）：调度源 → 渲染 → 同步 → 基准 → 组装 → 收尾，按编号对齐两种语言、标出相对基准的改动、统计。
 
 核心只认 ``marglot.model`` 的条目合同，不解析标记语言；源、渲染、同步状态、对比基准、行变换都由插件经钩子提供。
-一切只读：稿件源文件、构建产物与 Git 都不写；生成结果只缓存在内存（rebuild 命令另存快照）。
+一切只读：稿件源文件、构建产物与 Git 都不写；页面缓存在内存，插件可在指定的状态目录缓存基准。
 """
 
 from __future__ import annotations
@@ -115,6 +115,27 @@ class Pipeline:
     cache: dict = field(default_factory=dict)  # 插件在一次构建内共享的缓存（如参考文献标题表）
     ext: dict = field(default_factory=dict)    # 插件跨构建保留的文档级状态（PaperState.ext，按插件名分键）
 
+    current: dict = field(default_factory=dict, init=False)
+    deps: list = field(default_factory=list, init=False)
+
+    def render_current(self) -> tuple[dict, dict]:
+        """工作区源与渲染，整页和单段对比共用（含图片登记）。"""
+        doc = self.doc
+        source, render = self.hook("doc.source"), self.hook("doc.render")
+        if source is None or render is None:
+            raise PipelineError("没有启用文档源与渲染插件（钩子 doc.source / doc.render），无法解析稿件")
+
+        # 1. 源。
+        provider = WorktreeProvider(doc.root)
+        envs = {lang: source(self, provider if doc.main(lang) else None, lang) for lang in LANGS}
+        # 2. 渲染（渲染前由钩子 doc.assets 准备图片等资源；没有提供者时不登记资源）。
+        attach = self.hook("doc.assets")
+        assets = attach(self, envs) if attach else None
+        rendered = {lang: render(self, envs[lang], lang, assets) for lang in LANGS}
+        self.current = rendered
+        self.deps = sorted(map(str, provider.reads))
+        return envs, rendered
+
     def hook(self, name: str):
         return self.host.hook(name)
 
@@ -164,17 +185,7 @@ def build(paper: PaperConfig, repo: Path, base_ref: str | None = None, include_s
     root = doc.root
     include_supp = include_supp and doc.id == "main"  # 旧用法：正文后接补充材料
     pipe = Pipeline(paper, repo, doc, include_supp, state_dir, base_ref, host, ext=ext if ext is not None else {})
-    source, render = host.hook("doc.source"), host.hook("doc.render")
-    if source is None or render is None:
-        raise PipelineError("没有启用文档源与渲染插件（钩子 doc.source / doc.render），无法解析稿件")
-
-    # 1. 源。
-    provider = WorktreeProvider(root)
-    envs = {lang: source(pipe, provider if doc.main(lang) else None, lang) for lang in LANGS}
-    # 2. 渲染（渲染前由钩子 doc.assets 准备图片等资源；没有提供者时不登记资源）。
-    attach = host.hook("doc.assets")
-    assets = attach(pipe, envs) if attach else None
-    rendered = {lang: render(pipe, envs[lang], lang, assets) for lang in LANGS}
+    envs, rendered = pipe.render_current()
     aux_info = {lang: rendered[lang].aux_info for lang in LANGS}
 
     # 3. 同步状态（钩子 doc.sync；没有提供者时各行不带同步状态）。
@@ -206,7 +217,7 @@ def build(paper: PaperConfig, repo: Path, base_ref: str | None = None, include_s
     tail = {k: doc_payload[k] for k in PAYLOAD_TAIL if k in doc_payload}
     doc_payload = head | {k: v for k, v in doc_payload.items() if k not in head and k not in tail} | tail
     files = {lang: [str(root / rel) for rel in envs[lang].files] for lang in doc.langs()}
-    return Built(doc_payload, "", started, doc_payload["stats"], files, sorted(map(str, provider.reads)))
+    return Built(doc_payload, "", started, doc_payload["stats"], files, pipe.deps)
 
 
 def block_payload(item: Item, lang: str) -> dict:
@@ -457,6 +468,14 @@ def block_row(key, zh: Item | None, en: Item | None, base_by_key, has_base, per_
     row["media_shared"] = bool(row["media"]) and (zh_media == en_media or not zh_media or not en_media)
     if not row["media_shared"]:
         row["media"] = []
+    row.update(block_diff(key, zh, en, base_by_key, has_base, differ))
+    row["sync"] = sync_for(item.id, zh, en, per_id, item.unmarked, item.part)
+    return row
+
+
+def block_diff(key, zh, en, base_by_key, has_base, differ) -> dict:
+    """整页与单段接口共用，含单侧语言新增和删除。"""
+    row = {}
     row["changed"] = {lang: changed_state(key, e, lang, base_by_key, has_base, differ)
                       for lang, e in (("zh", zh), ("en", en))}
     row["diff"] = {}
@@ -472,7 +491,6 @@ def block_row(key, zh: Item | None, en: Item | None, base_by_key, has_base, per_
             row["diff"][lang] = differ.whole(entry.tokens, "added")
         else:
             row["diff"][lang] = differ.html(base.tokens, entry.tokens, lang)
-    row["sync"] = sync_for(item.id, zh, en, per_id, item.unmarked, item.part)
     return row
 
 
@@ -506,15 +524,24 @@ def signature(paper: PaperConfig, repo: Path, extra: str, state_dir: Path | None
 
     稿件文件：常用子目录里的源文件，加上上次解析实际读过的文件 deps（\\input 到任意子目录的章节、类文件等）。"""
     parts = [extra, gitinfo.git(repo, "rev-parse", "HEAD", check=False)]
+    if host is not None:
+        parts.append(host.signature)
+    parts.append(file_signature(paper, doc, deps))
     for extra_parts in (host.hooks("doc.signature") if host is not None else []):
         parts += extra_parts(paper, repo, state_dir, ext if ext is not None else {})
+    return hashlib.sha1(repr(parts).encode()).hexdigest()
+
+
+def file_signature(paper: PaperConfig, doc: DocConfig | None, deps: list | None = None) -> str:
+    """工作区源、配置和渲染所需的构建产物。历史提交的渲染也读取当前 aux/bbl。"""
+    parts = [repr(paper.settings)]
     if doc is None:
         try:
             doc = paper.doc()
         except KeyError:  # 稿件尚无可识别的主文件：只看稿件目录
             doc = DocConfig("main", "正文", "manuscript", paper.manuscript, build_dir=paper.build_dir)
     root = doc.root
-    dirs = [root, root / "sections", root / "supp", root / "shared", root / "shared" / "tables", root / "zh",
+    dirs = [paper.dir / "manuscript", root, root / "sections", root / "supp", root / "shared", root / "shared" / "tables", root / "zh",
             root / "zh" / "sections", root / "zh" / "supp", root / doc.build_dir, root / "zh" / doc.build_dir]
     for lang in doc.langs():
         base = doc.lang_dir(lang)

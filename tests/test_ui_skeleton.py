@@ -125,8 +125,9 @@ def blind_demo(demo_cfg, tmp_path, browser, request):
 
 
 def skeleton_menu(page, label):
-    page.click(".win:has(.skel-app) .win-more")
-    return page.locator("#win-menu button", has_text=label)
+    if page.is_hidden("#win-menu"):
+        page.click(".win:has(.skel-app) .win-more")
+    return page.locator("#win-menu .menu-app :is(button, label)", has_text=label)
 
 
 def launch_blind_demo(page, url):
@@ -162,6 +163,14 @@ def test_story_card_new_edit_and_stale(blind_demo, demo_cfg):
     editor = card.get_by_role("textbox", name="主旨 Markdown")
     expect(editor).to_have_value(story.TEMPLATE)
     assert path.read_text(encoding="utf-8") == story.TEMPLATE
+    pane = page.locator(".win:has(.skel-story)")
+    pane.evaluate("el => el.style.width = '360px'")
+    expect(pane.locator(".win-ctl .win-split:visible")).to_have_count(2)
+    expect(pane.locator(".skel-tabs")).to_be_hidden()
+    for action in ("save", "cancel"):
+        pane.locator(f'[data-story="{action}"]').click(trial=True)
+    pane.evaluate("el => el.style.width = '780px'")
+    expect(pane.locator(".skel-tabs")).to_be_visible()
     page.locator(".win-tools").get_by_role("button", name="取消", exact=True).click()
     expect(card.get_by_role("heading", name="一句话主旨")).to_be_visible()
     expect(card.get_by_text("用一句话写清文章要让读者接受什么。")).to_have_count(0)
@@ -206,7 +215,7 @@ def test_part_labels_and_stale_sentences_in_both_views(blind_demo):
     launch_blind_demo(page, url)
     expect(page.locator(f"{APP} .skel-sec-outline").first).to_contain_text("F 统一测量 · Q1 同一设置 · Q2 怎样比较")
     expect(page.locator(f"{APP} .skel-qs")).to_contain_text("Q1 怎样复测")
-    skeleton_menu(page, "显示标注 · 关").click()
+    skeleton_menu(page, "显示标注").click()
     stale = page.locator(f'{APP} details[data-open="p:blind-02"]')
     expect(stale.locator(".skel-links")).to_contain_text("支撑：Q1 同一设置")
     stale.locator("summary .skel-rb").click()
@@ -231,7 +240,7 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     output.write_bytes(BLIND_FIXTURE.read_bytes())
     launch_blind_demo(page, url)
     expect(page.locator(f"{APP} .skel-reader")).to_have_count(0)
-    skeleton_menu(page, "盲读对照 · 中文 · 关").click()
+    skeleton_menu(page, "盲读对照 · 中文").click()
     text = page.locator(f"{APP} .skel-tree")
     expect(text.locator(".skel-thesis + .skel-reader")).to_contain_text("读者认为全文")
     expect(text.locator(".skel-qa .skel-reader")).to_have_text([
@@ -278,7 +287,7 @@ def test_blind_overlay_in_text_and_mind(blind_demo):
     expect(page.locator(FILTER)).to_have_attribute("aria-pressed", "true")
     assert page.evaluate("localStorage.getItem('paper-review:plugin:skeleton:blind')") == "true"
     expect(text.locator(".skel-thesis + .skel-reader")).to_be_visible()
-    skeleton_menu(page, "盲读对照 · 中文 · 开").click()
+    skeleton_menu(page, "盲读对照 · 中文").click()
     assert text.locator(".skel-para > summary").evaluate_all("(els) => els.map((e) => e.dataset.para)") == [
         "blind-02", "blind-03",
     ]
@@ -320,7 +329,7 @@ def test_dismissed_blind_marks_in_both_views(blind_demo, demo_cfg, tmp_path):
         assert main(["skeleton", "dismiss", "--config", str(demo_cfg.path), "--paper", "demo",
                      "--state-dir", str(tmp_path / "state"), "--para", target, "--reason", "前文已说明"]) == 0
     launch_blind_demo(page, url)
-    skeleton_menu(page, "盲读对照 · 中文 · 关").click()
+    skeleton_menu(page, "盲读对照 · 中文").click()
     text = page.locator(f"{APP} .skel-tree")
     for pid in ("blind-02", "blind-03"):
         summary = text.locator(f'summary[data-para="{pid}"]')
@@ -384,7 +393,7 @@ def test_blind_language_and_unaligned_english_break(blind_demo):
         to_zh.click()
     else:
         page.keyboard.press("Escape")
-    skeleton_menu(page, "盲读对照 · 中文 · 关").click()
+    skeleton_menu(page, "盲读对照 · 中文").click()
     expect(page.locator(f"{APP} .skel-thesis + .skel-reader")).to_contain_text("读者认为全文")
     skeleton_menu(page, "切换到英文盲读").click()
     expect(page.locator(f"{APP} .skel-thesis + .skel-reader")).to_contain_text("The reader")

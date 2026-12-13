@@ -470,8 +470,9 @@ def test_tablet_pdf_header_and_search(demo_url, browser):
                 ".pdf-find-prev", ".pdf-find-next", ".pdf-find-close", ".win-more", "[data-wm=close]"):
         assert_hit(page, f"{PDF} {sel}")
     page.tap(f"{PDF} .win-more")
-    items = page.inner_text("#win-menu")
-    assert items.index("下载 PDF") < items.index("全屏") and "浮动" not in items
+    upper = page.inner_text("#win-menu .menu-window")
+    assert "全屏" in upper and "浮动" not in upper
+    assert "下载 PDF" in page.inner_text("#win-menu .menu-app")
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 820, "height": 1180})
     for sel in (".pdf-dl", ".win-more", "[data-wm=close]"):
@@ -483,6 +484,7 @@ def test_tablet_pdf_header_and_search(demo_url, browser):
     page.tap(f"{PDF} .win-more")
     page.select_option('#win-menu select:has(option[value="en|supp"])', 'en|supp')
     assert page.input_value(PICK) == "en|supp"
+    assert page.is_visible("#win-menu") and "doc=supp" in page.get_attribute("#win-menu a", "href")
     ctx.close()
 
 
@@ -504,9 +506,10 @@ def test_narrow_pdf_menu(demo_url, browser, phone):
     assert all(text in menu.inner_text() for text in ["main.pdf", "下载 PDF", "重新读取 PDF", "在新标签页打开原 PDF"])
     menu.locator("select").select_option("0.75")
     assert page.input_value(f"{PDF} .pdf-zoom select") == "0.75"
-    more.click()
-    menu.locator("button", has_text="同步滚动：开").click()
-    more.click()
-    assert "同步滚动：关" in menu.inner_text()
+    assert menu.is_visible()
+    sync = menu.get_by_role("checkbox", name="同步滚动")
+    assert sync.is_checked()
+    sync.uncheck()
+    assert menu.is_visible() and not sync.is_checked()
     assert page.get_attribute(f"{PDF} .pdf-sync", "aria-pressed") == "false"
     ctx.close()

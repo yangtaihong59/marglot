@@ -82,8 +82,8 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     wait_until(page, "document.querySelector('#toast').textContent.includes('没有待作者确认的证据')")
 
     # 段落筛选“证据：失效或失锚”：只剩 res-03
-    page.click(f"{W1} .f-btn")
-    page.select_option(f'{W1} .doc-panel [data-f="evidence"]', "problem")
+    page.click(f"{W1} .win-more")
+    page.select_option('#win-menu .menu-app [data-f="evidence"]', "problem")
     # 作者确认后文档窗口重载证据，筛选随之重算
     visible = f"[...document.querySelectorAll('{W1} .doc-root > .row.block')].filter((e) => !e.hidden).map((e) => e.dataset.pid).join()"
     wait_until(page, f"{visible} === 'res-03'")
@@ -205,7 +205,12 @@ def test_evidence_decisions_lock_and_retry(ev_url, browser):
     head.locator("[data-act=reject]").click()
     assert head.locator("[data-act=confirm]").is_hidden()
     assert page.locator(".ev-pane [data-act=revoke]").is_hidden()
+    assert form.locator(".composer-bar").get_by_role("button", name="提交（Enter）").is_enabled()
     form.locator("textarea").fill("请复核原文")
+    page.keyboard.press("Escape")
+    assert form.is_hidden()
+    head.locator("[data-act=reject]").click()
+    assert form.locator("textarea").input_value() == "请复核原文"
     pending = []
     page.route("**/evidence/*/author", lambda r: pending.append(r))
     with page.expect_request("**/evidence/*/author"):
@@ -218,7 +223,7 @@ def test_evidence_decisions_lock_and_retry(ev_url, browser):
     page.wait_for_selector(".ev-reject textarea:enabled")
     assert form.locator("textarea").input_value() == "请复核原文"
     assert head.locator("[data-act=confirm]").is_hidden()
-    form.locator("[data-act=cancel]").click()
+    form.get_by_role("button", name="取消").click()
     assert form.is_hidden()
     with page.expect_request("**/evidence/*/author"):
         head.locator("[data-act=confirm]").click()
@@ -258,8 +263,8 @@ def test_data_sources_narrow(demo_cfg, tmp_path, monkeypatch, browser, context):
         pane.locator(".ev-source .ev-params summary").first.click()
         assert "SHA-256" in pane.inner_text() and str(tmp_path) not in pane.inner_text()
         assert pane.locator(".ev-body").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-        ctl = pane.locator(".win-ctl button:visible")
-        menu, close = (ctl.nth(i).bounding_box() for i in range(2))
+        menu = pane.locator(".win-more").bounding_box()
+        close = pane.locator('.win-ctl [aria-label="收起"]:visible, .win-ctl [aria-label="关闭"]:visible').bounding_box()
         assert menu["y"] == close["y"] and close["x"] > menu["x"]
         if context == PHONE:
             assert "sheet" in pane.get_attribute("class")

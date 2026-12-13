@@ -58,6 +58,7 @@ class TableToken(tuple):
 
     def __new__(cls, style: str, attrs: dict, rows: list, html_text: str):
         token = super().__new__(cls, (style + "TBL:" + "\x1d".join(r.key for r in rows), html_text))
+        token.style = style
         token.attrs = attrs
         token.rows = rows
         return token
@@ -70,6 +71,36 @@ class ImgToken(tuple):
         token = super().__new__(cls, (key, placeholder))
         token.figure = figure
         return token
+
+
+def pack_tokens(items: list) -> list:
+    """JSON 会丢掉 tuple 子类的附加字段，显式保存图、表（含嵌套表格）。"""
+    out = []
+    for token in items:
+        if isinstance(token, TableToken):
+            rows = [[row.section, row.attrs, [[c.tag, c.attrs, pack_tokens(c.tokens), c.html] for c in row.cells]]
+                    for row in token.rows]
+            out.append([token.style, token.attrs, rows, token[1]])
+        elif isinstance(token, ImgToken):
+            out.append([*token, token.figure])
+        else:
+            out.append(token)
+    return out
+
+
+def unpack_tokens(items: list) -> list:
+    out = []
+    for fields in items:
+        if len(fields) == 2:
+            out.append(tuple(fields))
+        elif len(fields) == 3:
+            out.append(ImgToken(*fields))
+        else:
+            style, attrs, data, body = fields
+            rows = [TableRow(section, props, [TableCell(tag, a, unpack_tokens(t), h) for tag, a, t, h in cells])
+                    for section, props, cells in data]
+            out.append(TableToken(style, attrs, rows, body))
+    return out
 
 
 def tokens(nodes: list, lang: str, trim: bool = True) -> list[Token]:

@@ -131,7 +131,7 @@
 
   // ---------------------------------------------------------------- 段落操作条
   // 轻点不触发选段的地方：链接、按钮、批注区、折叠条、引文高亮、文献编号、公式、表格、图（各有自己的轻点操作）。
-  const TAP_IGNORE = 'a, button, [role="button"], input, textarea, select, label, .notes, .fold-bar, mark, .cite, .table-wrap, img, .fig-pdf, .ev-mark, .doc-panel';
+  const TAP_IGNORE = 'a, button, [role="button"], input, textarea, select, label, .notes, .fold-bar, mark, .cite, .table-wrap, img, .fig-pdf, .ev-mark, #win-menu';
   const bar = $('#pbar');
   let sel = null;   // 选中的段落元素
 
@@ -257,7 +257,7 @@
       if (!(dy > sheet.offsetHeight * 0.25 || fast) || (draft && !window.confirm('放弃这条未保存的批注？'))) { sheet.style.transform = ''; return; }
       sheet.style.transform = 'translateY(100%)';
       setTimeout(() => {
-        $('[data-sheet-close], .ed-cancel', sheet).click();
+        $('[data-sheet-close], .composer-cancel', sheet).click();
         sheet.style.transform = '';
       }, 160);
     };
