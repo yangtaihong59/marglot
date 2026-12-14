@@ -71,7 +71,9 @@ This reply leaves the equation unchanged. If you edit the `.tex` files, run `mar
 
 Marglot pairs paragraphs in the Chinese original and the English translation by ID. For example, put `%%¶ intro-02` on its own line above the corresponding paragraph in [Chinese](examples/demo-paper/manuscript/zh/sections/introduction.tex) and [English](examples/demo-paper/manuscript/sections/introduction.tex). Keep the ID when moving a paragraph so its comments follow it. Edited paragraphs return to unread.
 
-Click **读后有改动** to compare a paragraph with the version you last read. Press `r` or click **重新标为已读** at the top right of the paragraph to mark it as read again.
+Click **读后有改动** to compare a paragraph with the version you last read. Press `r` or click **重新标为已读** at the top right of the paragraph to mark it as read again. To mark all unread paragraphs in the current language view, choose **⋯ → 全部标为已读** and confirm. This includes paragraphs hidden by filters. Click **撤销** in the notification to undo.
+
+If you delete a paragraph or heading with comments, open **批注列表** or click **待确认** in the top bar to jump to **原段落已删除的批注** at the end of the document. You can still accept replies or ask follow-up questions there.
 
 Marglot can discover `my-paper` automatically in a Git repository with this layout.
 

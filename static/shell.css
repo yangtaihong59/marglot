@@ -349,8 +349,8 @@ body.wm-touch .doc-foot { display: none; }
 /* ============================================================ 帮助、设置 */
 .app-pane { padding: var(--s-4) var(--s-5) var(--s-8); max-width: 760px; font: var(--t-14)/1.55 var(--ui); }
 .app-pane h4 { margin: var(--s-5) 0 var(--s-2); font-size: var(--t-13); color: var(--muted); font-weight: 600; }
-/* 全局设置 · 插件。整行都是开关的命中区，说明和依赖可在窄格内折行。 */
-.plugin-pane { margin-inline: auto; }
+/* 全局设置（常规、插件共用容器）；插件页整行都是开关的命中区，说明和依赖可在窄格内折行。 */
+.settings-section { margin-inline: auto; }
 .plugin-pane h4 { margin-top: var(--s-4); }
 .plugin-pane [role=status] { margin-bottom: 0; overflow-wrap: anywhere; }
 .plugin-row { min-height: var(--tap); padding-block: var(--s-3); cursor: pointer; }
@@ -373,7 +373,7 @@ body.wm-touch .doc-foot { display: none; }
 .plugin-row input:disabled { opacity: .45; }
 .plugin-pane[aria-busy=true] .plugin-row { cursor: progress; }
 @container (max-width: 440px) {
-  .plugin-pane { padding-inline: var(--s-3); }
+  .settings-section { padding-inline: var(--s-3); }
   .plugin-row small { display: block; margin-left: 0; }
 }
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-2) var(--s-4); margin: 0; }
@@ -429,7 +429,7 @@ body.wm-touch .nl-toggle { height: 44px; }
   text-align: left; font: var(--t-13)/1.45 var(--ui); cursor: pointer; }
 .nl-item:hover { background: var(--fill-2); }
 .nl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--t-12); }
-.nl-para { font-family: var(--mono); color: var(--text-2); }
+.nl-para { overflow-wrap: anywhere; font-family: var(--mono); color: var(--text-2); }
 .nl-quote { color: var(--muted); }
 
 /* ============================================================ 证据（样式沿用 evidence.css 的类） */
@@ -491,6 +491,7 @@ body.wm-touch .win-ctl .ib { width: 44px; height: 44px; }
 body.wm-touch .win-tools .picker { height: 44px; min-width: 44px; }
 body.wm-touch .win-tools .seg button { height: 44px; min-width: 44px; font-size: var(--t-13); }
 body.wm-touch #win-menu :is(button, a, select, .set-row) { min-height: var(--tap); }
+body.wm-touch #toast button { min-width: var(--tap); min-height: var(--tap); }
 body.wm-touch #win-menu .set-row { padding-block: 2px; }
 body.wm-touch #win-menu select, body.wm-touch .settings-pane select { height: var(--tap); font-size: 16px; }
 body.wm-touch #win-menu .menu-ws { display: grid; grid-template-columns: repeat(6, 1fr); }
@@ -626,7 +627,7 @@ body.m-sheet-open #pbar, body:has(.win.sheet) #pbar, body:has(.win:not(.behind) 
 #pbar button svg { width: 22px; height: 22px; }
 
 /* 批注编辑框：底部面板，跟随键盘（--kb、--vvh 由 touch.js 按 visualViewport 计算）；标题和卡片内的操作见 content.css 的触屏一节 */
-body.wm-touch .doc-root .row > .notes > .note-editor {
+body.wm-touch .doc-root .notes > .note-editor {
   position: fixed;
   left: 0;
   right: 0;
@@ -643,7 +644,7 @@ body.wm-touch .doc-root .row > .notes > .note-editor {
   box-shadow: var(--shadow-3);
   animation: sheet-in var(--dur-3) var(--ease);
 }
-body.wm-touch.kb-open .doc-root .row > .notes > .note-editor { padding-bottom: var(--s-3); }
+body.wm-touch.kb-open .doc-root .notes > .note-editor { padding-bottom: var(--s-3); }
 
 /* ============================================================ 手机（§7）：不平铺，单窗占满；引用、PDF、证据、目录从底部滑出 */
 body.wm-phone #wbar {
@@ -798,12 +799,12 @@ body.wm-tablet #mbar #stale-next { height: 44px; }
   body.wm-tablet #mbar #progress:not([hidden]) + #doc-stat::before { margin-right: 2px; }
   body.wm-tablet #mbar #progress-state:not(:empty) { margin-left: 1px; }
 }
-body.wm-tablet .doc-root .row > .notes > .note-editor { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
+body.wm-tablet .doc-root .notes > .note-editor { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
 body.wm-tablet .m-sheet { left: max(0px, calc(50% - 300px)); right: max(0px, calc(50% - 300px)); }
 
 /* ============================================================ 减少动态效果 */
 @media (prefers-reduced-motion: reduce) {
   .win, .ws-dot, #mbar, #wbar, #pbar, .m-win { transition: none; }
   .win-enter, .win-leave, .win-show, .sheet-enter, .sheet-leave, .ws.slide-in-r, .ws.slide-in-l, .ws.slide-out-l, .ws.slide-out-r,
-  #launcher, .m-sheet, #pbar, #sheet-scrim, body.wm-touch .doc-root .row > .notes > .note-editor { animation: none; }
+  #launcher, .m-sheet, #pbar, #sheet-scrim, body.wm-touch .doc-root .notes > .note-editor { animation: none; }
 }

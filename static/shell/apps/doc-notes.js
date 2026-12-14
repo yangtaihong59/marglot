@@ -40,7 +40,7 @@
     const esc = env.esc;
     let byPara = new Map();     // 段落编号 → 根批注
     let childrenOf = new Map(); // 根批注 → 追问
-    let docNotes = [];
+    let roots = [];
     let sticky = null;          // 点选粘住的批注
     let hover = null;           // 悬停的批注
     // 批注显示：轮次 + 状态（默认“本轮 + 待处理”，偏好记在本浏览器）；被筛掉的在段落旁留一行“历史批注 n”。
@@ -53,14 +53,18 @@
 
     // ---------------------------------------------------------------- 数据
     function index() {
-      docNotes = store().notesOf(win.doc);
+      const notes = store().notesOf(win.doc);
+      roots = window.Review.orderedRoots(notes, win.data.rows);
       byPara = new Map();
       childrenOf = new Map();
-      for (const n of docNotes) {
-        const map = n.parent_id ? childrenOf : byPara;
-        const key = n.parent_id || n.para_id;
-        if (!map.has(key)) map.set(key, []);
-        map.get(key).push(n);
+      for (const n of roots) {
+        if (!byPara.has(n.anchor)) byPara.set(n.anchor, []);
+        byPara.get(n.anchor).push(n);
+      }
+      for (const n of notes) {
+        if (!n.parent_id) continue;
+        if (!childrenOf.has(n.parent_id)) childrenOf.set(n.parent_id, []);
+        childrenOf.get(n.parent_id).push(n);
       }
     }
     const editable = (note) => store().editable(note);
@@ -75,8 +79,8 @@
     }
     const noteVisible = (n) => NV.reveal.has(n.id) || noteMatches(n);
     const noteStale = (note, row) => ['zh', 'en'].some((l) => note[l + '_sha'] && row[l] && row[l].sha && note[l + '_sha'] !== row[l].sha);
-    const findNote = (id) => docNotes.find((n) => n.id === +id);
-    const rowElOfNote = (n) => win.rowElOf(n.para_id);
+    const findNote = (id) => roots.find((n) => n.id === +id);
+    const rowElOfNote = (n) => n.anchor ? win.rowElOf(n.anchor) : root.querySelector('.orphan-notes');
     const noteEl = (id) => root.querySelector(`.note[data-id="${id}"]`);
     // 告诉其他部件（如旁注 doc-rail.js）：批注卡变了（notesChanged）、焦点变了（noteFocus(id, sticky)）。
     const tell = (hook, ...args) => { for (const p of win.parts()) if (p[hook]) p[hook](...args); };
@@ -114,7 +118,7 @@
         : `<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">${LOCK_SVG}已提交</span>`;
       const multi = (note.para_ids || []).length > 1
         ? `<span class="chip span" title="${esc(note.para_ids.join('、'))}">跨 ${note.para_ids.length} 段</span>` : '';
-      const stale = (noteStale(note, row) ? '<span class="chip stale" title="批注之后这一段已经修改">段落已改</span>' : '') +
+      const stale = !row ? '' : (note.para_id === note.anchor && noteStale(note, row) ? '<span class="chip stale" title="批注之后这一段已经修改">段落已改</span>' : '') +
         (note.quote ? '<span class="chip stale quote-missing" title="引文在当前段落中找不到（段落可能已改）">引文未在段中</span>' : '');
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
@@ -124,14 +128,15 @@
         aiAuthorHtml(note) +
         (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
         `<span class="when" title=""${esc(fmtTime(note.created_at))}">#${note.id} · 第 ${note.round} 轮 · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
+        (row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`) +
         (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
         `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note, extras)}</article>`;
     }
 
     // 一段的批注区：可见的卡片 +（展开历史时）折叠的历史卡片；编辑框保留；计数徽标；引文高亮。
     function renderNotes(el) {
-      const row = win.rowOf(el);
-      const pid = pidOf(row);
+      const pid = el.dataset.pid;
+      const row = pid ? win.rowOf(el) : null;
       const list = byPara.get(pid) || [];
       const box = el.querySelector(':scope > .notes');
       const editor = box.querySelector('.note-editor');
@@ -157,7 +162,7 @@
       badge.hidden = shown.length === 0;
       badge.textContent = `批注 ${shown.length}`;
       badge.title = `${list.length} 条批注（待处理 ${list.filter((n) => displayStatus(n) === 'open').length}）；点击展开或收起本段批注`;
-      applyMarks(el, list);
+      if (row) applyMarks(el, list);
       tell('notesChanged');
     }
 
@@ -189,10 +194,26 @@
       }
     }
 
+    // 文末单独分组，不作为正文行参与已读、段落筛选或旁注排版。无锚点的组用 undefined 作键。
+    function renderOrphans() {
+      const list = byPara.get(undefined);
+      let section = root.querySelector('.orphan-notes');
+      if (!list) { section?.remove(); return; }
+      if (!section) {
+        section = document.createElement('section');
+        section.className = 'orphan-notes';
+        section.innerHTML = `<header><h3></h3>${countHtml}</header><div class="notes"></div>`;
+        root.append(section);
+      }
+      section.querySelector('h3').textContent = `原段落已删除的批注（${list.length}）`;
+      renderNotes(section);
+    }
+
     function rerenderAll() {
       index();
       renderNav();
       for (const el of win.rowEls()) renderNotes(el);
+      renderOrphans();
       win.applyFilters();
       if (sticky != null && !noteEl(sticky)) setActive(null, { force: true });
     }
@@ -260,7 +281,7 @@
       if (art) {
         art.classList.add('active');
         marksFor(id).forEach((m) => m.classList.add('active'));
-        art.closest('.row').classList.add('linked');
+        art.closest('.row')?.classList.add('linked');
       }
       tell('noteFocus', art ? id : null, sticky);
     }
@@ -277,9 +298,10 @@
     // 点一条批注：粘住，滚到引文（不在视野内时），闪一下段落与引文。
     function focusNote(id) {
       const art = noteEl(id);
-      const row = art && art.closest('.doc-root > .row');
-      if (!row) return;
+      if (!art) return;
       setActive(+id, { sticky: true });
+      const row = art.closest('.doc-root > .row');
+      if (!row) { ensureVisible(art); win.flash(art); return; }
       const marks = marksFor(id);
       ensureVisible(marks[0] || row);
       win.flash(row);
@@ -307,14 +329,22 @@
       return true;
     }
 
+    function showNote(id) {
+      const n = findNote(id);
+      if (!n) return;
+      const el = rowElOfNote(n);
+      if (el.hidden) { env.toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
+      win.reveal(el);
+      revealNote(n.id, false);
+      if (document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
+      focusNote(n.id);
+    }
+
     // 按正文顺序跳转：从粘住的批注（没有时从窗口顶部）出发，到头循环。
     function jumpNotes(dir, status) {
       if (!win.data || !env.isVisible(win.id)) return;
       const label = STATUS_NAME[status];
-      const order = new Map(win.data.rows.map((r, i) => [pidOf(r), i]));
-      const list = docNotes.filter((n) => !n.parent_id && displayStatus(n) === status && order.has(n.para_id)
-        && (status !== 'open' || !editable(n)))
-        .sort((a, b) => order.get(a.para_id) - order.get(b.para_id) || a.id - b.id);
+      const list = roots.filter((n) => displayStatus(n) === status && (status !== 'open' || !editable(n)));
       if (!list.length) { env.toast(`没有${label}的批注`); return; }
       let k = sticky != null ? list.findIndex((n) => n.id === +sticky) : -1;
       if (k >= 0) k = (k + dir + list.length) % list.length;
@@ -325,13 +355,8 @@
         if (k < 0) k = dir > 0 ? 0 : list.length - 1;
       }
       const n = list[k];
-      const el = rowElOfNote(n);
-      if (el && el.hidden) { env.toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
-      win.reveal(el);
-      revealNote(n.id, false);
-      if (status === 'replied' && document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
       env.toast(`${label} ${k + 1}/${list.length}：#${n.id}`);
-      focusNote(n.id);
+      showNote(n.id);
     }
 
     // ---------------------------------------------------------------- 编辑框
@@ -341,7 +366,7 @@
       form.remove();
       const art = id && box.querySelector(`.note[data-id="${id}"]`);
       if (art) art.hidden = false;
-      const rowEl = box.closest('.row');
+      const rowEl = box.parentElement;
       rowEl.classList.remove('has-editor');
       markLive(rowEl, null, '');
       tell('notesChanged');
@@ -389,7 +414,6 @@
 
     async function saveNote(el, form, note) {
       if (form.dataset.saving) return;  // 提交中：忽略重复点击与回车
-      const row = win.rowOf(el);
       const text = form.querySelector('textarea').value;
       if (!text.trim()) { env.toast('批注内容不能为空', true); return; }
       const buttons = form.querySelectorAll('button');
@@ -401,6 +425,7 @@
         } else {
           // 同一内容的重试沿用同一个请求 ID；内容改了才换新 ID。
           if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
+          const row = win.rowOf(el);
           const body = { doc: win.doc, text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
                          en_sha: row.en && row.en.sha, client_request_id: form.dataset.rid };
           const paras = JSON.parse(form.dataset.paras || '[]');
@@ -471,6 +496,7 @@
 
     // ---------------------------------------------------------------- 点击与悬停
     function onClick(ev, t, rowEl) {
+      rowEl ||= t.closest('.orphan-notes');
       if (!rowEl) return false;
       if (t.closest('.act-note')) { openEditor(rowEl, selectionFor(rowEl)); return true; }
       if (t.closest('.note-count')) { rowEl.classList.toggle('notes-open'); tell('notesChanged'); return true; }
@@ -607,7 +633,7 @@
       if (!win.data) return;
       NV.hist.clear();
       NV.reveal.clear();
-      for (const el of win.rowEls()) el.classList.remove('notes-open');
+      root.querySelectorAll('.notes-open').forEach((el) => el.classList.remove('notes-open'));
       rerenderAll();
     });
     const off = env.on('review', (e) => { if (e.pid === win.pid && e.kind === 'notes' && win.data) rerenderAll(); });
@@ -624,15 +650,7 @@
           visible: noteVisible,
           marksFor,
           jumpReplied: () => jumpNotes(1, 'replied'),
-          show(id) {
-            const n = findNote(id);
-            const el = n && rowElOfNote(n);
-            if (!el) return;
-            revealNote(n.id, false);
-            win.reveal(el);
-            if (document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
-            focusNote(n.id);
-          },
+          show: showNote,
         },
       },
       rowBadges: () => countHtml,

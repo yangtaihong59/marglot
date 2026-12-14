@@ -597,21 +597,41 @@ class Store:
 
     def set_read(self, para_id: str, read: bool, zh_sha: str | None = None, en_sha: str | None = None,
                  doc: str = DEFAULT_DOC, commit_sha: str | None = None) -> None:
-        para_id = str(para_id).strip()
-        if not para_id or len(para_id) > 200:
-            raise StoreError("para_id 不合法")
+        self.set_reads([dict(para_id=para_id, read=read, zh_sha=zh_sha, en_sha=en_sha)], doc, commit_sha)
+
+    def set_reads(self, items: list[dict], doc: str = DEFAULT_DOC, commit_sha: str | None = None) -> dict:
+        """整批在同一事务写入，返回标记前被覆盖的记录，供撤销恢复读时版本。"""
         if not DOC_RE.fullmatch(doc or ""):
             raise StoreError("doc 不合法")
+        previous = {}
+        stamp = now()
         with self.transaction() as conn:
-            if read:
+            for item in items:
+                para_id = str(item.get("para_id", "")).strip()
+                if not para_id or len(para_id) > 200:
+                    raise StoreError("para_id 不合法")
+                key = (self.paper, doc, para_id)
+                if not item.get("read", True):
+                    conn.execute("DELETE FROM reads WHERE paper = ? AND doc = ? AND para_id = ?", key)
+                    continue
+                if "restore" in item:
+                    mark = item["restore"]
+                    if not isinstance(mark, dict) or not isinstance(mark.get("read_at"), str) or not mark["read_at"]:
+                        raise StoreError("缺少原已读记录的 read_at")
+                    read_at, commit = mark["read_at"], mark.get("commit_sha")
+                else:
+                    old = conn.execute("SELECT zh_sha, en_sha, read_at, commit_sha FROM reads "
+                                       "WHERE paper = ? AND doc = ? AND para_id = ?", key).fetchone()
+                    if old:
+                        previous[para_id] = dict(old)
+                    mark, read_at, commit = item, stamp, commit_sha
                 conn.execute(
                     "INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT (paper, doc, para_id) DO UPDATE SET zh_sha = excluded.zh_sha, "
                     "en_sha = excluded.en_sha, read_at = excluded.read_at, commit_sha = excluded.commit_sha",
-                    (self.paper, doc, para_id, (zh_sha or None), (en_sha or None), now(), (commit_sha or None)),
+                    (*key, mark.get("zh_sha") or None, mark.get("en_sha") or None, read_at, commit or None),
                 )
-            else:
-                conn.execute("DELETE FROM reads WHERE paper = ? AND doc = ? AND para_id = ?", (self.paper, doc, para_id))
+        return previous
 
     # -- 按文档统计 ------------------------------------------------------------
     def doc_counts(self) -> dict[str, dict]:
@@ -664,6 +684,7 @@ class AnnotationStore(Protocol):
     def reply(self, annotation_id: int, status: str, reply, reply_by=None, *, declined: bool = False) -> dict: ...
     def reply_many(self, items: list[dict], default_by=None) -> list[dict]: ...
     def reads(self, doc: str = DEFAULT_DOC) -> dict: ...
+    def set_reads(self, items: list[dict], doc: str = DEFAULT_DOC, commit_sha=None) -> dict: ...
     def set_read(self, para_id: str, read: bool, zh_sha=None, en_sha=None, doc: str = DEFAULT_DOC,
                  commit_sha=None) -> None: ...
     def doc_counts(self) -> dict: ...

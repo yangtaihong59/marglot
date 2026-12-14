@@ -105,22 +105,30 @@
       `<span class="sl-status st-${esc(status)}">#${n.id} · ${esc(STATUS_NAME[status] || status)}</span></div>`;
   };
 
+  // 没有对应的正文行时（原段落已删或其他文档），按根批注编号跳转。
+  function submitLink(n, at = {}) {
+    const doc = esc(n.doc || 'main');
+    if (at.dom) return `<a class="sl-jump" href="#${esc(at.dom)}" data-doc="${doc}" data-dom="${esc(at.dom)}" title="跳到该段落">${esc(at.label)}</a>`;
+    return `<button type="button" class="link sl-jump" data-doc="${doc}" data-note="${n.parent_id || n.id}" title="跳到批注">${esc(n.para_id)}</button>`;
+  }
+
   // 焦点窗口的文档：按文档顺序、按段落分组，带所在小节。
-  function roundNotesHtml(notes, rows, doc) {
+  function roundNotesHtml(notes, rows) {
     const where = new Map();
     let section = '';
     rows.forEach((row, i) => {
       if (row.type === 'heading') { const c = row.zh || row.en; section = c ? `${c.number || ''} ${c.text || ''}`.trim() : ''; }
+      if (row.deleted) return;
       where.set(pidOf(row), { index: i, label: row.unmarked ? '未编号' : pidOf(row), section, dom: window.DocRender.rowDomId(row, i) });
     });
     const groups = new Map();
     for (const n of notes) {
-      const g = groups.get(n.para_id) || { at: where.get(n.para_id) || { index: 1e9, label: n.para_id, section: '', dom: 'p-' + n.para_id }, notes: [] };
+      const g = groups.get(n.para_id) || { at: where.get(n.para_id) || { index: rows.length }, notes: [] };
       g.notes.push(n);
       groups.set(n.para_id, g);
     }
     return [...groups.values()].sort((a, b) => a.at.index - b.at.index).map((g) =>
-      `<div class="sl-group"><div class="sl-head"><a class="sl-jump" href="#${esc(g.at.dom)}" data-doc="${esc(doc)}" data-dom="${esc(g.at.dom)}" title="跳到该段落">${esc(g.at.label)}</a>` +
+      `<div class="sl-group"><div class="sl-head">${submitLink(g.notes[0], g.at)}` +
       (g.at.section ? `<span class="sl-sec">${esc(g.at.section)}</span>` : '') + `<span class="sl-n">${g.notes.length} 条</span></div>` +
       g.notes.map(noteLine).join('') + '</div>').join('');
   }
@@ -131,13 +139,13 @@
     const names = new Map(docs.map((d) => [d.id, d.name]));
     const withNotes = [...new Set(all.map((n) => n.doc || 'main'))];
     const here = all.filter((n) => (n.doc || 'main') === i.doc);
-    if (withNotes.length === 1 && withNotes[0] === i.doc) return roundNotesHtml(here, i.rows, i.doc);
+    if (withNotes.length === 1 && withNotes[0] === i.doc) return roundNotesHtml(here, i.rows);
     const order = [...new Set([i.doc, ...docs.map((d) => d.id), ...withNotes])];
     return order.map((did) => {
       const notes = all.filter((n) => (n.doc || 'main') === did);
       if (!notes.length) return '';
-      const body = did === i.doc ? roundNotesHtml(here, i.rows, did) : notes.map((n) =>
-        `<div class="sl-group"><div class="sl-head"><a class="sl-jump" href="#p-${esc(n.para_id)}" data-doc="${esc(did)}" data-dom="p-${esc(n.para_id)}">${esc(n.para_id)}</a></div>${noteLine(n)}</div>`).join('');
+      const body = did === i.doc ? roundNotesHtml(here, i.rows) : notes.map((n) =>
+        `<div class="sl-group"><div class="sl-head">${submitLink(n)}</div>${noteLine(n)}</div>`).join('');
       return `<div class="sl-doc"><h4>${esc(names.get(did) || did)}（${notes.length} 条）</h4>${body}</div>`;
     }).join('');
   }
@@ -185,7 +193,10 @@
     const dialog = $('#submit-dialog');
     dialog.returnValue = 'cancel';
     dialog.close();
-    env.showDoc(dialog.dataset.pid, a.dataset.doc, a.dataset.dom);
+    const { doc, dom, note } = a.dataset;
+    const { pid } = dialog.dataset;
+    if (note) env.showNote(pid, doc, +note);
+    else env.showDoc(pid, doc, dom);
   }
 
   // ---------------------------------------------------------------- 绑定

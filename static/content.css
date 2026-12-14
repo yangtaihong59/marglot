@@ -508,8 +508,8 @@ body:not(.show-synced) .badge.ok.synced { display: none; }
 .note-count, .hist-count { cursor: pointer; color: var(--muted); border-radius: var(--r-xs); }
 .note-count { display: none; --badge-c: var(--orange); --badge-dot: var(--dot-orange); }
 body.notes-collapsed .note-count:not([hidden]) { display: inline-flex; }
-body.notes-collapsed .row:not(.notes-open) .notes > .note { display: none; }
-body.notes-collapsed .row.notes-open .note-count { color: var(--text); }
+body.notes-collapsed :is(.row, .orphan-notes):not(.notes-open) .notes > .note { display: none; }
+body.notes-collapsed :is(.row, .orphan-notes).notes-open .note-count { color: var(--text); }
 .hist-count::before { display: none; }
 .note-count:hover, .hist-count:hover { color: var(--accent); }
 
@@ -777,6 +777,11 @@ table.tex-table .table-wrap { margin: 0; }
 .view-dual .row.one-sided.miss-zh:not(.run-open) .cells > .cell.en { max-width: var(--measure-en); }
 
 /* ============================================================ 批注 */
+.orphan-notes { max-width: var(--measure-zh); margin: var(--s-6) auto 0; padding-top: var(--s-4); border-top: .5px solid var(--sep); }
+.orphan-notes header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); }
+.orphan-notes h3 { margin: 0; font: 600 var(--t-15)/1.5 var(--ui); }
+.note-origin { margin-top: var(--s-1); font-size: var(--t-12); color: var(--muted); overflow-wrap: anywhere; }
+.note-origin span { font-family: var(--mono); }
 .notes { margin: var(--s-3) 0 0; display: grid; gap: var(--s-2); align-items: start; }
 .notes:empty { margin: 0; }
 /* 双栏：批注落在它引文所在的那一栏下（中文引文与无引文在左栏，英文引文在右栏），不横跨两栏 */

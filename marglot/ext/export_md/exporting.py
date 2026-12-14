@@ -48,6 +48,8 @@ def row_context(doc: dict | None) -> tuple[dict, list[str]]:
         return context, order
     section = ""
     for row in doc.get("rows", []):
+        if row.get("deleted"):
+            continue
         if row["type"] == "heading":
             cell = row.get("zh") or row.get("en") or {}
             if row.get("level") in ("chapter", "section", "subsection", "subsubsection"):
@@ -102,21 +104,35 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
     contexts = {d: row_context(rendered) for d, rendered in docs.items()}
     context = {(d, pid): info for d, (ctx, _) in contexts.items() for pid, info in ctx.items()}
     rank = {(d, pid): i for d, (_, order) in contexts.items() for i, pid in enumerate(order)}
+    # 不渲染或渲染失败时无法判断是否删除。只给根批注定位，追问沿用根批注的位置。
+    everything = {n["id"]: n for n in all_notes}
+    for n in all_notes:
+        if n["parent_id"] or docs.get(n["doc"]) is None or (n["doc"], n["para_id"]) in context:
+            continue
+        anchor = next((p for p in n["para_ids"] if (n["doc"], p) in context), None)
+        if anchor:
+            n["anchor_id"] = anchor
+        else:
+            n["orphaned"] = True
+
+    def position(n: dict) -> tuple[str, str]:
+        root = everything[n["parent_id"]] if n["parent_id"] else n
+        return root["doc"], root.get("anchor_id", root["para_id"])
 
     def sort_key(n: dict) -> tuple:
-        return (doc_rank.get(n["doc"], len(doc_rank)), rank.get((n["doc"], n["para_id"]), len(rank)), n["id"])
+        return (doc_rank.get(n["doc"], len(doc_rank)), rank.get(position(n), len(rank)), n["id"])
 
     notes.sort(key=sort_key)
-    everything = {n["id"]: n for n in all_notes}
     header = (docs.get("main") or doc or next((d for d in docs.values() if d), None) or {}).get("header", {})
     records = []
     for note in notes:
-        info = context.get((note["doc"], note["para_id"]), {})
+        where = position(note)
+        info = context.get(where, {})
         changed = {}
         for lang in ("zh", "en"):
             then = note.get(f"{lang}_sha")
             current = info.get("sha", {}).get(lang)
-            if then and current:
+            if then and current and where[1] == note["para_id"]:
                 changed[lang] = then != current
         records.append({**note, "doc_name": doc_names.get(note["doc"], note["doc"]),
                         "section": info.get("section", ""), "location": info.get("location", {}),
@@ -138,7 +154,7 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
         for entry in thread["entries"]:
             if not entry["selected"]:
                 n = everything[entry["id"]]
-                info = context.get((n["doc"], n["para_id"]), {})
+                info = context.get(position(n), {})
                 context_notes[entry["id"]] = {**n, "doc_name": doc_names.get(n["doc"], n["doc"]), "section": info.get("section", ""), "location": info.get("location", {}),
                                               "changed_since_note": {}}
     tag_summary: dict[str, list[int]] = {}
@@ -196,11 +212,12 @@ def markdown(payload: dict) -> str:
         root = by_id.get(thread["root"]) or extra.get(thread["root"])
         if root is None:
             continue
-        if (root["doc"], root["para_id"]) != current:
-            current = (root["doc"], root["para_id"])
+        anchor = root.get("anchor_id", root["para_id"])
+        if (root["doc"], anchor) != current:
+            current = (root["doc"], anchor)
             section = f" · {root['section']}" if root.get("section") else ""
             label = "" if root["doc"] == "main" else f"[{root.get('doc_name') or root['doc']}] "
-            lines += ["", f"## {label}{root['para_id']}{section}", ""]
+            lines += ["", f"## {label}{anchor}{section}", ""]
             loc = root.get("location") or {}
             parts = []
             for lang in ("zh", "en"):
@@ -225,6 +242,8 @@ def markdown(payload: dict) -> str:
 
 def note_lines(note: dict, followup: bool = False, context: bool = False) -> list[str]:
     flags = []
+    if note.get("orphaned"):
+        flags.append("原段落已删除")
     changed = note.get("changed_since_note") or {}
     if any(changed.values()):
         flags.append("批注后段落已改：" + "、".join(LANG_NAME[k] for k, v in changed.items() if v))

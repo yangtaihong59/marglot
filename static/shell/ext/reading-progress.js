@@ -95,6 +95,7 @@
           : '标记已读之后此段已修改，按未读计';
         if (clickable) badge.setAttribute('aria-label', badge.title);
       } else {
+        if (paraDiff()?.isOpen(el, 'read')) setReadDiff(el, false, { manual: true });
         badge.textContent = '已读';
         badge.title = '';
         badge.removeAttribute('aria-label');
@@ -156,13 +157,34 @@
       try {
         await store().setRead(win.doc, row, read);
         if (wasStale) {
-          // 重新标为已读：收起读后差异，告诉还剩几段
-          if (paraDiff()) setReadDiff(el, false, { manual: true });
           const n = progress().stale;
           env.toast(n ? `还有 ${n} 段读后有改动` : '读后有改动的段落都已重新标为已读');
         }
         if (read && prefs().get('autoNextUnread', false) === true) jumpUnread(1, +el.dataset.index);
       } catch (err) { env.toast(err.message, true); }
+    }
+
+    async function markAll() {
+      const { doc, data } = win;
+      const review = store();
+      if (review.marking.has(doc) || data.document.id !== doc) return;
+      const rows = data.rows.filter((row) => countable(row) && !isRead(row));
+      if (!rows.length) { env.toast('已全部读完'); return; }
+      const stale = rows.filter(isStale).length;
+      const detail = stale ? `，其中 ${stale} 段读后有改动` : '';
+      if (!window.confirm(`将 ${rows.length} 段标为已读${detail}。范围为「${data.document.name}」当前语言视图的全文，不受筛选影响。确定继续？`)) return;
+      review.marking.add(doc);
+      try {
+        const undo = await review.markAll(doc, rows);
+        async function restore() {
+          try {
+            await undo();
+            env.toast('已恢复原阅读进度');
+          } catch (err) { env.toast(err.message, true, { label: '重试撤销', run: restore }); }
+        }
+        env.toast(`已将 ${rows.length} 段标为已读`, false, { label: '撤销', run: restore });
+      } catch (err) { env.toast(err.message, true); }
+      finally { review.marking.delete(doc); }
     }
 
     function toggleReadKey() {
@@ -197,8 +219,11 @@
     // 已读记录变了（任一窗口）：同一文档的窗口都更新标记与进度；有“未读”筛选时重新筛选。
     const off = env.on('review', (e) => {
       if (e.pid !== win.pid || e.kind !== 'reads' || e.doc !== win.doc || !win.data) return;
+      // “未读”筛选可能清空列表。同步记录收缩后的 scrollTop，撤销时仍用清空前的段落定位。
+      if (e.batch && win.root.querySelector('.row:not([hidden])')) win.keepPosition();
       updateAll();
       win.applyFilters();
+      if (e.batch) win.restorePosition();
     });
 
     function disconnect() {
@@ -216,9 +241,13 @@
         if (filteredOut) scroller.querySelector('.f-summary').append(' · 筛选内无未读');
       },
       menuItems() {
-        if (!win.data || env.mode() !== 'tablet' || getComputedStyle(document.getElementById('stale-next')).display !== 'none') return [];
-        const n = progress().stale;
-        return n ? [{ label: `读后改 ${n} · 下一段读后有改动`, run: jumpStale }] : [];
+        if (win.data?.document.id !== win.doc) return [];
+        const { read, total, stale } = progress();
+        const items = [{ label: '全部标为已读', disabled: store().marking.has(win.doc) || read === total, run: markAll }];
+        if (stale && env.mode() === 'tablet' && getComputedStyle(document.getElementById('stale-next')).display === 'none') {
+          items.push({ label: `读后改 ${stale} · 下一段读后有改动`, run: jumpStale });
+        }
+        return items;
       },
       rowBadges: () => (paraDiff() ? READ_MARK_BTN : READ_MARK),
       rowActions: () => READ_BTN,

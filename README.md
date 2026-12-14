@@ -71,7 +71,9 @@ marglot reply --config marglot/config.toml --paper example --id 1 --status repli
 
 Marglot 按段落编号对齐中文主稿和英文译稿。例如，在[中文稿](examples/demo-paper/manuscript/zh/sections/introduction.tex)和[英文稿](examples/demo-paper/manuscript/sections/introduction.tex)的对应段落前，各写一行 `%%¶ intro-02`。移动段落时保留编号，批注会跟着段落走。改过的段落会重新标为未读。
 
-点击「读后有改动」可对照上次阅读时的段落。看完按 `r` 或点段落右上角的「重新标为已读」。
+点击「读后有改动」可对照上次阅读时的段落。看完按 `r` 或点段落右上角的「重新标为已读」。要一次标记当前语言视图的所有未读段落，点「⋯ → 全部标为已读」并确认。筛选隐藏的段落也会计入，点提示中的「撤销」可恢复原记录。
+
+如果删掉了带批注的段落或标题，可以从「批注列表」或顶栏「待确认」跳到文末的「原段落已删除的批注」，继续接受回复或追问。
 
 如果你的 Git 仓库里有下面这两个文件，Marglot 可以自动找到 `my-paper`。
 

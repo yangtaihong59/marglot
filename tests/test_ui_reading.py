@@ -14,7 +14,7 @@ pytest.importorskip("playwright.sync_api")
 from conftest import serve, tbl, wait_until  # noqa: E402
 from test_figures import add_figures  # noqa: E402
 from test_table_diff import NEW_ROWS, OLD_ROWS  # noqa: E402
-from test_ui_shell import open_shell  # noqa: E402
+from test_ui_shell import launch, open_shell  # noqa: E402
 
 from marglot.server import create_app  # noqa: E402
 
@@ -147,6 +147,79 @@ def mark_read(page, pid: str) -> None:
     page.hover(sel + " .row-head")
     page.click(sel + " .act-read")
     wait_until(page, f"document.querySelector('{sel}').classList.contains('is-read')")
+
+
+def test_mark_all_and_undo_across_windows(demo, browser):
+    cfg, url = demo
+    tex = cfg.papers[0].manuscript / "sections/intro.tex"
+    tex.write_text(tex.read_text() + "\n%%¶ en-only\nEnglish only.\n")
+    call(url, "reads", {"para_id": "intro-01", "zh_sha": "old"}, "PUT")
+    ctx, page, errors = open_demo(browser, url)
+    page.set_viewport_size({"width": 1600, "height": 500})
+    set_view(page, "zh")
+    mark_read(page, "intro-02")
+    before = call(url, "reads")["reads"]
+    read, total = progress(page)
+    assert read == 1 and total == len(readable_rows(page, "zh"))
+    launch(page, "正文")
+    other = page.locator(".win[data-id=w3] .win-body")
+    stale = other.locator('[data-pid="intro-01"] .act-read')
+    stale.wait_for(state="attached")
+    assert stale.text_content() == "重新标为已读"
+
+    puts = []
+    page.on("request", lambda req: puts.append(req.post_data_json) if req.method == "PUT" and "/reads" in req.url else None)
+    more = page.locator(f"{W1} .win-more")
+    mark = page.locator('#win-menu .menu-app[aria-label="阅读"] button', has_text="全部标为已读")
+    more.click()
+    page.select_option('#win-menu [data-f="notes"]', "any")  # 筛选结果为零，仍按当前语言全文统计
+    assert not page.locator(f"{ROWS}.block:visible").count()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    mark.click()
+    assert not puts and page.is_hidden("#win-menu")
+    more.click()
+    top = other.evaluate("el => { el.scrollTop = 120; return el.scrollTop; }")
+    assert top > 0
+    messages = []
+    page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    mark.click()
+    wait_read(page, total)
+    assert f"将 {total - 1} 段标为已读" in messages[0] and "1 段读后有改动" in messages[0]
+    assert len(puts) == 1 and len(puts[0]["items"]) == total - 1
+    assert "en-only" not in call(url, "reads")["reads"]
+    assert stale.text_content() == "取消已读" and other.evaluate("el => el.scrollTop") == top
+    assert not page.locator(".toc .cnt-unread").count()
+    more.click()
+    assert mark.is_disabled()
+    page.keyboard.press("Escape")
+    assert f"已将 {total - 1} 段标为已读" in page.inner_text("#toast")
+    page.click("#toast button:text('撤销')")
+    wait_read(page, read)
+    assert len(puts) == 2 and call(url, "reads")["reads"] == before
+    assert stale.text_content() == "重新标为已读" and page.locator(".toc .cnt-unread").count()
+    assert other.evaluate("el => el.scrollTop") == top
+    assert not errors
+    ctx.close()
+
+
+def test_mark_all_undo_restores_unread_filter_position(demo, browser):
+    _, url = demo
+    ctx, page, errors = open_demo(browser, url)
+    page.set_viewport_size({"width": 1600, "height": 460})
+    page.click(f"{W1} .win-more")
+    page.check('#win-menu [data-f="unread"]')
+    pane = page.locator(f"{W1} .win-body")
+    top = pane.evaluate("el => { el.scrollTop = 120; return el.scrollTop; }")
+    assert top > 0
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#win-menu button", has_text="全部标为已读").click()
+    page.wait_for_selector("#toast button")
+    assert not page.locator(f"{ROWS}.block:visible").count()
+    page.click("#toast button")
+    wait_read(page, 0)
+    assert pane.evaluate("el => el.scrollTop") == top
+    assert not errors
+    ctx.close()
 
 
 def test_read_then_edit_shows_diff_since_read(demo, browser):

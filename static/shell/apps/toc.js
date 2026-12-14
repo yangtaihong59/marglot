@@ -146,9 +146,9 @@
       const notes = src.win && src.win.part('notes');
       const store = env.review(src.pid);
       const byPara = new Map();
-      for (const n of store.notesOf(src.doc)) {
-        if (n.parent_id || (notes && !notes.visible(n))) continue;
-        byPara.set(n.para_id, (byPara.get(n.para_id) || 0) + 1);
+      for (const n of window.Review.orderedRoots(store.notesOf(src.doc), src.data.rows)) {
+        if (!n.anchor || (notes && !notes.visible(n))) continue;
+        byPara.set(n.anchor, (byPara.get(n.anchor) || 0) + 1);
       }
       nav.querySelectorAll('a[data-k]').forEach((a) => {
         const e = entries[+a.dataset.k];

@@ -34,7 +34,7 @@
   const has = (plugin) => env.plugins.has(plugin);
 
   function paneHtml(mac) {
-    return '<div class="app-pane settings-pane">' +
+    return '<div class="app-pane settings-section settings-pane">' +
       '<h4>窗口管理</h4><div class="group">' +
       '<div class="set-row"><span class="set-label">mainMod</span><select class="s-mainmod" aria-label="mainMod">' +
       `<option value="alt">${mac ? 'Option ⌥' : 'Alt'}</option><option value="ctrl-shift">Ctrl+Shift</option></select></div>` +
@@ -96,7 +96,7 @@
   function pluginSettings(host) {
     const general = host.body.querySelector('.settings-pane');
     const pane = document.createElement('section');
-    pane.className = 'app-pane plugin-pane';
+    pane.className = 'app-pane settings-section plugin-pane';
     host.body.append(pane);
     host.tools.innerHTML = '<div class="seg settings-tabs" role="group" aria-label="设置分组">' +
       '<button type="button" data-section="general">常规</button><button type="button" data-section="plugins">插件</button></div>';

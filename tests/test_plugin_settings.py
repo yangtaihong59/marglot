@@ -97,17 +97,36 @@ def test_cli_and_live_service(demo_cfg, tmp_path, capsys):
 
 def test_settings_browser(browser, demo_cfg, tmp_path):
     server, thread, url = serve(create_app(demo_cfg, "demo", tmp_path / "state"))
-    page = browser.new_page()
+    page = browser.new_page(viewport={"width": 1600, "height": 900}, reduced_motion="reduce")
     page.set_default_timeout(8000)
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
+    measure = """sel => {
+      const el = document.querySelector(sel);
+      const body = el.closest('.win-body');
+      const er = el.getBoundingClientRect();
+      const br = body.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        width: er.width,
+        left: er.left - br.left,
+        right: br.left + body.clientWidth - er.right,
+        pad: [cs.paddingLeft, cs.paddingRight],
+      };
+    }"""
     try:
         page.goto(url)
         page.click("#settings-btn")
         assert page.get_by_role("heading", name="文档显示", exact=True).is_visible()
+        general_box = page.evaluate(measure, ".settings-pane")
         page.click("[data-section=plugins]")
         toggle = page.locator("input[data-plugin-id=evidence]")
         assert toggle.is_checked()
+        plugin_box = page.evaluate(measure, ".plugin-pane")
+        for box in (general_box, plugin_box):
+            assert box["left"] > 0 and box["left"] == pytest.approx(box["right"], abs=1), box
+        assert general_box["width"] == pytest.approx(plugin_box["width"], abs=1)
+        assert general_box["pad"] == plugin_box["pad"]
         for name, title in (("zh-en-sync", "中英同步"), ("builds", "编译"), ("evidence", "证据"),
                             ("evidence-ui", "证据界面"), ("round-events", "轮次事件"), ("sync-badges", "同步徽标"),
                             ("block-edit", "按块编辑"), ("style-memory", "写作倾向"),

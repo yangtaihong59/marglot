@@ -11,7 +11,7 @@
   python -m marglot ui close-workspace N
   python -m marglot ui view     --window w3 zh|both|en
   python -m marglot reads list   --paper P [--doc D] [--para ID …]
-  python -m marglot reads mark   --paper P [--doc D] --para ID [--para ID …]
+  python -m marglot reads mark   --paper P [--doc D] (--all | --para ID [--para ID …])
   python -m marglot reads unmark --paper P [--doc D] --para ID [--para ID …]
 
 ui 指令经运行中的服务（各论文状态目录里的 server.json）推给页面，页面执行完应答（默认等 5 秒）；
@@ -139,30 +139,48 @@ def add_reads(sub, add_common) -> None:
         add_common(p)
         p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
         p.add_argument("--doc", default="main", help="文档 id（默认 main）")
-        p.add_argument("--para", dest="paras", action="append", required=name != "list", help="段落编号（可重复，list 按段返回时间与版本指纹）")
+        target = p.add_mutually_exclusive_group(required=True) if name == "mark" else p
+        target.add_argument("--para", dest="paras", action="append", required=name == "unmark",
+                            help="段落编号（可重复，list 按段返回时间与版本指纹）")
+        if name == "mark":
+            target.add_argument("--all", action="store_true", help="标记当前文档中所有未读或读后有改动的正文段（中英任一侧存在）")
+
+
+def needs_read(row: dict, mark: dict | None) -> bool:
+    """与阅读窗口双栏视图的 countable 和 readState 一致。"""
+    if row["type"] != "block" or row.get("deleted") or not (row.get("zh") or row.get("en")):
+        return False
+    return not mark or any(sha != mark.get(f"{lang}_sha")
+                           for lang in ("zh", "en") if (sha := (row.get(lang) or {}).get("sha")))
 
 
 def run_reads(cfg, paper, args) -> int:
     store = storemod.open_store(paper, args.state_dir)
     did = paper.doc(args.doc).id
+    paras = args.paras
     if args.action == "mark":
         # 与网页相同：记下段落两种语言的内容摘要（读后有改动据此判断）与读时的稿件版本。
         _, built = build_doc(cfg, paper, args.state_dir, doc=did)
         rows = {r.get("id") or r.get("key"): r for r in built.doc["rows"]}
-        missing = [p for p in args.paras if p not in rows]
+        if args.all:
+            before = store.reads(did)
+            paras = [pid for pid, row in rows.items() if needs_read(row, before.get(pid))]
+        missing = [p for p in paras if p not in rows]
         if missing:
             raise KeyError(f"{paper.name}/{did} 里没有段落：{', '.join(missing)}")
-        commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo), f"refs/paper-review/{paper.name}/reads")
-        for pid in args.paras:
-            row = rows[pid]
-            store.set_read(pid, True, (row.get("zh") or {}).get("sha"), (row.get("en") or {}).get("sha"), doc=did,
-                           commit_sha=commit)
+        if paras:
+            items = [{"para_id": pid, "zh_sha": (rows[pid].get("zh") or {}).get("sha"),
+                      "en_sha": (rows[pid].get("en") or {}).get("sha")} for pid in paras]
+            commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo), f"refs/paper-review/{paper.name}/reads")
+            store.set_reads(items, doc=did, commit_sha=commit)
     elif args.action == "unmark":
-        for pid in args.paras:
-            store.set_read(pid, False, doc=did)
+        store.set_reads([{"para_id": pid, "read": False} for pid in paras], doc=did)
     reads = store.reads(did)
     out = {"paper": paper.id, "doc": did, "count": len(reads)}
-    if args.action != "list":
+    if args.action == "mark" and args.all:
+        out["marked"] = len(paras)
+        step = read_step(args, "reads", "list", doc=did)
+    elif args.action != "list":
         out["paras"] = args.paras
         step = read_step(args, "reads", "list", doc=did, paras=args.paras)
     elif args.paras:
@@ -175,5 +193,5 @@ def run_reads(cfg, paper, args) -> int:
     if step:
         out["nextSteps"] = [step]
     hint = "用 --para 只看选段。" if args.action == "list" else (
-        f"已处理 {len(args.paras)} 段，见 {paper.id}/{did} 的 reads list，勿重写。")
+        f"已处理 {len(paras)} 段，见 {paper.id}/{did} 的 reads list，勿重写。")
     return emit(compact(out) + "\n", hint=hint)

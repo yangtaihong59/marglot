@@ -7,6 +7,15 @@
   const statusNames = Object.freeze({ open: '待处理', replied: '待确认', closed: '已完结' });
   const displayStatus = (note) => note.awaiting_human ? 'replied' : note.status;
 
+  // 阅读与批注列表共用正文顺序。跨段优先原锚点，其次用仍在的段落，全部删除的排在文末。
+  function orderedRoots(notes, rows) {
+    const order = new Map(rows.filter((r) => !r.deleted).map((r, i) => [r.id || r.key, i]));
+    const position = (n) => order.get(n.anchor) ?? rows.length;
+    return notes.filter((n) => !n.parent_id).map((n) => ({
+      ...n, anchor: order.has(n.para_id) ? n.para_id : n.para_ids.find((pid) => order.has(pid)),
+    })).sort((a, b) => position(a) - position(b) || a.id - b.id);
+  }
+
   function of(pid, env) {
     if (!stores.has(pid)) stores.set(pid, createStore(pid, env));
     return stores.get(pid);
@@ -18,6 +27,7 @@
       notes: [],        // 全部文档的批注（含追问）
       rounds: [],
       reads: new Map(), // 文档 → { 段落编号: 已读记录 }
+      marking: new Set(), // 正在全文标记的文档，同一文档的其他窗口也防止重复提交
     };
     let notesLoad = null;
     const readsLoad = new Map();
@@ -60,16 +70,23 @@
       return readsLoad.get(doc);
     };
     store.readsOf = (doc) => store.reads.get(doc) || {};
-    store.setRead = async (doc, row, read) => {
-      const data = await env.api(`papers/${pid}/reads?${docQuery(doc)}`, {
-        method: 'PUT',
-        body: { para_id: row.id || row.key, read, zh_sha: row.zh && row.zh.sha, en_sha: row.en && row.en.sha },
-      });
+    const readItem = (row, read) => ({ para_id: row.id || row.key, read, zh_sha: row.zh?.sha ?? null, en_sha: row.en?.sha ?? null });
+    async function putReads(doc, body) {
+      const data = await env.api(`papers/${pid}/reads?${docQuery(doc)}`, { method: 'PUT', body });
       store.reads.set(doc, data.reads);
-      env.emit('review', { pid, kind: 'reads', doc });
+      env.emit('review', { pid, kind: 'reads', doc, batch: !!body.items });
+      return data.previous;
+    }
+    store.setRead = (doc, row, read) => putReads(doc, readItem(row, read));
+    store.markAll = async (doc, rows) => {
+      const items = rows.map((row) => readItem(row, true));
+      const previous = await putReads(doc, { items });
+      const undo = items.map(({ para_id }) => previous[para_id]
+        ? { para_id, restore: previous[para_id] } : { para_id, read: false });
+      return () => putReads(doc, { items: undo });
     };
     return store;
   }
 
-  window.Review = Object.freeze({ of, statusNames, displayStatus });
+  window.Review = Object.freeze({ of, statusNames, displayStatus, orderedRoots });
 })();

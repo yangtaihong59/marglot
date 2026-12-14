@@ -455,20 +455,20 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
         store = registry.store(pid)
         did = registry.doc(pid, doc).id
         payload = await json_body(request)
-        items = payload.get("items") if isinstance(payload.get("items"), list) else [payload]
+        items = payload.get("items", [payload])
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise HTTPException(400, "items 必须是段落记录列表")
         commit = None
-        if any(bool(item.get("read", True)) for item in items[:2000]):
+        if any(item.get("read", True) and "restore" not in item for item in items):
             # 记下读时的稿件版本（提交，或含未提交改动的工作区快照），“读后有改动”据此复原读时那一版。
             paper = registry.paper(pid)
             commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo),
                                            f"refs/paper-review/{paper.name}/reads")
         try:
-            for item in items[:2000]:
-                store.set_read(str(item.get("para_id", "")), bool(item.get("read", True)), item.get("zh_sha"),
-                               item.get("en_sha"), doc=did, commit_sha=commit)
+            previous = store.set_reads(items, doc=did, commit_sha=commit)
         except StoreError as exc:
             raise store_error(exc) from None
-        return {"reads": store.reads(did)}
+        return {"reads": store.reads(did), "previous": previous}
 
     @app.get("/api/papers/{pid}/rounds")
     def rounds(pid: str) -> dict:

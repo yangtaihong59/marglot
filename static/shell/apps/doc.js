@@ -62,7 +62,7 @@
       scrollTo: (el, gap = 16) => goTo(el, gap),
       goTo: (el, at, smooth) => goTo(el, at, smooth),
       offsetIn: (el) => offsetIn(el),
-      keepPosition,
+      keepPosition, restorePosition,
       renderMath: (el) => renderMath(el),
       applyFilters: () => filter.apply(),
       setFilter: (key, value) => filter.set(key, value),

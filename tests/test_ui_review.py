@@ -308,6 +308,87 @@ def test_ai_notes_badges_filters_and_awaiting_human_jump(demo_cfg, tmp_path, bro
         thread.join(timeout=10)
 
 
+def test_deleted_heading_note_can_be_reached_and_accepted(demo_cfg, tmp_path, browser):
+    """标题删除后，历史、列表和待办导航仍能打开原串。跨段批注只挂在保留的段落。"""
+    from marglot.server import create_app
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    store = app.state.registry.store("demo")
+    server, thread, url = serve(app)
+    ctx = browser.new_context(viewport={"width": 1440, "height": 720}, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(url)
+        heading = page.locator(row(W1, "intro-00"))
+        heading.hover()
+        heading.locator(".act-note").click()
+        heading.locator("textarea").fill("去掉引言标题")
+        page.keyboard.press("Enter")
+        expect(heading.locator(".note-text")).to_have_text("去掉引言标题")
+        aid = int(heading.locator(".note").get_attribute("data-id"))
+        store.update(aid, quote="引言")
+        cross = store.create(para_id="intro-00", para_ids=["intro-01"], text="保留首段")
+        store.submit_round()
+        store.reply(aid, "replied", "已去掉标题", reply_by="AI")
+        expect(page.locator(".orphan-notes")).to_have_count(0)
+        manuscript = demo_cfg.paper("demo").manuscript
+        for base in (manuscript, manuscript / "zh"):
+            path = base / "sections/intro.tex"
+            source = path.read_text()
+            path.write_text(source[source.index("%%¶ intro-01"):])
+        page.reload()
+        section = page.locator(f"{W1} .orphan-notes")
+        expect(section.locator("h3")).to_have_text("原段落已删除的批注（1）")
+        expect(section.locator(".hist-count")).to_contain_text("历史批注 1")
+        expect(page.locator(f'{row(W1, "intro-01")} .note')).to_have_attribute("data-id", str(cross["id"]))
+        expect(page.locator("#replied-next")).to_have_text("待确认 1")
+        page.click("#replied-next")
+        card = section.locator(f'.note[data-id="{aid}"]')
+        expect(card.locator(".note-origin")).to_contain_text("原段落已删除 · intro-00")
+        expect(card.locator("blockquote")).to_have_text("引言")
+        expect(card.locator(".note-reply")).to_contain_text("已去掉标题")
+        expect(card).to_be_in_viewport()
+
+        page.keyboard.press("n")
+        expect(card).to_be_hidden()
+        launch(page, "批注列表", keyboard=False)
+        page.select_option(".nl-round", "prev")
+        item = page.locator(f'.nl-item[data-id="{aid}"]')
+        expect(item).to_contain_text("原段落已删除")
+        item.click()
+        expect(section.locator(".note.active.flash")).to_have_attribute("data-id", str(aid))
+        expect(card).to_be_in_viewport()
+        card.locator(".act-redo").click()
+        card.locator("textarea").fill("首段还在吗？")
+        page.keyboard.press("Enter")
+        expect(page.locator("#nv-chip")).to_have_text("待处理 2")
+        expect(card.locator(".note-child")).to_contain_text("首段还在吗？")
+        page.click("#pending-next")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(cross["id"]))
+        page.keyboard.press("k")
+        expect(section.locator(".note.active")).to_be_visible()
+        page.keyboard.press("j")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(cross["id"]))
+        page.click("#submit-round")
+        page.click("#submit-list .sl-jump")
+        expect(section.locator(".note.active.flash")).to_be_in_viewport()
+        store.reply(store.thread(aid)[-1]["id"], "replied", "首段已保留")
+        page.reload()
+        page.click("#replied-next")
+        expect(card.locator(".note-child .note-reply")).to_contain_text("首段已保留")
+        card.locator(".act-accept").click()
+        expect(page.locator("#replied-next")).to_be_hidden()
+        assert {n["status"] for n in store.thread(aid)} == {"closed"}
+        assert errors == []
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
 def test_cross_paragraph_selection_and_no_tag_picker(live, browser):
     """跨段引文；批注框只有文本框，没有分类标签选项（离线草稿见 test_ui_apps）。"""
     url, *_, store = live

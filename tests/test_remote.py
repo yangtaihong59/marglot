@@ -13,8 +13,10 @@ import urllib.request
 import pytest
 
 from conftest import serve
-from marglot import cli
+from marglot import cli, gitinfo
+from marglot.document import build_doc
 from marglot.remote import Remote, RemoteError
+from marglot.store import Store
 
 
 def run(coro):
@@ -252,3 +254,33 @@ def test_reads_list_mark_unmark(demo_cfg, tmp_path, capsys):
     assert list(json.loads(capsys.readouterr().out)["reads"]) == ["intro-01"]
     assert cli.main(["reads", "mark", "--para", "no-such", *common]) == 2
     assert "没有段落：no-such" in capsys.readouterr().err
+
+
+def test_reads_mark_all(demo_cfg, tmp_path, capsys, monkeypatch):
+    state = tmp_path / "state"
+    cmd = ["reads", "mark", "--config", str(tmp_path / "config.toml"), "--state-dir", str(state), "--paper", "demo"]
+    with pytest.raises(SystemExit, match="2"):
+        cli.main([*cmd, "--all", "--para", "intro-01"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(cmd)
+
+    paper = demo_cfg.paper("demo")
+    tex = paper.manuscript / "sections/intro.tex"
+    tex.write_text(tex.read_text() + "\n%%¶ en-only\nEnglish only.\n")
+    _, built = build_doc(demo_cfg, paper, state, doc="main")
+    rows = {r["id"]: r for r in built.doc["rows"] if r["type"] == "block" and not r.get("deleted")}
+    store = Store(paper.state_dir(state) / "annotations.sqlite", paper.name)
+    store.set_read("intro-01", True, rows["intro-01"]["zh"]["sha"], rows["intro-01"]["en"]["sha"], commit_sha="keep")
+    store.set_read("intro-02", True, rows["intro-02"]["zh"]["sha"], "old")
+    snapshots = []
+    monkeypatch.setattr(gitinfo, "read_snapshot", lambda *args: snapshots.append(args) or "new")
+    assert cli.main([*cmd, "--all"]) == 0
+    assert json.loads(capsys.readouterr().out)["marked"] == len(rows) - 1
+    reads = store.reads()
+    assert reads.keys() == rows.keys() and "intro-00" not in reads
+    assert reads["en-only"]["zh_sha"] is None and reads["en-only"]["en_sha"]
+    assert reads["intro-01"]["commit_sha"] == "keep"
+    assert reads["intro-02"]["en_sha"] == rows["intro-02"]["en"]["sha"]
+    assert cli.main([*cmd, "--all"]) == 0
+    assert json.loads(capsys.readouterr().out)["marked"] == 0
+    assert len(snapshots) == 1 and store.reads() == reads

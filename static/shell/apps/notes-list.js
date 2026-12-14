@@ -64,7 +64,7 @@
       return inRound && (!view.status || displayStatus(n) === view.status);
     }
 
-    // 一个文档里的批注按正文顺序（该文档已载入时用它的行顺序，否则按段落编号）。
+    // 一个文档里的批注与阅读窗口用相同的锚点和顺序。
     let request = 0;
     async function render() {
       const seq = ++request;
@@ -93,22 +93,19 @@
       for (const d of docs) {
         const mine = roots.filter((n) => (n.doc || 'main') === d.id);
         if (!mine.length) continue;
-        const order = await rowOrder(pid, d.id);
-        mine.sort((a, b) => (order.get(a.para_id) ?? 1e9) - (order.get(b.para_id) ?? 1e9) || a.id - b.id);
-        html += `<section class="nl-doc"><h4>${esc(d.name)}（${mine.length} 条）</h4>` + mine.map((n) => itemHtml(n, kids.get(n.id))).join('') + '</section>';
+        const data = await env.loadDocument(pid, d.id);
+        const ordered = window.Review.orderedRoots(mine, data.rows);
+        html += `<section class="nl-doc"><h4>${esc(d.name)}（${mine.length} 条）</h4>` + ordered.map((n) => itemHtml(n, kids.get(n.id))).join('') + '</section>';
       }
       return { html, total: roots.length };
-    }
-    async function rowOrder(pid, doc) {
-      const data = await env.loadDocument(pid, doc);
-      return new Map(data.rows.map((r, i) => [r.id || r.key, i]));
     }
     function itemHtml(n, replies) {
       const status = displayStatus(n);
       const author = n.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(n.author)}</span>`;
       return `<button type="button" class="nl-item st-${status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
         `<span class="nl-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>${author}` +
-        `<span class="nl-para">${esc(n.para_id)}</span><span class="muted">#${n.id} · 第 ${n.round} 轮${replies ? ` · 追问 ${replies}` : ''}</span></span>` +
+        (n.anchor ? '' : '<span class="muted">原段落已删除</span>') +
+        `<span class="nl-para">${esc(n.anchor || n.para_id)}</span><span class="muted">#${n.id} · 第 ${n.round} 轮${replies ? ` · 追问 ${replies}` : ''}</span></span>` +
         (n.quote ? `<span class="nl-quote">“${esc(clip(n.quote, 60))}”</span>` : '') +
         `<span class="nl-text">${esc(clip(n.text, 120))}</span>` +
         (n.declined ? `<span class="nl-quote"><span class="tagchip">未采纳</span> ${esc(clip(n.reply, 120))}</span>` : '') +
@@ -120,9 +117,7 @@
       if (ev.target.matches('[data-act="retry"]')) { render(); return; }
       const b = ev.target.closest('.nl-item');
       if (!b) return;
-      const pid = env.paper();
-      env.showDoc(pid, b.dataset.doc, null);
-      env.whenDoc(pid, b.dataset.doc, (inst) => inst.win.part('notes').show(+b.dataset.id));
+      env.showNote(env.paper(), b.dataset.doc, +b.dataset.id);
     });
     tools.addEventListener('change', (ev) => {
       if (ev.target.matches('.nl-round')) view.round = ev.target.value;
@@ -134,6 +129,7 @@
 
     const offs = [
       env.on('review', (e) => { if (e.pid === env.paper() && e.kind === 'notes') render(); }),
+      env.on('reload', (e) => { if (e.pid === env.paper()) render(); }),
       env.on('focus', () => { if (env.paper() !== shownPid) render(); }),   // 换工作区 / 换论文
     ];
     render();

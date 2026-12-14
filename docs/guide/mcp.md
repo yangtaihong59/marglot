@@ -75,6 +75,8 @@ env = { PYTHONPATH = "/path/to/marglot" }
 {"name":"note","arguments":{"action":"help","topic":"reply"}}
 ```
 
+用 `reads(action="mark", paper="my-paper", all=true)` 或命令行 `marglot reads mark --paper my-paper --all` 将当前文档的未读段落和读后有改动的段落标为已读。两者都按双栏视图统计。只标记指定段落时，用 `paras=["intro-01"]` 替换 `all=true`，命令行用 `--para intro-01` 替换 `--all`。
+
 先查 `note(action="list",paper="my-paper")`，选轮加 `round="1"`，按号用 `action="show",id=2`。
 结果内如有 `nextSteps`，数组每项都是可回放的 params。局部读取不能判断全篇缺项。AI 新建批注传
 `by`（至多 40 字），省略记为 user。根批注的 `awaiting_human` 表示等待作者确认，导出默认跳过这些串。

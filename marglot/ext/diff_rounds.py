@@ -240,6 +240,11 @@ def compare_para(current, historical, differ, para):
                        for lang, item in (("zh", zh), ("en", en))}
             return {"changed": changed, "diff": None}
         return block_diff(key, zh, en, old, bool(old), differ)
+    # 原段落已删除的批注仍可查看提交时的原文，包括没有独立编号的标题。
+    for items in old.values():
+        for key, item in items.items():
+            if (item.id or key) == para:
+                return block_diff(key, None, None, old, True, differ)
     raise HTTPException(404, "没有这个段落")
 
 

@@ -105,6 +105,26 @@ def test_reads(store):
     assert "res-01" not in store.reads()
 
 
+def test_export_deleted_and_partial_anchors(store):
+    gone = store.create(para_id="h:subsubsection:exp-58", para_ids=["exp-57"], text="删掉小节")
+    kept = store.create(para_id="exp-57", para_ids=["exp-58"], text="合并段落", zh_sha="old")
+    store.submit_round()
+    store.reply(gone["id"], "replied", "已删")
+    store.followup(gone["id"], "还需要合并图吗？")
+    doc = {"rows": [{"type": "block", "id": "exp-57", "deleted": True},
+                    {"type": "block", "id": "exp-58", "zh": {"file": "exp.tex", "line": 3, "sha": "other"}}]}
+    payload, md = export(store, doc, 1)
+    first, last = payload["annotations"]
+    assert first["id"] == kept["id"] and first["anchor_id"] == "exp-58"
+    assert first["location"]["zh"]["line"] == 3 and not first["changed_since_note"]
+    assert last["orphaned"] and last["para_id"] == "h:subsubsection:exp-58"
+    assert md.count("原段落已删除") == 1 and "已删" in md
+    payload, md = export(store, doc, "current")
+    assert payload["context_notes"][str(gone["id"])]["orphaned"]
+    assert "原段落已删除" in md and "还需要合并图吗？" in md
+    assert "原段落已删除" not in export(store, None, "all")[1]
+
+
 def test_export_reply_round_trip(store, tmp_path):
     n1 = store.create(para_id="res-02", lang="en", category="数字", quote="13.77", text="与表中不一致", en_sha="1234abcd")
     n2 = store.create(para_id="intro-01", lang="zh", category="措辞", text="句子太长\n建议拆成两句")

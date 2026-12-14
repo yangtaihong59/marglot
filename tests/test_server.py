@@ -82,6 +82,40 @@ def test_reads_and_rounds(client):
     assert submitted["submitted"]["round"] < submitted["current"]["round"]
 
 
+def test_batch_reads_and_undo(demo_cfg, tmp_path, monkeypatch):
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    client = TestClient(app, base_url="http://127.0.0.1")
+    store = app.state.registry.store("demo")
+    store.set_read("stale", True, "old-zh", "old-en", commit_sha="a" * 40)
+    store.set_read("keep", True, "keep")
+    before = store.reads()
+    snapshots = []
+    monkeypatch.setattr(gitinfo, "read_snapshot", lambda *args: snapshots.append(args) or "b" * 40)
+    monkeypatch.setattr("marglot.store.now", lambda: "2030-01-01T00:00:00+00:00")
+    path = "/api/papers/demo/reads"
+    items = [{"para_id": pid, "zh_sha": "zh", "en_sha": "en"} for pid in ("new", "stale")]
+    result = client.put(path, headers=HEADERS, json={"items": items}).json()
+    assert result["previous"] == {"stale": before["stale"]}
+    assert result["reads"]["keep"] == before["keep"]
+    assert result["reads"]["new"] == result["reads"]["stale"] == {
+        "zh_sha": "zh", "en_sha": "en", "commit_sha": "b" * 40, "read_at": "2030-01-01T00:00:00+00:00"}
+    undo = [{"para_id": "new", "read": False}, {"para_id": "stale", "restore": result["previous"]["stale"]}]
+    assert client.put(path, headers=HEADERS, json={"items": undo}).json()["reads"] == before
+    assert len(snapshots) == 1
+
+
+def test_large_reads_batch_is_atomic(demo_cfg, tmp_path):
+    client = TestClient(create_app(demo_cfg, "demo", tmp_path / "state"), base_url="http://127.0.0.1")
+    path = "/api/papers/demo/reads"
+    items = [{"para_id": f"p{i}", "zh_sha": str(i)} for i in range(3001)]
+    reads = client.put(path, headers=HEADERS, json={"items": items}).json()["reads"]
+    assert len(reads) == len(items) and reads["p3000"]["zh_sha"] == "3000"
+    undo = [{"para_id": item["para_id"], "read": False} for item in items]
+    assert client.put(path, headers=HEADERS, json={"items": [*undo, {"para_id": ""}]}).status_code == 400
+    assert client.get(path).json()["reads"] == reads
+    assert client.put(path, headers=HEADERS, json={"items": undo}).json()["reads"] == {}
+
+
 def test_non_loopback_host_is_refused(cfg):
     with pytest.raises(ValueError):
         check_host("0.0.0.0")

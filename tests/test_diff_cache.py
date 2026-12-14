@@ -68,6 +68,19 @@ def test_paragraph_matches_page_and_restart(demo_cfg, tmp_path, monkeypatch):
     assert len(calls) == 2
 
 
+def test_note_diff_shows_deleted_heading_and_block(demo_cfg, tmp_path):
+    manuscript = demo_cfg.paper("demo").manuscript
+    for base in (manuscript, manuscript / "zh"):
+        path = base / "sections/intro.tex"
+        source = path.read_text()
+        path.write_text(source[source.index("%%¶ intro-02"):])
+    client = client_for(demo_cfg, tmp_path)
+    for pid, original in (("intro-00", "引言"), ("intro-01", "审阅者")):
+        result = client.get(API + "para-diff", params={"para": pid, "base": "HEAD"}).json()
+        assert result["changed"] == {"zh": "deleted", "en": "deleted"}
+        assert original in result["diff"]["zh"] and "<del" in result["diff"]["zh"]
+
+
 def test_signature_changes_and_eviction(demo_cfg, tmp_path, monkeypatch):
     calls = spy_renders(monkeypatch)
     monkeypatch.setattr(render_cache, "DISK_LIMIT", 2)

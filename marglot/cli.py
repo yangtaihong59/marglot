@@ -122,7 +122,8 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                      "list": McpAction("轮次 list(paper)"),
                      "submit": McpAction("submit*确认(paper) 记快照并开新轮")}),
                  CliCommand("reads", add_reads, None, "", 86, group="reads", actions={
-                     "list": McpAction("已读 list(paper)"), "mark": McpAction("mark*(paper,paras) 记快照"),
+                     "list": McpAction("已读 list(paper)"),
+                     "mark": McpAction("mark*(paper,paras|all) 记快照", example={"paras": ["intro-01"]}),
                      "unmark": McpAction("unmark*(paper,paras) 取消已读")}),
                  CliCommand("ui", add_ui, None, "", 88, group="ui", actions={
                      "clients": McpAction("遥控页面 clients()"), "layout": McpAction("layout()"),

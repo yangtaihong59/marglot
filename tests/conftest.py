@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import time
 import urllib.request
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,33 @@ sys.path.insert(0, str(TOOL / "tests"))
 from demo_repo import build_demo  # noqa: E402
 from marglot import config as configmod  # noqa: E402
 from marglot.document import PaperState  # noqa: E402
+
+
+def isolate_config(patch, home):
+    patch.setenv("HOME", str(home))
+    patch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+
+
+def pytest_configure(config):
+    # 收集测试和启动模块级服务都早于函数夹具。LiveApp 在构造时就固定了插件文件路径。
+    home = tempfile.TemporaryDirectory(prefix="marglot-home-")
+    config.add_cleanup(home.cleanup)
+    patch = pytest.MonkeyPatch()
+    config.add_cleanup(patch.undo)
+    # 保留已安装的浏览器，否则换 HOME 会让 Playwright 跳过界面测试。
+    if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        if sys.platform == "darwin":
+            cache = Path.home() / "Library/Caches"
+        patch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(cache / "ms-playwright"))
+    isolate_config(patch, Path(home.name))
+
+
+@pytest.fixture(autouse=True)
+def isolated_user_config(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    isolate_config(monkeypatch, home)
 
 
 def page_plugins(html: str) -> list[str]:

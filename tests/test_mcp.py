@@ -100,6 +100,27 @@ def test_init_config_uses_mcp_working_directory(demo_config, tmp_path, monkeypat
     assert (tmp_path / "demo-repo" / "marglot.toml").is_file()
 
 
+def test_reads_mark_all(demo_config, tmp_path):
+    box = mcp.Toolbox(demo_config, None, tmp_path / "state")
+    assert ["paras", "all"] in box.help("reads", "mark")["mutuallyExclusive"]
+    _, marked = call(box, "reads", action="mark", paper="demo", all=True)
+    assert marked["marked"] == marked["count"] > 0
+
+
+def test_note_with_missing_anchor_is_still_actionable(demo_config, tmp_path):
+    box = mcp.Toolbox(demo_config, None, tmp_path / "state")
+
+    def note(action, **kwargs):
+        return call(box, "note", action=action, paper="demo", **kwargs)[1]
+
+    aid = note("add", para="h:subsubsection:exp-58", text="合并小节")["id"]
+    note("reply", id=aid, status="replied", reply="已合并")
+    assert note("list", round="current", status="replied")["annotations"][0]["id"] == aid
+    assert note("show", id=aid)["thread"][0]["reply"] == "已合并"
+    assert note("export", print_format="json")["annotations"][0]["orphaned"]
+    assert note("accept", id=aid)["thread"][0]["status"] == "closed"
+
+
 def test_tools_call_runs_the_cli(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
     _, note = call(box, "note", action="add", paper="demo", para="intro-01", text="这句再精简", quote="示例", tags=["措辞"])

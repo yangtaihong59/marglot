@@ -153,6 +153,10 @@
     showDoc: (pid, doc, target) => showDoc(pid, doc, target),
     showApp: (appName, state, target, from) => showApp(appName, state, target, from),
     whenDoc: (pid, doc, fn) => whenDoc(pid, doc, fn),
+    showNote(pid, doc, id) {
+      showDoc(pid, doc, null);
+      whenDoc(pid, doc, (inst) => inst.win.part('notes').show(id));
+    },
     windows: () => windows(),
     papersInUse: () => [...new Set(WS_NUMBERS.map((n) => wsPaper(n)).filter(Boolean))],
     mode: () => W.mode,
