@@ -59,7 +59,7 @@
   }
 
   // 壳内事件：'focus'（焦点窗口变了，参数为窗口编号）、'review'（批注 / 已读变了，见 review.js）、'progress'（阅读进度变了）、
-  // 'doc-select'（窗内切换文档）、'doc'（文档窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
+  // 'doc-select'（窗内切换文档）、'doc'（阅读窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
   // 'reload'（{ pid, doc }：该文档要重新载入，如重新解析之后、点了更新提示条）、'evidence'（{ pid }：证据数据变了）、
   // 'wm'（布局变了）、'mode'（形态变了）、'ready'（壳启动完毕，遥控据此连接）。
   const listeners = new Map();
@@ -138,7 +138,7 @@
     papers: [],
     mainMod: 'alt',
     keymap: {},           // 用户改过的快捷键：命令 id → [组合…]（WmKeys.bindings 的 overrides）
-    lastDoc: null,        // 最近获得焦点的文档窗口
+    lastDoc: null,        // 最近获得焦点的阅读窗口
     mode: 'desk',         // 'desk' | 'tablet' | 'phone'（§7）
     sheet: null,          // 手机底部面板里的窗口 { id, temp }；temp 为面板专门开的（收起即关窗），否则是借来显示的已有窗口
   };
@@ -221,7 +221,7 @@
   }
 
   // 在某文档里显示目标（提交清单、目录、批注列表的跳转）：当前工作区里已开着这篇文档的窗口就用它，否则在旁边新开。
-  // target 为空时只把文档窗口找出来或开出来（调用方等它载入后自己定位）。
+  // target 为空时只把阅读窗口找出来或开出来（调用方等它载入后自己定位）。
   function showDoc(pid, doc, target) {
     if (dismissSheet() === false) return;  // 手机：从面板里的目录、批注列表跳到文档，面板收起
     const matches = C.allIds(curWs()).filter((x) => {
@@ -296,10 +296,14 @@
   // ---------------------------------------------------------------- 工作区与论文（§2.3）
   const WS_NUMBERS = Array.from({ length: 9 }, (_, i) => i + 1);
   const windowCount = (n) => (W.state.workspaces[n] ? C.allIds(W.state.workspaces[n]).length : 0);
+  // 即使窄窗收起应用名，窗口切换和关闭确认仍用完整标题。
+  function windowTitle(el) {
+    return [$('.win-title', el).textContent, $('.win-current:not(:empty)', el)?.textContent].filter(Boolean).join(' · ');
+  }
   function canClose(id) {
     if (!env.instance(id)?.dirty?.()) return true;
     const el = W.frames.get(id).el;
-    const title = [$('.win-title', el).textContent, $('.doc-picker .picker-label', el)?.textContent].filter(Boolean).join(' · ');
+    const title = windowTitle(el);
     return confirm(`「${title}」有未保存的修改，关闭后会丢失。仍要关闭？`);
   }
   // 整个工作区只确认一次。返回关掉的窗口数。
@@ -379,7 +383,7 @@
     return n;
   }
 
-  // 顶栏论文选择器：换当前工作区的论文。空工作区弹启动器选文档；有文档窗口时原位改开新论文的同名文档（没有则正文）。
+  // 顶栏论文选择器：换当前工作区的论文。空工作区弹启动器选文档；有阅读窗口时原位改开新论文的同名文档（没有则正文）。
   async function changePaper(pid) {
     const ids = C.allIds(curWs()).filter((id) => C.paperOfWindow(W.state, id));
     if (ids.some((id) => env.instance(id)?.dirty?.()) && !confirm('切换论文将丢失未保存的修改，仍要切换？')) {
@@ -428,7 +432,7 @@
     const el = document.createElement('div');
     el.className = 'win';
     el.dataset.id = id;
-    el.innerHTML = '<div class="win-head"><span class="win-title"></span><span class="win-sub"></span><span class="win-tools"></span>' +
+    el.innerHTML = '<div class="win-head"><span class="win-title"></span><span class="win-current"></span><span class="win-tools"></span><span class="win-sub"></span>' +
       controls + '</div><div class="win-body"></div>' +
       ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => `<div class="win-edge" data-edge="${e}" aria-hidden="true"></div>`).join('');
     const frame = { el, host: null, inst: null };
@@ -457,6 +461,7 @@
       tools: frame.el.querySelector('.win-tools'),
       env,
       setTitle: (text) => { frame.el.querySelector('.win-title').textContent = text; },
+      setObject: (text) => { frame.el.querySelector('.win-current').textContent = text; },
       setSub: (text) => { frame.el.querySelector('.win-sub').textContent = text; },
       get menu() { return opener && frame.el.contains(opener) ? menu : null; },
       setMenuActive(active) {
@@ -471,6 +476,9 @@
     frame.host = host;
     if (!spec) { host.setTitle(rec.app); host.body.textContent = `没有应用 ${rec.app}`; frame.inst = { serialize: () => rec.state }; return; }
     host.setTitle(spec.label);
+    const head = frame.el.querySelector('.win-head');
+    head.setAttribute('role', 'group');
+    head.setAttribute('aria-label', spec.label);
     frame.inst = spec.create(host);
     if (rec.target && frame.inst.open) { frame.inst.open(rec.target); delete rec.target; }
   }
@@ -600,7 +608,10 @@
     for (const spec of APPS.values()) {
       const lists = spec.paper ? await Promise.all(pids.map((pid) => spec.launchItems(env, pid)))
         : [spec.launchItems ? spec.launchItems(env) : [{ label: spec.label, state: {} }]];
-      for (const it of lists.flat()) launchItems.push({ ...it, app: spec.name });
+      for (const it of lists.flat()) {
+        const label = it.object ? `${spec.label} · ${it.object}` : it.label || spec.label;
+        launchItems.push({ ...it, label, app: spec.name });
+      }
     }
     box.hidden = false;
     const input = $('#launcher-input');
@@ -722,14 +733,14 @@
     if (opener === button && x == null) { closeMenu(); return; }
     closeMenu();
     const app = W.state.windows[id].app;
-    const name = frame.inst.menuTitle?.() || APPS.get(app)?.label || app;
+    const name = APPS.get(app)?.label || app;
     menu.innerHTML = `<section class="menu-window" aria-label="窗口命令">${windowCommands(id)}</section>` +
       `<section class="menu-app" aria-label="${esc(name)}"><h3>${esc(name)}</h3><div class="menu-commands"></div></section>`;
     const lower = menu.querySelector('.menu-app');
     appCommands(frame, lower.querySelector('.menu-commands'));
     frame.inst.menuSettings?.(lower);
     if (!lower.querySelector('.menu-commands').childElementCount && !frame.inst.menuSettings) {
-      lower.querySelector('h3').insertAdjacentHTML('beforeend', '<span>暂无其他操作</span>');
+      lower.insertAdjacentHTML('beforeend', '<div class="menu-info">暂无其他操作</div>');
     }
     menu.onclick = (ev) => {
       const b = ev.target.closest('.menu-window button, a');
@@ -922,6 +933,10 @@
     const wanted = q.get('paper');
     const match = W.papers.find((p) => p.id === wanted || p.dir === wanted);
     W.state = load();
+    // 停用插件后清理已卸载应用的窗口，避免恢复出空白格子。
+    for (const [id, rec] of Object.entries(W.state.windows)) {
+      if (!APPS.has(rec.app)) W.state = C.closeWindow(W.state, id);
+    }
     W.view = window.WmView.mount($('#desk'), {
       frameOf,
       onFocus: (id) => { if (id !== focused() && !(W.sheet && W.sheet.id === id)) commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.focusWindow(ws, id)), { animate: false }); },
@@ -958,7 +973,7 @@
   }
 
   window.Tiling = Object.freeze({
-    app, docExt, env,
+    app, docExt, env, windowTitle,
     // 给测试与调试用：当前状态、执行动作、设置
     get state() { return W.state; },
     run: (action, arg, id) => run({ action, arg }, id),

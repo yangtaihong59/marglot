@@ -29,6 +29,6 @@ def _setup(ctx: PluginContext) -> None:
 
 
 KATEX = Plugin(
-    name="katex", version="1", summary="KaTeX 公式排版与稿件宏表（关闭后公式显示为 TeX 源码）",
+    name="katex", display_name="公式排版", version="1", summary="KaTeX 公式排版与稿件宏表（关闭后公式显示为 TeX 源码）",
     setup=_setup, requires=("source-latex",),
 )

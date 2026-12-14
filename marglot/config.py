@@ -227,7 +227,7 @@ def load_declaration(paper: PaperConfig, path: Path) -> list[DocConfig]:
         docs.append(DocConfig(
             id=did, name=str(item.get("name") or KIND_NAMES.get(kind, did)), kind=kind, root=root,
             zh=mains.get("zh"), en=mains.get("en"), build_dir=str(item.get("build_dir", "build")), build=build,
-            sync=bool(item.get("sync", False)) and len(mains) == 2,
+            sync=bool(item.get("sync", True)) and len(mains) == 2,
             page_limit=int(limit) if limit is not None else None, source="declared", order=index))
     return docs
 

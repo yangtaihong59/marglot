@@ -22,9 +22,9 @@ def _setup(ctx: PluginContext) -> None:
 
 
 BUILDS = Plugin(
-    name="builds", version="1", default=False, summary="按 paper-review.toml 的 build 命令编译文档；文档管理里的构建状态与“编译并解析”",
+    name="builds", display_name="编译", version="1", default=False, summary="按 paper-review.toml 的 build 命令编译文档；文档管理里的构建状态与“编译并解析”",
     setup=_setup,
-    capabilities=("exec:latexmk、xelatex、pdflatex、lualatex、bibtex、biber（paper-review.toml 中声明的 build 命令只能用这些"
+    capabilities=("exec:latexmk、xelatex、pdflatex、lualatex、bibtex、biber（保存源码后可能自动执行 paper-review.toml 中的 build 命令，只能用这些"
                   "可执行文件，其余须在 [plugins.builds] tools 里追加；参数列表、不经 shell，网页可触发）",
                   "write:<论文>/paper-session/review/builds/"),
 )

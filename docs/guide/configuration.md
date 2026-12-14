@@ -26,7 +26,7 @@ host = "127.0.0.1"          # 只能是 127.0.0.1 / localhost / ::1
 port = 8790
 
 [defaults]                  # 对全部论文生效，单篇可覆盖
-# sync_tool = "tools/zh_en_sync.py"   # 中英同步脚本，相对 repo；不写时用随包分发的脚本
+# sync_tool = "tools/zh_en_sync.py"   # 相对 repo 的路径，留空默认使用随包脚本
 # floats = "source"                   # 图表按 LaTeX 源码位置显示，关闭逻辑排版
 # float_prefix_rule = false           # 只关闭“段号前缀错位”这条规则
 
@@ -40,7 +40,7 @@ default_base = "last-round" # 对比基准，见“一轮审阅 → 对比基准
 page_limit = 12             # 英文正文页数上限，顶栏显示余量
 
 [plugins]
-enable = ["zh-en-sync"]     # 打开默认关闭的插件，或点名第三方插件
+# enable = []               # 去掉注释切到最小预设
 disable = ["drafts"]        # 关掉默认开启的插件
 
 [plugins.zh-en-sync]        # 每个插件自己的配置命名空间
@@ -70,17 +70,22 @@ disable = ["drafts"]        # 关掉默认开启的插件
 
 ## 插件：`[plugins]` {#plugins}
 
+**优先级从高到低依次为网页或命令行保存的逐项开关、主配置、默认预设。** [设置 → 插件](../plugins/) 和 `marglot plugins enable/disable` 共用 `$XDG_CONFIG_HOME/marglot/plugins/<标识>.json`（默认在 `~/.config` 下）。标识由仓库与主配置的绝对路径确定，换 `--state-dir` 不改变这份选择。只保存改动和联动的开关。手写注释、排版和插件参数原样保留。
+
+用 `marglot doctor` 查文件位置，`doctor --json` 的 `plugin_settings.overrides` 列出覆盖项。想完全恢复主配置时，停服后将该 JSON 文件移到别处再启动。`init-config` 只生成主配置，不清除开关。手写配置示例如下。
+
 ```toml
 [plugins]
-enable  = ["builds", "zh-en-sync"]   # 追加：默认关闭的内置插件，或已安装的第三方插件
+enable  = ["builds", "zh-en-sync"]   # 仅加开编译和同步检查
 disable = ["drafts"]                 # 关闭：默认开启的插件
 ```
 
-- `marglot init-config --preset author` 预览作者的插件组合，`--preset basic` 预览公开默认组合。确认后加 `--write` 写入。
-- 没写到的插件按各自的默认值启用或关闭。公开版默认关闭 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`、`style-memory`，完整列表见[插件总览](../plugins/)。
-- **依赖要一起处理**：关掉一个插件时，依赖它的插件也要关；启用一个插件时，它的依赖也必须已启用。Marglot 不会隐式拉起或关掉依赖，名字写错、依赖缺失、同一个名字同时出现在 `enable` 与 `disable` 里，都会在启动时直接报错。
+- `marglot init-config` 预览 `default`，`marglot init-config --preset minimal` 预览最小预设。加 `--write` 写入。
+- 没有配置、没有 `[plugins]` 或省略 `enable` 时，使用 `default` 的[八个可选插件](../plugins/)。需要关闭其中某项可用 `disable`。
+- 显式写了 `enable` 时，基础插件之外只加载列出的插件。空列表 `enable = []` 对应 `minimal`。从生成的列表里删除某项即可关闭，修改后重启服务。
+- **手写列表需要自行处理依赖**。关掉一个插件时，依赖它的插件也要关；启用一个插件时，它的依赖也必须已启用。网页与命令行切换时会提示并联动。手写列表里名字写错、依赖缺失、同一个名字同时出现在 `enable` 与 `disable` 里，都会在启动时直接报错。
 - `access-loopback` 与 `store-sqlite` 是基座，不能关闭。
-- **第三方插件**只有在 `enable` 里点名才会加载：已安装但没点名的包不会被 import。
+- **第三方插件**可用网页开关、命令行或 `enable` 列表启用。只支持本机已安装的入口。
 
 ### 插件命名空间
 
@@ -88,7 +93,7 @@ disable = ["drafts"]                 # 关闭：默认开启的插件
 
 | 表 | 键 | 说明 |
 |---|---|---|
-| `[plugins.zh-en-sync]` | `tool` | 同步脚本路径，相对 `repo`；优先于 `[defaults] sync_tool` |
+| `[plugins.zh-en-sync]` | `tool` | 脚本路径，优先于论文和 `[defaults]` 的 `sync_tool`。都未指定时双语稿自动使用随包脚本 |
 | `[plugins.builds]` | `tools` | 编译命令额外允许的可执行文件，例如 `["make"]`；默认只允许 latexmk、xelatex、pdflatex、lualatex、bibtex、biber |
 
 ## 命令行通用参数

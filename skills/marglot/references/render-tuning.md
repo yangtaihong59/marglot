@@ -17,7 +17,7 @@ Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的�
 
 ## 闭环
 
-1. **编译与解析**。先用 `doctor` 核对编译配置。启用 `builds` 且已核对命令后运行 `python -m marglot rebuild --paper P --compile`。若由外部工具编译，去掉 `--compile`。加 `--all` 可含补充材料。出现虚线编号时核对 `.aux` 中的标签和 `build_dir` 与 `-outdir` 是否一致。
+1. **编译与解析**。先用 `doctor` 核对编译配置。`builds` 默认启用，确认有 `build` 并核对命令后运行 `python -m marglot rebuild --paper P --compile`。若由外部工具编译，去掉 `--compile`。加 `--all` 可含补充材料。出现虚线编号时核对 `.aux` 中的标签和 `build_dir` 与 `-outdir` 是否一致。
 2. **列清单**：
 
    ```bash
@@ -68,9 +68,9 @@ Marglot 是面向约定的 LaTeX 渲染器，不认识的宏、没编译出的�
 | 虚线编号 / “按源码推算的标签” | `.aux` 缺该标签，编号是推算的，可能与 PDF 不一致 | 重新编译，确认对应语言 `build_dir` 下 `.aux` 是新的 |
 | 编号与源码不一致 | `.aux` 的编号与推算不同 | `.aux` 过期或编译出错，重新编译；仍不同以 `.aux`（PDF）为准并查源码 |
 | `unmarked`（未编号文字） | 有文字没有 `%%¶` | 新稿用 `onboard.md` 的 number；零星几段手写编号行（id 唯一、定下后不改） |
-| 同步检查“不可用” | 找不到同步脚本或没启用 `zh-en-sync` | 单语稿或未启用同步时可忽略 |
+| 同步检查“不可用” | 已指定的脚本不存在或执行失败 | 核对工具路径。单语稿跳过检查，双语稿未配置路径时自动使用随包脚本 |
 
-`cache.stats` 指向的文件中，`render.<语言>` 有明细：`unknown_macro_names`、`unknown_envs`（名字:次数）、`unresolved_refs`、`unresolved_cites`、`refs_from_source`、`ref_mismatch`、`table_fallbacks`。页面文档窗口顶部的“解析问题”点“定位”会依次跳到这些位置。
+`cache.stats` 指向的文件中，`render.<语言>` 有明细：`unknown_macro_names`、`unknown_envs`（名字:次数）、`unresolved_refs`、`unresolved_cites`、`refs_from_source`、`ref_mismatch`、`table_fallbacks`。页面阅读窗口顶部的“解析问题”点“定位”会依次跳到这些位置。
 
 ## 习惯
 

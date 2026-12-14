@@ -67,10 +67,10 @@ body.wm-touch .pdf-scroll .textLayer { -webkit-touch-callout: none; -webkit-user
 .pdf-find-n { white-space: nowrap; }
 @container win (max-width: 620px) {
   body.wm-touch .win-tools .pdf-dl { display: none; }
-  body.wm-touch .win-head:has(.pdf-file) .win-title { display: none; }
+  body.wm-touch .win-head:has(.pdf-file:not([hidden])) .win-title { display: none; }
 }
 @container win (max-width: 560px) {
-  .win-head:has(.pdf-file) .win-title, .win-tools .pdf-dl { display: none; }
+  .win-head:has(.pdf-file:not([hidden])) .win-title, .win-tools .pdf-dl { display: none; }
   body.wm-touch .win-tools .picker.pdf-zoom { display: none; }
   .pdf-outline { position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: min(280px, 85%); background: var(--surface); box-shadow: var(--shadow-2); }
   .pdf-findbar { left: var(--s-2); right: var(--s-2); }

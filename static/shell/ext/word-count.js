@@ -1,5 +1,5 @@
 // 文档扩展 word-count：统计当前文档（中 / 英 / 双语）正文词数/字数与字符数，以及当前选区统计。
-// 桌面端显示在正文窗口底栏（.doc-foot）；平板/手机端经 doc.info().counts 交给底部栏（#doc-stat）紧邻阅读进度显示。
+// 桌面端显示在阅读窗口底栏（.doc-foot）；平板/手机端经 doc.info().counts 交给底部栏（#doc-stat）紧邻阅读进度显示。
 // 设置项 wordCount（默认开）关闭后隐藏底栏且不做任何计算；计数纯函数见 static/wordcount.js。
 'use strict';
 (function () {

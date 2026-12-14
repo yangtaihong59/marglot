@@ -118,7 +118,7 @@ def test_api_docs_documents_and_isolation(sandbox):
     letter = client.get("/api/papers/2030-a/document?doc=cover_letter").json()
     assert letter["document"]["monolingual"] == "en"
     rows = [r for r in letter["rows"] if r["type"] == "block"]
-    assert rows and all(r["sync"]["state"] == "monolingual" and r["zh"] is None for r in rows)
+    assert rows and all("sync" not in r and r["zh"] is None for r in rows)
     assert client.get("/api/papers/2030-a/document?doc=nope").status_code == 404
 
     # 批注按文档分开；论文之间各有各的库。

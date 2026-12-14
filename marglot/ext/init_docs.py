@@ -13,7 +13,7 @@ import sys
 from .. import config
 from ..plugins import McpAction, Plugin, PluginContext
 
-BUILD_HINT = '编译会执行本机命令。信任稿件并核对 build 后，在服务配置 [plugins] 的 enable 列表中加入 "builds" 并重启服务。'
+BUILD_HINT = "默认启用 builds 和 block-edit。保存源码会写回 .tex，配置 build 后可自动编译。请先确认稿件可信并核对本机命令。"
 
 
 def add_parser(sub, add_common) -> None:
@@ -58,6 +58,6 @@ def _setup(ctx: PluginContext) -> None:
 
 
 INIT_DOCS = Plugin(
-    name="init-docs", version="1", summary="生成文档清单 paper-review.toml（命令行写入；网页只显示文本）",
+    name="init-docs", display_name="文档清单", version="1", summary="生成文档清单 paper-review.toml（命令行写入；网页只显示文本）",
     setup=_setup, capabilities=("write:<论文>/paper-review.toml（仅命令行 --write）",),
 )

@@ -1,4 +1,4 @@
-// 文档行 → HTML（应用“文档”用）。数据按窗口传入（view = { data, view, ... }）；段头徽标、操作按钮与说明行来自窗口的各部分
+// 文档行 → HTML（应用“阅读”用）。数据按窗口传入（view = { data, view, ... }）；段头徽标、操作按钮与说明行来自窗口的各部分
 // （文档扩展与批注，钩子 rowBadges / rowActions / headingActions / rowPrefix / foldMarks）。每段末尾留批注区 .notes。
 'use strict';
 (function () {

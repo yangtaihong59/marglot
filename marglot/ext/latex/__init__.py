@@ -31,11 +31,11 @@ def _setup_render(ctx: PluginContext) -> None:
 
 
 SOURCE_LATEX = Plugin(
-    name="source-latex", version="1", summary="LaTeX 文档源：\\input 遍历、%%¶ 编号分块、导言区宏与共享表体（只读）",
+    name="source-latex", display_name="源码解析", version="1", summary="LaTeX 文档源：\\input 遍历、%%¶ 编号分块、导言区宏与共享表体（只读）",
     setup=_setup_source, capabilities=("read:稿件工作区与 git 历史中的 .tex（经核心的 FileProvider）",),
 )
 RENDER_LATEX = Plugin(
-    name="render-latex", version="1", summary="LaTeX 渲染：数学、引用与编号（取自 .aux/.bbl）、表格、未知宏标注",
+    name="render-latex", display_name="文档渲染", version="1", summary="LaTeX 渲染：数学、引用与编号（取自 .aux/.bbl）、表格、未知宏标注",
     setup=_setup_render, requires=("source-latex",),
     capabilities=("read:构建产物 .aux/.bbl 与 .bib",),
 )

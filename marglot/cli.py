@@ -15,7 +15,7 @@
   python -m marglot ui <clients|layout|open|goto|workspace|focus|close|close-workspace|view> …  # 遥控已打开的页面（JSON 输出）
   python -m marglot plugins                                   # 插件与启用状态（JSON）
   python -m marglot doctor [--json]                           # 环境自检（Python、依赖、git、TeX、poppler）
-  python -m marglot init-config [--preset basic|author] [--write]  # 在论文仓库根生成 marglot.toml（插件预设）
+  python -m marglot init-config [--preset default|minimal] [--write]  # 在论文仓库根生成 marglot.toml（插件预设）
   python -m marglot mcp                                       # MCP 服务（stdio）：按领域和 action 调用
   python -m marglot evidence <list|show|para|add|import|sign|check|crop|extract> --paper …  # 证据与核实
 """
@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import branding
+from . import branding, plugin_settings
 from . import config as configmod
 from . import store as storemod
 from . import tools
@@ -41,6 +41,7 @@ from .notes_cli import add_note, add_round, run_note, run_round
 from .plugins import CliCommand, McpAction, PluginError, PluginHost, available_plugins
 from .store import StoreError
 from .ui_cli import add_reads, add_ui, run_reads, run_ui
+from .upgrade import add_upgrade, run_upgrade
 
 
 def builtin_plugins() -> tuple:
@@ -90,8 +91,11 @@ def add_list(sub, add_common) -> None:
 
 
 def add_plugins(sub, add_common) -> None:
-    plugins = sub.add_parser("plugins", help="列出插件、启用状态与命令")
+    plugins = sub.add_parser("plugins", help="查询或切换服务插件")
     add_common(plugins)
+    plugins.add_argument("operation", nargs="?", choices=("list", "enable", "disable"), default="list")
+    plugins.add_argument("plugin_name", nargs="?", help="开启或关闭的插件名")
+    plugins.add_argument("--yes", action="store_true", help="确认依赖联动及写入、执行权限")
     plugins.add_argument("--id", help="按插件名查版本、简介、依赖、钩子、权限和外部命令")
 
 
@@ -131,7 +135,8 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("doctor", add_doctor, None, "", 91, group="system", actions={"doctor": McpAction("环境诊断 doctor()")}),
                  CliCommand("init-config", add_init_config, None, "", 91, group="system", actions={
                      "init-config": McpAction("init-config() write* 新建配置，已有拒写")}),
-                 CliCommand("plugins", add_plugins, None, "", 92, group="system", actions={"plugins": McpAction("plugins() 插件")}),
+                 CliCommand("plugins", add_plugins, None, "", 92, group="system", actions={"plugins": McpAction("plugins() 插件", fields=("id",))}),
+                 CliCommand("upgrade", add_upgrade, None, "", 93, mcp=False),
                  CliCommand("mcp", add_mcp, None, "", 95, mcp=False))
 
 
@@ -145,13 +150,13 @@ def preparse(argv: list[str] | None) -> argparse.Namespace:
 
 
 def plugin_table(argv: list[str] | None) -> dict:
-    """--config 指定的（不给时默认的）config.toml 的 [plugins]，决定命令行上有哪些插件子命令。
+    """主配置的 [plugins] 叠加用户开关，决定命令行上有哪些插件子命令。
 
     显式给了 --config 而读不到时报错（PluginError），不悄悄退回默认集合——否则那份配置点名的第三方插件的
     子命令会变成“无效的选择”；没给 --config 时默认配置读不到则为空表，即内置默认集合。"""
     known = preparse(argv)
     try:
-        return configmod.load(known.config, known.repo).extra.get("plugins", {})
+        return plugin_settings.table_for(configmod.load(known.config, known.repo))
     except (OSError, ValueError, KeyError) as exc:
         if known.config is not None:
             raise PluginError(f"读取配置 {known.config} 失败：{exc}") from None
@@ -192,11 +197,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     args = build_parser(table).parse_args(argv)
+    if args.command == "upgrade":
+        return run_upgrade(args)
     args.config = getattr(args, "config", None) or args.global_config
     args.repo = getattr(args, "repo", None) or args.global_repo
     try:
         cfg = configmod.load(args.config, args.repo)
-        table = cfg.extra.get("plugins", {})
+        path = plugin_settings.settings_path(cfg)
+        values = plugin_settings.read(path)
+        table = plugin_settings.overlay(cfg.extra.get("plugins", {}), values)
         host = PluginHost(available_plugins(builtin_plugins(), table), table)
         storemod.CLI_OPENER = host.hook("store.open")
         plugin_cmd = parse_host.commands().get(args.command)
@@ -207,10 +216,30 @@ def main(argv: list[str] | None = None) -> int:
 
             return serve_stdio(args)
         if args.command == "plugins":
-            return list_plugins(host, args)
+            if args.operation == "list":
+                if args.plugin_name or args.yes:
+                    raise ValueError("查询单个插件请用 plugins --id NAME")
+                return list_plugins(host, args)
+            if args.id or not args.plugin_name:
+                raise ValueError("用法：plugins enable|disable NAME [--yes]")
+            change = plugin_settings.plan(host, args.plugin_name, args.operation == "enable")
+            if change["confirm"] and not args.yes:
+                raise ValueError(change["message"] + "\n确认以上变更后加 --yes 重试。")
+            if change["changes"]:
+                from .server import create_app
+
+                # 与网页一样，先预检宿主和全部路由。登记失败不能留下使下次启动失败的配置。
+                try:
+                    candidate = create_app(cfg, state_root=args.state_dir, plugin_overrides={**values, **change["changes"]})
+                except Exception as exc:
+                    raise PluginError(f"插件设置未更新：{exc}") from exc
+                host = candidate.state.plugins
+                plugin_settings.save(path, values, change["changes"])
+            print(compact({"changes": change["changes"], "enabled": host.enabled, "settings": str(path)}))
+            return 0
         if args.command == "doctor":
             compiler = parse_host.hook_owners("doc.compile")[0]
-            return run_doctor(args, cfg, compiler, host.hook("doc.compile") is not None)
+            return run_doctor(args, cfg, compiler, host)
         if args.command == "init-config":
             return run_init_config(cfg, args)
         if args.command == "list":
@@ -329,6 +358,8 @@ def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp:
 
 def list_plugins(host, args) -> int:
     plugins = host.describe()
+    active = {p["name"] for p in plugins}
+    plugins.extend({**item, "commands": []} for item in plugin_settings.catalog(host) if item["name"] not in active)
     if args.id is not None:
         plugin = next((p for p in plugins if p["name"] == args.id), None)
         if not plugin:

@@ -1,5 +1,5 @@
-// 应用“设置”：窗口管理（mainMod）、外观（主题、字体、字号、版心）、正文显示（段落编号、“已同步”标记、图表位置）、阅读与触屏手势。
-// 都是全局偏好（记在本浏览器），作用于所有窗口；语言视图（中 / 双 / 英）在每个文档窗口的标题栏里各自选。
+// 应用“设置”：窗口管理（mainMod）、外观（主题、字体、字号、版心）、文档显示（段落编号、“已同步”标记、图表位置）、阅读与触屏手势。
+// 插件开关记在服务端，其余偏好记在本浏览器，作用于所有窗口；语言视图（中 / 双 / 英）在每个阅读窗口的标题栏里各自选。
 'use strict';
 (function () {
   const K = window.WmKeys;
@@ -21,7 +21,7 @@
   function setPref(key, value) {
     env.prefs.set(key, value);
     if (APPLY[key]) APPLY[key](value);
-    if (key === 'floats') env.emit('floats', value);   // 文档窗口按新的行顺序重画
+    if (key === 'floats') env.emit('floats', value);   // 阅读窗口按新的行顺序重画
     if (key === 'notesPlace') env.emit('notesPlace', value);
     if (key === 'wordCount') env.emit('docCounts', value);
   }
@@ -47,8 +47,8 @@
       seg('font', '字体', [['serif', '衬线'], ['sans', '无衬线']]) +
       seg('size', '字号', [['s', '小'], ['m', '中'], ['l', '大']]) +
       seg('width', '版心', [['s', '窄'], ['m', '标准'], ['l', '宽']]) + '</div>' +
-      '<h4>正文</h4><div class="group">' + check('ids', '段落编号') +
-      (has('word-count') ? check('wordCount', '正文显示字数统计') : '') +
+      '<h4>文档显示</h4><div class="group">' + check('ids', '段落编号') +
+      (has('word-count') ? check('wordCount', '显示字数统计') : '') +
       (has('sync-badges') ? check('synced', '“已同步”标记') : '') +
       seg('notesPlace', '批注位置', [['side', '旁注'], ['below', '段后']]) +
       '<p class="set-note">窄窗和触屏设备自动在段后显示批注。</p>' +
@@ -57,7 +57,7 @@
       (has('reading-progress') ? '<h4>阅读</h4><div class="group">' + check('hlUnread', '突出未读段') +
         check('autoNextUnread', '标已读后跳到下一段未读') + '</div>' : '') +
       (has('block-edit') ? '<h4>编辑</h4><div class="group">' + check('autoCompile', '保存源码后自动重编 PDF') + '</div>' : '') +
-      '<h4>触屏</h4><div class="group">' + check('swipe', '在正文上左右滑动切换中 / 双 / 英') + '</div>' +
+      '<h4>触屏</h4><div class="group">' + check('swipe', '在阅读窗口左右滑动切换中 / 双 / 英') + '</div>' +
       '</div>';
   }
 
@@ -79,9 +79,114 @@
     });
   }
 
+  // 插件设置按服务保存。服务端计算联动项，确认后再送回同一份变更说明。
+  function pluginRow(p, names) {
+    const esc = env.esc;
+    const id = p.display_name === p.name ? '' : p.name;
+    const info = p.fixed ? '服务必需' : p.requires.length ? '依赖 ' + p.requires.map((key) => names.get(key) || key).join('、') : '';
+    const detail = [id, info].filter(Boolean).join(' · ');
+    const label = id ? `${p.display_name}（${id}）` : p.display_name;
+    return `<label class="set-row plugin-row"><span><strong>${esc(p.display_name)}</strong>` +
+      (detail ? `<small>${esc(detail)}</small>` : '') +
+      `<span class="plugin-summary">${esc(p.summary)}</span></span>` +
+      `<input type="checkbox" role="switch" aria-label="${esc(label)}" data-plugin-id="${esc(p.name)}"` +
+      `${p.enabled ? ' checked' : ''}${p.fixed ? ' disabled' : ''}></label>`;
+  }
+
+  function pluginSettings(host) {
+    const general = host.body.querySelector('.settings-pane');
+    const pane = document.createElement('section');
+    pane.className = 'app-pane plugin-pane';
+    host.body.append(pane);
+    host.tools.innerHTML = '<div class="seg settings-tabs" role="group" aria-label="设置分组">' +
+      '<button type="button" data-section="general">常规</button><button type="button" data-section="plugins">插件</button></div>';
+    const send = (body) => env.api('plugins/settings', { method: 'POST', body });
+    let revision, busy = false;
+    function error(err) {
+      const note = pane.querySelector('[role=status]');
+      note.innerHTML = `<span class="warn">${env.esc(err.message)}</span> <button type="button" class="link">重新加载</button>`;
+      note.querySelector('button').onclick = () => load();
+      note.scrollIntoView({ block: 'nearest' });
+    }
+    async function load(top = 0) {
+      pane.innerHTML = '<p role="status" class="set-note">正在读取插件…</p>';
+      try {
+        const data = await send({});
+        revision = data.revision;
+        const names = new Map(data.plugins.map((p) => [p.name, p.display_name]));
+        const groups = [['可选插件', 'optional'], ['第三方插件', 'external'], ['基础插件', 'base']];
+        pane.innerHTML = '<p role="status" class="set-note">开关适用于此服务的所有论文，保存后页面会自动刷新。</p>' +
+          groups.map(([title, group]) => {
+            const rows = data.plugins.filter((p) => p.group === group);
+            if (!rows.length) return '';
+            const hint = group === 'external' ? '<p class="set-note">点选开启会导入本机模块以读取权限，请只选择可信插件。</p>' : '';
+            return `<h4>${title}</h4>${hint}<div class="group">${rows.map((p) => pluginRow(p, names)).join('')}</div>`;
+          }).join('');
+        host.body.scrollTop = top;
+      } catch (err) { error(err); }
+    }
+    pane.addEventListener('change', async (ev) => {
+      const input = ev.target;
+      const name = input.dataset.pluginId;
+      if (!name) return;
+      const enabled = input.checked;
+      input.checked = !enabled;
+      if (busy) return;
+      if (hasDraft()) { env.toast('请先保存或取消未完成的编辑，再切换插件。', true); return; }
+      busy = true;
+      pane.setAttribute('aria-busy', 'true');
+      try {
+        const body = { name, enabled, revision };
+        let result = await send(body);
+        if (result.confirmation) {
+          if (!confirm(result.confirmation + '\n\n确认更改并刷新页面？')) return;
+          result = await send({ ...body, confirmation: result.confirmation });
+          if (result.confirmation) throw new Error('权限发生变化，请重新核对。');
+        }
+        refresh(result.enabled);
+      } catch (err) { error(err); }
+      finally {
+        busy = false;
+        pane.removeAttribute('aria-busy');
+      }
+    });
+    function select(plugins, top = 0) {
+      general.hidden = plugins;
+      pane.hidden = !plugins;
+      host.body.scrollTop = 0;
+      for (const b of host.tools.querySelectorAll('[data-section]')) {
+        b.setAttribute('aria-pressed', String((b.dataset.section === 'plugins') === plugins));
+      }
+      if (plugins && !pane.childNodes.length) load(top);
+      host.save();
+    }
+    host.tools.addEventListener('click', (ev) => {
+      if (ev.target.dataset.section) select(ev.target.dataset.section === 'plugins');
+    });
+    select(!!host.state.plugins, host.state.top);
+    return { serialize: () => pane.hidden ? {} : { plugins: true, top: host.body.scrollTop } };
+  }
+
+  // 其他标签页或 CLI 也能改插件。编辑中保留原页面，待用户保存或取消后再刷新。
+  function hasDraft() {
+    return env.windows().some(({ inst }) => inst.dirty?.()) ||
+      [...document.querySelectorAll('textarea:not([readonly])')].some((el) => el.value !== el.defaultValue);
+  }
+  let refreshing = false;
+  function refresh(enabled) {
+    if (refreshing || enabled.join(' ') === [...env.plugins].join(' ')) return;
+    refreshing = true;
+    if (!hasDraft()) { location.reload(); return; }
+    env.toast('插件已变更。请先保存或取消编辑，完成后页面将自动刷新。', true);
+    const timer = setInterval(() => {
+      if (!hasDraft()) { clearInterval(timer); location.reload(); }
+    }, 1000);
+  }
+  env.on('plugins', refresh);
+
   window.Tiling.app('settings', {
     label: '设置',
-    launchItems: () => [{ label: '设置', hint: 'mainMod、主题、字体、字号、版心、正文显示、阅读', state: {}, single: true }],
+    launchItems: () => [{ hint: 'mainMod、主题、字体、字号、版心、文档显示、阅读、插件', state: {}, single: true }],
     create(host) {
       host.body.innerHTML = paneHtml(K.isMac(navigator.platform));
       const sel = host.body.querySelector('.s-mainmod');
@@ -95,7 +200,7 @@
         if (b) { window.Tiling.setTheme(b.dataset.theme); mark(b.dataset.theme); }
       });
       bindPrefs(host.body);
-      return { serialize: () => ({}) };
+      return pluginSettings(host);
     },
   });
 })();

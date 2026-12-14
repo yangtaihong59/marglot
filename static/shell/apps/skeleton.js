@@ -1,6 +1,6 @@
 // 插件 skeleton 的前端：应用“骨架”（三个视图：主旨 = 作者的 story.md，可新建和编辑；文本 = 全文主张 → 节 → 段 → 句逐级折叠；
-// 导图 = 同一棵树画成横向思维导图。文本与导图共用盲读对照与问题筛选。跟随焦点文档窗口，点段跳到正文）
-// 与文档扩展（段头的段作用徽标；段首一行淡色的骨架主张 = 页边对照，可在正文 ⋯ 的“显示”组关闭，点它跳到骨架该段）。
+// 导图 = 同一棵树画成横向思维导图。文本与导图共用盲读对照与问题筛选。跟随焦点阅读窗口，点段跳到正文）
+// 与文档扩展（段头的段作用徽标；段首一行淡色的骨架主张 = 页边对照，可在阅读 ⋯ 的“显示”组关闭，点它跳到骨架该段）。
 // 数据：skeleton 提供骨架视图，skeleton/story 提供主旨文件的读取与编辑。
 'use strict';
 (function () {
@@ -123,7 +123,7 @@
   window.Tiling.app('skeleton', {
     label: '骨架',
     plugin: 'skeleton',
-    launchItems: () => [{ label: '骨架', hint: '论证骨架，跟随焦点文档窗口', state: {}, single: true }],
+    launchItems: () => [{ hint: '论证骨架，跟随焦点阅读窗口', state: {}, single: true }],
     create: (host) => skeletonWindow(host),
   });
 
@@ -246,8 +246,7 @@
         clearStory();
         legend.replaceChildren();
         host.tools.replaceChildren();
-        host.setTitle('骨架');
-        host.setSub(src?.doc || '');
+        host.setObject('');
         app.classList.remove('is-mind');
         tree.hidden = false;
         tree.innerHTML = src ? '<p class="muted" role="status">正在载入骨架…</p>' : '<p class="muted">先在这个工作区打开一篇论文。</p>';
@@ -257,6 +256,10 @@
         mindView = null;
       }
       const { pid, doc } = src;
+      // 切换时阅读窗口可能还在加载新文档，按 ID 从共享清单取展示名。
+      env.docsOf(pid).catch(() => []).then((docs) => {
+        if (id === loadId) host.setObject(docs.find((d) => d.id === doc)?.name || '');
+      });
       // 各自到达就更新本次请求的视图。主旨晚到时不重画树，保留折叠和阅读位置。
       const main = fetchSkeleton(pid, doc);
       env.api(storyPath(src)).catch((err) => ({ error: err.message })).then((result) => {
@@ -352,7 +355,6 @@
     function renderTools() {
       const hasTree = !!data.skeleton;
       const viewingStory = !hasTree || tab === 'story';
-      host.setTitle(hasTree ? '骨架' : '主旨');
       const tabs = hasTree ? '<span class="seg skel-tabs" role="group" aria-label="视图">' +
         TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}` +
           (k === 'story' && storyStale() ? '<span class="skel-tab-stale" title="骨架待对齐">●</span>' : '') + '</button>').join('') + '</span>' : '';
@@ -782,11 +784,11 @@
       if (el) flashIn(el);
     }
 
-    // 点段 / 句：跳到焦点文档窗口里的该段并闪烁（没有文档窗口时打开正文）
+    // 点段 / 句：跳到焦点阅读窗口里的该段并闪烁（没有阅读窗口时打开正文）
     function jump(pid) {
       if (!src.win || !env.isVisible(src.win.id)) { env.showDoc(src.pid, src.doc, 'p-' + pid); return; }
       let el = src.win.rowElOf(pid);
-      if (!el) { env.toast(`正文当前视图里没有段落 ${pid}`); return; }
+      if (!el) { env.toast(`阅读窗口当前视图里没有段落 ${pid}`); return; }
       if (el.hidden || !el.offsetParent) el = src.win.reveal(el) || el;
       src.win.scrollTo(el);
       src.win.flash(el);

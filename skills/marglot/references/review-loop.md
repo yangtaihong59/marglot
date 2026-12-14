@@ -14,7 +14,7 @@ python -m marglot note show --paper P --id ID
 
 例如 `note list` → `note list --round 1` → `note show --id 2`。MCP 从 `note(action="list",paper="my-paper")` 开始，依次回放两次 nextSteps。默认优先最近提交的匹配轮，没有则看当前轮。追问按所在轮和 parent_id 找整串。
 
-未指定轮次或选 all 时，筛选只返回命中轮，默认目录含空轮、轮号倒序。`doc_counts` 是全库统计，`open_count` 含 open 追问与待确认项。网页 pending 只数已提交且无需等作者确认的 open 根串。`round list --round N` 查看单轮备注和快照。待确认事项先用 `note list --para P` 选轮核对已有串，需要时才署名新建，按返回 ID 核对并开批注框。
+未指定轮次或选 all 时，筛选只返回命中轮，默认目录含空轮、轮号倒序。`doc_counts` 是全库统计，`open_count` 含 open 追问与待确认项。网页 pending 只数已提交且无需等作者确认的 open 根串。`round list --round N` 查看单轮备注和快照。待确认事项先用 `note list --para P` 选轮核对已有串，需要时才署名新建，按返回 ID 核对并开批注列表。
 
 已读用 `reads list --doc main` → `reads list --para rel-01` 核对时间和版本。mark/unmark 后只读复核，MCP 的 paras 为数组。
 
@@ -45,7 +45,7 @@ python -m marglot note show --paper P --id ID
    python -m marglot rebuild --all-papers                   # 全部论文
    ```
 
-   `--doc supp` 选文档，`--base <ref>` 指定对比基准，`--json` 输出统计，编译需启用 `builds` 插件。
+   `--doc supp` 选文档，`--base <ref>` 指定对比基准，`--json` 输出统计，`builds` 默认启用，编译前核对论文的 `build` 命令。
 
 4. **解析问题自查**：照 `render-tuning.md` 看 `rebuild` 打印的统计，有未识别宏、未解析引用、降级表格、虚线编号就先处理。
 
@@ -67,7 +67,7 @@ python -m marglot note show --paper P --id ID
 
    批量先校验全部条目，任何一条不合法整批不写。回复后，批注从 `open`（待处理）变为 `replied`（待确认）。未采纳时写清理由，单条加 `--declined`，批量在对应条目写 `"declined": true`。网页和 Markdown 会在回复旁标注“未采纳”。
 
-6. **打开批注框**给用户看：`python -m marglot ui open --app notes --round N --status replied`（见 `ui.md`）。
+6. **打开批注列表**给用户看：`python -m marglot ui open --app notes --round N --status replied`（见 `ui.md`）。
 
 刚回复不提炼写作倾向。作者接受或追问再改后，复盘相关轮次，或按明确要求单独整理。先提议，获授权才写回，见 `style.md`。
 

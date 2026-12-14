@@ -1,6 +1,6 @@
 # Marglot 插件作者指南
 
-Marglot 的核心只管论文与文档注册、段落模型与中英对齐、批注存储合同、HTTP 与事件总线、插件加载。其余功能，包括 LaTeX 解析、KaTeX、diff、同步、导出、构建、页数、证据、目录、批注总览、阅读进度和草稿，都是插件。内置插件与第三方插件用的是同一套接口。
+Marglot 的核心只管论文与文档注册、段落模型与中英对齐、批注存储合同、HTTP 与事件总线、插件加载。其余功能，包括 LaTeX 解析、KaTeX、diff、同步、导出、构建、页数、证据、目录、批注列表、阅读进度和草稿，都是插件。内置插件与第三方插件用的是同一套接口。
 
 **命令行与 MCP 皆可**：网页能做的事，命令行和 MCP 都能做。插件用 `ctx.add_command` 登记的命令行子命令自动也是 MCP 工具（`python -m marglot mcp`），插件作者不用写任何 MCP 代码。
 
@@ -22,8 +22,9 @@ PLUGIN = Plugin(name="hello", version="0.1", summary="示例", setup=setup, defa
 ```
 
 - `name` 须匹配 `^[a-z][a-z0-9-]{0,39}$`。它同时用作 `config.toml` 的配置命名空间（`[plugins.hello]`）和前端插件名。
+- `display_name` 是设置里显示的中文短名，例如“中英同步”。省略时显示 `name`。未加载的第三方插件先显示入口标识。
 - `requires`：依赖的插件名。被启用插件的依赖如果没有启用，服务启动时直接报错，不会隐式拉起依赖。
-- `default`：配置里没有提到这个插件时是否启用。第三方插件一律写 `False`。
+- `default`：是否属于基础插件。可选插件由预设或 `enable` 决定。第三方插件一律写 `False`。
 - `capabilities`：声明插件会写哪里、执行哪些外部命令。`exec:` 开头的项会被**强制执行**，见第 4 节。
 - `essential`：必须启用（`disable` 时启动报错），访问守卫链的第一个守卫只能来自这类插件。只有内置插件可以声明；经 entry points 加载的插件声明了会被拒绝。
 - `setup(ctx)` 只做登记，不做 I/O。
@@ -37,7 +38,7 @@ PLUGIN = Plugin(name="hello", version="0.1", summary="示例", setup=setup, defa
 hello = "marglot_hello:PLUGIN"
 ```
 
-entry point 的名字必须等于 `Plugin.name`。安装以后，还要在 `config.toml` 里**点名**才会加载：
+entry point 的名字必须等于 `Plugin.name`。安装后可从设置 → 插件开启，也可以在主配置里指定。打开列表只读取发行包简介，用户选择开启时会导入模块来读取依赖和权限，确认后才登记路由。热切换会重建宿主，`setup` 应能在新宿主上重复登记。
 
 ```toml
 [plugins]
@@ -46,9 +47,9 @@ enable = ["hello"]
 greeting = "你好"
 ```
 
-没有点名的已安装包不会被 import。Marglot 不扫描目录，也不按配置里的字符串动态 import。示例见 `examples/marglot-hello/`。
+打开列表不会导入插件模块。Marglot 不扫描目录，也不按配置里的字符串动态 import。示例见 `examples/marglot-hello/`。
 
-命令行先读 `--config`（子命令前后都可以写，也接受 `--config=…`），再按那份配置构建解析器，所以只在某份配置里点名的插件，它的子命令在 `--config` 指向这份配置时可用；显式给的配置读不到时直接报错。
+命令行先读 `--config`（子命令前后都可以写，也接受 `--config=…`），叠加网页或 CLI 保存的开关后构建解析器，第三方插件的子命令在实际启用后可用。显式给的配置读不到时直接报错。
 
 ## 3. 扩展点
 
@@ -72,7 +73,7 @@ greeting = "你好"
 | `doc.source` (one) | `(pipe, provider|None, lang) -> env` | 文档源 |
 | `doc.render` (one) | `(pipe, env, lang, assets, base=False) -> Rendered` | 渲染。合同见 `marglot/model.py`：`items`（`Item` 列表）、`title`、`aux_info`、`stats()`、`bib_tables(lang)`、`classify(zh, en) -> (kind, wide)`、`differ`（`same`、`whole`、`html`）；源环境须有 `files` 与 `warnings` |
 | `doc.assets` (one) | `(pipe, envs) -> assets|None` | 渲染前准备图片等资源；插件跨构建的状态放在 `pipe.ext[<插件名>]`（即 `PaperState.ext`） |
-| `doc.sync` (one) | `(pipe) -> {check, per_id, global, header}` | 中英同步状态 |
+| `doc.sync` (one) | `(pipe) -> {check, per_id, global, header}` 或 `None` | 中英同步状态，跳过检查时返回 `None` |
 | `doc.base` (one) | `(pipe) -> {name, commit, note, error, rendered}` | 对比基准；`pipe.render_at(provider)` 用同一组插件渲染另一个版本 |
 | `doc.rows` (many) | `(pipe, rows, item_of) -> (rows, warnings)` | 行变换 |
 | `doc.finish` (many) | `(pipe, envs, payload) -> None` | 给 `/document` 响应补字段（按插件顺序排在核心字段 `bib` 之后、`sync_global` 之前） |
@@ -105,18 +106,18 @@ greeting = "你好"
 window.Tiling.app('hello', {
   label: '你好',
   plugin: 'hello',
-  launchItems: (env) => [{ label: '你好', hint: '示例', state: {}, single: true }],
+  launchItems: (env) => [{ hint: '示例', state: {}, single: true }],
   create(host) {                         // 每个窗口一次；host.body 是内容容器，host.env 是共享服务
     host.body.innerHTML = '<div class="app-pane">…</div>';
     return { serialize: () => ({}), keys: { KeyX: () => {} } };
   },
 });
 
-// 文档扩展：名字即插件名，插件未启用时不加载。无状态的直接给钩子，各文档窗口共用：
+// 文档扩展：名字即插件名，插件未启用时不加载。无状态的直接给钩子，各阅读窗口共用：
 window.Tiling.docExt('hello', {
   rowBadges: (row, view) => '<span class="badge">…</span>',   // 段头徽标；另有 rowPrefix、rowActions、foldMarks、math
 });
-// 需要窗口状态时写成部件：attach(win) 每个文档窗口调用一次，返回的对象就是这个窗口里的扩展
+// 需要窗口状态时写成部件：attach(win) 每个阅读窗口调用一次，返回的对象就是这个窗口里的扩展
 window.Tiling.docExt('hello-x', {
   attach(win) {
     return {
@@ -135,7 +136,7 @@ window.Tiling.docExt('hello-x', {
 与共享服务 `env`（`api`、`prefs`、`review(pid)`、`on / emit`、`focusedDoc`、`showDoc`、`showApp`、`toast`、`tooltip` 等）见
 `static/DESIGN.md` 第 4 节。同一钩子按插件顺序（服务端的依赖顺序）调用。
 
-正文扩展通过 `displayOptions() → { order, html, bind(el) }` 把控件放进 ⋯ 下节的“显示”组，绑定事件时只查找传入的 `el`。隐藏段落的条件交给 `filters`，由“筛选”组统一处理标签和清除。其他应用用 `menuItems()` 提供本窗命令和配置，见 `static/DESIGN.md` 第 5.4 节。
+阅读窗口的文档扩展通过 `displayOptions() → { order, html, bind(el) }` 把控件放进 ⋯ 下节的“显示”组，绑定事件时只查找传入的 `el`。隐藏段落的条件交给 `filters`，由“筛选”组统一处理标签和清除。其他应用用 `menuItems()` 提供本窗命令和配置，见 `static/DESIGN.md` 第 5.4 节。
 
 插件状态存在 localStorage 时，键名用 `paper-review:plugin:<名字>:<键>`（`env.prefs` 已带 `paper-review:` 前缀）。
 
@@ -148,11 +149,15 @@ window.Tiling.docExt('hello-x', {
 
 ## 7. 默认集合
 
-公开版默认关闭这几个插件：`builds`（会执行稿件仓里声明的命令）、`zh-en-sync` 与它的页面徽标 `sync-badges`（依赖外部同步约定）、`evidence` 和 `evidence-ui`（依赖本地 PDF 与证据库）、`round-events`（统筹守望专用）、`block-edit`（改写源码）、`style-memory`（写入论文和全局倾向）。需要的话在 `[plugins] enable` 里列出来。默认启用的只读插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
+`Plugin.default` 标记基础插件。省略 `[plugins] enable` 时，组合根 `PRESETS["default"]` 在基础插件上加开 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`、`style-memory`。显式 `enable` 只加开列出的插件，`minimal` 写入 `enable = []`。设置 → 插件与 `marglot plugins enable/disable` 共用独立覆盖文件，优先于主配置。仅使用手写列表时要关闭某项，直接移除该项。省略列表时可以用 `disable` 关闭指定插件。两种方式都要同时处理依赖。
+
+`builds` 仅执行论文清单里声明的编译命令。`block-edit` 保存时会写回原 `.tex`，有编译命令时默认自动重编。双语稿默认使用随包脚本，单语稿不运行检查、不显示同步徽标。
+
+默认启用的只读插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
 
 ## 让命令加入 MCP 领域
 
-在 `setup(ctx)` 中登记，完整示例见 `examples/marglot-hello`。第三方插件需安装并在 `[plugins].enable` 点名。
+在 `setup(ctx)` 中登记，完整示例见 `examples/marglot-hello`。第三方插件需在本机安装并启用。
 
 ```python
 from marglot.plugins import McpAction

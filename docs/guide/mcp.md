@@ -2,7 +2,9 @@
 
 `system(action="plugins")` → 加 `id` 查单插件及其权限和外部命令。`paper(action="rebuild",paper=P,json=true)` 每文档一行，从 `cache.stats`、`cache.document`、`cache.report` 分别读取统计、文档、含编译和插件字段的回执。
 
-Marglot 的一条设计原则：**网页能做的事，命令行和 MCP 都能做**。读批注、写批注、追问与接受、提交一轮、导出、回复、重建、标已读，以及遥控已打开的页面（开窗、跳到某一句并高亮、切工作区），既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
+读批注、写批注、追问与接受、提交一轮、导出、回复、重建、标已读，以及遥控已打开的页面（开窗、跳到某一句并高亮、切工作区），既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
+
+插件管理只提供查询。修改开关可能让服务执行新命令或写入源码，请由用户在设置或本机命令行操作。MCP 的工具清单在进程启动时生成，变更第三方命令后需重新连接 MCP 服务。
 
 启动 `python -m marglot mcp` 时，Marglot 读取核心命令和已启用插件的命令，按领域生成工具。每个工具用 `action` 选择命令，用 `help` 查询单个动作的参数。插件可以沿用默认映射，也可以[指定领域、动作与指引](../plugins/authoring)。
 
@@ -51,7 +53,7 @@ env = { PYTHONPATH = "/path/to/marglot" }
 ## 命令与工具
 
 升级后更新客户端白名单、提示模板、skill 和结果解析器，再重连刷新清单。旧名称没有别名。
-author 预设有 9 个领域、66 个业务动作，basic 少 evidence 和 style。CLI 仍用原命令。
+`default` 预设有 9 个领域、66 个业务动作，`minimal` 少 evidence 和 style。CLI 仍用原命令。
 
 | 旧 MCP 名 | 领域 | action |
 |---|---|---|
@@ -83,7 +85,7 @@ author 预设有 9 个领域、66 个业务动作，basic 少 evidence 和 style
 
 ## 写作倾向 {#style}
 
-`author` 启用 `style-memory`。写法只管表达，事实、作者当前要求和明确规则优先。先读论文层，再读全局层，冲突按论文执行。同文只提醒一次。全局跟随运行账号，跨仓库使用。Marglot 不自动提炼批注。
+`default` 启用 `style-memory`。写法只管表达，事实、作者当前要求和明确规则优先。先读论文层，再读全局层，冲突按论文执行。同文只提醒一次。全局跟随运行账号，跨仓库使用。Marglot 不自动提炼批注。
 
 ```bash
 python -m marglot mcp --paper P
@@ -152,14 +154,17 @@ code = "/path/to/code"
 窗口、工作区、跳转与高亮只存在浏览器里。`ui` 命令经运行中的服务把指令推给已打开的页面（服务端到页面用 SSE），页面执行完应答，命令打印结果 JSON。
 服务要先在跑（`marglot serve`；`ui` 命令按各论文状态目录里的 `server.json` 找到它，`--state-dir` 要与服务一致），页面要开着。
 
+`ui open --app` 和 MCP 的 `app` 都填 `ui layout` 返回的 `apps` 中的 ID。`doc`（阅读）、`notes`（批注列表）、`help`（帮助）等 ID 保持不变，中文名只用于显示。例如 `ui(action="open", app="notes")` 打开“批注列表”。
+
 ```bash
 python -m marglot ui clients                       # 已连接的页面，最近活跃的在前
 python -m marglot ui layout                        # 默认发给最近活跃的页面；--client p3k9x2 指定
 python -m marglot ui open --app pdf                # 在焦点窗口旁开 PDF
-python -m marglot ui open --app doc --paper my-paper --doc supp --lang en
+python -m marglot ui open --app doc --paper my-paper --doc supp --lang en  # 阅读 · 补充材料
+python -m marglot ui open --app help               # 帮助
 python -m marglot ui goto --paper my-paper --para intro-03 --quote "本文提出" --pdf
 python -m marglot ui goto --paper my-paper --para intro-03 --sentence 2 --lang en
-python -m marglot ui workspace 2 --paper other     # 切到工作区 2 并绑定论文（空工作区开左目录、右正文）
+python -m marglot ui workspace 2 --paper other       # 切到工作区 2 并绑定论文（空工作区开左目录、右阅读）
 python -m marglot ui view --window w1 both         # 中英双栏
 python -m marglot ui focus --window w3
 python -m marglot ui close --window w3
@@ -170,7 +175,7 @@ python -m marglot ui close-workspace 2             # 关掉工作区 2 的全部
 经 MCP 调用时参数名同上（`ui(action="goto")` 的 `paper`、`para`、`quote`、`pdf`……）。
 
 - 不给 `client` 时发给最近活跃（键盘、鼠标、切回标签页）的页面；没有页面连接时报“没有已连接的页面”。
-- 默认等页面 5 秒（`--timeout` 可改），超时报错；页面执行失败（没有这个段落、不是文档窗口）时退出码 2，带页面给的原因。
+- 默认等页面 5 秒（`--timeout` 可改），超时报错；页面执行失败（没有这个段落、不是阅读窗口）时退出码 2，带页面给的原因。
 - 指令只有上表这几种，页面只按白名单执行、不执行任意代码；接口与别的写接口一样只接受本机（见[安全与访问](./security)）。
 
 ## 安全

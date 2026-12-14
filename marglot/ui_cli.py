@@ -48,14 +48,14 @@ def add_ui(sub, add_common) -> None:
     add_common(actions.add_parser("clients", help="已连接的页面：编号、最近活跃时间、当前工作区、设备形态"))
     _leaf(actions, "layout", "读取页面当前的布局（工作区、窗口、应用、各窗口的论文 / 文档 / 视图、焦点）", add_common)
     p = _leaf(actions, "open", "打开窗口（与启动器相同：在焦点窗口处 dwindle 切分）", add_common)
-    p.add_argument("--app", required=True, help="应用名，如 doc、pdf（可用的见 ui layout 输出的 apps）")
+    p.add_argument("--app", required=True, help="应用 ID，如 doc（阅读）、notes（批注列表）、help（帮助）、pdf（PDF）。可用 ID 见 ui layout 的 apps")
     p.add_argument("--paper", default=None, help="论文（默认当前工作区的论文）")
-    p.add_argument("--doc", default=None, help="文档 id（文档窗口默认 main）")
-    p.add_argument("--lang", default=None, choices=("zh", "en"), help="语言：文档窗口的单语视图、PDF 的语言")
+    p.add_argument("--doc", default=None, help="文档 id（阅读窗口默认 main）")
+    p.add_argument("--lang", default=None, choices=("zh", "en"), help="语言：阅读窗口的单语视图、PDF 的语言")
     p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="先切到工作区 N")
-    p.add_argument("--round", default=None, help="批注窗口的轮次筛选：focus（本轮 + 待处理）、cur、all 或轮次号，如 28")
+    p.add_argument("--round", default=None, help="批注列表窗口的轮次筛选：focus（本轮 + 待处理）、cur、all 或轮次号，如 28")
     p.add_argument("--status", default=None, choices=(*storemod.STATUSES, "any"),
-                   help="批注窗口的状态筛选（any = 全部状态）")
+                   help="批注列表窗口的状态筛选（any = 全部状态）")
     p = _leaf(actions, "goto", "跳到段落或句子，高亮这一句与另一种语言里的对应句", add_common)
     p.add_argument("--paper", required=True, help="论文（编号、目录名或路径）")
     p.add_argument("--doc", default="main", help="文档 id（默认 main）")
@@ -72,7 +72,7 @@ def add_ui(sub, add_common) -> None:
     p.add_argument("n", type=int, choices=range(1, 10), help="工作区 1–9")
     for name, text in (("focus", "聚焦窗口（在别的工作区时先切过去）"), ("close", "关闭窗口")):
         _leaf(actions, name, text, add_common).add_argument("--window", required=True, help="窗口编号，如 w3（ui layout 列出）")
-    p = _leaf(actions, "view", "文档窗口的视图：中文、中英双栏、英文", add_common)
+    p = _leaf(actions, "view", "阅读窗口的视图：中文、中英双栏、英文", add_common)
     p.add_argument("--window", required=True, help="窗口编号")
     p.add_argument("view", choices=("zh", "both", "en"))
 

@@ -77,7 +77,7 @@ def test_toc_follows_view_language_and_dual_subtitles(live_url, browser):
 
 
 def test_toc_single_side_and_cross_language_jump(live_url, browser):
-    """点条目在文档窗口里跳到该标题所在的行（看不见时跳到本节第一行看得见的内容），当前节高亮。"""
+    """点条目在阅读窗口里跳到该标题所在的行（看不见时跳到本节第一行看得见的内容），当前节高亮。"""
     ctx, page, errors = open_shell(browser, live_url)
     open_app(page, "目录")
     page.wait_for_selector(f"{TOC} a[data-k]")
@@ -113,7 +113,7 @@ def test_toc_single_side_and_cross_language_jump(live_url, browser):
 
 def test_toc_unread_and_note_counts_and_open_beside(live_url, browser):
     """目录的未读数与“改 n / 注 n”：标已读后本节未读减一，
-    新批注后本节“注 n”加一。工作区没有文档窗口时目录显示本论文正文，点条目在旁边新开正文窗口并跳到该节。"""
+    新批注后本节“注 n”加一。工作区没有阅读窗口时目录显示本论文正文，点条目在旁边新开阅读窗口并跳到该节。"""
     ctx, page, errors = open_shell(browser, live_url)
     set_view(page, "zh")
     open_app(page, "目录")
@@ -143,11 +143,11 @@ def test_toc_unread_and_note_counts_and_open_beside(live_url, browser):
     assert notes() == f"注 {n + 1}"
     assert page.locator(f"{TOC} .cnt-chg").count() > 0, "本轮改过的段落数"
 
-    # 关掉文档窗口：目录改为本论文正文；点条目在旁边新开正文窗口并跳到该节
+    # 关掉阅读窗口：目录改为本论文正文；点条目在旁边新开阅读窗口并跳到该节
     page.click(f"{W1} .win-title")
     page.keyboard.press("Alt+KeyQ")
     page.wait_for_selector(W1, state="detached")
-    wait_until(page, "[...document.querySelectorAll('.win-title')].some((t) => t.textContent.includes('目录（正文）'))")
+    wait_until(page, "[...document.querySelectorAll('.win')].some(w => Tiling.windowTitle(w) === '目录 · 正文')")
     page.locator(f"{TOC} a.lvl-section").nth(2).click()
     page.wait_for_selector(".win .doc-root > .row.flash")
     assert page.locator(".win .doc-root").count() == 1
@@ -158,10 +158,10 @@ def test_toc_unread_and_note_counts_and_open_beside(live_url, browser):
 # ---------------------------------------------------------------- 批注列表
 
 def test_notes_list_jumps_to_window_and_paragraph(live_url, browser):
-    """应用“批注”：本论文全部批注按文档分组，点一条在文档窗口里跳到该段并聚焦卡片；按轮次 / 状态筛选。"""
+    """应用“批注列表”：本论文全部批注按文档分组，点一条在阅读窗口里跳到该段并聚焦卡片；按轮次 / 状态筛选。"""
     post_note(live_url, para_id="intro-03", lang="zh", category="措辞", text="批注列表跳转用")
     ctx, page, errors = open_shell(browser, live_url)
-    open_app(page, "批注")
+    open_app(page, "批注列表")
     item = '.win .notes-pane .nl-item:has-text("批注列表跳转用")'
     page.wait_for_selector(item)
     assert "条" in page.inner_text(".win-tools .nl-count")
@@ -279,7 +279,7 @@ def test_pages_chip_and_docs_window(live_url, browser):
     page.click(f"{pane} .doc-item.current [data-act=rebuild]")
     page.wait_for_selector(f"{pane} [data-act=rebuild][disabled]", state="detached")
     wait_until(page, f"document.querySelectorAll('{W1} .row').length > 10")
-    assert loads, "重新解析后文档窗口重载"
+    assert loads, "重新解析后阅读窗口重载"
     assert errors == []
     ctx.close()
 
@@ -331,7 +331,7 @@ def test_docs_list_and_declaration(multi, browser):
 # 插件关闭后启动器里没有的应用、页面上没有的元素（打开时都有）。
 GONE = {
     "toc": {"apps": ["目录"]},
-    "rail": {"apps": ["批注"]},
+    "rail": {"apps": ["批注列表"]},
     "pdf-view": {"apps": ["PDF"]},
     "evidence-ui": {"apps": ["证据"], "sels": [f"{W1} .ev-badge"]},
     "pages": {"sels": ["#pages-chip:not([hidden])"]},
@@ -378,7 +378,7 @@ def test_notes_loading_error_retry(live_url, browser):
     route = "**/api/papers/*/annotations"
     page.route(route, lambda r: r.fulfill(status=503, json={"detail": "批注暂不可用"}))
     page.reload(wait_until="networkidle")
-    open_app(page, "批注")
+    open_app(page, "批注列表")
     page.select_option(".nl-round", "all")
     page.wait_for_selector('.nl-list [role=alert]:has-text("批注暂不可用")')
     assert not page.inner_text(".nl-count") and "没有符合" not in page.inner_text(".nl-list")

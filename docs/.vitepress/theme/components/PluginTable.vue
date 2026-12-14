@@ -5,7 +5,7 @@ import { inlineCode } from './inline'
 const defaults: Record<string, string> = {
   required: '必须启用',
   on: '启用',
-  'public-off': '公开版关闭',
+  optional: '启用（最小预设关闭）',
 }
 const groups = pluginGroups.map((g) => ({ ...g, items: plugins.filter((p) => p.group === g.id) }))
 </script>
@@ -26,7 +26,7 @@ const groups = pluginGroups.map((g) => ({ ...g, items: plugins.filter((p) => p.g
             <span class="mg-req">接入 <code v-for="h in p.hooks" :key="h" class="mg-hook">{{ h }}</code></span>
             <span v-if="p.requires" class="mg-req">依赖 <code v-for="r in p.requires" :key="r">{{ r }}</code></span>
           </td>
-          <td :class="{ 'mg-off': p.default === 'public-off' }">{{ defaults[p.default] }}</td>
+          <td>{{ defaults[p.default] }}</td>
         </tr>
       </tbody>
     </table>

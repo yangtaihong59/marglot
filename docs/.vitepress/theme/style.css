@@ -31,13 +31,6 @@
   font-family: var(--mg-f-display);
   font-weight: 900;
 }
-.vp-doc .mg-off {
-  color: var(--vp-c-text-2);
-  font-weight: 600;
-  font-size: 0.85em;
-  white-space: nowrap;
-}
-
 /* ---------- 首页（frontmatter pageClass: mg-home） ---------- */
 
 /* Hero：居中，名字用衬线，名字里的“朱批”用朱砂色 */

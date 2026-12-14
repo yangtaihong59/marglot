@@ -4,7 +4,7 @@
 - 只监听回环地址（127.0.0.1 / localhost / ::1），远程查看用 SSH 端口转发；
 - 校验 Host 头只能是回环名，防 DNS 重绑定；写操作要求自定义请求头 X-Paper-Review，防跨站请求；
 - 论文只来自 config.toml 白名单；不接受任意文件路径；
-- 稿件源文件、构建产物、Git 只读；核心只写批注库与 paper-session/review/；插件的写入范围见各自的 capabilities。
+- 插件开关单独写入用户配置目录，要求回环 Host 与同源 Origin。插件的写入范围见各自的 capabilities。
 
 核心只挂核心路由（论文、文档、批注、已读、轮次、插件清单、界面遥控 /api/ui/…，见 remote.py）；其余路由、守卫、存储都由插件经钩子提供，
 核心不按名字认插件。
@@ -12,8 +12,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
+import secrets
 import threading
 from pathlib import Path
 
@@ -22,7 +25,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import branding, config, gitinfo, remote, tools
+from . import branding, config, gitinfo, plugin_settings, remote, tools
 from . import rounds as roundsmod
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
@@ -110,18 +113,106 @@ class Registry:
         return self.paper(pid).state_dir(self.state_root)
 
 
-def create_app(cfg: Config, default_paper: str | None = None, state_root: Path | None = None, *,
-               plugins=None, plugin_table: dict | None = None, **options) -> FastAPI:
-    """plugins：可用插件（默认内置清单 marglot.builtin.BUILTIN；测试或第三方可显式传入）；
-    plugin_table：覆盖 config.toml 的 [plugins]；其余关键字参数作为宿主运行参数（ctx.options）交给插件，
-    如命令行 serve 上插件登记的参数。"""
-    app = FastAPI(title=branding.APP_NAME, docs_url=None, redoc_url=None, openapi_url=None)
-    table = plugin_table if plugin_table is not None else cfg.extra.get("plugins", {})
-    if plugins is None:
-        from .builtin import BUILTIN
+class LiveApp:
+    """每个请求只使用一个完整的 FastAPI 实例。切换时保留 SSE 连接，旧请求由原实例完成。"""
 
-        plugins = available_plugins(BUILTIN, table)
-    host = PluginHost(plugins, table, {**options, "state_root": state_root})
+    def __init__(self, cfg, default_paper, state_root, plugins, plugin_table, overrides, options):
+        self.cfg, self.default_paper, self.state_root = cfg, default_paper, state_root
+        self.plugins, self.options = plugins, options
+        self.base = cfg.extra.get("plugins", {}) if plugin_table is None else plugin_table
+        self.path = plugin_settings.settings_path(cfg)
+        self.stamp = self.file_stamp()
+        self.values = plugin_settings.read(self.path) if overrides is None else overrides
+        self.remote = remote.Remote()
+        self.current = self.build(self.values)
+        self.revision = secrets.token_hex(12)
+
+    @property
+    def state(self):
+        return self.current.state
+
+    def build(self, values):
+        table = plugin_settings.overlay(self.base, values)
+        plugins = self.plugins
+        if plugins is None:
+            from .builtin import BUILTIN
+
+            plugins = available_plugins(BUILTIN, table)
+        return _build_app(self, plugins, table)
+
+    def activate(self, app, values):
+        self.current, self.values = app, values
+        self.revision = secrets.token_hex(12)
+        for client in self.remote.clients.values():
+            client.queue.put_nowait({"event": "plugins", "enabled": self.state.plugins.enabled})
+
+    def file_stamp(self):
+        try:
+            stat = self.path.stat()
+            return stat.st_ino, stat.st_mtime_ns, stat.st_size
+        except FileNotFoundError:
+            return None
+
+    def check_file(self):
+        # CLI 或同配置的另一个实例也可能写入。只在文件有变化时读入并尝试重建。
+        try:
+            stamp = self.file_stamp()
+            if stamp != self.stamp:
+                self.stamp = stamp
+                values = plugin_settings.read(self.path)
+                if values != self.values:
+                    self.activate(self.build(values), values)
+        except Exception:
+            logging.getLogger(__name__).exception("无法应用插件设置，保留当前实例")
+
+    async def watch(self):
+        # 页面空闲时可能只有 SSE 长连接。让 CLI 改动也能及时通知页面。
+        while True:
+            await asyncio.sleep(1)
+            if self.remote.clients:
+                self.check_file()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            watcher = asyncio.create_task(self.watch())
+            try:
+                await self.current(scope, receive, send)
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            return
+        if scope["type"] == "http" and not scope["path"].startswith("/static/"):
+            self.check_file()
+        await self.current(scope, receive, send)
+
+    def update(self, body):
+        host = self.state.plugins
+        if not body:
+            return {"revision": self.revision, "plugins": plugin_settings.catalog(host)}
+        if body.get("revision") != self.revision:
+            raise HTTPException(409, "插件设置已变化，请重新加载后再试")
+        if body.keys() - {"revision", "name", "enabled", "confirmation"}:
+            raise PluginError("只支持切换已安装的插件")
+        change = plugin_settings.plan(host, body.get("name"), body.get("enabled"))
+        if change["confirm"] and body.get("confirmation") != change["message"]:
+            return {"confirmation": change["message"]}
+        if change["changes"]:
+            candidate = self.build({**self.values, **change["changes"]})
+            values = plugin_settings.save(self.path, self.values, change["changes"])
+            self.activate(candidate, values)
+        return {"enabled": self.state.plugins.enabled, "revision": self.revision}
+
+
+def create_app(cfg: Config, default_paper: str | None = None, state_root: Path | None = None, *,
+               plugins=None, plugin_table: dict | None = None, plugin_overrides: dict | None = None, **options) -> LiveApp:
+    """构建可热切换的 ASGI 服务。plugin_table 可替换主配置，CLI 传 plugin_overrides 预检尚未落盘的选择。"""
+    return LiveApp(cfg, default_paper, state_root, plugins, plugin_table, plugin_overrides, options)
+
+
+def _build_app(live: LiveApp, plugins, table) -> FastAPI:
+    cfg, default_paper, state_root = live.cfg, live.default_paper, live.state_root
+    app = FastAPI(title=branding.APP_NAME, docs_url=None, redoc_url=None, openapi_url=None)
+    host = PluginHost(plugins, table, {**live.options, "state_root": state_root})
     check_required(host)
     guards = host.hooks("http.guard")
     registry = Registry(cfg, state_root, host)
@@ -180,8 +271,25 @@ def create_app(cfg: Config, default_paper: str | None = None, state_root: Path |
                 "declaration": paper.name + "/" + config.DECLARATION, "errors": info["errors"],
                 "orphans": orphans}
 
+    @app.post("/api/plugins/settings")
+    async def settings(request: Request) -> dict:
+        # 管理入口比一般写操作更严格。即使 ALLOWED_HOSTS 放行了反向代理也不开放。
+        origin = request.headers.get("origin")
+        if (request.url.hostname not in LOOPBACK or origin != f"{request.url.scheme}://{request.headers.get('host')}"
+                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            raise HTTPException(403, "只能从本机同源页面管理插件")
+        body = await json_body(request)
+        if app is not live.current:
+            raise HTTPException(409, "插件设置已变化，请刷新页面")
+        try:
+            return live.update(body)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(422, f"插件设置未更新：{exc}") from None
+
     host.mount(app, {"registry": registry, "get_built": get_built, "cfg": cfg})
-    app.state.remote = remote.Remote()
+    app.state.remote = live.remote
     remote.mount(app, app.state.remote, json_body)
 
     @app.get("/")
@@ -423,7 +531,7 @@ def check_host(host: str) -> str:
     return host
 
 
-def server_config(app: FastAPI, host: str, port: int):
+def server_config(app: LiveApp, host: str, port: int):
     """构造 uvicorn 配置（单独成函数，便于测试校验监听地址）。"""
     import uvicorn
 

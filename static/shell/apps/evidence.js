@@ -1,9 +1,9 @@
 // 证据与双重核实（插件 evidence-ui，后端插件 evidence 提供 /api/papers/{pid}/evidence…）。
 //   - 文档扩展 evidence-ui：正文里的主张标记（引文句内标记 + 徽标；引用编号与交叉引用编号按后端的忽略规则不算引文内容，
 //     编号漂移后仍能标出；找不到引文的主张徽标放在段头）、段落筛选“证据”、窗口键 e / Shift+E 跳到下一条 / 上一条待作者确认
-//     或有分歧的主张、顶栏“证据 n”（跟随焦点文档窗口）；点标记打开应用“证据”。
+//     或有分歧的主张、顶栏“证据 n”（跟随焦点阅读窗口）；点标记打开应用“证据”。
 //   - 应用“证据”：总览（按节或按状态分组、按状态筛选）与单条主张（原文 / 译文 / 原图 / 被引文献 / AI 与机械签名 / 作者确认）。
-//     每个工作区一个窗口，跟随焦点文档窗口的文档；点总览里的一行在文档窗口里跳到该主张并显示它。
+//     每个工作区一个窗口，跟随焦点阅读窗口的文档；点总览里的一行在阅读窗口里跳到该主张并显示它。
 'use strict';
 (function () {
   window.WmKeys.registerApp('KeyE', '下一条待确认或有分歧的证据', { plugin: 'evidence-ui' });
@@ -135,7 +135,7 @@
       }
     }
 
-    // 顶栏“证据 n”：本窗口是焦点文档窗口时由它来写（数字是待作者确认与有分歧的条数，没有时为总条数）。
+    // 顶栏“证据 n”：本窗口是焦点阅读窗口时由它来写（数字是待作者确认与有分歧的条数，没有时为总条数）。
     function updateChip() {
       const f = env.focusedDoc();
       if (!f || f.id !== win.id) return;
@@ -222,7 +222,7 @@
     };
   }
 
-  // 顶栏胶囊：打开证据总览（跟随写它的那个文档窗口）。
+  // 顶栏胶囊：打开证据总览（跟随写它的那个阅读窗口）。
   document.addEventListener('DOMContentLoaded', () => {
     const chip = document.getElementById('ev-chip');
     env.on('wm', () => { if (!env.focusedDoc()) chip.hidden = true; });
@@ -236,7 +236,7 @@
   window.Tiling.app('evidence', {
     label: '证据',
     plugin: 'evidence-ui',
-    launchItems: () => [{ label: '证据', hint: '主张、证据与核实总览', state: {}, single: true }],
+    launchItems: () => [{ hint: '主张、证据与核实总览', state: {}, single: true }],
     create: (host) => evidenceWindow(host),
   });
 
@@ -246,13 +246,14 @@
     let E = null;
     let data = null;     // 文档载入结果（按节分组用）
 
-    // 跟随：传入目标时用目标的文档，否则用焦点文档窗口的文档。
+    // 跟随：传入目标时用目标的文档，否则用焦点阅读窗口的文档。
     let request = 0;
     async function load() {
       const seq = ++request;
       E = null;
       host.tools.replaceChildren();
-      host.setTitle('证据');
+      host.setObject('');
+      host.setSub('');
       st.pid = env.paper();
       if (!st.pid) { host.body.innerHTML = '<div class="app-pane muted">先在这个工作区打开一篇论文。</div>'; return; }
       const doc = st.doc;
@@ -326,7 +327,8 @@
           `<span class="ev-meta">${g.items.length} 条${detail ? ' · ' + esc(detail) : ''}</span></th></tr>${g.items.map(rowHtml).join('')}</tbody>`;
       }
       const opts = FILTERS.filter(([v]) => v !== 'any').map(([v, name]) => `<option value="${v}"${v === ov.filter ? ' selected' : ''}>${esc(name)}</option>`).join('');
-      host.setTitle(`证据 · ${E.error ? '已载入 ' : ''}${E.claims.length} 条`);
+      host.setObject(data.document?.name || '');
+      host.setSub(`${E.error ? '已载入 ' : ''}${E.claims.length} 条`);
       host.tools.innerHTML = '<span class="seg ev-groups" role="group" aria-label="分组">' +
         ['section', 'status'].map((g) => `<button type="button" data-group="${g}" aria-pressed="${g === ov.group}">${g === 'section' ? '按节' : '按状态'}</button>`).join('') +
         `</span><select class="ev-filter" aria-label="按状态筛选">${opts}</select>` +
@@ -464,9 +466,10 @@
       const author = ck.author
         ? `<div class="ev-author-state">${verdictTag(ck.author.verdict)}<span class="ev-meta">${esc(fmtTime(ck.author.at))}</span>${ck.author.note ? `<div class="ev-reason">${esc(ck.author.note)}</div>` : ''}</div>`
         : '<div class="ev-author-state ev-meta">尚未确认当前版本</div>';
-      host.setTitle('证据');
-      host.tools.innerHTML = '<button type="button" class="link" data-act="overview" aria-label="返回证据总览">← 总览</button>' +
-        `<strong class="ev-id">${esc(claim.id)}</strong>` +
+      host.setObject('');
+      host.setSub('');
+      host.tools.innerHTML = `<strong class="ev-id win-current">${esc(claim.id)}</strong>` +
+        '<button type="button" class="link" data-act="overview" aria-label="返回证据总览">← 总览</button>' +
         `<span class="ev-decisions"><button type="button" class="btn small primary" data-act="confirm"${ck.data && (!ck.data.ok || ck.unanchored) ? ' disabled' : ''}>确认</button>` +
         '<button type="button" class="btn small" data-act="reject">有问题…</button></span>';
       return `<div class="ev-claim-pane ev-pane"><div class="ev-head"><div class="ev-title"><span>${esc(claim.type_name)}</span>` +
@@ -485,7 +488,7 @@
         '</section></div></div>';
     }
 
-    // 作者确认 / 存疑 / 撤销：写入后重取证据，文档窗口重画标记（'reload' 不丢文档缓存，只重跑各部分的载入）。
+    // 作者确认 / 存疑 / 撤销：写入后重取证据，阅读窗口重画标记（'reload' 不丢文档缓存，只重跑各部分的载入）。
     function rejectForm(show) {
       const form = host.body.querySelector('.ev-reject');
       form.hidden = !show;
@@ -516,7 +519,7 @@
       env.emit('reload', { pid, doc });
     }
 
-    // 总览里点一行：本窗口显示这条主张，文档窗口跳到它的标记。
+    // 总览里点一行：本窗口显示这条主张，阅读窗口跳到它的标记。
     function pick(id) {
       st.claim = id;
       draw();

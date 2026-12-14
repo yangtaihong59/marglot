@@ -10,7 +10,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import branding, tools
+from . import branding, plugin_settings, tools
 from . import config as configmod
 from .output import compact
 from .plugins import McpAction, PluginError, PluginHost, available_plugins
@@ -189,7 +189,7 @@ class Toolbox:
 
         self.defaults = {"config": config, "repo": repo, "state_dir": state_dir}
         self.cfg = configmod.load(config, repo)
-        table = self.cfg.extra.get("plugins", {})
+        table = plugin_settings.table_for(self.cfg)
         self.paper = self.cfg.paper(paper) if paper else None
         self.host = PluginHost(available_plugins(cli.builtin_plugins(), table), table,
                                {"state_root": state_dir, "mcp_paper": self.paper})

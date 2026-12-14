@@ -1,8 +1,8 @@
-// 应用“文档”：在窗口里读一篇登记文档（正文、补充材料、扩展结果……），中 / 双 / 英视图各窗口独立。
+// 应用“阅读”：在窗口里读一篇登记文档（正文、补充材料、扩展结果……），中 / 双 / 英视图各窗口独立。
 // 点交叉引用在旁边新开窗口显示目标（Shift 点击开浮动窗）；文献引用悬停出提示。设计见 static/DESIGN.md 第 4 节。
 // 窗口状态：{ pid, doc, view, base, anchor: { id, offset } }（base 为对比基准，空为默认；anchor 为窗口顶部那一段与滚过它的像素）。
 //
-// 一个文档窗口由几部分组成：文档扩展（katex、figures……；带 attach 的扩展每个窗口一份，如已读、改动对比）、
+// 一个阅读窗口由几部分组成：文档扩展（katex、figures……；带 attach 的扩展每个窗口一份，如已读、改动对比）、
 // 批注（DocNotes）、旁注（DocRail）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
 //   rowBadges / rowActions / headingActions / rowPrefix / foldMarks（渲染段头）、clicks（选择器 → 处理函数）、
 //   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / displayOptions（⋯ 中的筛选与显示）、afterFilter、load、rendered、viewChanged、
@@ -14,11 +14,11 @@
   const R = window.DocRender;
 
   window.Tiling.app('doc', {
-    label: '文档',
+    label: '阅读',
     paper: true,                    // 窗口属于论文：启动器按论文列条目（§2.3）
     async launchItems(env, pid) {
       const docs = await env.docsOf(pid);
-      return docs.map((d) => ({ label: d.name, hint: `${env.paperName(pid)} · ${d.kind_name}`, state: { pid, doc: d.id } }));
+      return docs.map((d) => ({ object: d.name, hint: `${env.paperName(pid)} · ${d.kind_name}`, state: { pid, doc: d.id } }));
     },
     create: (host) => docWindow(host),
   });
@@ -41,7 +41,7 @@
     const root = scroller.querySelector('.doc-root');
     const banner = scroller.querySelector('.doc-banner');
     const issuesBar = scroller.querySelector('.doc-issues');
-    host.tools.innerHTML = '<span class="picker doc-picker"><span class="picker-label"></span><select class="picker-native" aria-label="切换文档"></select></span>' +
+    host.tools.innerHTML = '<span class="picker doc-picker"><span class="picker-label win-current"></span><select class="picker-native" aria-label="切换文档"></select></span>' +
       `<div class="seg" role="group" aria-label="语言视图">${VIEWS.map(([v, t]) => `<button type="button" data-view="${v}">${t}</button>`).join('')}</div>`;
     const viewCtx = () => ({ pid: st.pid, doc: st.doc, data, view: st.view, root, scroller });
 
@@ -62,6 +62,7 @@
       scrollTo: (el, gap = 16) => goTo(el, gap),
       goTo: (el, at, smooth) => goTo(el, at, smooth),
       offsetIn: (el) => offsetIn(el),
+      keepPosition,
       renderMath: (el) => renderMath(el),
       applyFilters: () => filter.apply(),
       setFilter: (key, value) => filter.set(key, value),
@@ -73,6 +74,7 @@
     // 落地后约 1.5 s 内跟着版面变化把 el 留在原位，用户一滚动、点击或按键就停。远距离直接跳，近处可平滑滚动。
     let pinStop = null;
     function goTo(el, at, smooth = false) {
+      releasePosition();
       if (pinStop) pinStop();
       const offset = () => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
       const delta = offset() - at;
@@ -130,7 +132,8 @@
     let loadId = 0;
     async function load() {
       const request = ++loadId;
-      root.innerHTML = '<div class="loading">正在载入…</div>';
+      // 原文档重载时保留旧正文。换成短占位会让浏览器滚到 0，异步 scroll 还会清掉阅读位置。
+      if (!held) root.innerHTML = '<div class="loading">正在载入…</div>';
       try {
         const [docs, payload] = await Promise.all([env.docsOf(st.pid), env.loadDocument(st.pid, st.doc, st.base),
           ...parts.map((p) => p.load && p.load())]);
@@ -138,15 +141,13 @@
         data = ordered(payload);
         fillPicker(docs);
         const lower = host.menu?.querySelector('.menu-app');
-        if (lower && !lower.querySelector('.doc-display')) {
-          lower.querySelector('h3').textContent = host.tools.querySelector('.picker-label').textContent;
-          filter.menuSettings(lower);
-        }
+        if (lower && !lower.querySelector('.doc-display')) filter.menuSettings(lower);
         render();
         showBanner(data.header.base.note || '');
         showIssues();
       } catch (err) {
         if (request !== loadId) return;
+        releasePosition();
         root.innerHTML = `<div class="doc-error">载入失败：${env.esc(err.message)}</div>`;
       }
     }
@@ -165,7 +166,7 @@
       if (action) banner.querySelector('button').addEventListener('click', fn, { once: true });
     }
 
-    // 解析问题：渲染器没认出的环境 / 宏、降级为源码的表格（两种语言合计）。有就常驻一条提示，“定位”依次跳到正文里的淡色标记处。
+    // 解析问题：渲染器没认出的环境 / 宏、降级为源码的表格（两种语言合计）。有就常驻一条提示，“定位”依次跳到文中的淡色标记处。
     function parseIssues() {
       const render = (data.stats && data.stats.render) || {};
       const count = new Map();
@@ -183,8 +184,8 @@
       issuesBar.hidden = !list.length;
       if (!list.length) { issuesBar.innerHTML = ''; return; }
       const names = list.slice(0, 6).map(([k, n]) => `<code>${env.esc(k)}</code> ×${n}`).join('、') + (list.length > 6 ? ` 等 ${list.length} 种` : '');
-      issuesBar.innerHTML = `<span>有 LaTeX 没认出（只显示了文字，点正文里的淡色标记可指定处理方式）：${names}</span>` +
-        '<button class="btn small issue-next" type="button" title="依次跳到正文里的未识别标记">定位</button>';
+      issuesBar.innerHTML = `<span>有 LaTeX 没认出（只显示了文字，点文中的淡色标记可指定处理方式）：${names}</span>` +
+        '<button class="btn small issue-next" type="button" title="依次跳到文中的未识别标记">定位</button>';
       issuesBar.title = list.map(([k, n]) => `${k} ×${n}`).join('\n');
     }
     issuesBar.addEventListener('click', (ev) => {
@@ -200,7 +201,7 @@
       env.toast(`第 ${issueAt + 1} / ${spots.length} 处`);
     });
 
-    // 未识别标记的处理方式菜单：选好后写入这篇论文 paper-review.toml 的 [render]，服务端重新解析，这篇论文的文档窗口重载。
+    // 未识别标记的处理方式菜单：选好后写入这篇论文 paper-review.toml 的 [render]，服务端重新解析，这篇论文的阅读窗口重载。
     const RULES = [['wrap', '透明包装（只显示内容）'], ['heading', '当作标题'], ['drop', '忽略'], ['text', '只保留文字'], ['box', '带标签的框']];
     let unkMenu = null;
     const awayFromMenu = (ev) => { if (unkMenu && !unkMenu.contains(ev.target)) closeUnkMenu(); };
@@ -246,7 +247,9 @@
       watchMath();
       each('rendered');
       filter.apply();
-      if (target) { jump(target); target = null; } else restoreAnchor();
+      if (target) { jump(target); target = null; }
+      else if (held) restorePosition();
+      else restoreAnchor();
       env.emit('doc', { id: host.id, kind: 'render' });
     }
 
@@ -256,7 +259,6 @@
       sel.value = st.doc;
       const cur = docs.find((d) => d.id === st.doc);
       host.tools.querySelector('.picker-label').textContent = cur ? cur.name : st.doc;
-      host.setTitle(env.paperName(st.pid));
     }
 
     function applyView() {
@@ -289,6 +291,54 @@
     }
 
     // ---------------------------------------------------------------- 阅读位置
+    // 保存与编译可能接连重载。单独保留首次的视口坐标，不受日常 scroll 写回 st.anchor 的影响。
+    let held = null;
+    const layout = new ResizeObserver(restorePosition);
+    function releasePosition() {
+      if (!held) return;
+      layout.disconnect();
+      held.events.abort();
+      held = null;
+    }
+    function keepPosition(editing) {
+      releasePosition();
+      if (!scroller.clientHeight) return;
+      if (pinStop) pinStop();
+      const box = scroller.getBoundingClientRect();
+      const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        return r.bottom > box.top + 1 && r.top < box.bottom && r.height > 0;
+      };
+      const first = win.rowEls().find(visible);
+      const anchors = [];
+      if (editing && editing !== first && visible(editing)) anchors.push(editing);
+      if (first) anchors.push(first);
+      const events = new AbortController();
+      held = {
+        anchors: anchors.map((el) => ({ id: el.id, y: el.getBoundingClientRect().top - box.top })),
+        top: scroller.scrollTop, events,
+      };
+      // 字体、公式、图片和展开的导言可能稍后才撑高正文。用户接手后停止校正。
+      layout.observe(root);
+      layout.observe(banner);
+      layout.observe(issuesBar);
+      for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
+        scroller.addEventListener(type, releasePosition, { passive: true, capture: true, signal: events.signal });
+      }
+    }
+    function restorePosition() {
+      if (!held || !scroller.clientHeight) return;
+      let top = held.top;
+      for (const { id, y } of held.anchors) {
+        const el = root.querySelector(`:scope > .row[id="${CSS.escape(id)}"]`);
+        if (!el || !revealRow(el).offsetParent) continue;
+        // 编辑器收起后整段可能短于原先滚过的距离，此时从段首显示。
+        top = offsetIn(el) - (y + el.offsetHeight > 0 ? y : 0);
+        break;
+      }
+      scroller.scrollTop = top;
+      held.top = scroller.scrollTop;
+    }
     function topRow() {
       const y = scroller.scrollTop;
       let best = null;
@@ -316,7 +366,12 @@
       env.tooltip.hide();
       if (scrollQueued) return;
       scrollQueued = true;
-      requestAnimationFrame(() => { scrollQueued = false; saveAnchor(); env.emit('doc', { id: host.id, kind: 'scroll' }); });
+      requestAnimationFrame(() => {
+        scrollQueued = false;
+        if (held && scroller.scrollTop !== held.top) releasePosition();
+        saveAnchor();
+        env.emit('doc', { id: host.id, kind: 'scroll', restoring: !!held });
+      });
     }, { passive: true });
 
     // 跳到锚点（L-zh-… / L-en-… / 段落 id）：锚点语言跟随本窗口视图；目标在折叠的单侧段里时先展开。
@@ -427,6 +482,8 @@
     host.tools.querySelector('select').addEventListener('change', (ev) => {
       if (dirty() && !confirm('切换文档将丢失未保存的修改，仍要切换？')) { ev.target.value = st.doc; return; }
       st.doc = ev.target.value;
+      host.tools.querySelector('.picker-label').textContent = ev.target.selectedOptions[0].textContent;
+      releasePosition();
       st.anchor = null;
       env.emit('doc-select');
       host.save();
@@ -440,6 +497,7 @@
     function setView(view) {
       const mono = data && data.document && data.document.monolingual;
       if (view === st.view || (mono && view !== mono)) return;
+      releasePosition();
       saveAnchor();
       st.view = view;
       env.prefs.set('view', st.view);  // 新开的窗口沿用最近一次选的视图
@@ -453,7 +511,12 @@
 
     // 重新载入（重新解析之后、点了“稿件已更新”提示条）与改了行顺序的设置：保持阅读位置重画。
     const offs = [
-      env.on('reload', (e) => { if (e.pid === st.pid && (!e.doc || e.doc === st.doc)) { st.anchor = topAnchor() || st.anchor; load(); } }),
+      env.on('reload', (e) => {
+        if (e.pid !== st.pid || (e.doc && e.doc !== st.doc)) return;
+        if (held) restorePosition();  // 编辑器刚收起，先校正旧正文
+        else if (data) keepPosition(win.part('editingRow')?.());
+        load();
+      }),
       env.on('floats', () => { if (!data) return; st.anchor = topAnchor(); env.loadDocument(st.pid, st.doc, st.base).then((p) => { data = ordered(p); render(); }); }),
     ];
 
@@ -466,7 +529,6 @@
       },
       resized: () => { each('resized'); restoreAnchor(); },
       dirty,
-      menuTitle: () => host.tools.querySelector('.picker-label').textContent,
       menuItems: () => parts.flatMap((p) => p.menuItems?.() || []),
       menuSettings: filter.menuSettings,
       setView,
@@ -477,7 +539,7 @@
       info: () => ({ pid: st.pid, doc: st.doc, name: host.tools.querySelector('.picker-label').textContent, base: st.base, data, rows: data ? data.rows : [],
         progress: provided.reading && data ? provided.reading.progress() : null,
         counts: provided.counts && data ? provided.counts.summary() : null }),
-      destroy() { closeUnkMenu(); if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
+      destroy() { releasePosition(); closeUnkMenu(); if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
     };
   }
 })();

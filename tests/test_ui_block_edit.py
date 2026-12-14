@@ -49,6 +49,7 @@ def test_edit_preview_save(browser, demo):
     row.hover()
     row.locator(".act-source").click()
     page.wait_for_selector(f"{ROOT} .bedit .bedit-preview .content")
+    assert "保存会直接写回原 .tex 文件" in page.locator(".bedit-note").inner_text()
     assert page.locator(".bedit-tabs button").all_inner_texts() == ["中文源码", "英文源码"]
     assert page.locator(".bedit-tabs button[aria-pressed=true]").inner_text() == "中文源码"  # 双栏默认中文
     page.locator(".bedit-tabs button[data-tab='1']").click()

@@ -76,7 +76,7 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     page.click('.win-tools [data-act="confirm"]')
     wait_until(page, f"document.querySelector('{EV} .ev-head')?.innerText.includes('已核实')")
     assert store.attestations()[-1]["kind"] == "author"
-    wait_until(page, "document.querySelector('#ev-chip').title.includes('待作者确认 0')")  # 正文窗口异步重载后再按 e
+    wait_until(page, "document.querySelector('#ev-chip').title.includes('待作者确认 0')")  # 阅读窗口异步重载后再按 e
     page.click(f"{W1} .win-title")
     page.keyboard.press("e")
     wait_until(page, "document.querySelector('#toast').textContent.includes('没有待作者确认的证据')")
@@ -84,7 +84,7 @@ def test_evidence_marks_window_confirm_filter(ev_url, browser):
     # 段落筛选“证据：失效或失锚”：只剩 res-03
     page.click(f"{W1} .win-more")
     page.select_option('#win-menu .menu-app [data-f="evidence"]', "problem")
-    # 作者确认后文档窗口重载证据，筛选随之重算
+    # 作者确认后阅读窗口重载证据，筛选随之重算
     visible = f"[...document.querySelectorAll('{W1} .doc-root > .row.block')].filter((e) => !e.hidden).map((e) => e.dataset.pid).join()"
     wait_until(page, f"{visible} === 'res-03'")
     page.mouse.click(400, 600)

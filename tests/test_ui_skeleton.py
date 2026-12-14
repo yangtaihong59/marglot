@@ -25,7 +25,7 @@ BLIND_FIXTURE = Path(__file__).with_name("fixtures") / "skeleton-blind.json"
 
 
 def open_skeleton(browser, skeleton_url, prefs: dict | None = None):
-    """打开示例稿件正文后在旁边开“骨架”（焦点文档仍是 w1）；prefs 为先写入 localStorage 的偏好（键不带前缀）。"""
+    """打开示例稿件正文后在旁边开“骨架”（跟随的阅读窗口仍是 w1）；prefs 为先写入 localStorage 的偏好（键不带前缀）。"""
     ctx, page, errors = open_shell(browser, skeleton_url, paper="demo")
     for key, value in (prefs or {}).items():
         page.evaluate("([k, v]) => localStorage.setItem('paper-review:' + k, v)", [key, value])
@@ -479,7 +479,7 @@ def test_mind_map_render_toggle_and_jump(browser, skeleton_url):
     count = page.locator(f"{APP} .skel-mn").count()
     page.click(f"{APP} .skel-mn.k-sec >> nth=0")
     wait_until(page, f"document.querySelectorAll('{APP} .skel-mn').length !== {count}")
-    # 点段节点跳到正文窗口的该段。
+    # 点段节点跳到阅读窗口的该段。
     page.click(f"{APP} .skel-mn.k-para >> nth=0")
     page.wait_for_selector(".win[data-id=w1] .row.flash")
     assert not errors
@@ -537,6 +537,7 @@ def test_skeleton_progressive_loading_and_document_change(browser, skeleton_url)
     expect(page.locator(".skel-story")).to_be_hidden()
     main_requests[0].fulfill(status=503, json={"detail": "补充材料暂不可用"})
     expect(page.locator(".skel-tree")).to_contain_text("补充材料暂不可用")
+    assert page.locator(".win:has(.skel-app)").evaluate("w => Tiling.windowTitle(w)") == "骨架 · 补充材料"
     assert len(blind_requests) == 2
     for r in blind_requests:
         r.continue_()

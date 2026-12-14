@@ -40,6 +40,8 @@ def test_doctor_json_with_everything_present(tmp_path, monkeypatch, capsys):
     code, out = run_doctor(capsys, "--json")
     data = json.loads(out)
     assert code == 0 and data["ok"] is True and data["missing_required"] == []
+    assert "随包脚本" in data["sync"] and "单语稿跳过" in data["sync"]
+    assert "网页" in data["plugin_settings"]["priority"]
     rows = {r["name"]: r for r in data["checks"]}
     assert {"python", "fastapi", "uvicorn", "PyYAML", "git", "latexmk", "pdfinfo", "playwright"} <= set(rows)
     for row in rows.values():
@@ -64,15 +66,18 @@ def test_doctor_checks_build_config_without_changing_pdf_lookup(tmp_path, monkey
     path.write_text(source + 'build = "latexmk answer.tex"\n', encoding="utf-8")
     code, out = run_doctor(capsys, "--config", str(cfg))
     assert code == 0 and 'sample/reply.en 找不到 build/answer.pdf' in out and 'build_dir = "."' in out
-    assert '未启用 builds' in out and '[plugins]' in out and 'enable 列表中加入 "builds"' in out
+    assert "builds" not in out
     assert pdf_path(configmod.load(cfg).paper("sample").doc(), "en") is None
 
-    cfg.write_text('[plugins]\nenable = ["builds"]\n', encoding="utf-8")
+    cfg.write_text('[plugins]\nenable = []\n', encoding="utf-8")
+    code, out = run_doctor(capsys, "--config", str(cfg))
+    assert code == 0 and "当前配置关闭了 builds" in out and "[plugins]" in out
+    cfg.write_text("", encoding="utf-8")
     path.write_text(source, encoding="utf-8")
     code, out = run_doctor(capsys, "--config", str(cfg), "--json")
     hints = json.loads(out)["hints"]
     assert code == 0 and len(hints) == 2
-    assert '已启用 builds，但缺少 build' in hints[1] and 'build = { en = "latexmk -pdf' in hints[1]
+    assert '缺少 build' in hints[1] and 'build = { en = "latexmk -pdf' in hints[1]
     assert "-outdir=. answer.tex" in hints[1] and path.read_text(encoding="utf-8") == source
     path.write_text(source + 'build_dir = "."\nbuild = "latexmk answer.tex"\n', encoding="utf-8")
     code, out = run_doctor(capsys, "--config", str(cfg), "--json")

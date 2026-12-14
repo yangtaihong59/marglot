@@ -6,8 +6,8 @@
   - ``GET /api/papers/{pid}/pdf/{lang}.pdf?doc=``：原 PDF（阅读器读取它，也供“打开原 PDF”）；
   - ``GET /api/papers/{pid}/pdf/{lang}/sync?doc=``：SyncTeX 映射——每个段落在 PDF 上的范围（页、纵坐标，bp）。
     读 <build>/<stem>.synctex.gz（编译时加 -synctex=1），按 PDF、SyncTeX 与解析结果的版本缓存，重建后自动重算；
-- 前端（应用“PDF” static/shell/apps/pdf.js、样式 pdf-view.css，pdf.js 在 static/vendor/pdfjs/）：启动器或文档窗口的 f
-  打开阅读器窗口。文字可选中与搜索、缩放、页码跳转、目录与链接；“同步滚动”让阅读器与焦点文档窗口互相跟随，
+- 前端（应用“PDF” static/shell/apps/pdf.js、样式 pdf-view.css，pdf.js 在 static/vendor/pdfjs/）：启动器或阅读窗口的 f
+  打开 PDF 窗口。文字可选中与搜索、缩放、页码跳转、目录与链接；“同步滚动”让 PDF 与焦点阅读窗口互相跟随，
   ⌥ / Alt + 单击（触屏：双击 PDF 文字，或段落操作条的“PDF 定位”）在两边按句子互相定位。
 
 pdf.js 以 isEvalSupported: false 加载，worker 同源，不需要放宽 CSP 的 unsafe-eval。
@@ -125,7 +125,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 PDF_VIEW = Plugin(
-    name="pdf-view", version="2",
+    name="pdf-view", display_name="PDF 阅读器", version="2",
     summary="PDF 阅读器（本地 pdf.js：可选中、搜索、缩放、目录与链接）与段落视图同步滚动、按句互相定位（SyncTeX）",
     setup=_setup, requires=("pages",),
 )

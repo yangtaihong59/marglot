@@ -149,9 +149,9 @@ def test_source_classification(tmp_path):
 def test_http_and_disable(sample, demo_cfg):
     p, root, db = sample
     url = "/api/papers/demo/style"
-    off = TestClient(create_app(demo_cfg, "demo", root), base_url="http://127.0.0.1")
+    off = TestClient(create_app(demo_cfg, "demo", root, plugin_table={"disable": ["style-memory"]}), base_url="http://127.0.0.1")
     assert off.get(url).status_code == 404 and "style-memory.js" not in off.get("/").text
-    app = create_app(demo_cfg, "demo", root, plugin_table={"enable": ["style-memory"]})
+    app = create_app(demo_cfg, "demo", root)
     client = TestClient(app, base_url="http://127.0.0.1")
     assert client.post(url, json=add()).status_code == 403
     client.headers.update({"X-Paper-Review": "1"})

@@ -53,7 +53,7 @@
     $('#m-launch').addEventListener('click', () => T.run('launcher'));
     $('#mbar').addEventListener('click', () => quiet(), true);
     $('#sheet-scrim').addEventListener('click', () => (listOpen() ? closeList() : T.run('sheet-close')));
-    // 面板里的目录：点了条目（文档窗口已跳过去）就收起。
+    // 面板里的目录：点了条目（阅读窗口已跳过去）就收起。
     document.addEventListener('click', (ev) => {
       if (isPhone() && ev.target instanceof Element && ev.target.closest('.win.sheet .toc-app a[data-k]')) setTimeout(() => T.run('sheet-close'), 0);
     });
@@ -65,12 +65,11 @@
   function openList() { renderList(); list.hidden = false; body.classList.add('m-sheet-open'); syncBar(); }
   function closeList() { list.hidden = true; body.classList.remove('m-sheet-open'); syncBar(); }
 
-  // 窗口的名字：标题（论文 / 应用）加文档切换框里的文档名；副标题为打开的目标。
+  // 窗口的名字：应用名加当前对象；副标题为打开的目标。
   function windowLabel(id) {
     const el = $(`.win[data-id="${id}"]`);
     if (!el) return { title: id, sub: '' };
-    const doc = $('.win-tools .doc-picker .picker-label', el);
-    return { title: [$('.win-title', el).textContent, doc && doc.textContent].filter(Boolean).join(' · '), sub: $('.win-sub', el).textContent };
+    return { title: T.windowTitle(el), sub: $('.win-sub', el).textContent };
   }
 
   function renderList() {
@@ -215,7 +214,7 @@
       setTimeout(() => { if (sel) fillBar(); }, 0);
     });
     // 已读、批注变了：按钮文字跟着变；窗口切走、关掉：取消选中。
-    // （等文档窗口先按同一事件更新段头按钮，再照着刷新）
+    // （等阅读窗口先按同一事件更新段头按钮，再照着刷新）
     env.on('review', () => setTimeout(() => { if (sel) fillBar(); }, 0));
     env.on('wm', () => { if (sel && (!sel.isConnected || !env.isVisible(winOf(sel).dataset.id))) select(null); });
   }

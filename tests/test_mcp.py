@@ -51,12 +51,11 @@ def demo_config(demo_cfg, tmp_path) -> Path:
 def test_tools_follow_command_registry(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
     names = [t["name"] for t in box.list()]
-    assert set(names) == {"note", "round", "ui", "reads", "paper", "system", "skeleton"}
-    # 默认关闭的插件命令不暴露；配置启用后自动出现，插件不用写任何 MCP 代码
-    assert "evidence" not in names
-    demo_config.write_text(demo_config.read_text(encoding="utf-8").replace(
-        "[[papers]]", '[plugins]\nenable = ["evidence"]\n\n[[papers]]', 1), encoding="utf-8")
-    evidence = {t["name"]: t for t in mcp.Toolbox(demo_config).list()}["evidence"]
+    base = {"note", "round", "ui", "reads", "paper", "system", "skeleton"}
+    assert set(names) == base | {"evidence", "style"}
+    demo_config.write_text(demo_config.read_text() + '\n[plugins]\nenable = []\n')
+    assert {t["name"] for t in mcp.Toolbox(demo_config).list()} == base
+    evidence = {t["name"]: t for t in box.list()}["evidence"]
     assert evidence["inputSchema"]["properties"]["action"]["enum"][:3] == ["list", "show", "para"]
     assert set(evidence["inputSchema"]["required"]) == {"action"}
     export = next(t for t in box.list() if t["name"] == "note")
@@ -96,7 +95,7 @@ def call(box, name, **arguments):
 def test_init_config_uses_mcp_working_directory(demo_config, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     box = mcp.Toolbox(demo_config.rename(tmp_path / "demo.toml").relative_to(tmp_path))
-    result = box.call("system", {"action": "init-config", "preset": "author", "write": True})
+    result = box.call("system", {"action": "init-config", "write": True})
     assert not result["isError"]
     assert (tmp_path / "demo-repo" / "marglot.toml").is_file()
 
@@ -172,7 +171,7 @@ def test_note_edit_delete_cli(demo_cfg, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["current"]["round"] == 1
     assert cli.main(["plugins", "--config", str(tmp_path / "config.toml")]) == 0
     plugins = json.loads(capsys.readouterr().out)
-    assert "export-md" in plugins["enabled"] and "evidence" not in plugins["enabled"]
+    assert "export-md" in plugins["enabled"] and "evidence" in plugins["enabled"]
     assert cli.main(["list", "--json", "--config", str(tmp_path / "config.toml")]) == 0
     assert [p["id"] for p in json.loads(capsys.readouterr().out)["papers"]][0] == "demo"
 
@@ -251,6 +250,9 @@ def test_stdio_session(demo_config, tmp_path):
 
 def test_action_scope(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, state_dir=tmp_path / "state")
+    for key, value in (("operation", "enable"), ("plugin_name", "builds"), ("yes", True)):
+        with pytest.raises(ValueError, match="没有参数"):
+            box.argv("system", {"action": "plugins", key: value})
     assert box.argv("system", {"action": "doctor"}, defaults=False) == ["doctor"]
     # doctor 还要检查文档清单，须使用 MCP 服务选定的配置。
     assert box.argv("system", {"action": "doctor"}) == [
@@ -264,7 +266,9 @@ def test_action_scope(demo_config, tmp_path):
         box.argv("note_list", {"paper": "demo"})
     demo_config.write_text(demo_config.read_text() + '\n[plugins]\ndisable=["export-md"]\n')
     box = mcp.Toolbox(demo_config)
-    assert "export" not in str(box.list()) and "batch" not in str(box.list())
+    note = next(tool for tool in box.list() if tool["name"] == "note")
+    assert "export" not in note["inputSchema"]["properties"]["action"]["enum"]
+    assert "batch" not in note["inputSchema"]["properties"]
     assert "reply" not in box.help("note")["actions"]
     with pytest.raises(ValueError):
         box.call("note", {"action": "help", "topic": "reply"})

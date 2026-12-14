@@ -1,8 +1,8 @@
 // 应用“文档管理”：当前工作区论文的文档清单与构建。
 // 每个文档一项：种类与语言、构建状态与 PDF / 解析 / 编译时间（builds）、本轮与待处理批注数、
 // “重新解析”“编译并解析”（builds）；窗头“重新解析全部文档”与菜单“生成 / 查看 paper-review.toml”（init-docs，在窗口里显示清单文本）。
-// 上方“信息”是焦点文档窗口那篇文档的提交号、同步点、对比基准、页数、渲染与 PDF 时间。
-// 顶栏页数胶囊（pages）也在这里：跟随焦点文档窗口。
+// 上方“信息”是焦点阅读窗口那篇文档的提交号、同步点、对比基准、页数、渲染与 PDF 时间。
+// 顶栏页数胶囊（pages）也在这里：跟随焦点阅读窗口。
 'use strict';
 (function () {
   const LANG_NAME = { zh: '中文', en: '英文' };
@@ -12,7 +12,7 @@
   const esc = (s) => env.esc(s);
   const has = (plugin) => env.plugins.has(plugin);
 
-  // 焦点文档窗口的文档：{ doc, data }；没有文档窗口时为 null。
+  // 焦点阅读窗口的文档：{ doc, data }；没有阅读窗口时为 null。
   function focusedData() {
     const f = env.focusedDoc();
     const i = f && f.inst && f.inst.info();
@@ -60,7 +60,7 @@
     env.on('doc', (e) => { if (e.kind === 'render') renderPagesChip(); });
   }
 
-  // ---------------------------------------------------------------- 信息（焦点文档窗口的文档）
+  // ---------------------------------------------------------------- 信息（焦点阅读窗口的文档）
   function infoHtml(i) {
     const h = i.data.header;
     const dirty = [...h.dirty.zh, ...h.dirty.en];
@@ -105,7 +105,7 @@
     const parts = [...b.parts, countText(d)].filter(Boolean);
     return `<div class="doc-item${d.id === current ? ' current' : ''}" data-doc="${esc(d.id)}">` +
       `<div class="doc-line"><button class="link doc-open" type="button" data-act="open">${esc(d.name)}</button>` +
-      `<span class="muted small">${esc(d.kind_name)} · ${esc(d.langs.map((l) => LANG_NAME[l] || l).join(' / '))}${d.sync ? ' · 同步检查' : ''}</span>${b.badge}</div>` +
+      `<span class="muted small">${esc(d.kind_name)} · ${esc(d.langs.map((l) => LANG_NAME[l] || l).join(' / '))}${has('sync-badges') && d.sync ? ' · 同步检查' : ''}</span>${b.badge}</div>` +
       (parts.length ? `<div class="doc-line muted small">${parts.map(esc).join(' · ')}</div>` : '') + b.extra +
       `<div class="doc-line"><button class="link" type="button" data-act="rebuild">重新解析</button>${b.button}</div></div>`;
   }
@@ -121,7 +121,7 @@
 
   window.Tiling.app('docs', {
     label: '文档管理',
-    launchItems: () => [{ label: '文档管理', hint: '文档清单、构建、页数、重新解析', state: {}, single: true }],
+    launchItems: () => [{ hint: '文档清单、构建、页数、重新解析', state: {}, single: true }],
     create: (host) => docsWindow(host),
   });
 
@@ -141,7 +141,7 @@
       const seq = ++request;
       declaration = '';
       renderInfo();
-      host.setSub(pid ? env.paperName(pid) : '');
+      host.setObject(pid ? env.paperName(pid) : '');
       if (!pid) { host.tools.replaceChildren(); list.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
       host.tools.innerHTML = '<button class="btn small" type="button" data-act="rebuild-all">重新解析全部文档</button>';
       list.innerHTML = '<p role="status" class="muted">正在载入文档清单…</p>';
@@ -185,7 +185,7 @@
       const box = $('.toml-box');
       box.hidden = false;
       box.innerHTML = `<h4>文档清单 <code>${esc(d.path)}</code></h4><p class="muted small">把下面的内容保存为论文目录下的 paper-review.toml，` +
-        `或在 Marglot 源码仓库根目录运行：<br><code>${esc(d.command)}</code><br>网页不写稿件目录；保存后刷新页面即生效，无需重启服务。` +
+        `或在 Marglot 源码仓库根目录运行：<br><code>${esc(d.command)}</code><br>此处仅预览清单，保存后刷新页面即生效，无需重启服务。` +
         'id 是批注库的文档维度，定下后不要改。</p><textarea class="toml-text" rows="18" readonly spellcheck="false"></textarea>';
       box.querySelector('textarea').value = d.toml;
       box.scrollIntoView({ block: 'nearest' });

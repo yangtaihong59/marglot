@@ -20,7 +20,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 PAGES = Plugin(
-    name="pages", version="1", summary="PDF 页数、页数上限余量与较上一轮的页数差（顶栏胶囊与文档管理）",
+    name="pages", display_name="页数统计", version="1", summary="PDF 页数、页数上限余量与较上一轮的页数差（顶栏胶囊与文档管理）",
     setup=_setup,
     capabilities=("exec:pdfinfo（读构建产物 PDF 的页数）", "write:批注库 meta pages_r<n>[:doc]（提交一轮时）"),
 )

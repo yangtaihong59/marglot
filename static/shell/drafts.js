@@ -1,4 +1,4 @@
-// 离线草稿（插件 drafts）：保存新批注遇到网络失败时，文档窗口经 env.drafts.add 把请求
+// 离线草稿（插件 drafts）：保存新批注遇到网络失败时，阅读窗口经 env.drafts.add 把请求
 // 暂存在本浏览器（偏好键 drafts）；网络恢复、每 15 秒或点顶栏“待发送 n 条”时用原请求 ID 补发（服务端按请求 ID 去重）。
 // 顶栏计数是当前工作区论文的草稿；补发时各论文的草稿都发。插件未启用时 env.drafts 不存在，网络失败直接报错。
 'use strict';
@@ -55,7 +55,7 @@
     window.addEventListener('online', flush);
     setInterval(flush, 15000);
     env.on('focus', updateChip);     // 换工作区、换论文时计数跟着变
-    env.on('progress', updateChip);  // 文档窗口载入完（启动时）
+    env.on('progress', updateChip);  // 阅读窗口载入完（启动时）
     flush();
   });
 })();

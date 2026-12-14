@@ -144,7 +144,7 @@ def test_phone_bar_pbar_and_editor_sheet(live_url, browser):
 def test_phone_toc_sheet_swipe_and_autohide(live_url, browser):
     """目录从底部滑出、点条目后收起；左右滑切换视图（边缘起手不算、设置里可关）；向下读时顶栏与底栏收起。"""
     ctx, page, errors = open_phone(browser, live_url, viewport={"width": 430, "height": 932})
-    # 目录：从底部滑出（焦点留在文档窗口），点条目后收起并跳转。
+    # 目录：从底部滑出（焦点留在阅读窗口），点条目后收起并跳转。
     page.click("#m-toc")
     page.wait_for_selector(".win.sheet .toc-app a.lvl-section")
     page.wait_for_timeout(350)
@@ -169,7 +169,8 @@ def test_phone_toc_sheet_swipe_and_autohide(live_url, browser):
     page.click("#settings-btn")
     page.wait_for_selector('.win:not(.behind) input[data-pref="swipe"]')
     page.click('.win:not(.behind) input[data-pref="swipe"]')
-    page.click("#m-wins")   # 窗口面板：切回文档窗口
+    page.click("#m-wins")   # 窗口面板：切回阅读窗口
+    assert page.inner_text('#m-sheet .m-win[data-id="w1"] .m-win-title') == "阅读 · 正文"
     page.click('#m-sheet .m-win[data-id="w1"] .m-win-open')
     page.wait_for_timeout(300)
     page.evaluate(SWIPE, [330, 500, 120, 510])
@@ -184,7 +185,7 @@ def test_phone_toc_sheet_swipe_and_autohide(live_url, browser):
     page.wait_for_timeout(350)
     assert "header-away" in body_class(page)
     assert box(page, "#mbar")["y"] >= 931
-    assert box(page, W1)["y"] <= 1, "收起后正文窗口占满到屏幕顶（安全区为 0）"
+    assert box(page, W1)["y"] <= 1, "收起后阅读窗口占满到屏幕顶（安全区为 0）"
     page.evaluate(f"{body}.scrollTop = 2300")
     page.wait_for_timeout(350)
     assert "header-away" not in body_class(page)

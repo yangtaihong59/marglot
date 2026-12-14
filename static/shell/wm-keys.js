@@ -41,10 +41,10 @@
     add({ id: `movetows.${n}`, action: 'movetows', arg: n, group: '工作区', label: `把焦点窗口移到工作区 ${n}`,
       keys: (m) => [`${modOf(m).shifted}+Digit${n}`, `${modOf(m).shifted}+Numpad${n}`] });
   }
-  add({ id: 'help', action: 'help', arg: null, group: '其他', label: '打开快捷键（本窗口）', keys: () => ['Shift+Slash'] });
+  add({ id: 'help', action: 'help', arg: null, group: '其他', label: '打开帮助（本窗口）', keys: () => ['Shift+Slash'] });
   const BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
-  // 应用与插件登记自己 keys 表里的键（键名即默认组合），快捷键窗口据此列出并允许改；plugin 为所需插件（未启用时不列）。
-  function registerApp(code, label, { plugin = null, group = '文档窗口（只作用于焦点窗口）' } = {}) {
+  // 应用与插件登记自己 keys 表里的键（键名即默认组合），帮助窗口据此列出并允许改；plugin 为所需插件（未启用时不列）。
+  function registerApp(code, label, { plugin = null, group = '阅读窗口（只作用于焦点窗口）' } = {}) {
     const id = `app:${code}`;
     if (BY_ID.has(id)) return;
     const c = { scope: 'app', id, code, plugin, group, label, keys: () => [code] };
@@ -108,7 +108,7 @@
   const isMac = (platform) => /Mac|iPhone|iPad/.test(platform || '');
 
   // ---------------------------------------------------------------- 写给人看
-  // mainMod 本身的写法（快捷键帮助与设置里用）。
+  // mainMod 本身的写法（帮助与设置里用）。
   function label(mainMod, platform, { shift = false } = {}) {
     const mac = isMac(platform);
     const alt = mac ? '⌥' : 'Alt';

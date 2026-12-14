@@ -17,7 +17,7 @@
     if (!T.state.windows[id]) throw new Error(`没有窗口 ${id}`);
     return id;
   }
-  // 窗口的描述：应用与应用自己的状态（文档窗口为 pid、doc、view、base、anchor）。没去过的工作区里的窗口还没有实例，用记录的状态。
+  // 窗口的描述：应用与应用自己的状态（阅读窗口为 pid、doc、view、base、anchor）。没去过的工作区里的窗口还没有实例，用记录的状态。
   function describe(id) {
     const rec = T.state.windows[id];
     const inst = env.instance(id);
@@ -33,7 +33,7 @@
       apps: T.apps().map((a) => a.name), workspaces };
   }
 
-  // 开窗：与启动器相同（在焦点窗口处 dwindle 切分）。文档窗口可以开多个；别的应用每个工作区一个（已开着就聚焦）。
+  // 开窗：与启动器相同（在焦点窗口处 dwindle 切分）。阅读窗口可以开多个；别的应用每个工作区一个（已开着就聚焦）。
   function open({ app, paper, doc, lang, workspace, round, status }) {
     const spec = T.apps().find((a) => a.name === app);
     if (!spec) throw new Error(`没有应用 ${app}（可用：${T.apps().map((a) => a.name).join('、')}）`);
@@ -44,14 +44,14 @@
       if (!pid) throw new Error('当前工作区还没有论文：加 --paper');
       id = T.open({ app, state: { pid, doc: doc || 'main', ...(lang ? { view: lang } : {}) } });
     } else {
-      // 批注窗口可带筛选（round / status）：新开时作初始状态，已开着时经 open(target) 改筛选。
+      // 批注列表窗口可带筛选（round / status）：新开时作初始状态，已开着时经 open(target) 改筛选。
       const filter = round || status ? { ...(round ? { round: String(round) } : {}), ...(status ? { status: status === 'any' ? '' : status } : {}) } : undefined;
       id = env.showApp(app, { ...(doc ? { doc } : {}), ...(lang ? { lang } : {}), ...(filter || {}) }, filter);
     }
     return { window: id, workspace: T.state.active };
   }
 
-  // 文档窗口载入好（并等窗口动画结束）后的实例。
+  // 阅读窗口载入好（并等窗口动画结束）后的实例。
   function docReady(pid, doc) {
     return new Promise((resolve) => setTimeout(() => env.whenDoc(pid, doc, resolve), S.SETTLE_MS));
   }
@@ -111,7 +111,7 @@
 
   function view({ window: id, view: v }) {
     const inst = env.instance(needWindow(id));
-    if (!inst || !inst.setView) throw new Error(`窗口 ${id} 不是打开过的文档窗口`);
+    if (!inst || !inst.setView) throw new Error(`窗口 ${id} 不是打开过的阅读窗口`);
     inst.setView(VIEWS[v]);
     return { window: id, view: inst.serialize().view };
   }
@@ -145,8 +145,16 @@
 
   function connect() {
     const source = new EventSource(`api/ui/events?client=${ID}&mode=${T.mode}`);
-    source.onopen = () => report(false);
-    source.onmessage = (ev) => execute(JSON.parse(ev.data));
+    source.onopen = () => {
+      report(false);
+      // 断线期间可能切换过插件。
+      env.api('plugins').then((data) => env.emit('plugins', data.enabled)).catch(() => {});
+    };
+    source.onmessage = (ev) => {
+      const cmd = JSON.parse(ev.data);
+      if (cmd.event === 'plugins') env.emit('plugins', cmd.enabled);
+      else execute(cmd);
+    };
     for (const name of ['keydown', 'pointerdown', 'wheel']) document.addEventListener(name, () => report(true), { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => report(!document.hidden));
     env.on('wm', () => report(false));

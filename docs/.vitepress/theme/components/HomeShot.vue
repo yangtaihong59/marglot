@@ -8,12 +8,12 @@ const { isDark } = useData()
   <figure class="mg-shot">
     <a class="frame" :href="withBase(isDark ? '/review-dark.webp' : '/review-light.webp')" target="_blank" title="查看原图">
       <img class="only-light" :src="withBase('/review-light.webp')" width="2304" height="1440"
-           alt="Marglot 审阅界面：左侧目录，中英两栏逐段对照，本轮改动逐字高亮，段落下方是批注卡片" />
+           alt="Marglot 审阅界面：左侧是目录，右侧阅读窗口中英两栏逐段对照，本轮改动逐字高亮，段落下方是批注卡片" />
       <img class="only-dark" :src="withBase('/review-dark.webp')" width="2304" height="1440" loading="lazy"
-           alt="Marglot 审阅界面（暗色）" />
+           alt="Marglot 暗色界面中的目录和阅读窗口" />
     </a>
     <figcaption>
-      示例论文（内容虚构）：中英逐段对照，<span class="hl">本轮改动逐字标出</span>，<span class="zhu">批注</span>与回复挂在段落下方。
+      在阅读窗口中对照示例论文（内容虚构）的中英文，<span class="hl">本轮改动逐字标出</span>，<span class="zhu">批注</span>与回复挂在段落下方。
     </figcaption>
   </figure>
 </template>

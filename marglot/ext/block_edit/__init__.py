@@ -453,7 +453,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 BLOCK_EDIT = Plugin(
-    name="block-edit", version="1", default=False, requires=("source-latex", "render-latex"),
+    name="block-edit", display_name="按块编辑", version="1", default=False, requires=("source-latex", "render-latex"),
     summary="按块编辑源码：正文块、导言块与共享文件原位编辑、即时预览、乐观锁写回 .tex（不提交 Git）",
     setup=_setup,
     capabilities=("write:论文目录内本文档引用的 .tex 源文件（按块替换，原子写入）",),

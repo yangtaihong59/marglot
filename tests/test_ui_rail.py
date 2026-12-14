@@ -1,4 +1,4 @@
-"""浏览器端：文档窗口的批注旁注（doc-rail.js）。宽窗口下卡片在正文右侧、与引文同高、连线两端落在引文与卡片上，
+"""浏览器端：阅读窗口的批注旁注（doc-rail.js）。宽窗口下卡片在正文右侧、与引文同高、连线两端落在引文与卡片上，
 多张卡片不重叠；窄窗口退回段后；设置里切换“批注位置”生效并被记住；旁注里回复（再改）、接受照常。
 只用 tests/fixtures/demo-repo 的虚构稿件与临时 state 里的虚构批注。"""
 
@@ -194,7 +194,7 @@ def test_collapsed_notes_release_rail(demo, browser):
     ctx, page, errors = open_doc(browser, url)
     wait_side(page, True)
     narrow = card_geometry(page, ids["quoted"])["cells"]["right"]
-    page.click(f"{ROOT} .row-head")  # 焦点给文档窗口，快捷键才归它
+    page.click(f"{ROOT} .row-head")  # 焦点给阅读窗口，快捷键才归它
     page.keyboard.press("n")
     wait_until(page, "document.body.classList.contains('notes-collapsed')")
     wait_side(page, False)

@@ -1,4 +1,4 @@
-// 文档窗口的批注部分：段下批注卡片、引文高亮、新建（含选区批注、跨段）、编辑、删除、追问（再改）、接受、
+// 阅读窗口的批注部分：段下批注卡片、引文高亮、新建（含选区批注、跨段）、编辑、删除、追问（再改）、接受、
 // 历史批注折叠与轮次 / 状态显示筛选、待处理跳转（窗口键 j / k）、收起全部批注（n）、写批注（c）。
 // 一切都限定在本窗口（root 内查找、窗口内滚动），数据来自同一论文共用的 Review 仓（review.js）：
 // 一个窗口改了批注，同一论文的其他窗口随事件 'review' 一起重画。
@@ -667,7 +667,7 @@
 
   // ---------------------------------------------------------------- 选区批注按钮（整个页面一个，归选区所在的窗口）
   const SELECTION = (() => {
-    const owners = new Map();  // 文档窗口的 root → { readSelection, noteFromSelection }
+    const owners = new Map();  // 阅读窗口的 root → { readSelection, noteFromSelection }
     let current = null;
     const btn = () => document.getElementById('sel-note');
     function check() {

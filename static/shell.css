@@ -136,9 +136,17 @@ body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: 
 .win-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: transparent; transition: background var(--dur-3) var(--ease); }
 .win.focused .win-title::before { background: var(--accent); }
 .win-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-2); }
+/* 窄窗隐藏应用名时，中点一起让位。选择器是工具区第一项，静态对象紧跟应用名。 */
+.win-head:has(.win-tools .win-current:not(:empty)) .win-title::after,
+.win-head > .win-current:not(:empty)::before { content: "·"; color: var(--muted); }
+.win-title::after { margin-left: var(--s-2); }
+.win-head > .win-current::before { margin-right: var(--s-2); }
+.win-head > .win-current { max-width: 22%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.win-head > .win-current:empty, .win-sub:empty { display: none; }
 .win-tools { container: tools / inline-size; display: flex; overflow: hidden; align-items: center; gap: var(--s-2); min-width: 0; flex: 1; }
 .win-tools .picker { position: relative; display: inline-flex; align-items: center; color: var(--text); }
-.win-tools .picker-label::after { content: " ▾"; color: var(--faint); font-size: 10px; }
+.win-tools .doc-picker:has(.win-current:empty) { display: none; }
+.win-tools .picker::after { content: "▾"; flex: none; color: var(--faint); font-size: 10px; }
 /* 标题栏 30 px：按钮组约 22 px，上下各留 4 px，不贴边（.seg button 的 min-height 24 px 在这里取消） */
 .win-tools .seg { margin-left: auto; padding: 1px; }
 .win-tools .seg button { height: 20px; min-height: 0; min-width: 26px; font-size: var(--t-11); }
@@ -151,7 +159,7 @@ body.wm-desk .win:not(.floating, .sheet) .win-ctl .win-split { display: inline-f
   body.wm-desk .win-ctl .ib { width: var(--tap); height: var(--tap); }
 }
 .win:not(.sheet) .win-ctl [data-sheet-close], .win.sheet .win-ctl [data-wm="close"] { display: none; }
-.win-tools .picker { min-width: 0; }
+.win-tools .picker { min-width: 0; gap: 3px; padding-inline: var(--s-1); }
 
 
 .win-body {
@@ -232,8 +240,7 @@ body.wm-desk .win-head:has(.win-tools:not(:empty)) :is(.win-title, .win-sub) { m
   padding: 0 var(--s-3);
 }
 .menu-app h3 { padding-block: var(--s-2); background: var(--fill-1); font-size: var(--t-14); overflow-wrap: anywhere; }
-.menu-app h3 span, .menu-app .link { margin-left: auto; font-size: var(--t-12); font-weight: 400; }
-.menu-app h3 span { color: var(--muted); }
+.menu-app .link { margin-left: auto; font-size: var(--t-12); font-weight: 400; }
 #win-menu button:disabled { opacity: .45; cursor: default; }
 #win-menu :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .menu-app h4 { min-height: 28px; font-size: var(--t-13); color: var(--muted); }
@@ -269,7 +276,7 @@ body.wm-tablet .split { touch-action: none; }
 body.wm-tablet .split.h::before { inset: 0 -9px; }
 body.wm-tablet .split.v::before { inset: -9px 0; }
 
-/* ============================================================ 文档应用 */
+/* ============================================================ 阅读应用 */
 .doc-root { padding: var(--s-3) clamp(12px, 4cqw, 32px) 50vh; }
 .doc-root.view-zh { --row-max: var(--measure-zh); }
 .doc-root.view-en { --row-max: var(--measure-en); }
@@ -282,7 +289,7 @@ body.drag-h .doc-root > .row, body.drag-v .doc-root > .row { content-visibility:
   .view-dual .cells, .view-dual .heading-cells { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); }
   .view-dual .cell.en { padding-top: var(--s-3); box-shadow: inset 0 .5px 0 var(--sep-strong); }
 }
-/* 文档窗口底栏（词数 / 字符数，桌面端按窗口容器宽度逐级缩短，触屏改显示在底部栏 #mbar） */
+/* 阅读窗口底栏（词数 / 字符数，桌面端按窗口容器宽度逐级缩短，触屏改显示在底部栏 #mbar） */
 .doc-foot {
   flex: none;
   display: flex;
@@ -315,18 +322,18 @@ body.drag-h .doc-root > .row, body.drag-v .doc-root > .row { content-visibility:
 }
 body.wm-touch .doc-foot { display: none; }
 
-/* ============================================================ 顶栏的审阅部分（跟随焦点文档窗口） */
+/* ============================================================ 顶栏的审阅部分（跟随焦点阅读窗口） */
 #wbar .unread-jump { height: 24px; color: var(--muted); }
 #wbar #submit-round { height: 24px; padding: 0 var(--s-3); border-radius: var(--r-pill); font: 500 var(--t-12)/24px var(--ui); }
 
-/* ============================================================ 文档窗口：筛选标签 */
+/* ============================================================ 阅读窗口：筛选标签 */
 .doc-chips { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); padding: var(--s-1) var(--s-3); background: var(--bg); box-shadow: inset 0 -.5px 0 var(--sep); }
 .doc-chips .f-summary { margin-left: auto; color: var(--muted); font-size: var(--t-12); }
 
 /* 段下批注卡与段落共用内容边界（外扩 --bleed） */
 .doc-root { --bleed: 12px; }
 
-/* ============================================================ 文档窗口：批注旁注（doc-rail.js）
+/* ============================================================ 阅读窗口：批注旁注（doc-rail.js）
    正文让出右侧 --rail-gap + --rail-w，批注区挪到段落右侧，卡片按 --rail-y 纵向定位；连线层在卡片之下。 */
 .doc-root { --rail-w: 300px; --rail-gap: 36px; }
 .doc-root.notes-side { padding-right: calc(var(--rail-w) + var(--rail-gap) + clamp(12px, 4cqw, 32px)); }
@@ -342,11 +349,38 @@ body.wm-touch .doc-foot { display: none; }
 /* ============================================================ 帮助、设置 */
 .app-pane { padding: var(--s-4) var(--s-5) var(--s-8); max-width: 760px; font: var(--t-14)/1.55 var(--ui); }
 .app-pane h4 { margin: var(--s-5) 0 var(--s-2); font-size: var(--t-13); color: var(--muted); font-weight: 600; }
+/* 全局设置 · 插件。整行都是开关的命中区，说明和依赖可在窄格内折行。 */
+.plugin-pane { margin-inline: auto; }
+.plugin-pane h4 { margin-top: var(--s-4); }
+.plugin-pane [role=status] { margin-bottom: 0; overflow-wrap: anywhere; }
+.plugin-row { min-height: var(--tap); padding-block: var(--s-3); cursor: pointer; }
+.plugin-row > span { min-width: 0; overflow-wrap: anywhere; }
+.plugin-row strong { font-weight: 600; }
+.plugin-row small { display: inline-block; margin-left: var(--s-2); font-size: var(--t-12); color: var(--muted); }
+.plugin-summary { display: block; margin-top: 2px; font-size: var(--t-13); line-height: 1.45; color: var(--text-2); }
+.plugin-row input[role=switch] {
+  flex: none; appearance: none; position: relative; width: 36px; height: 22px; border: 0; margin: 0;
+  border-radius: var(--r-pill); background: var(--sep-strong); cursor: inherit;
+}
+.plugin-row input[role=switch]::before {
+  content: ""; position: absolute; inset: 3px auto auto 3px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--accent-text); box-shadow: var(--shadow-1);
+}
+.plugin-row input[role=switch]:checked { background: var(--accent); }
+.plugin-row input[role=switch]:checked::before { transform: translateX(14px); }
+.plugin-row input[role=switch]:focus-visible { box-shadow: var(--focus-ring); }
+.plugin-row:has(:disabled) { cursor: default; }
+.plugin-row input:disabled { opacity: .45; }
+.plugin-pane[aria-busy=true] .plugin-row { cursor: progress; }
+@container (max-width: 440px) {
+  .plugin-pane { padding-inline: var(--s-3); }
+  .plugin-row small { display: block; margin-left: 0; }
+}
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-2) var(--s-4); margin: 0; }
 .keys dt { white-space: nowrap; }
 .keys dd { margin: 0; color: var(--text-2); }
 kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(--r-xs); background: var(--fill-2); box-shadow: inset 0 -1px 0 var(--sep-strong); }
-/* 快捷键自定义（应用“快捷键”） */
+/* 快捷键自定义（应用“帮助”） */
 .khead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-3); }
 .khead p { flex: 1; min-width: 0; margin: 0; }
 .kedit dt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: normal; }
@@ -362,7 +396,7 @@ kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(
 .kgroup > summary h4 { display: inline; }
 @media (hover: none) { .k-del { opacity: 1; } }
 
-/* ============================================================ 文档窗口：提示条（对比基准说明、稿件已更新） */
+/* ============================================================ 阅读窗口：提示条（对比基准说明、稿件已更新） */
 .doc-banner { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4);
   background: color-mix(in srgb, var(--orange) 12%, var(--bg)); color: var(--text); font: var(--t-13)/1.4 var(--ui); box-shadow: inset 0 -.5px 0 var(--sep); }
 .doc-issues { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4);
@@ -427,9 +461,9 @@ body.wm-touch :is(.docs-pane [data-act], .win-tools [data-act="rebuild-all"], .n
 /* ============================================================ 窄窗口（容器查询）
    右端始终留出系统键（桌面平铺两枚切开键、各形态的 ⋯ ×），窗窄时副标题让位。
    更窄时标题也让位（文档切换框里有文档名）。
-   正文双栏在窄窗口里上下堆叠（见上“文档应用”）。 */
+   正文双栏在窄窗口里上下堆叠（见上“阅读应用”）。 */
 @container win (max-width: 560px) {
-  .win-sub { display: none; }
+  .win-sub, .win-head > .win-current { display: none; }
   .win-tools { gap: var(--s-1); }
   .doc-root { padding-left: 12px; padding-right: 12px; }
   body.hl-unread .row.block.is-unread > .row-head::before { left: -10px; width: 6px; height: 6px; margin-top: -3px; }
@@ -446,7 +480,7 @@ body.wm-touch :is(.docs-pane [data-act], .win-tools [data-act="rebuild-all"], .n
   body.wm-touch .keys dd { margin-top: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
 }
 @container win (max-width: 380px) {
-  .win-head:has(.doc-picker) .win-title { display: none; }
+  .win-head:has(.doc-picker .win-current:not(:empty)) .win-title { display: none; }
   .win-tools .seg button { min-width: 22px; padding: 0 4px; }
 }
 
@@ -475,11 +509,11 @@ body.wm-touch .k-del { width: var(--tap); height: var(--tap); display: inline-fl
 body.wm-touch .k-add { min-width: var(--tap); height: var(--tap); display: inline-flex; align-items: center; justify-content: center; font-size: var(--t-17); }
 body.wm-touch .k-reset { min-height: var(--tap); display: inline-flex; align-items: center; padding: 0 var(--s-2); }
 @container win (max-width: 370px) {
-  body.wm-touch .win-tools .seg { display: none; }
+  body.wm-touch .win-tools .seg:not(.settings-tabs) { display: none; }
 }
 /* 按扣除系统键和标题后的可用空间收纳，保留文档选择。 */
 @container tools (max-width: 152px) {
-  body.wm-desk .win-tools .seg { display: none; }
+  body.wm-desk .win-tools .seg:not(.settings-tabs) { display: none; }
 }
 @container win (max-width: 260px) {
   body.wm-desk .win-head { gap: 2px; padding-inline: 4px; }
@@ -635,7 +669,9 @@ body.wm-phone .win:not(.sheet) { left: 0 !important; top: 0 !important; width: 1
 body.wm-phone .win::before, body.wm-phone .win::after { display: none; }
 body.wm-phone .win-head, body.wm-phone .win-body { border-radius: 0; }
 body.wm-phone .win-sub { display: none; }
-body.wm-phone .win:has(.doc-picker) .win-title { display: none; }   /* 论文名已在顶栏 */
+@container win (max-width: 420px) {
+  body.wm-phone .win-head:has(.doc-picker .win-current:not(:empty)) .win-title { display: none; }
+}
 body.wm-phone .win-head { background: var(--bg); }
 body.wm-phone .doc-root { padding-left: max(20px, var(--safe-left)); padding-right: max(20px, var(--safe-right)); }
 body.wm-phone .doc-root .cells, body.wm-phone .doc-root .heading-cells { grid-template-columns: minmax(0, 1fr); }
@@ -683,7 +719,7 @@ body.wm-tablet .win-head:has(.doc-picker) .win-title { max-width: min(20%, 10em)
   body.wm-tablet .win-head:has(.doc-picker) .win-sub { display: none; }
 }
 @container win (max-width: 780px) {
-  body.wm-tablet .win-head:has(.doc-picker) .win-title { display: none; }
+  body.wm-tablet .win-head:has(.doc-picker .win-current:not(:empty)) .win-title { display: none; }
 }
 @container win (max-width: 680px) {
   body.wm-tablet .win-tools .doc-pending:not(:empty) { display: none; }

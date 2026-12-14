@@ -149,3 +149,72 @@ def test_event_payload_shape_unchanged(cfg, tmp_path):
     event = json.loads(next((tmp_path / pid / "events").glob("round-1-*.json")).read_text(encoding="utf-8"))
     assert set(event) == {"event", "paper", "paper_dir", "round", "count", "docs", "doc_totals", "submitted_at",
                           "commit", "sync_tag", "note", "written_at"}
+
+
+@pytest.mark.parametrize("bilingual", [False, True])
+def test_fresh_paper_without_plugins_section(tmp_path, monkeypatch, bilingual):
+    from marglot import config, tools
+    from marglot.builtin import PRESETS
+
+    monkeypatch.setattr(config, "DEFAULT_CONFIG", tmp_path / "absent.toml")
+    repo = tmp_path / "repo"
+    ms = repo / "sample" / "manuscript"
+    ms.mkdir(parents=True)
+    source = "\\documentclass{article}\n\\begin{document}\n%%¶ intro-01\nHello.\n\\end{document}\n"
+    (ms / "main.tex").write_text(source)
+    if bilingual:
+        (ms / "zh").mkdir()
+        (ms / "zh/main.tex").write_text(source.replace("Hello.", "你好。"))
+    # 覆盖没有配置文件和已有配置但没有 [plugins] 的情况。
+    if bilingual:
+        (repo / "marglot.toml").write_text('repo = "."\n')
+    cfg = config.load(repo=repo)
+    expected = ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory")
+    assert PRESETS["default"] == expected
+    original = tools.run
+
+    calls = []
+
+    def run(owner, *args, **kwargs):
+        calls.append(owner)
+        return original(owner, *args, **kwargs)
+
+    monkeypatch.setattr(tools, "run", run)
+    state = tmp_path / "state"
+    with TestClient(create_app(cfg, "sample", state), base_url="http://127.0.0.1") as client:
+        assert set(expected) <= set(page_plugins(client.get("/").text))
+        catalog = client.get("/api/plugins").json()
+        assert not catalog["errors"]
+        assert set(expected) <= set(catalog["enabled"])
+        assert set(expected) <= {item["name"] for item in catalog["plugins"] if item["default"]}
+        url = "/api/papers/sample/"
+        doc = client.get(url + "document").json()
+        assert doc["stats"]["aligned"] == int(bilingual)
+        if bilingual:
+            assert doc["header"]["sync"]["check_ok"] and any("sync" in row for row in doc["rows"])
+        else:
+            assert "sync" not in doc["header"] and all("sync" not in row for row in doc["rows"])
+        entry = client.get(url + "docs").json()["docs"][0]
+        assert entry["sync"] is bilingual and not entry["status"]["can_compile"]
+        assert client.post(url + "rebuild?compile=1", headers=H).json()["compile"]["skipped"]
+        assert not (state / "sample/builds").exists()
+        assert not client.get(url + "evidence").json()["has_store"]
+        assert all(not layer["items"] for layer in client.get(url + "style").json().values())
+        assert not (state / "sample/events").exists()
+        preview = client.get(url + "docs/declaration").json()["toml"]
+        assert "默认启用 builds 和 block-edit" in preview and "写回 .tex" in preview
+    assert "builds" not in calls and ("zh-en-sync" in calls) is bilingual
+    assert (ms / "main.tex").read_text() == source
+    assert not (ms.parent / "paper-session").exists()
+
+
+def test_declared_sync_default_and_opt_out(demo_cfg):
+    paper = demo_cfg.paper("demo")
+    declaration = paper.dir / "paper-review.toml"
+    docs = '[[docs]]\nid = "main"\nzh = "zh/main.tex"\nen = "main.tex"\n'
+    declaration.write_text(docs)
+    assert paper.doc("main").sync
+    declaration.write_text(docs + "sync = false\n")
+    assert not paper.doc("main").sync
+    declaration.write_text(docs.replace('zh = "zh/main.tex"\n', '') + "sync = true\n")
+    assert not paper.doc("main").sync

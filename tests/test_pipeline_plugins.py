@@ -115,7 +115,11 @@ def test_sync_tool_bundled_default_and_override(cfg, tmp_path):
     loaded = configmod.load(cfg_path)
     from marglot.ext.zh_en_sync import BUNDLED_TOOL, tool_path
 
-    assert tool_path(loaded.paper("example"), loaded.repo) == BUNDLED_TOOL and BUNDLED_TOOL.is_file()
+    paper = loaded.paper("example")
+    assert tool_path(paper, loaded.repo) == BUNDLED_TOOL and BUNDLED_TOOL.is_file()
+    paper.settings["sync_tool"] = "custom.py"
+    assert tool_path(paper, loaded.repo) == loaded.repo / "custom.py"
+    assert tool_path(paper, loaded.repo, "plugin.py") == loaded.repo / "plugin.py"
     calls = []
     real = tools.run
 

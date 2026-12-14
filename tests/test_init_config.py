@@ -15,7 +15,7 @@ from marglot.builtin import BUILTIN, PRESETS
 from marglot.init_config import render
 
 
-@pytest.mark.parametrize("preset", ["basic", "author"])
+@pytest.mark.parametrize("preset", ["minimal", "default"])
 def test_preset_contents_and_enabled_plugins(preset, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(configmod, "DEFAULT_CONFIG", tmp_path / "missing.toml")
     monkeypatch.chdir(tmp_path)
@@ -23,7 +23,7 @@ def test_preset_contents_and_enabled_plugins(preset, tmp_path, capsys, monkeypat
     data = tomllib.loads(text)
     assert data["repo"] == "."
     assert data["plugins"]["enable"] == list(PRESETS[preset])
-    assert PRESETS["basic"] == ()
+    assert set(PRESETS) == {"default", "minimal"} and PRESETS["minimal"] == ()
     for plugin in BUILTIN:
         if not plugin.default:
             mark = "x" if plugin.name in PRESETS[preset] else " "
@@ -37,12 +37,19 @@ def test_preset_contents_and_enabled_plugins(preset, tmp_path, capsys, monkeypat
     assert enabled == {p.name for p in BUILTIN if p.default} | set(PRESETS[preset])
 
 
+@pytest.mark.parametrize(("alias", "preset"), [("author", "default"), ("basic", "minimal")])
+def test_legacy_preset_alias(alias, preset, tmp_path, capsys):
+    assert cli.main(["init-config", "--repo", str(tmp_path), "--preset", alias]) == 0
+    assert capsys.readouterr().out == render(preset)
+
+
 def test_init_config_previews_then_writes_once(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(configmod, "DEFAULT_CONFIG", tmp_path / "missing.toml")
     path = tmp_path / "marglot.toml"
-    args = ["init-config", "--repo", str(tmp_path), "--preset", "author"]
+    args = ["init-config", "--repo", str(tmp_path)]
     assert cli.main(args) == 0
     preview = capsys.readouterr().out
+    assert tomllib.loads(preview)["plugins"]["enable"] == list(PRESETS["default"])
     assert "[x] block-edit" in preview and not path.exists()
     assert cli.main([*args, "--write"]) == 0
     assert path.read_text(encoding="utf-8") == preview

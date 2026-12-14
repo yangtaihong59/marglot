@@ -42,7 +42,7 @@ def test_narrow_desktop_unread_dot_filter_checkbox_help_and_evidence(cfg, tmp_pa
         page.evaluate("Tiling.open({app: 'help', state: {}})")
         page.wait_for_selector(".help-pane .k-del")
 
-        # 左侧正文窗拖窄至 ~360 px：未读圆点完全落在窗口内容区内
+        # 左侧阅读窗拖窄至 ~360 px：未读圆点完全落在窗口内容区内
         drag_h_split_to_x(page, 374)
         dot_left = page.evaluate(f"""() => {{
             const win = document.querySelector('{W1}');
@@ -52,7 +52,7 @@ def test_narrow_desktop_unread_dot_filter_checkbox_help_and_evidence(cfg, tmp_pa
         }}""")
         assert dot_left >= 1, dot_left
 
-        # 正文菜单：骨架主张与相邻勾选框对齐（先标签后控件）
+        # 阅读菜单：骨架主张与相邻勾选框对齐（先标签后控件）
         page.click(f"{W1} .win-more")
         page.wait_for_selector("#win-menu .menu-app .skel-margin-on")
         skel = page.evaluate("""() => {
@@ -71,7 +71,7 @@ def test_narrow_desktop_unread_dot_filter_checkbox_help_and_evidence(cfg, tmp_pa
         assert skel["ok"] and skel["dx"] <= 2, skel
         page.click(f"{W1} .win-more")
 
-        # 右侧快捷键窗拖窄至 ~360 px：上下排、无横向溢出、aria-label 写清命令和组合
+        # 右侧帮助窗拖窄至 ~360 px：上下排、无横向溢出、aria-label 写清命令和组合
         drag_h_split_to_x(page, 1440 - 374)
         help_info = page.evaluate("""() => {
             const win = document.querySelector('.win:has(.help-pane)');
@@ -125,7 +125,7 @@ def test_phone_touch_targets_and_tablet_menu(live_url, browser):
     ):
         assert_hit(page, sel)
 
-    # 正文菜单选择器：高 ≥ 44，字号 ≥ 16
+    # 阅读菜单选择器：高 ≥ 44，字号 ≥ 16
     page.tap(f"{W1} .win-more")
     page.wait_for_selector("#win-menu .menu-app .nv-round")
     sels = page.eval_on_selector_all(
@@ -160,7 +160,7 @@ def test_phone_touch_targets_and_tablet_menu(live_url, browser):
         b = page.locator(".settings-pane .seg button").nth(i).bounding_box()
         assert b["width"] >= 44 and b["height"] >= 44, b
 
-    # 快捷键页：无横溢，删除 × 与录入 ＋ 均 ≥ 44×44
+    # 帮助页：无横溢，删除 × 与录入 ＋ 均 ≥ 44×44
     page.evaluate("Tiling.run('help')")
     page.wait_for_selector(".help-pane .k-del")
     assert page.eval_on_selector(".win:not(.behind) .win-body", "e => e.scrollWidth <= e.clientWidth")

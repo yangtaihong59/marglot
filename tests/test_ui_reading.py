@@ -79,7 +79,7 @@ def wait_read(page, n: int) -> None:
 
 
 def test_progress_denominator_excludes_missing(live_url, browser):
-    """进度分母不计当前视图里读不到的段；顶栏进度环跟随焦点文档窗口。"""
+    """进度分母不计当前视图里读不到的段；顶栏进度环跟随焦点阅读窗口。"""
     ctx, page, errors = open_shell(browser, live_url)
     for view in ("dual", "zh", "en"):
         set_view(page, view)

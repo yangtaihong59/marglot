@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import gitinfo
+from . import gitinfo, plugin_settings
 from .config import DECLARATION, DocConfig, PaperConfig
 from .model import SECTION_LEVELS, Item
 from .outline import language_outlines
@@ -167,7 +167,7 @@ def default_host():
         from .plugins import PluginHost, available_plugins
 
         try:  # 本工具目录的 config.toml 的 [plugins]；读不到时用内置默认集合
-            table = configmod.load().extra.get("plugins", {})
+            table = plugin_settings.table_for(configmod.load())
         except (OSError, ValueError, KeyError):
             table = {}
         _DEFAULT_HOST = PluginHost(available_plugins(BUILTIN, table), table)
@@ -643,7 +643,7 @@ def build_doc(cfg, paper, state_dir: Path | None, base: str | None = None, supp:
     from .builtin import BUILTIN
     from .plugins import PluginHost, available_plugins
 
-    table = cfg.extra.get("plugins", {})
+    table = plugin_settings.table_for(cfg)
     host = PluginHost(available_plugins(BUILTIN, table), table)  # 按 config.toml 的 [plugins]
     state = PaperState(paper, cfg.repo, paper.state_dir(state_dir), paper.doc(doc).id, plugins=host)
     return state, state.get(base_ref=base, include_supp=supp)

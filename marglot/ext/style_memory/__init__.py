@@ -77,6 +77,6 @@ def setup(ctx):
     ctx.add_style("static/style-memory.css")
 
 
-STYLE_MEMORY = Plugin("style-memory", "1", "写作倾向：从已处理批注整理论文和全局写法", setup, default=False,
+STYLE_MEMORY = Plugin("style-memory", "1", "写作倾向：从已处理批注整理论文和全局写法", setup, display_name="写作倾向", default=False,
                       capabilities=("write:<论文>/writing-style.yaml 与论文状态目录的锁文件",
                                     "write:$XDG_CONFIG_HOME/marglot/writing-style.yaml 与锁文件（或 --state-dir 下两层）"))

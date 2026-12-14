@@ -33,10 +33,8 @@ BUILTIN = (ACCESS_LOOPBACK, STORE_SQLITE, SOURCE_LATEX, RENDER_LATEX, KATEX, FIG
 for _plugin in BUILTIN:
     declare(_plugin.name, _plugin.capabilities)
 
-# 插件预设（marglot init-config --preset）：在各插件 Plugin.default 的基础上再开启哪些。
-# basic：公开默认集合，从读稿、批注、对比起步，按需再开；author：作者预设开启的插件（中英同步、编译、
-# 按块编辑、证据核实、轮次事件和写作倾向）。
+# enable 未指定时采用 default。显式列表（包括 minimal 的空列表）只在基础插件之上添加所列插件。
 PRESETS = {
-    "basic": (),
-    "author": ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory"),
+    "default": ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory"),
+    "minimal": (),
 }

@@ -1,4 +1,4 @@
-// 文档扩展 block-edit（后端插件 block-edit）：按块编辑 LaTeX 源码，每个文档窗口一份。
+// 文档扩展 block-edit（后端插件 block-edit）：按块编辑 LaTeX 源码，每个阅读窗口一份。
 // 段头“源码”按钮与 s 键（悬停或窗口顶部那一块）在该块原位展开编辑器（CodeMirror 6，首次打开时才载入
 // static/vendor/codemirror/）：中文 / 英文源码各一页，块里引用的共享文件（表体等）另各一页；文档最上方是可折叠的“导言”，
 // 导言区与它 \input 的本地文件按块编辑。正文块输入后约 300 ms 刷新预览（服务端用同一渲染器渲染这一块）；
@@ -148,7 +148,7 @@
         '<span class="bedit-where"></span><span class="bedit-gap"></span>' +
         '<button class="btn primary small bedit-save" type="button" title="保存（Ctrl/⌘+S）">保存</button>' +
         '<button class="btn small bedit-cancel" type="button" title="取消（Esc）">取消</button></div>' +
-        '<div class="bedit-note" hidden></div><div class="bedit-cm"></div><div class="bedit-conflict" hidden></div>' +
+        '<div class="bedit-note"></div><div class="bedit-cm"></div><div class="bedit-conflict" hidden></div>' +
         '<div class="bedit-preview"></div><div class="bedit-status" role="status"></div>';
       const $ = (s) => box.querySelector(s);
       const states = tabs.map((t) => ({ base: t.unit.text, state: null }));
@@ -176,9 +176,8 @@
         const t = tabs[i];
         box.querySelectorAll('.bedit-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.tab === i)));
         $('.bedit-where').textContent = where(t.unit);
-        const note = t.unit.shared ? '此文件被中英两稿共用：改动同时影响两种语言。' : '';
-        $('.bedit-note').hidden = !note;
-        $('.bedit-note').textContent = note;
+        $('.bedit-note').textContent = '保存会直接写回原 .tex 文件。' +
+          (t.unit.shared ? '此文件由中英两稿共用，改动同时影响两种语言。' : '');
         $('.bedit-conflict').hidden = true;
         status('');
         preview();
@@ -274,7 +273,10 @@
       }
       function close(saved, wide) {
         clearTimeout(timer);
+        // 拆掉编辑器会改变段高（导言还会改变整篇正文的位置），先记下当前视口。
+        if (saved && box.isConnected) win.keepPosition(box.closest('.doc-root > .row'));
         view.destroy();
+        box.parentElement?.classList.remove('has-bedit');
         box.remove();
         LIVE.delete(handle);
         onDone(saved, wide);
@@ -336,7 +338,6 @@
         const want = win.view === 'en' ? 'en' : (win.view === 'zh' ? 'zh' : (row.zh ? 'zh' : 'en'));
         const handle = await openEditor(box, tabs, Math.max(0, langs.indexOf(want)), (saved, wide) => {
           rows.delete(pid);
-          if (box.parentElement) box.parentElement.classList.remove('has-bedit');
           afterSave(at, saved, wide);
         });
         rows.set(pid, { box, handle });
@@ -416,6 +417,7 @@
 
 
     return {
+      provides: { editingRow: () => win.root.querySelector(':scope > .row.has-bedit:focus-within') || win.root.querySelector(':scope > .row.has-bedit') },
       // 正文块与导言里打开着的编辑器有未保存的修改
       dirty: () => [...rows.values(), ...(preamble ? [...preamble.querySelectorAll('.bedit')].map((ed) => ({ handle: ed.handle })) : [])]
         .some(({ handle }) => handle && handle.dirty()),

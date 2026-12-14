@@ -1,8 +1,8 @@
-// 内置插件清单（26 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
+// 内置插件清单（27 个）：首页“万物皆插件”与“插件总览”页共用这一份数据。
 // 插件增删或默认值变化时只改这里（按 marglot/builtin.py 的 BUILTIN 顺序排列）。
 
-/** required：必须启用，关闭则拒绝启动；on：默认启用；public-off：公开版默认关闭，需要在 [plugins] enable 里点名 */
-export type PluginDefault = 'required' | 'on' | 'public-off'
+/** required：必须启用，关闭则拒绝启动；on：基础插件；optional：默认启用，最小预设关闭 */
+export type PluginDefault = 'required' | 'on' | 'optional'
 
 export interface PluginGroup {
   id: string
@@ -63,12 +63,12 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'floats', group: 'doc', default: 'on', requires: ['source-latex'],
-    summary: '图表浮动体按段落的逻辑位置显示，而不是 LaTeX 源码里的位置；设置 → 视图里可切回源码位置。',
+    summary: '图表浮动体按段落的逻辑位置显示，而不是 LaTeX 源码里的位置；设置 → 常规 → 文档显示里可切回源码位置。',
     hooks: ['doc.rows', '前端'],
   },
   {
-    name: 'zh-en-sync', group: 'rounds', default: 'public-off', requires: ['source-latex'],
-    summary: '中英同步检查：逐段同步状态、同步点与告警；运行随包的 `zh_en_sync.py check --json`。',
+    name: 'zh-en-sync', group: 'rounds', default: 'optional', requires: ['source-latex'],
+    summary: '中英同步检查：逐段同步状态、同步点与告警；双语稿默认用随包脚本运行 `check --json`。',
     hooks: ['doc.sync', 'round.sync_tag'],
   },
   {
@@ -77,8 +77,8 @@ export const plugins: PluginInfo[] = [
     hooks: ['doc.base', 'doc.signature', '路由'],
   },
   {
-    name: 'builds', group: 'assist', default: 'public-off',
-    summary: '文档面板的构建状态与“编译并解析”、`rebuild --compile`；会执行 `paper-review.toml` 声明的 build 命令。',
+    name: 'builds', group: 'assist', default: 'optional',
+    summary: '“文档管理”里的构建状态与“编译并解析”、`rebuild --compile`；会执行 `paper-review.toml` 声明的 build 命令。',
     hooks: ['doc.status', 'doc.compile', '前端'],
   },
   {
@@ -102,17 +102,17 @@ export const plugins: PluginInfo[] = [
     hooks: ['命令行', '路由', '前端'],
   },
   {
-    name: 'evidence', group: 'assist', default: 'public-off', requires: ['source-latex'],
+    name: 'evidence', group: 'assist', default: 'optional', requires: ['source-latex'],
     summary: '证据接口 `/api/papers/{pid}/evidence…`、命令 `evidence`、`serve --evidence-repo`。',
     hooks: ['路由', '命令行'],
   },
   {
-    name: 'evidence-ui', group: 'assist', default: 'public-off', requires: ['evidence'],
+    name: 'evidence-ui', group: 'assist', default: 'optional', requires: ['evidence'],
     summary: '应用“证据”（总览与单条主张、作者确认）与正文里的证据徽标、句内标记、筛选、`e`/`Shift+E` 跳转。',
     hooks: ['前端'],
   },
   {
-    name: 'round-events', group: 'assist', default: 'public-off',
+    name: 'round-events', group: 'assist', default: 'optional',
     summary: '提交一轮后写 `events/round-<轮>-<UTC>.json`，供外部脚本守望。',
     hooks: ['round.submitted'],
   },
@@ -122,7 +122,7 @@ export const plugins: PluginInfo[] = [
     hooks: ['前端'],
   },
   {
-    name: 'sync-badges', group: 'rounds', default: 'public-off', requires: ['zh-en-sync'],
+    name: 'sync-badges', group: 'rounds', default: 'optional', requires: ['zh-en-sync'],
     summary: '同步徽标：逐段同步状态、缺段折叠条的状态、“已同步”标记开关与文档管理里的同步点。',
     hooks: ['前端'],
   },
@@ -132,13 +132,18 @@ export const plugins: PluginInfo[] = [
     hooks: ['前端'],
   },
   {
+    name: 'word-count', group: 'ui', default: 'on',
+    summary: '阅读窗口底栏显示中英文正文和选区的字数统计，可在设置 → 常规 → 文档显示里关闭。',
+    hooks: ['前端'],
+  },
+  {
     name: 'toc', group: 'ui', default: 'on',
-    summary: '应用“目录”：跟随焦点文档窗口，节号、各节未读数与“改 n / 注 n”、当前节高亮。',
+    summary: '应用“目录”：跟随焦点阅读窗口，节号、各节未读数与“改 n / 注 n”、当前节高亮。',
     hooks: ['前端'],
   },
   {
     name: 'rail', group: 'ui', default: 'on',
-    summary: '应用“批注”：本论文全部批注按文档分组，点一条跳到该段。',
+    summary: '应用“批注列表”：本论文全部批注按文档分组，点一条跳到该段。',
     hooks: ['前端'],
   },
   {
@@ -152,15 +157,13 @@ export const plugins: PluginInfo[] = [
     hooks: ['命令 skeleton', '路由 /api/papers/{pid}/skeleton', '前端'],
   },
   {
-    name: 'block-edit', group: 'assist', default: 'public-off', requires: ['source-latex', 'render-latex'],
+    name: 'block-edit', group: 'assist', default: 'optional', requires: ['source-latex', 'render-latex'],
     summary: '按块编辑源码：正文块、导言块与共享文件在页面里原位编辑，正文块即时预览，乐观锁写回 `.tex`（不提交 Git）。',
     hooks: ['路由 /api/papers/{pid}/blocks…', '前端'],
   },
   {
-    name: 'style-memory', group: 'assist', default: 'public-off',
+    name: 'style-memory', group: 'assist', default: 'optional',
     summary: '从已回复的批注整理写作倾向。按论文与全局分层编辑、锁定和提升。',
     hooks: ['命令 style', 'mcp.instructions', 'cli.receipt', '路由 /api/papers/{pid}/style', '前端'],
   },
 ]
-
-export const publicOff = plugins.filter((p) => p.default === 'public-off').map((p) => p.name)

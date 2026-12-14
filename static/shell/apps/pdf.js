@@ -3,15 +3,15 @@
 // 文档下拉（中 / 英 × 正文 / 补充材料……）、页码、缩放、搜索（点按钮或 ⌘/Ctrl+F 才出搜索条）、同步滚动、窗口菜单
 // （文件信息、重新读取、打开原 PDF）。语言、文档、缩放与页码随窗口记住；PDF 重建后重新读取，留在原位置。
 // 缩放：Ctrl/⌘ + 滚轮、触控板捏合、触屏双指，以指针 / 两指中点为不动点。单键：j / k、空格 / Shift+空格、+ / - / 0、g 跳页、G 末页。
-// 与文档窗口同步（SyncTeX，后端 /pdf/{lang}/sync 给出每段在 PDF 上的范围），对象是本工作区的焦点文档窗口（§5.3）：
-//   - 同步滚动（标题栏按钮，默认开）：文档窗口滚动时阅读器跟到当前段落，阅读器滚动时文档窗口跟到对应段落；
+// 与阅读窗口同步（SyncTeX，后端 /pdf/{lang}/sync 给出每段在 PDF 上的范围），对象是本工作区的焦点阅读窗口（§5.3）：
+//   - 同步滚动（标题栏按钮，默认开）：阅读窗口滚动时阅读器跟到当前段落，阅读器滚动时阅读窗口跟到对应段落；
 //     主动的一方加锁，跟随方被程序滚动期间的滚动事件不回传；
 //   - 按句定位（⌘ / Ctrl + 单击，⌥ / Alt + 单击同样可用；触屏上长按 PDF）：
-//     单击文档窗口里的一句 → 阅读器跳到该句并高亮（没有 PDF 窗口时在旁边新开）；
-//     单击 PDF 文字 → 文档窗口滚到对应段落，高亮那一句和另一种语言里对应的那一句（按句长对齐，见 sentence.js 的 alignSentence）。
-//     PDF→文档找的是焦点文档窗口；它显示的不是这份 PDF 的文档时，用本工作区里开着该文档的窗口，没有就新开。
+//     单击阅读窗口里的一句 → 阅读器跳到该句并高亮（没有 PDF 窗口时在旁边新开）；
+//     单击 PDF 文字 → 阅读窗口滚到对应段落，高亮那一句和另一种语言里对应的那一句（按句长对齐，见 sentence.js 的 alignSentence）。
+//     PDF→文档找的是焦点阅读窗口；它显示的不是这份 PDF 的文档时，用本工作区里开着该文档的窗口，没有就新开。
 //     比对不上时退回段落级并说明。
-// 文档窗口里的 f 键打开（或聚焦）PDF 窗口。
+// 阅读窗口里的 f 键打开（或聚焦）PDF 窗口。
 'use strict';
 (function () {
   window.WmKeys.registerApp('KeyF', '打开 PDF 窗口（已开着则转到它）', { plugin: 'pdf-view' });
@@ -35,7 +35,7 @@
   // 按句定位的单击：⌘ / Ctrl + 单击，⌥ / Alt + 单击也算；带 Shift 的留给窗口管理（Ctrl+Shift 的 mainMod）。
   const jumpClick = (ev) => (ev.metaKey || ev.ctrlKey || ev.altKey) && !ev.shiftKey;
 
-  // 文字的展平、归一化、分句、中英对应句与文档窗口里的高亮在 sentence.js（遥控的 goto 也用）。
+  // 文字的展平、归一化、分句、中英对应句与阅读窗口里的高亮在 sentence.js（遥控的 goto 也用）。
   const S = window.Sentence;
   const { norm, caretAt, sentenceAt, pairMarks, flashDoc } = S;
   // 一句里可用于比对的纯文字片段（去掉公式），按出现顺序。
@@ -58,11 +58,11 @@
   window.Tiling.app('pdf', {
     label: 'PDF',
     plugin: 'pdf-view',
-    launchItems: () => [{ label: 'PDF', hint: '构建出的 PDF，与焦点文档窗口同步', state: {}, single: true }],
+    launchItems: () => [{ hint: '构建出的 PDF，与焦点阅读窗口同步', state: {}, single: true }],
     create: (host) => pdfWindow(host),
   });
 
-  // ---------------------------------------------------------------- 文档窗口一侧：⌘ / Ctrl + 单击按句定位、f 键
+  // ---------------------------------------------------------------- 阅读窗口一侧：⌘ / Ctrl + 单击按句定位、f 键
   window.Tiling.docExt('pdf-view', {
     attach(win) {
       const { env } = win;
@@ -97,11 +97,10 @@
     };
     let buildTimer = 0;
     let V = null;     // { lib, viewer, eventBus, link, find, pdf, task }
-    // 控件都在标题栏里（与文档窗口一样），窗口内只有阅读区：目录侧栏、页面、按需出现的搜索条。
+    // 控件都在标题栏里（与阅读窗口一样），窗口内只有阅读区：目录侧栏、页面、按需出现的搜索条。
     const btn = (cls, icon, label) => `<button type="button" class="ib ${cls}" title="${label}" aria-label="${label}">${icon}</button>`;
-    host.setTitle('PDF');
-    host.tools.innerHTML = btn('pdf-outline-btn', ICON.toc, '目录（PDF 书签）') +
-      '<span class="picker pdf-file"><span class="picker-label">PDF</span><select class="picker-native" aria-label="选择 PDF"></select></span>' +
+    host.tools.innerHTML = '<span class="picker pdf-file" hidden><span class="picker-label win-current"></span><select class="picker-native" aria-label="选择 PDF"></select></span>' +
+      btn('pdf-outline-btn', ICON.toc, '目录（PDF 书签）') +
       '<span class="pdf-pageno"><input class="pdf-page" type="text" inputmode="numeric" aria-label="页码（g）" value="–"><span class="pdf-npages">/–</span></span>' +
       '<span class="spacer"></span>' +
       `<span class="picker pdf-zoom"><span class="picker-label"></span><select class="picker-native" aria-label="缩放">${ZOOMS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></span>` +
@@ -117,7 +116,7 @@
 
     const current = () => P.files.find((f) => f.lang === P.lang && f.doc === P.doc) || null;
     const rawUrl = (f) => `api/papers/${encodeURIComponent(P.pid)}/pdf/${f.lang}.pdf?` + new URLSearchParams({ doc: f.doc, v: f.version });
-    // 同步对象：本工作区的焦点文档窗口（同一论文、已载入）。
+    // 同步对象：本工作区的焦点阅读窗口（同一论文、已载入）。
     function followed() {
       const f = env.focusedDoc();
       const i = f && f.inst && f.inst.info();
@@ -134,7 +133,7 @@
 
     // ---------------------------------------------------------------- 标题栏：文档、页码、缩放、同步
     // 文档下拉：中 / 英 × 已登记文档，只列构建出 PDF 的组合；只有一种语言时不写语言。
-    const fileName = (f, multiLang) => (multiLang ? `${LANG_NAME[f.lang] || f.lang} · ` : '') + f.doc_name;
+    const fileName = (f, multiLang) => multiLang ? `${f.doc_name}（${LANG_NAME[f.lang] || f.lang}）` : f.doc_name;
     const fileInfo = (f) => `${f.file} · ${f.pages == null ? '页数未知' : `${f.pages} 页`} · 构建于 ${env.fmtTime(f.mtime)}` +
       (f.synctex ? '' : ' · 无 SyncTeX');
     function fillFilePicker() {
@@ -144,7 +143,8 @@
       sel.innerHTML = P.files.map((f) => `<option value="${esc(f.lang)}|${esc(f.doc)}">${esc(fileName(f, multiLang))}</option>`).join('');
       const f = current();
       sel.value = f ? `${f.lang}|${f.doc}` : '';
-      picker.querySelector('.picker-label').textContent = f ? fileName(f, multiLang) : 'PDF';
+      picker.hidden = !f;
+      picker.querySelector('.picker-label').textContent = f ? fileName(f, multiLang) : '';
       picker.title = f ? fileInfo(f) : '';
     }
     $('.pdf-file select').addEventListener('change', (ev) => {
@@ -163,7 +163,7 @@
       const preset = env.mode() === 'phone' && !doc;
       b.disabled = !f?.synctex || (!preset && f.doc !== doc);
       b.title = !f ? '同步滚动' : preset && f.synctex ? `同步滚动：${P.sync ? '开' : '关'}（同一文档可见时生效）`
-        : !preset && f.doc !== doc ? '同步滚动：PDF 与焦点文档窗口不是同一文档'
+        : !preset && f.doc !== doc ? '同步滚动：PDF 与焦点阅读窗口不是同一文档'
         : !f.synctex ? '同步滚动：这份 PDF 没有 SyncTeX（编译时加 -synctex=1）'
           : P.sync ? '同步滚动：开（⌘/Ctrl + 单击可按句互相定位）' : '同步滚动：关';
       b.setAttribute('aria-label', b.title);
@@ -288,7 +288,7 @@
         if (!b.offsetWidth) items.push({ label, disabled: b.disabled, run: () => b.click() });
       }
       collapsed('.pdf-outline-btn', '目录（PDF 书签）');
-      if (!$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select'), refresh: true });
+      if (f && !$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select'), refresh: true });
       if (!zoomSel.offsetWidth) items.push({ label: '缩放', select: zoomSel });
       collapsed('.pdf-find-btn', '查找 PDF');
       const sync = $('.pdf-sync');
@@ -458,7 +458,10 @@
       V.viewer.setDocument(pdf);
       V.link.setDocument(pdf, null);
       $('.pdf-npages').textContent = `/${pdf.numPages}`;
-      if (keep) V.eventBus.on('pagesinit', () => { scroll.scrollTo(keep.left, keep.top); }, { once: true });
+      if (keep) V.eventBus.on('pagesinit', () => {
+        drive('pdf', keep.top);
+        scroll.scrollTo(keep.left, keep.top);
+      }, { once: true });
       else if (restorePage) V.eventBus.on('pagesinit', () => { V.viewer.currentPageNumber = Math.min(restorePage, pdf.numPages); }, { once: true });
       renderOutline(pdf);
       P.map = null;
@@ -523,7 +526,7 @@
       scroll.scrollTo({ top: target, behavior: smooth ? 'smooth' : 'auto' });
     }
 
-    // 文档窗口里“当前”的段：窗口顶部 60 px 处所在的段；该段没有映射时往前找最近一段有映射的。
+    // 阅读窗口里“当前”的段：窗口顶部 60 px 处所在的段；该段没有映射时往前找最近一段有映射的。
     function docAnchor(win) {
       const line = win.scroller.getBoundingClientRect().top + 60;
       const rows = win.rowEls();
@@ -703,7 +706,7 @@
       env.toast('没能精确到句子（含公式或 PDF 过期），已定位到这一段');
     }
 
-    // PDF 上一点 → 文档窗口：先在这一页上的各段里比对点击处的文字（浮动体、表注的位置 SyncTeX 常记在别的段名下），
+    // PDF 上一点 → 阅读窗口：先在这一页上的各段里比对点击处的文字（浮动体、表注的位置 SyncTeX 常记在别的段名下），
     // 比对上就是那一段那一句；比对不上时按 SyncTeX 的分栏带找段，高亮整段。
     // 单语视图里 PDF 这种语言的格子是隐藏的，照样比对（文字在），高亮落在看得见的对应句上。
     function locateInDoc(win, page, y, x, snippet) {
@@ -734,14 +737,14 @@
         el = hit && rowOf(win, hit.pid);
         if (el) found = S.match(el, lang, snippet);
       }
-      if (!el) { env.toast('这里在文档窗口里找不到对应的段落'); return; }
+      if (!el) { env.toast('这里在阅读窗口里找不到对应的段落'); return; }
       const { target } = S.highlight(win, el, lang, found);
       if (target !== null) { drive('doc', target); S.scrollTo(win.scroller, target); }
       if (!found) env.toast('没能精确到句子，已定位到这一段');
     }
-    // 显示这篇文档的文档窗口，载入好后调用 fn(win)：焦点文档窗口就是它时直接用（手机上 PDF 盖在上面，先把文档窗口换到前面）；
+    // 显示这篇文档的阅读窗口，载入好后调用 fn(win)：焦点阅读窗口就是它时直接用（手机上 PDF 盖在上面，先把阅读窗口换到前面）；
     // 否则用本工作区里开着它的窗口，没有就在旁边新开（env.showDoc）。换了窗口时等窗口动画结束再定位：动画结束时
-    // 尺寸变了的文档窗口会按记住的阅读位置复位一次（resized），早于它的滚动会被冲掉。
+    // 尺寸变了的阅读窗口会按记住的阅读位置复位一次（resized），早于它的滚动会被冲掉。
     function withDocWindow(doc, fn) {
       const d = followed();
       if (d && d.info().doc === doc && env.mode() !== 'phone') { fn(d.win); return; }
@@ -760,7 +763,7 @@
       }
       return norm(snippet).out.slice(0, 30);
     }
-    // PDF 上 (cx, cy) 处按句定位到文档窗口（⌘ / Ctrl + 单击、触屏长按）。
+    // PDF 上 (cx, cy) 处按句定位到阅读窗口（⌘ / Ctrl + 单击、触屏长按）。
     async function locateFromPdf(target, cx, cy) {
       const pageEl = V && V.pdf && target.closest('.page[data-page-number]');
       if (!pageEl) return;
@@ -774,13 +777,14 @@
       withDocWindow(current().doc, (win) => locateInDoc(win, page, (cy - r.top) / scale, (cx - r.left) / scale, snippet));
     }
 
-    // ---------------------------------------------------------------- 跟随焦点文档窗口
+    // ---------------------------------------------------------------- 跟随焦点阅读窗口
     const offs = [
       env.on('doc', (e) => {
         const f = followed();
         if (!f || e.id !== env.focusedDoc().id) return;
-        if (e.kind === 'scroll') onDocScroll();
-        else loadMap();
+        // 重绘校正的滚动不经 SyncTeX 回传，两窗分别保留自己的阅读位置。
+        if (e.kind !== 'scroll') loadMap();
+        else if (!e.restoring) onDocScroll();
       }),
       env.on('focus', () => { if (env.paper() !== P.pid) refresh(); else loadMap(); }),
       env.on('wm', syncButton),
@@ -801,7 +805,7 @@
     return {
       serialize: () => ({ lang: P.lang, doc: P.doc, zoom: P.zoom, page: P.page }),
       menuItems, resized: fit,
-      // 文档窗口里 ⌘ / Ctrl + 单击一句：{ para, doc, lang, text }
+      // 阅读窗口里 ⌘ / Ctrl + 单击一句：{ para, doc, lang, text }
       open: (target) => ready.then(() => locateInPdf(target)),
       keys,
       destroy() {

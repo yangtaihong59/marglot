@@ -1,4 +1,4 @@
-"""浏览器端：正文窗口词数 / 字数与字符数统计。
+"""浏览器端：阅读窗口词数 / 字数与字符数统计。
 覆盖：中/英/双语视图切换、设置开关生效与持久化（关闭后不显示且不做计算）、
 选区统计（排除公式）与取消选中恢复、改稿刷新自动更新、窄桌面窗/平板/手机不挤掉进度与未读跳转按钮。"""
 
@@ -24,7 +24,7 @@ def test_word_count_views_toggle_and_persistence(live_url, browser):
     """桌面宽窗：双语/中/英统计格式正确；设置开关关闭后隐藏且不做计算，刷新保持选择，重开恢复。"""
     ctx, page, errors = open_shell(browser, live_url, viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
     page.wait_for_selector(f"{FOOT}:not([hidden])")
-    assert page.is_hidden("#doc-stat"), "桌面端仅显示在正文窗口底栏，不重复显示在顶栏"
+    assert page.is_hidden("#doc-stat"), "桌面端仅显示在阅读窗口底栏，不重复显示在顶栏"
 
     dual_text = page.inner_text(FOOT)
     assert re.search(r"中 [\d,]+ 字 / [\d,]+ 字符 · 英 [\d,]+ 词 / [\d,]+ 字符", dual_text), dual_text
@@ -47,7 +47,7 @@ def test_word_count_views_toggle_and_persistence(live_url, browser):
     page.click("#settings-btn")
     cb = page.locator('.settings-pane input[data-pref="wordCount"]')
     assert cb.is_checked()
-    assert "正文显示字数统计" in cb.locator("..").inner_text()
+    assert "显示字数统计" in cb.locator("..").inner_text()
     cb.uncheck()
     assert page.is_hidden(FOOT)
     assert page.evaluate("JSON.parse(localStorage.getItem('paper-review:wordCount'))") is False

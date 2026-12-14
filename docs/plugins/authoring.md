@@ -23,8 +23,9 @@ PLUGIN = Plugin(name="hello", version="0.1", summary="示例", setup=setup, defa
 |---|---|
 | `name` | 须匹配 `^[a-z][a-z0-9-]{0,39}$`。它同时是配置命名空间（`[plugins.hello]`）和前端插件名 |
 | `version`、`summary` | 版本与一句话说明，显示在 `/api/plugins` |
+| `display_name` | 可选的中文短名，显示在设置列表中。省略时使用 `name`。未加载的第三方插件先显示入口标识 |
 | `requires` | 依赖的插件名。被启用插件的依赖没有启用时，服务启动即报错，不会隐式拉起 |
-| `default` | 配置里没提到它时是否启用。**第三方插件一律写 `False`** |
+| `default` | 是否属于基础插件。可选插件由预设或 `enable` 决定。**第三方插件一律写 `False`** |
 | `capabilities` | 声明会写哪里、执行哪些外部命令；`exec:` 开头的项会被强制执行，见[外部命令](#run-tool) |
 | `essential` | 必须启用：在 `disable` 里关掉它时启动报错，访问守卫链的第一个守卫也只能来自这类插件。只有内置插件可以声明，经 entry points 加载的插件声明了会被拒绝 |
 | `setup(ctx)` | 只做登记，不做 I/O |
@@ -40,7 +41,7 @@ PLUGIN = Plugin(name="hello", version="0.1", summary="示例", setup=setup, defa
 hello = "marglot_hello:PLUGIN"
 ```
 
-安装后，还要在配置里**点名**才会加载：
+安装后可从设置 → 插件开启，也可以在主配置里指定。打开列表只读取发行包简介，用户选择开启时会导入模块来读取依赖和权限，确认后才登记路由。热切换会重建宿主，`setup` 应能在新宿主上重复登记。
 
 ```toml
 [plugins]
@@ -50,7 +51,7 @@ enable = ["hello"]
 greeting = "你好"      # 插件里经 ctx.config 读取
 ```
 
-已安装但没点名的包不会被 import。Marglot 不扫描目录，也不按配置里的字符串动态 import。试一下示例：
+打开列表不会导入插件模块。Marglot 不扫描目录，也不按配置里的字符串动态 import。试一下示例：
 
 ```bash
 python -m pip install -e examples/marglot-hello
@@ -75,7 +76,7 @@ python -m marglot hello --paper example
 | `ctx.run_tool(argv, timeout=…)` | 执行外部命令，见[外部命令](#run-tool) |
 | `ctx.allow_tools(names)` | 把用户在本插件配置命名空间里写的命令加进白名单，只对当前这次启动有效 |
 
-命令行先读 `--config`（子命令前后都可以写，也接受 `--config=…`），再按那份配置构建解析器。内置插件的命令在插件未启用时仍会出现在帮助里（插件开关不改变帮助文本），执行时报“未启用”；第三方插件的子命令只在 `--config` 指向点名它的配置时可用。
+命令行先读 `--config`（子命令前后都可以写，也接受 `--config=…`），叠加网页或 CLI 保存的开关后构建解析器。内置插件的命令在插件未启用时仍会出现在帮助里（插件开关不改变帮助文本），执行时报“未启用”；第三方插件的子命令仅在实际启用后可用。
 
 ## 钩子
 
@@ -86,7 +87,7 @@ python -m marglot hello --paper example
 | `doc.source` (one) | `(pipe, provider \| None, lang) -> env` | 文档源 |
 | `doc.render` (one) | `(pipe, env, lang, assets, base=False) -> Rendered` | 渲染。合同见 `marglot/model.py`：`items`（`Item` 列表）、`title`、`aux_info`、`stats()`、`bib_tables(lang)`、`classify(zh, en) -> (kind, wide)`、`differ`（`same`、`whole`、`html`）；源环境须有 `files` 与 `warnings` |
 | `doc.assets` (one) | `(pipe, envs) -> assets \| None` | 渲染前准备图片等资源；插件跨构建的状态放在 `pipe.ext[<插件名>]` |
-| `doc.sync` (one) | `(pipe) -> {check, per_id, global, header}` | 中英同步状态 |
+| `doc.sync` (one) | `(pipe) -> {check, per_id, global, header}` 或 `None` | 中英同步状态，跳过检查时返回 `None` |
 | `doc.base` (one) | `(pipe) -> {name, commit, note, error, rendered}` | 对比基准；`pipe.render_at(provider)` 用同一组插件渲染另一个版本 |
 | `doc.rows` (many) | `(pipe, rows, item_of) -> (rows, warnings)` | 行变换 |
 | `doc.finish` (many) | `(pipe, envs, payload) -> None` | 给 `/document` 响应补字段 |
@@ -132,18 +133,18 @@ python -m marglot hello --paper example
 window.Tiling.app('hello', {
   label: '你好',
   plugin: 'hello',
-  launchItems: (env) => [{ label: '你好', hint: '示例', state: {}, single: true }],
+  launchItems: (env) => [{ hint: '示例', state: {}, single: true }],
   create(host) {                         // 每个窗口一次；host.body 是内容容器，host.env 是共享服务
     host.body.innerHTML = '<div class="app-pane">…</div>';
     return { serialize: () => ({}), keys: { KeyX: () => {} } };
   },
 });
 
-// 文档扩展：名字即插件名，插件未启用时不加载。无状态的直接给钩子，各文档窗口共用：
+// 文档扩展：名字即插件名，插件未启用时不加载。无状态的直接给钩子，各阅读窗口共用：
 window.Tiling.docExt('hello', {
   rowBadges: (row, view) => '<span class="badge">…</span>',   // 段头徽标；另有 rowPrefix、rowActions、foldMarks、math
 });
-// 需要窗口状态时写成部件：attach(win) 每个文档窗口调用一次，返回的对象就是这个窗口里的扩展
+// 需要窗口状态时写成部件：attach(win) 每个阅读窗口调用一次，返回的对象就是这个窗口里的扩展
 window.Tiling.docExt('hello-x', {
   attach(win) {
     return {
@@ -162,7 +163,7 @@ window.Tiling.docExt('hello-x', {
 与共享服务 `env`（`api`、`prefs`、`review(pid)`、`on / emit`、`focusedDoc`、`showDoc`、`showApp`、`toast`、`tooltip` 等）见
 `static/DESIGN.md` 第 4 节。同一钩子按插件顺序（服务端的依赖顺序）调用。
 
-正文扩展通过 `displayOptions() → { order, html, bind(el) }` 把控件放进 ⋯ 下节的“显示”组，绑定事件时只查找传入的 `el`。隐藏段落的条件交给 `filters`，由“筛选”组统一处理标签和清除。其他应用用 `menuItems()` 提供本窗命令和配置，见 `static/DESIGN.md` 第 5.4 节。
+阅读窗口的文档扩展通过 `displayOptions() → { order, html, bind(el) }` 把控件放进 ⋯ 下节的“显示”组，绑定事件时只查找传入的 `el`。隐藏段落的条件交给 `filters`，由“筛选”组统一处理标签和清除。其他应用用 `menuItems()` 提供本窗命令和配置，见 `static/DESIGN.md` 第 5.4 节。
 
 插件状态存在 localStorage 时，键名用 `paper-review:plugin:<名字>:<键>`（`env.prefs` 已带 `paper-review:` 前缀）。
 
@@ -177,7 +178,7 @@ window.Tiling.docExt('hello-x', {
 
 ## 让命令加入 MCP 领域
 
-在 `setup(ctx)` 中登记，完整示例见 `examples/marglot-hello`。第三方插件需安装并在 `[plugins].enable` 点名。
+在 `setup(ctx)` 中登记，完整示例见 `examples/marglot-hello`。第三方插件需在本机安装并启用。
 
 ```python
 from marglot.plugins import McpAction

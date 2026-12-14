@@ -5,8 +5,7 @@
 - 钩子 ``round.sync_tag``：提交一轮时记下稿件当前的同步点 tag（批注库 rounds.sync_tag）；
 - 前端由插件 sync-badges 提供（同步徽标、缺段折叠条的状态、“已同步”标记开关、信息栏的同步点一行）。
 
-检查脚本默认用随 Marglot 分发的本包 ``zh_en_sync.py``；``config.toml`` 的 ``[defaults] sync_tool`` /
-``[[papers]] sync_tool``（旧键，照常生效）或 ``[plugins.zh-en-sync] tool``（相对仓库根目录，优先）可改用别的脚本。
+双语稿默认使用随包分发的 ``zh_en_sync.py``。可用插件的 ``tool`` 或论文的 ``sync_tool`` 指定其他脚本。
 """
 
 from __future__ import annotations
@@ -22,10 +21,8 @@ BUNDLED_TOOL = Path(__file__).resolve().parent / "zh_en_sync.py"
 
 
 def tool_path(paper, repo: Path, override: str | None = None) -> Path:
-    """同步检查脚本：[plugins.zh-en-sync] tool > [[papers]] / [defaults] 的 sync_tool（都相对仓库根目录）> 随包的脚本。"""
-    if override:
-        return (repo / override).resolve()
-    configured = (getattr(paper, "settings", {}) or {}).get("sync_tool")
+    """插件配置优先于论文和 [defaults] 的 sync_tool。脚本路径相对仓库根目录。"""
+    configured = override or paper.settings.get("sync_tool")
     return (repo / configured).resolve() if configured else BUNDLED_TOOL
 
 
@@ -65,12 +62,12 @@ def round_tag(paper) -> str | None:
 def _setup(ctx: PluginContext) -> None:
     override = ctx.config.get("tool")
 
-    def check(pipe) -> dict:
-        from ...document import NO_SYNC
-
+    def check(pipe) -> dict | None:
         doc = pipe.doc
+        if not doc.sync:
+            return None
         tool = tool_path(pipe.paper, pipe.repo, override)
-        result = syncstate.run_check(tool, doc.root) if doc.sync else dict(NO_SYNC)
+        result = syncstate.run_check(tool, doc.root)
         per_id, global_sync = syncstate.states(result)
         return {"check": result, "per_id": per_id, "global": global_sync, "header": header(pipe.repo, doc, result)}
 
@@ -79,7 +76,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 ZH_EN_SYNC = Plugin(
-    name="zh-en-sync", version="1", default=False, summary="中英同步检查：逐段同步状态、同步点与告警（zh_en_sync.py check --json）",
+    name="zh-en-sync", display_name="中英同步", version="1", default=False, summary="中英同步检查：逐段同步状态、同步点与告警（zh_en_sync.py check --json）",
     setup=_setup, requires=("source-latex",),
-    capabilities=("exec:python（运行 zh_en_sync.py check --json，只读；默认随包的 marglot/ext/zh_en_sync/zh_en_sync.py）",),
+    capabilities=("exec:python（运行 zh_en_sync.py check --json，只读；参与检查的双语稿默认使用随包脚本）",),
 )

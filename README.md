@@ -27,7 +27,7 @@
 Marglot 让人与 AI 高效地共同写一篇 LaTeX 论文。作者负责判断与取舍，AI 负责起草、改稿与检查。Marglot 把双方接在同一份稿件上，让每一轮往返更快、信息不丢：
 
 - **作者一侧**：读稿、批注、看本轮改动、核对论证骨架都在同一页面完成，一眼看出 AI 改了什么、有没有照批注改。
-- **AI 一侧**：网页能做的，命令行与 MCP 都能做，包括导出批注、改稿、编译、逐条回复、写 AI 批注，以及让作者的页面跳到某一句。
+- **AI 一侧**：命令行与 MCP 都支持稿件操作，包括导出批注、改稿、编译、逐条回复、写 AI 批注，以及让作者的页面跳到某一句。
 - **共同依据**：段落编号、轮次快照、论证骨架与主旨文件，让双方指着同一段、同一句、同一个论点说话。
 
 ## 用示例稿试一轮
@@ -40,7 +40,7 @@ pipx install ./marglot
 marglot serve --config marglot/config.toml --paper example --next-free
 ```
 
-打开终端显示的本地地址（默认端口 `8790`）。在正文窗口选「双」，找到第二段的公式。
+打开终端显示的本地地址（默认端口 `8790`）。在「阅读」窗口选「双」，找到第二段的公式。
 
 1. **写批注。** 选中中文的「公式」，点「＋ 批注」，输入“中英文公式里的指数一致吗？”并按 Enter 保存。
 2. **提交本轮。** 点「提交批注」并确认。Marglot 在本地保存稿件快照，之后新写的批注归入下一轮。
@@ -93,7 +93,11 @@ pipx install "git+https://github.com/yangtaihong59/marglot.git"
 
 </details>
 
-在论文仓库根运行 `marglot init-config --preset author` 可预览作者工作流，加 `--write` 生成 `marglot.toml`。它会开启编译、按块编辑、证据核验和写作倾向等插件。想先读稿和批注，可选 `basic`，也可以让 AI 按 [marglot-tutor](skills/marglot-tutor/SKILL.md) 带你练习。
+在论文仓库根运行 `marglot init-config` 可预览 `default` 预设，加 `--write` 生成 `marglot.toml`。未指定 `enable` 时，默认开启[八个可选插件](docs/plugins/index.md)，包括编译、按块编辑和证据核验。双语稿自动用随包脚本检查同步。只需基础功能时，用 `marglot init-config --preset minimal --write` 新建配置，或把已有配置的 `[plugins]` 下的 `enable` 改为 `[]`。也可以让 AI 按 [marglot-tutor](skills/marglot-tutor/SKILL.md) 带你练习。
+
+在「设置 → 插件」中切换开关，或用 `marglot plugins list` 查看，再用 `marglot plugins enable` 或 `disable` 加插件名调整。开关即时生效，按仓库和配置文件分别保存在用户配置目录，优先于主配置。用 `marglot doctor` 查看覆盖文件的位置。
+
+**请先核对稿件和编译命令。** 保存源码会直接写回原 `.tex` 文件。如果 `paper-review.toml` 声明了 `build`，保存后默认会执行相应命令重编 PDF。
 
 如果示例仍在运行，按 Ctrl+C 停止服务。进入 `my-papers/`，检查环境、查看论文列表并启动审阅。
 
@@ -132,7 +136,20 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 
 </details>
 
+## 升级
+
+如果旧版还没有 `upgrade` 命令，且你按上文示例用 pipx 从本地克隆安装，首次需手动升级。在原 Marglot 克隆目录确认工作区干净后运行
+
+```bash
+git pull --ff-only
+pipx install --force .
+```
+
+之后在平时运行 Marglot 的终端执行 `marglot upgrade --check` 查看更新，运行 `marglot upgrade` 并输入 `y` 确认升级。升级后按原启动命令重启服务。其他安装方式见[升级说明](docs/guide/quick-start.md#upgrade-faq)。
+
 ## 其他审阅工具
+
+从启动器打开「阅读」「批注列表」或「帮助」。窗口标题按「应用名 · 当前对象」显示，例如「阅读 · 补充材料」。
 
 <table>
   <tr>
@@ -158,16 +175,16 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 
 桌面平铺窗右上角有两个分栏按钮，可在右侧或下方新开窗口。点 ⋯ 打开菜单，上半部管理窗口，下半部调整本窗配置。正文的「显示」和「筛选」也在这里。点 × 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
 
-正文窗口底栏显示全文和选区的字数统计，可在「设置 → 正文」中关闭。启用[证据插件](docs/guide/mcp.md#data)后，点击正文或表格中已绑定的数字，可查看来源和复算结果。
+阅读窗口底栏显示全文和选区的字数统计，可在「设置 → 常规 → 文档显示」中关闭。点击正文或表格中已绑定的数字，可用[证据插件](docs/guide/mcp.md#data)查看来源和复算结果。
 
 用键盘操作时，焦点移到 ⋯ 后按 Enter 或空格打开菜单，按 ↑ 或 ↓ 选择，按 Esc 关闭菜单并回到 ⋯。
 
-启用 [`block-edit` 插件](docs/guide/block-edit.md)后，可以按块编辑并预览 LaTeX，保存时写回 `.tex` 文件。
+用 [`block-edit` 插件](docs/guide/block-edit.md)按块编辑并预览 LaTeX。保存后阅读窗口保留原来的位置，重编后 PDF 也保留页码和滚动位置。
 
 <details>
 <summary>本地部署与远程访问</summary>
 
-服务默认监听回环地址。KaTeX 和 PDF 阅读器随包分发，无需构建前端。可通过 SSH 端口转发远程访问。在页面中编译稿件需启用 `builds` 插件。
+服务默认监听回环地址。KaTeX 和 PDF 阅读器随包分发，无需构建前端。可通过 SSH 端口转发远程访问。
 
 [安全与访问](docs/guide/security.md)
 
@@ -176,7 +193,7 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 <details>
 <summary>扩展与开发</summary>
 
-插件可添加界面、命令和审阅事件处理。插件命令也可通过 MCP 调用。`author` 预设提供 9 个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
+插件可添加界面、命令和审阅事件处理。MCP 可调用稿件命令，插件开关仅供查询。`default` 预设提供 9 个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
 
 - [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/) · [窗口设计规范](skills/marglot-ui-design/SKILL.md)
 - [命令行与 MCP](docs/guide/mcp.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)

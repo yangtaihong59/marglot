@@ -88,11 +88,11 @@ def test_remote_open_goto_workspace_layout(demo_url, browser):  # noqa: F811 - d
         command(demo_url, "goto", paper="demo", para="no-such")
     assert "没有段落 no-such" in json.loads(err.value.read())["detail"]
 
-    # view：只改这个文档窗口
+    # view：只改这个阅读窗口
     assert command(demo_url, "view", window="w1", view="en") == {"window": "w1", "view": "en"}
     assert page.get_attribute(f"{W1} .win-tools [data-view=en]", "aria-pressed") == "true"
 
-    # workspace：切到 2 并绑定论文，空工作区按首次打开的版面开窗（左目录、右正文，焦点在正文）
+    # workspace：切到 2 并绑定论文，空工作区按首次打开的版面开窗（左目录、右阅读，焦点在阅读窗口）
     assert command(demo_url, "workspace", n=2, paper="demo") == {"workspace": 2, "paper": "demo"}
     lay = command(demo_url, "layout")
     ws2 = next(w for w in lay["workspaces"] if w["n"] == 2)

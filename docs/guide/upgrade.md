@@ -29,11 +29,13 @@ Marglot 现在可以安装（`pipx install`、`uv tool install` 或 `pip install
 
 ## 插件化之后 {#plugins}
 
-2026-11-29 之后，Marglot 的功能逐步改成了插件（见[插件总览](../plugins/)）。对已有用户最需要注意的一点是：**公开版默认关闭**了 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events` 六个插件。如果你之前在用编译按钮、中英同步徽标、证据核实或提交事件，在配置里把它们打开即可恢复原来的行为：
+升级后，没有 `[plugins]` 或省略 `enable` 的配置会自动使用 `default`，启用[八个可选插件](../plugins/)。已有 `enable` 列表仍按原列表加载。旧脚本中的 `--preset author` 和 `--preset basic` 分别等同于 `--preset default` 和 `--preset minimal`。双语稿自动使用随包脚本，已有自定义路径继续优先，无需迁移。网页和 CLI 保存的开关优先于主配置。
+
+请先确认稿件可信，核对论文清单中的 `build`。网页保存源码会写回原 `.tex`，配置了编译命令时默认自动重编。想保留最小功能，可用 `marglot init-config --preset minimal --write` 新建配置。已有配置先用 `doctor` 确认是否有开关覆盖，按[配置说明](./configuration#plugins)恢复主配置后，修改下面这一项并重启服务。
 
 ```toml
 [plugins]
-enable = ["builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events"]
+enable = []
 ```
 
 ## 兼容的旧链接

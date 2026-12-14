@@ -1,6 +1,6 @@
 """浏览器端：应用“PDF”（插件 pdf-view，本地 pdf.js）。控件都在标题栏一行里；文字层、搜索条、缩放（下拉、+ / -、Ctrl + 滚轮、
-双指）、翻到末页、文档下拉（中 / 英 × 正文 / 补充材料）、单键、窗口菜单，窗口状态随布局保存；与焦点文档窗口同步滚动两向跟随、
-⌥ / Alt 或 ⌘ / Ctrl + 单击、触屏长按按句互相定位（两种语言的对应句一起高亮，没有文档窗口时新开）；平板上 PDF 是下半格。
+双指）、翻到末页、文档下拉（中 / 英 × 正文 / 补充材料）、单键、窗口菜单，窗口状态随布局保存；与焦点阅读窗口同步滚动两向跟随、
+⌥ / Alt 或 ⌘ / Ctrl + 单击、触屏长按按句互相定位（两种语言的对应句一起高亮，没有阅读窗口时新开）；平板上 PDF 是下半格。
 用 demo 稿件（pdflatex -synctex=1 现编译，撑到多页；中文稿只写段落，PDF 用占位）。"""
 
 from __future__ import annotations
@@ -95,13 +95,15 @@ def test_reader_init_failure_shows_error(demo_url, browser):
 
 
 def test_reader_text_search_zoom_and_pages(demo_url, browser):
-    """文字层、窗口内搜索、缩放、页码与翻到末页；PDF 是窗口，mainMod+q 关闭，文档窗口里按 f 打开（已开着时聚焦）PDF 窗口。"""
+    """文字层、窗口内搜索、缩放、页码与翻到末页；PDF 是窗口，mainMod+q 关闭，阅读窗口里按 f 打开（已开着时聚焦）PDF 窗口。"""
     ctx, page, errors = open_demo(browser, demo_url)
     open_reader(page)
     options = page.eval_on_selector_all(f"{PICK} option", "os => os.map((o) => o.textContent)")
-    assert options == ["中文 · 正文", "英文 · 正文", "英文 · 补充材料"]
-    # 标题栏一行：标题只写“PDF”（论文名在顶栏），文件名、页数等不常驻
+    assert options == ["正文（中文）", "正文（英文）", "补充材料（英文）"]
+    # 标题栏一行：应用名和文件选择器紧邻，书签按钮在后
     assert page.inner_text(f"{PDF} .win-title") == "PDF"
+    assert page.locator(PDF).evaluate("w => Tiling.windowTitle(w)") == "PDF · 正文（英文）"
+    assert page.is_visible(f"{PDF} .win-tools > .pdf-file:first-child")
     assert page.evaluate(f"document.querySelector('{PDF} .win-head').offsetHeight") <= 32
     assert page.is_hidden(f"{PDF} .pdf-findbar") and page.is_hidden("#win-menu")
     first = page.evaluate(f"document.querySelector('{PDF} .page[data-page-number=\"1\"] .textLayer').textContent")
@@ -137,7 +139,7 @@ def test_reader_text_search_zoom_and_pages(demo_url, browser):
     assert "/pdf/en.pdf?doc=main" in page.get_attribute("#win-menu a", "href")
     page.keyboard.press("Escape")
     assert page.is_hidden("#win-menu")
-    # 补充材料：与文档窗口不是同一文档时不能同步
+    # 补充材料：与阅读窗口不是同一文档时不能同步
     page.select_option(PICK, "en|supp")
     wait_until(page, f"document.querySelectorAll('{PDF} .pdfViewer .page').length === 2")
     assert page.get_attribute(f"{PDF} .pdf-sync", "disabled") is not None
@@ -145,7 +147,8 @@ def test_reader_text_search_zoom_and_pages(demo_url, browser):
     page.reload(wait_until="networkidle")
     page.wait_for_selector(f"{PDF} .pdfViewer .page")
     assert page.input_value(PICK) == "en|supp"
-    # mainMod+q 关闭；文档窗口里按 f 再打开
+    assert page.locator(PDF).evaluate("w => Tiling.windowTitle(w)") == "PDF · 补充材料（英文）"
+    # mainMod+q 关闭；阅读窗口里按 f 再打开
     page.click(f"{PDF} .win-title")
     page.keyboard.press("Alt+KeyQ")
     page.wait_for_selector(PDF, state="detached")
@@ -157,7 +160,7 @@ def test_reader_text_search_zoom_and_pages(demo_url, browser):
 
 
 def test_sync_scroll_and_sentence_locate(demo_url, browser):
-    """与焦点文档窗口同步滚动（两向跟随）、⌥ / Alt + 单击按句互相定位。"""
+    """与焦点阅读窗口同步滚动（两向跟随）、⌥ / Alt + 单击按句互相定位。"""
     ctx, page, errors = open_demo(browser, demo_url)
     page.click(f"{W1} .win-tools [data-view=en]")
     open_reader(page)
@@ -167,14 +170,14 @@ def test_sync_scroll_and_sentence_locate(demo_url, browser):
     assert late >= 2
     row = lambda pid: f'{W1} .doc-root > .row[data-pid="{pid}"]'  # noqa: E731
     scroller = f"document.querySelector('{W1} .win-body')"
-    # 文档窗口 → PDF
+    # 阅读窗口 → PDF
     page.evaluate(f"document.querySelector('{row('fill-11')}').scrollIntoView({{block: 'start'}})")
     wait_until(page, f"+document.querySelector('{PDF} .pdf-page').value === {late}")
-    # PDF → 文档窗口：PDF 回到第 1 页顶部，文档窗口跟回开头附近
+    # PDF → 阅读窗口：PDF 回到第 1 页顶部，阅读窗口跟回开头附近
     page.wait_for_timeout(1600)
     page.evaluate(f"document.querySelector('{PDF} .pdf-scroll').scrollTop = 0")
     wait_until(page, f"document.querySelector('{row('fill-02')}').getBoundingClientRect().top > {scroller}.getBoundingClientRect().top")
-    # ⌥ / Alt + 单击文档窗口里的一句 → PDF 上高亮那一句
+    # ⌥ / Alt + 单击阅读窗口里的一句 → PDF 上高亮那一句
     page.wait_for_timeout(1600)
     page.evaluate(f"document.querySelector('{row('fill-05')}').scrollIntoView({{block: 'center'}})")
     page.wait_for_timeout(1600)
@@ -185,7 +188,7 @@ def test_sync_scroll_and_sentence_locate(demo_url, browser):
     wait_until(page, f"document.querySelectorAll('{PDF} .pdf-hit').length > 0")
     hit = page.evaluate(f"document.querySelector('{PDF} .pdf-hit').closest('.page').dataset.pageNumber")
     assert int(hit) == paras["fill-05"][0]
-    # ⌥ / Alt + 单击 PDF 文字 → 文档窗口跳到那一段并高亮那一句
+    # ⌥ / Alt + 单击 PDF 文字 → 阅读窗口跳到那一段并高亮那一句
     page.wait_for_timeout(2800)
     span = f"[...document.querySelectorAll('{PDF} .textLayer span')].find((x) => x.textContent.includes('of paragraph 08'))"
     page.evaluate(f"{span}.scrollIntoView({{block: 'center'}})")
@@ -199,7 +202,7 @@ def test_sync_scroll_and_sentence_locate(demo_url, browser):
     inside = page.evaluate(f"""(() => {{ const h = document.querySelector('{W1} .sent-hit').getBoundingClientRect();
       const r = document.querySelector('{row('fill-08')}').getBoundingClientRect(); return h.top >= r.top - 2 && h.bottom <= r.bottom + 2; }})()""")
     assert inside, "高亮落在 fill-08 段里"
-    # 关掉同步：文档窗口滚动时 PDF 不动
+    # 关掉同步：阅读窗口滚动时 PDF 不动
     page.wait_for_timeout(1600)
     page.click(f"{PDF} .pdf-sync")
     assert page.get_attribute(f"{PDF} .pdf-sync", "aria-pressed") == "false"
@@ -253,7 +256,7 @@ def test_keys_and_pointer_zoom(demo_url, browser):
     ctx, page, errors = open_demo(browser, demo_url)
     open_reader(page)
     scroll = f"document.querySelector('{PDF} .pdf-scroll')"
-    page.click(f"{PDF} .pdf-sync")   # 关同步：文档窗口不来回带动
+    page.click(f"{PDF} .pdf-sync")   # 关同步：阅读窗口不来回带动
     page.click(f"{PDF} .pdf-scroll", position={"x": 20, "y": 200})
     top = page.evaluate(f"{scroll}.scrollTop")
     page.keyboard.press("j")
@@ -306,7 +309,7 @@ def test_keys_and_pointer_zoom(demo_url, browser):
     ctx.close()
 
 
-# 文档窗口 win 里 pid 段 lang 格中文字 needle 的矩形，是否与某块按句定位的高亮相交。
+# 阅读窗口 win 里 pid 段 lang 格中文字 needle 的矩形，是否与某块按句定位的高亮相交。
 COVERS = """([win, pid, lang, needle]) => {
   const cell = document.querySelector(`${win} .doc-root > .row[data-pid="${pid}"] .cell[data-lang="${lang}"]`);
   const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
@@ -347,8 +350,8 @@ def ctrl_click(page, x, y):
 
 
 def test_sentence_jump_highlights_both_languages(demo_url, browser):
-    """⌘ / Ctrl + 单击：PDF 上的一句 → 文档窗口（双栏）里英文这一句与中文对应的那一句同时高亮，约 1.8 s 后淡出；
-    两边句数不同时按句长对齐（一句对两句）；普通单击不定位；文档窗口里点一句也把两种语言的对应句一起高亮；没有文档窗口时在旁边新开再定位。"""
+    """⌘ / Ctrl + 单击：PDF 上的一句 → 阅读窗口（双栏）里英文这一句与中文对应的那一句同时高亮，约 1.8 s 后淡出；
+    两边句数不同时按句长对齐（一句对两句）；普通单击不定位；阅读窗口里点一句也把两种语言的对应句一起高亮；没有阅读窗口时在旁边新开再定位。"""
     ctx, page, errors = open_demo(browser, demo_url)
     page.click(f"{W1} .win-tools [data-view=dual]")
     open_reader(page)
@@ -378,7 +381,7 @@ def test_sentence_jump_highlights_both_languages(demo_url, browser):
     assert covers("en", "Sentence 0 of") and not covers("en", "Paragraph 09 opens")
     assert covers("zh", "第09段从这里开始") and covers("zh", "第09段第0句") and not covers("zh", "第09段第1句")
     page.wait_for_timeout(1800)
-    # 文档窗口里 Ctrl + 单击英文的一句：英文这一句与中文对应句一起高亮，PDF（英文）上也高亮
+    # 阅读窗口里 Ctrl + 单击英文的一句：英文这一句与中文对应句一起高亮，PDF（英文）上也高亮
     box = page.evaluate("""([win]) => { const cell = document.querySelector(`${win} .row[data-pid="fill-04"] .cell[data-lang="en"]`);
       cell.scrollIntoView({ block: 'center' }); const node = [...cell.querySelectorAll('*')].flatMap((e) => [...e.childNodes])
         .find((n) => n.nodeType === 3 && n.data.includes('Sentence 1 of'));
@@ -388,7 +391,7 @@ def test_sentence_jump_highlights_both_languages(demo_url, browser):
     ctrl_click(page, *box)
     wait_until(page, f"document.querySelectorAll('{PDF} .pdf-hit').length > 0")
     assert page.evaluate(COVERS, [W1, "fill-04", "zh", "第04段第1句"]) and page.evaluate(COVERS, [W1, "fill-04", "en", "Sentence 1 of"])
-    # 关掉文档窗口：PDF 里 Ctrl + 单击一句，在旁边新开正文窗口并定位
+    # 关掉阅读窗口：PDF 里 Ctrl + 单击一句，在旁边新开阅读窗口并定位
     page.click(f"{W1} .win-title")
     page.keyboard.press("Alt+KeyQ")
     page.wait_for_selector(W1, state="detached")
@@ -407,7 +410,7 @@ def test_sentence_jump_highlights_both_languages(demo_url, browser):
 
 
 def test_long_press_on_pdf_locates_on_touch(demo_url, browser):
-    """平板：长按 PDF 上的一句 → 另一格的文档窗口高亮那一句与中文对应句；短按（轻点）不定位。"""
+    """平板：长按 PDF 上的一句 → 另一格的阅读窗口高亮那一句与中文对应句；短按（轻点）不定位。"""
     ctx = browser.new_context(viewport={"width": 1180, "height": 820}, screen={"width": 1180, "height": 820},
                               is_mobile=True, has_touch=True, device_scale_factor=2)
     single_doc_layout(ctx, "demo")
@@ -484,6 +487,7 @@ def test_tablet_pdf_header_and_search(demo_url, browser):
     page.tap(f"{PDF} .win-more")
     page.select_option('#win-menu select:has(option[value="en|supp"])', 'en|supp')
     assert page.input_value(PICK) == "en|supp"
+    assert page.locator(PDF).evaluate("w => Tiling.windowTitle(w)") == "PDF · 补充材料（英文）"
     assert page.is_visible("#win-menu") and "doc=supp" in page.get_attribute("#win-menu a", "href")
     ctx.close()
 

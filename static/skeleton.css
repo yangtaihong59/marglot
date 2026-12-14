@@ -141,7 +141,7 @@ div.skel-para:hover, .skel-para > summary:hover, .skel-sents li:hover { backgrou
 .skel-flash { animation: skel-flash 1.4s ease-out; }
 @keyframes skel-flash { from { background: var(--accent-soft); } to { background: transparent; } }
 
-/* 页边对照：正文段首一行淡色小字的骨架主张，点它到骨架该段；正文 ⋯ 的“显示”组可关 */
+/* 页边对照：正文段首一行淡色小字的骨架主张，点它到骨架该段；阅读 ⋯ 的“显示”组可关 */
 .skel-margin { margin: 0 0 2px; font: var(--t-12)/1.5 var(--ui); color: var(--faint); cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skel-margin::before { content: '骨架 · '; color: var(--muted); }

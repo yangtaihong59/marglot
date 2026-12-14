@@ -12,7 +12,7 @@ from marglot.plugins import Plugin
 from scripts.mcp_initial_cost import breakdown, measure
 
 
-@pytest.mark.parametrize("preset,groups,cap", [("basic", 7, 10240), ("author", 9, 12288)])
+@pytest.mark.parametrize("preset,groups,cap", [("minimal", 7, 10240), ("default", 9, 12288)])
 def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     path = demo_cfg.repo / "marglot.toml"
@@ -97,7 +97,7 @@ def test_style_sample(char, demo_cfg, tmp_path, monkeypatch):
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cfg = demo_cfg.repo / "marglot.toml"
-    cfg.write_text(render("author") + '\n[[papers]]\nid="demo"\ndir="2026-demo-paper"\n')
+    cfg.write_text(render("default") + '\n[[papers]]\nid="demo"\ndir="2026-demo-paper"\n')
     paper = demo_cfg.paper("demo")
     root = tmp_path / "state"
     for scope, path in memory.paths(paper, root).items():

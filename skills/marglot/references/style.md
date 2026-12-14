@@ -1,6 +1,6 @@
 # 写作倾向
 
-`author` 预设开启 `style-memory`，`basic` 默认关闭。插件未启用就按原流程处理。Marglot 不在后台调用模型或自动总结批注。
+`default` 预设开启 `style-memory`，`minimal` 关闭。插件未启用就按原流程处理。Marglot 不在后台调用模型或自动总结批注。
 
 ## 写改审前
 

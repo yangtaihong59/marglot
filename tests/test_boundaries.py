@@ -15,7 +15,7 @@ import ast
 import re
 from pathlib import Path
 
-from marglot.builtin import BUILTIN
+from marglot.builtin import BUILTIN, PRESETS
 
 TOOL = Path(__file__).resolve().parents[1]
 PKG = TOOL / "marglot"
@@ -67,6 +67,13 @@ def is_module(module: str) -> bool:
 
 CORE_FILES = sorted(p for p in PKG.glob("*.py") if p.name != "builtin.py") + sorted((TOOL / "paper_review").glob("*.py"))
 EXT_FILES = sorted((PKG / "ext").rglob("*.py"))
+
+
+def test_presets_only_select_optional_builtins():
+    optional = {p.name for p in BUILTIN if not p.default}
+    for preset in PRESETS.values():
+        assert set(preset) <= optional
+        assert len(preset) == len(set(preset))
 
 
 def test_core_does_not_import_plugins():

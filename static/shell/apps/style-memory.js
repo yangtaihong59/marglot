@@ -9,7 +9,7 @@
 
   window.Tiling.app('style', {
     label: '写作倾向', plugin: 'style-memory',
-    launchItems: () => [{ label: '写作倾向', hint: '本论文与全局写法', state: {}, single: true }],
+    launchItems: () => [{ hint: '本论文与全局写法', state: {}, single: true }],
     create(host) {
       const { env, tools, body } = host;
       const { esc } = env;
@@ -34,11 +34,10 @@
           pid = env.paper();
           data = null;
           tools.replaceChildren();
-          host.setTitle('写作倾向');
+          host.setObject('');
           pane.textContent = pid ? '正在读取倾向…' : '先在工作区打开一篇论文。';
         }
         if (!pid) return;
-        host.setTitle('写作倾向 · ' + env.paperName(pid));
         try {
           const fresh = await env.api(path());
           if (!current(v)) return;
@@ -88,6 +87,7 @@
         span.classList.toggle('sm-warning', n > 60);
       }
       function render() {
+        host.setObject(scope === 'global' ? label.global : env.paperName(pid));
         const draft = drafts.get(key());
         tools.innerHTML = '<div class="seg" aria-label="倾向范围">' + Object.keys(label).map((s) => {
           const items = data[s].items;

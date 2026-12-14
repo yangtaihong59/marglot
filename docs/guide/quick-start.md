@@ -31,15 +31,17 @@ TeX Live、git、poppler 是系统程序，pip 不会装。装好后运行 `marg
 
 ### 选一个起步预设 {#presets}
 
-普通安装后，在论文仓库根选一个预设。默认的 `basic` 适合先读稿、批注、看改动和骨架。`author` 另开中英同步检查与徽标、编译、按块编辑、证据核实、轮次事件和[写作倾向](./mcp#style)。
+普通安装后，在论文仓库根运行以下命令。不写配置也使用 `default`，在读稿、批注、对比和骨架之外，启用中英同步检查与徽标、编译、按块编辑、证据核实、轮次事件和[写作倾向](./mcp#style)。
 
 ```bash
-marglot init-config --preset author          # 预览，基础预设把 author 换成 basic
-marglot init-config --preset author --write  # 确认后写入 marglot.toml，不覆盖已有文件
-marglot plugins                              # 核对启用的插件
+marglot init-config          # 预览默认预设，等同于 --preset default
+marglot init-config --write  # 写入 marglot.toml，不覆盖已有文件
+marglot plugins              # 核对启用的插件
 ```
 
-预览末尾列出所有默认关闭的内置插件、依赖和写入或执行权限。`[x]` 表示预设已开启。请留意 `block-edit` 保存时会改写 `.tex`，`builds` 允许网页触发编译命令。以后调整 `[plugins]` 的 `enable` 列表并重启服务即可。
+**请先确认稿件可信，核对 `paper-review.toml` 的 `build` 命令。** 网页编辑源码时，保存会写回原 `.tex`，并默认按配置自动重编。没有 `build` 就不会编译。双语稿自动使用随包脚本，单语稿不运行同步检查，也不显示同步徽标。
+
+预览末尾列出可选插件、依赖和权限，`[x]` 表示已开启。只想使用基础功能，首次写入请改用 `marglot init-config --preset minimal --write`。已有配置可将 `[plugins]` 的 `enable` 改为 `[]` 并重启服务。已有开关覆盖仍然优先，可用 `marglot doctor` 查看位置。
 
 ### 交给 AI 代理安装 {#agent-install}
 
@@ -47,11 +49,11 @@ marglot plugins                              # 核对启用的插件
 
 ```text
 帮我安装 Marglot（https://github.com/yangtaihong59/marglot），并按仓库里的 skills/marglot-tutor/SKILL.md 带我上手。
-开始前先问我：是参考作者的工作流（author 预设），还是从基础开始自己摸索、用到再加插件（basic 预设）。
+请介绍默认预设（default）和最小预设（minimal）的区别，说明保存源码和编译的影响。
 每次只教一课，让我自己在网页上操作。
 ```
 
-你选好预设后，代理会安装并运行 `marglot doctor` 自检，在临时仓库用示例稿带你练习“批注 → AI 改稿 → 看改动”，再接入自己的论文。
+代理会安装并运行 `marglot doctor` 自检，在临时仓库用示例稿带你练习“批注 → AI 改稿 → 看改动”，再接入自己的论文。
 
 ## 启动
 
@@ -64,7 +66,7 @@ python -m marglot serve --paper example   # 默认端口 8790，只监听 127.0.
 
 然后在浏览器打开 <http://127.0.0.1:8790/>。
 
-- `--paper` 只决定默认打开哪篇。换论文用页面顶栏的论文选择器，换文档用文档窗口标题栏的选择器，都不用重启。
+- `--paper` 只决定默认打开哪篇。换论文用页面顶栏的论文选择器，换文档用阅读窗口标题栏的选择器，都不用重启。
 - 桌面平铺窗右上角的两个分栏图标可以在右侧或下方新开窗口。点 ⋯ 查看更多命令，点 × 关闭本窗。
 - 端口被占用时，用 `--port 8791` 指定，或加 `--next-free` 顺延到下一个空闲端口。
 - 想接入自己的稿件，见[配置](./configuration)。
@@ -99,26 +101,54 @@ env -u TMUX tmux -L marglot kill-session -t marglot     # 停止；重启即先�
 
 `bash --noprofile --norc` 避免交互式 shell 配置干扰服务启动。用 systemd 用户服务等其他方式常驻也可以，只要监听地址保持为回环。
 
+## 升级 Marglot {#upgrade}
+
+在原安装环境运行以下命令。网页和服务启动时不会查询上游。
+
+```bash
+marglot upgrade --check   # 只检查，版本号相同时也能看到新提交
+marglot upgrade           # 输入 y 确认升级，默认取消
+```
+
+用 `pipx install ./marglot` 或 `pip install -e .` 安装时，命令会找到原克隆，按当前分支跟踪的上游快进并重装。用 Git URL 安装时会沿用原地址和指定的版本引用。升级后查看 `doctor` 摘要，按原启动命令重启服务。用过 `--next-free` 时请核对实际端口和 PID。
+
+脚本可用 `marglot upgrade --check --json`，退出码 0 表示无需升级，1 表示有更新，2 表示检查失败。已确认要升级可用 `--yes`。
+
 ## 常见问题 {#faq}
+
+### 旧版没有 upgrade 命令，怎么升级？ {#upgrade-faq}
+
+在原克隆目录用 `git status` 确认工作区干净，再运行 `git pull --ff-only`。原来用 pipx 的运行 `pipx install --force .`，可编辑安装在原 venv 中运行 `python -m pip install -e .`。若直接用 Git URL 安装，运行 `python -m pip install -U 'git+<原仓库地址>'`。如果版本号没变，运行后仍找不到新命令，再加 `--force-reinstall --no-deps` 重装 Marglot。重启服务，下次就能直接用 `marglot upgrade`。
+
+### 为 Safari 手改过 PDF 阅读器，升级说有本地改动怎么办？
+
+在命令显示的克隆目录运行 `git diff HEAD -- static/shell/apps/pdf.js static/vendor/pdfjs` 看改动。上游也改了同一文件时，升级会特别标出。先保留补丁，再试新版：
+
+```bash
+git stash push -u
+marglot upgrade
+git stash list
+```
+
+重启后测试 PDF。仍需补丁时核对暂存记录，再用 `git stash pop` 恢复，冲突需手动解决。确定要放弃修改时才执行升级提示中的 `git restore` 命令，它也会撤销所列文件的暂存内容。`--yes` 不会替你清理文件或暂存。
+
+### 提示没有上游、分离 HEAD 或不能快进怎么办？
+
+用 `git branch -vv` 和 `git status` 核对分支。切回原来跟踪上游的分支，或给当前分支设置正确的跟踪关系。历史已分叉时先核对双方提交，手动处理后再升级。
 
 ### 改了 .tex 或 paper-review.toml，怎么在原处看结果？
 
 点文档顶部更新提示条里的「重新载入」。也可以打开「文档管理」，在对应文档旁点「重新解析」。要同时更新 PDF，点「编译并解析」。这个按钮需要启用 `builds`，并为文档配置 `build`。切换论文或文档后，地址栏会跟着更新，刷新仍会打开当前稿件。
 
-### 怎么开启按块编辑和编译？保存后要手动编译吗？
+### 保存源码后要手动编译吗？
 
-基础预设默认关闭这两个插件。`block-edit` 会写入 `.tex`，`builds` 会执行本机命令。请先确认稿件可信，核对每份文档的 `build` 命令，再在服务实际读取的配置文件（如仓库根的 `marglot.toml`）中加入下面两项，保留已启用的其他插件，然后重启服务。
-
-```toml
-[plugins]
-enable = ["builds", "block-edit"]
-```
+`default` 已开启 `block-edit` 和 `builds`。点击页面栏齿轮 → **插件** 就能开关。先保存正在编辑的内容，再核对依赖和权限提示。切换后页面自动刷新，无需重启服务。也可用 `marglot plugins list`、`marglot plugins enable NAME` 和 `marglot plugins disable NAME`。网页和命令行共用[逐项覆盖](./configuration#plugins)，不改主配置。
 
 在段落上按 `s` 或点「源码」，修改后按 `Ctrl+S`（Mac 上按 `⌘S`）。配置好编译命令后，[按块编辑](./block-edit)默认在后台自动重编 PDF，打开的 PDF 窗口会随之更新。只改了一种语言就只编这一侧，改共享文件会两侧都编。
 
 ### 为什么 PDF 菜单里缺一份文档？
 
-先用 `marglot doctor` 检查。若 PDF 和主文件放在一起，在[文档清单](./manuscript#doc-list)中找到对应的 `[[docs]]`，设 `build_dir = "."`，并核对编译命令的 `-outdir`，然后重新载入。阅读器只查配置的目录。
+先用 `marglot doctor` 检查。若 PDF 和主文件放在一起，在[文档清单](./manuscript#doc-list)中找到对应的 `[[docs]]`，设 `build_dir = "."`，并核对编译命令的 `-outdir`，然后重新载入。PDF 窗口只查配置的目录。
 
 ### 修订标记和算法还要手配吗？
 

@@ -1,4 +1,4 @@
-// 正文 ⋯ 下节。displayOptions 提供显示控件，只有 filters 参与段落匹配与清除。
+// 阅读 ⋯ 下节。displayOptions 提供显示控件，只有 filters 参与段落匹配与清除。
 'use strict';
 (function () {
   const LEVEL = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4 };

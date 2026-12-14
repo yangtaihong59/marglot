@@ -1,6 +1,8 @@
 # 安全与访问
 
-Marglot 是单人、本机使用的工具，不是面向公网的多用户服务。它的安全边界很简单：只让本机访问，只读稿件，只写自己的数据目录。这些规则由基座插件 `access-loopback` 执行，它必须启用，关掉时服务拒绝启动。
+Marglot 供单人在本机使用。默认预设允许在网页上保存源码和触发编译。**请先确认稿件可信，核对 `paper-review.toml` 的 `build` 命令。** 对不熟悉的稿件，可先用 `marglot init-config --preset minimal --write`，已有配置请用 `marglot plugins list` 核对实际启用项，尤其注意优先于主配置的网页和命令行开关。`--state-dir` 只隔离状态数据，不能保护原稿。
+
+基座插件 `access-loopback` 执行访问检查，必须启用。
 
 ## 只监听回环地址
 
@@ -22,6 +24,14 @@ MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.internal" python -m marglot serve -
 
 所有写操作（新建批注、提交一轮、标记已读等）都必须带请求头 `X-Paper-Review: 1`。浏览器的跨站表单和简单请求带不了自定义头，这样可以挡住跨站请求伪造。页面自己的脚本会自动带上；用脚本调接口时记得加。
 
+## 管理插件
+
+页面栏齿轮 → **插件** 会影响服务下的全部论文。`POST /api/plugins/settings` 同时要求回环 Host、与当前页面完全同源的 Origin 和写请求头。额外放行的代理域名不能调用管理接口。插件选择保存在[独立覆盖文件](./configuration#plugins)。MCP 只能查询，避免代理自行扩大执行和写入权限。
+
+切换时请核对将连带改变的插件及其声明的写入和执行权限。已运行的请求会继续完成。双语稿默认运行随包同步脚本，使用自定义路径前请确认脚本可信。单语稿不运行该脚本。
+
+网页没有包安装入口。第三方插件来自本机 Python 环境的 `marglot.plugins` 入口。打开列表只读取发行包元数据。点击开启后，为显示依赖和权限，服务会先导入该模块，确认后才调用 `setup`。导入本身就能运行代码，权限声明无法隔离恶意代码，请只安装和选择可信插件。
+
 ## 界面遥控
 
 命令行 `ui …`（及对应的 MCP 工具）经服务把指令推给已打开的页面。遥控接口 `/api/ui/…` 与别的接口一样受 Host 白名单与写请求头约束，
@@ -30,14 +40,14 @@ MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.internal" python -m marglot serve -
 ## 读写范围
 
 - 论文只来自配置里的显式登记或仓库根目录的自动发现；文档路径限定在论文目录内，图片只按解析时登记的编号提供，静态文件只来自 `static/`。不接受任意路径。
-- 稿件源文件、构建产物和 Git 工作区一律**只读**。写入只发生在 `<论文>/paper-session/review/`。
-- 例外都要你主动触发：
+- 阅读和预览不会改写 `.tex`。批注和缓存默认存放在 `<论文>/paper-session/review/`。以下操作还会写入其他位置或运行本机命令。
   - 提交一轮时，在稿件仓库写一个 `refs/paper-review/<论文目录>/round-<轮>` 引用保存稿件快照（不碰 `.git/index`，不随普通 push 推送）；
   - `init-docs --write` 写 `paper-review.toml`；
   - 页面上点未识别标记选择处理方式时，改写该论文 `paper-review.toml` 的 `[render]` 里那一行（见[渲染规则](./render-rules#menu)）；
-  - 启用 `builds` 插件并点“编译并解析”（或 `rebuild --compile`）时，按 `paper-review.toml` 声明的命令编译。命令以参数列表执行、不经 shell，可执行文件要在白名单里。**只对自己信任的稿件仓库启用 `builds`**；
-  - 启用 `evidence` 插件后，[数据来源](./mcp#data)只读本机根映射内的文件和固定 Git 版本。仅为可信论文配置所需目录。数据节点及命令参数不要写本机绝对路径或凭据。CLI 和 MCP 的 data-put、data-bind 加 write 才写论文的 evidence/data 和 evidence/claims。作者在网页上决定或工具记录检查结果时，追加写入 `<论文>/evidence/attestations.jsonl`。
-  - 启用 `block-edit` 插件后，在页面里按块编辑源码并保存时，把这一块写回原 `.tex` 文件（只替换这一块的行区间，临时文件 + 改名原子写入）。只写论文目录内、本文档经 `\input` 实际引用的 `.tex`，带 `X-Paper-Review` 头，磁盘上这一块已被改过时拒绝（见[按块编辑源码](./block-edit)）。不提交 Git。
+  - `builds` 默认启用。只有在论文清单中声明了 `build`，点“编译并解析”、执行 `rebuild --compile` 或保存源码后自动重编才会执行对应的命令。命令使用参数列表，不经 shell，可执行文件须在白名单内。
+  - `round-events` 默认在提交后写入状态目录下的 `events/`。`style-memory` 默认启用，保存写作倾向会更新论文或运行账号的倾向文件。
+  - `evidence` 默认启用。[数据来源](./mcp#data)只读本机根映射内的文件和固定 Git 版本。仅为可信论文配置所需目录。数据节点及命令参数不要写本机绝对路径或凭据。CLI 和 MCP 的 data-put、data-bind 加 write 才写论文的 evidence/data 和 evidence/claims。作者在网页上决定或工具记录检查结果时，追加写入 `<论文>/evidence/attestations.jsonl`。
+  - `block-edit` 默认启用。在页面里按块编辑源码并保存时，**会把这一块写回原 `.tex` 文件**（只替换这一块的行区间，临时文件 + 改名原子写入）。只写论文目录内、本文档经 `\input` 实际引用的 `.tex`，带 `X-Paper-Review` 头，磁盘上这一块已被改过时拒绝（见[按块编辑源码](./block-edit)）。不提交 Git。
 
 ## 外部命令
 

@@ -1,7 +1,8 @@
-"""P6：第三方插件经 entry points 加载（只加载 [plugins] enable 点名的）；公开版默认集合。"""
+"""P6：第三方插件经 entry points 加载（只加载 [plugins] enable 点名的）；默认预设。"""
 
 from __future__ import annotations
 
+import json
 import sys
 from importlib.metadata import EntryPoint
 from pathlib import Path
@@ -20,9 +21,9 @@ H = {"X-Paper-Review": "1"}
 
 
 def public_config_with_hello() -> str:
-    """仓库自带的 config.toml（公开版，无 [plugins]）复制到别处，repo 改成绝对路径，再点名 hello。"""
+    """复制示例配置，使用绝对仓库路径，并把 hello 加入已有的插件列表。"""
     text = (TOOL / "config.toml").read_text(encoding="utf-8").replace('repo = "."', f'repo = "{TOOL}"')
-    return text + '\n[plugins]\nenable = ["hello"]\n'
+    return text.replace("\nenable = [", '\nenable = ["hello", ', 1)
 
 
 @pytest.fixture
@@ -96,14 +97,59 @@ def test_config_decides_plugin_commands(tmp_path, installed, capsys):
     assert "读取配置" in capsys.readouterr().err
 
 
-def test_public_default_set():
-    names = enabled_names(BUILTIN, {})
-    for off in ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit"):
-        assert off not in names
-    for on in ("access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "diff-rounds", "floats",
-               "export-md", "reading-progress", "toc", "rail", "drafts", "diff-view"):
-        assert on in names
+def test_default_preset_only_applies_to_builtins(installed):
+    plugins = available_plugins(BUILTIN, {})
+    assert set(enabled_names(plugins, {})) == {p.name for p in BUILTIN}
+    assert set(enabled_names(plugins, {"enable": []})) == {p.name for p in BUILTIN if p.default}
+    assert not installed  # 默认预设不触发第三方插件发现
 
 
-def test_private_config_enables_everything(cfg):
-    assert set(enabled_names(BUILTIN, cfg.extra.get("plugins", {}))) == {p.name for p in BUILTIN}
+def test_local_config_matches_default_preset():
+    from marglot import config
+    from marglot.builtin import PRESETS
+
+    cfg = config.load(TOOL / "config.toml")
+    assert cfg.extra["plugins"]["enable"] == list(PRESETS["default"])
+
+
+def test_installed_plugins_in_settings(demo_cfg, tmp_path, installed, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    url = "http://localhost:40211"
+    api = "/api/plugins/settings"
+    app = create_app(demo_cfg, "demo", tmp_path)
+    with TestClient(app, base_url=url, headers={**H, "Origin": url}) as client:
+        listing = client.post(api, json={}).json()
+        hello = next(p for p in listing["plugins"] if p["name"] == "hello")
+        assert hello["display_name"] == "hello"
+        assert hello["group"] == "external" and hello["summary"] and not hello["enabled"]
+        assert "marglot_hello" not in sys.modules
+        body = {"name": "hello", "enabled": True, "revision": listing["revision"]}
+        assert client.post(api, json={**body, "name": "broken"}).status_code == 422
+        msg = client.post(api, json=body).json()["confirmation"]
+        assert "第三方" in msg and client.get("/api/x-hello").status_code == 404
+        result = client.post(api, json={**body, "confirmation": msg}).json()
+        assert client.get("/api/x-hello").status_code == 200
+        active = client.post(api, json={}).json()["plugins"]
+        assert next(p for p in active if p["name"] == "hello")["display_name"] == "hello"
+        assert client.post(api, json={"name": "hello", "enabled": False, "revision": result["revision"]}).is_success
+        assert client.get("/api/x-hello").status_code == 404
+
+
+def test_cli_validates_third_party_routes_before_saving(demo_cfg, tmp_path, installed, monkeypatch, capsys):
+    from marglot.plugin_settings import settings_path
+    from marglot.plugins import Plugin
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    args = ["plugins", "--config", str(demo_cfg.path), "--state-dir", str(tmp_path / "s")]
+    assert cli.main([*args, "list"]) == 0
+    entries = json.loads(capsys.readouterr().out)["plugins"]
+    assert any(p["name"] == "hello" and not p["enabled"] for p in entries)
+    assert "marglot_hello" not in sys.modules
+
+    def bad_routes(app, services):
+        raise RuntimeError("invalid routes")
+
+    monkeypatch.setattr(EntryPoint, "load", lambda ep: Plugin("hello", "1", "test", lambda ctx: ctx.add_routes(bad_routes)))
+    assert cli.main([*args, "enable", "hello", "--yes"]) == 2
+    assert "invalid routes" in capsys.readouterr().err
+    assert not settings_path(demo_cfg).exists()

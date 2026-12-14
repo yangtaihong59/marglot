@@ -287,7 +287,7 @@ def test_ai_notes_badges_filters_and_awaiting_human_jump(demo_cfg, tmp_path, bro
         expect(second_card.locator(".note-child.st-closed")).to_be_visible()
         expect(page.locator("#nv-chip")).to_have_text("待处理 1")
 
-        launch(page, "批注", keyboard=False)
+        launch(page, "批注列表", keyboard=False)
         expect(page.locator('.nl-status option:not([value=""])')).to_have_text(["待处理", "待确认", "已完结"])
         page.select_option(".nl-round", "all")
         for label in ("待处理", "已完结", "待确认"):

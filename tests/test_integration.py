@@ -9,7 +9,7 @@ from marglot.server import create_app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-PUBLIC_OFF = {'builds', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory'}
+DEFAULT_OPTIONAL = {'builds', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory'}
 
 
 def test_demo_config_and_review(tmp_path):
@@ -17,7 +17,7 @@ def test_demo_config_and_review(tmp_path):
 
     cfg = load(ROOT / 'config.toml')
     paper = cfg.paper('example')
-    assert 'plugins' not in cfg.extra  # 公开版配置不带 [plugins] enable
+    assert set(cfg.extra['plugins']['enable']) == DEFAULT_OPTIONAL
     assert tool_path(paper, cfg.repo) == BUNDLED_TOOL and BUNDLED_TOOL.is_file()
     with TestClient(create_app(cfg, paper.id, tmp_path), base_url='http://127.0.0.1:8790') as client:
         assert client.get('/').status_code == 200
@@ -29,9 +29,9 @@ def test_demo_config_and_review(tmp_path):
         assert response.status_code == 200
         plugins = client.get('/api/plugins').json()
         names = {p['name'] for p in plugins['plugins']}
-        assert len(names) == 27 and PUBLIC_OFF <= names
+        assert len(names) == 27 and DEFAULT_OPTIONAL <= names
         assert 'word-count' in plugins['enabled']
-        assert set(plugins['enabled']) == names - PUBLIC_OFF and not plugins['errors']
+        assert set(plugins['enabled']) == names and not plugins['errors']
 
 
 def test_non_loopback_config_rejected(tmp_path):

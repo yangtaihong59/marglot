@@ -196,7 +196,7 @@ def build_demo(tmp: Path) -> Path:
     git(repo, "tag", "zh-en-sync/7")
     write_manuscript(manuscript, 2)  # 工作区中的当前稿：相对 zh-en-sync/2 有修改
     cfg = tmp / "config.toml"
-    # 与插件化之前的行为一致：启用全部内置插件（含公开版默认关闭的）；公开默认集合由 test_integration 覆盖。
+    # 显式启用全部内置插件。示例配置的默认集合由 test_integration 覆盖。
     cfg.write_text(f'repo = "{repo}"\n[plugins]\nenable = {PLUGINS_ALL_ON}\n[server]\nhost = "127.0.0.1"\nport = 8790\n'
                    '[[papers]]\nid = "example"\nname = "DEMO"\ndir = "demo-paper"\nmanuscript = "manuscript"\ntitle = "示例论文"\npage_limit = 12\ndefault_base = "last-round"\n',
                    encoding="utf-8")

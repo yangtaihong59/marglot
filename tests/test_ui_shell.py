@@ -1,14 +1,14 @@
 """平铺窗口壳（static/DESIGN.md）：纯逻辑核心（dwindle 切分 / 关闭 / 交换 / 方向焦点 / 工作区 /
 停靠 / 序列化往返）与快捷键匹配（Mac 的 altKey + event.code、Linux、Ctrl+Shift、输入框例外）在空白页里直接执行 JS；
-浏览器端走真实服务：文档窗口、引用开窗（Shift 浮动）、快捷键、布局记忆与完整的鼠标路径。"""
+浏览器端走真实服务：阅读窗口、引用开窗（Shift 浮动）、快捷键、布局记忆与完整的鼠标路径。"""
 
 from __future__ import annotations
-
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 from conftest import single_doc_layout, wait_until  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 AREA = "{x: 0, y: 0, w: 1600, h: 900}"
 
@@ -178,7 +178,7 @@ def test_close_workspace_removes_everything(core):
 # ---------------------------------------------------------------- 浏览器端（真实服务）
 
 def open_shell(browser, live_url, *, single=True, paper="example", **context):
-    """single：从只有一个正文窗口的布局开始（见 conftest.single_doc_layout）；False 为全新用户的默认版面。
+    """single：从只有一个阅读窗口的布局开始（见 conftest.single_doc_layout）；False 为全新用户的默认版面。
     paper：论文编号（rich_url 的论文是 demo）。"""
     ctx = browser.new_context(**{"viewport": {"width": 1600, "height": 960}, **context})
     if single:
@@ -236,7 +236,7 @@ def test_doc_windows_keys_and_persistence(browser, rich_url):
     assert page.evaluate("Tiling.state.active") == 2 and not page.is_visible("#launcher")
     assert [f["id"] for f in ws_state(page, 2)["floats"]] == ["w2"]
     page.keyboard.press("Alt+Digit1")
-    page.keyboard.press("?")  # 输入框之外：打开快捷键帮助
+    page.keyboard.press("?")  # 输入框之外：打开帮助
     page.wait_for_selector(".win .help-pane")
     assert "⌥" in page.inner_text(".help-pane") or "Alt" in page.inner_text(".help-pane")
     page.keyboard.press("Alt+KeyQ")
@@ -252,7 +252,7 @@ def test_doc_windows_keys_and_persistence(browser, rich_url):
 
 
 def test_default_layout_toc_left_doc_right(browser, live_url):
-    """全新用户（没有布局记录）：左边“目录”、右边正文（正文占大头），焦点在正文；手机只显示正文，平板两格左目录、右正文。"""
+    """全新用户（没有布局记录）：左边“目录”、右边“阅读”（占大头），焦点在阅读窗口；手机只显示阅读窗口，平板两格左目录、右阅读。"""
     ctx, page, errors = open_shell(browser, live_url, single=False)
     page.wait_for_selector(".win[data-id=w2] .toc a")
     st = ws_state(page)
@@ -455,7 +455,7 @@ def test_root_serves_shell(live_url):
 
 
 def test_customize_keys_and_restore_defaults(browser, live_url):
-    """快捷键窗口里录入新组合、冲突时从原命令移走、单条与全部恢复默认；改动记在本浏览器。"""
+    """帮助窗口里录入新组合、冲突时从原命令移走、单条与全部恢复默认；改动记在本浏览器。"""
     ctx, page, errors = open_shell(browser, live_url)
     page.keyboard.press("Shift+Slash")
     page.wait_for_selector(".win .help-pane .kedit")
@@ -478,7 +478,7 @@ def test_customize_keys_and_restore_defaults(browser, live_url):
     page.keyboard.press("Escape")
     page.wait_for_selector('.help-pane dt[data-id="fullscreen"] .k-add')
     assert "fullscreen" not in page.evaluate("JSON.parse(localStorage.getItem('paper-review:keymap'))")
-    # 新组合真的生效：Alt+W 关闭焦点的快捷键窗口
+    # 新组合真的生效：Alt+W 关闭焦点的帮助窗口
     page.keyboard.press("Alt+KeyW")
     wait_until(page, "!document.querySelector('.win .help-pane')")
     # 重新打开：改动还在；单条恢复默认、全部恢复默认
@@ -590,7 +590,7 @@ def test_split_buttons_keyboard_and_narrow_window(browser, live_url):
     pane.locator(".win-title").dblclick()
     assert ws_state(page)["fullscreen"] == "w1"
     pane.locator('[data-wm="split-v"]').click()
-    page.click('#launcher-list li:has-text("快捷键")')
+    page.click('#launcher-list li:has-text("帮助")')
     assert ws_state(page)["tree"]["split"] == "v"
     assert ws_state(page)["focus"] == "w2"
     for width in (360, 240):
@@ -679,20 +679,65 @@ def test_window_menu_keyboard(browser, live_url):
     ctx.close()
 
 
+APP_NAMES = {
+    "doc": "阅读", "toc": "目录", "pdf": "PDF", "notes": "批注列表", "skeleton": "骨架",
+    "settings": "设置", "evidence": "证据", "style": "写作倾向", "docs": "文档管理", "help": "帮助",
+}
+
+
+def test_launcher_and_reader_title(browser, rich_url):
+    ctx, page, errors = open_shell(browser, rich_url, paper="demo", reduced_motion="reduce")
+    assert page.evaluate("Object.fromEntries(Tiling.apps().map(a => [a.name, a.label]))") == APP_NAMES
+    assert page.get_attribute("#help-btn", "aria-label") == "帮助"
+    page.click("#launch-btn")
+    page.wait_for_selector("#launcher-list li")
+    labels = page.locator("#launcher-list .li-label").all_text_contents()
+    assert set(labels) == (set(APP_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果"}
+    page.keyboard.press("Escape")
+    pane = page.locator(".win[data-id=w1]")
+    picker = pane.locator(".doc-picker")
+    picker.locator("select").select_option("supp")
+    expect(picker.locator(".picker-label")).to_have_text("补充材料")
+    assert pane.evaluate("w => Tiling.windowTitle(w)") == "阅读 · 补充材料"
+    assert picker.evaluate("p => getComputedStyle(p, '::after').content") == '"▾"'
+    for width in (360, 240, 800):
+        pane.evaluate("(w, n) => w.style.width = n + 'px'", width)
+        assert pane.locator(".win-title").is_visible() == (width == 800)
+        assert picker.locator("select").is_visible()
+        assert picker.locator(".picker-label").evaluate("e => e.scrollWidth <= e.clientWidth")
+        assert pane.locator(".win-ctl button:visible").count() == 4
+    pane.locator(".win-more").click()
+    assert page.inner_text(".menu-app h3") == "阅读"
+    assert not errors
+    ctx.close()
+
+
 def test_menu_sections_across_apps(browser, live_url):
     """同形态窗口共用上节，下节由发起窗口决定。"""
     ctx, page, errors = open_shell(browser, live_url, reduced_motion="reduce")
     menu = page.locator("#win-menu")
+    # 没有构建产物时只有应用名。多语言文件选择另见 test_ui_pdf。
+    page.route("**/api/papers/example/pdf", lambda route: route.fulfill(json={"files": []}))
     baseline = None
-    for app, label in [
-        ("doc", "正文"), ("toc", "目录"), ("pdf", "PDF"), ("notes", "批注"), ("skeleton", "骨架"),
-        ("settings", "设置"), ("evidence", "证据"), ("style", "写作倾向"), ("docs", "文档管理"), ("help", "快捷键"),
-    ]:
+    for app, label in APP_NAMES.items():
         wid = "w1" if app == "doc" else page.evaluate("app => Tiling.open({app, state:{}})", app)
         win = page.locator(f'.win[data-id="{wid}"]')
+        assert win.locator(".win-title").inner_text() == label
+        assert win.locator(".win-head").get_attribute("aria-label") == label
+        if app == "pdf":
+            expect(win.locator(".pdf-status")).to_contain_text("还没有构建出的 PDF")
+        if app in ("help", "settings", "pdf"):
+            assert win.evaluate("w => Tiling.windowTitle(w)") == label
+        else:
+            obj = win.locator(".win-current:not(:empty)")
+            expect(obj).to_have_text("DEMO" if app in ("notes", "docs", "style") else "正文")
+            assert win.evaluate("w => Tiling.windowTitle(w)") == f"{label} · {obj.inner_text()}"
+            assert win.evaluate("""w => ['.win-title', '.win-current:not(:empty)'].some(sel =>
+                ['::before', '::after'].some(p => getComputedStyle(w.querySelector(sel), p).content === '"·"'))""")
         win.locator(".win-more").click()
         assert menu.locator(":scope > section").evaluate_all("els => els.map(el => el.className)") == ["menu-window", "menu-app"]
-        assert menu.locator(".menu-app h3").inner_text().startswith(label)
+        assert menu.locator(".menu-app h3").inner_text() == label
+        assert menu.locator(".menu-app").get_attribute("aria-label") == label
         actions = menu.locator(".menu-window button").evaluate_all("bs => bs.map(b => b.dataset.wm)")
         assert actions == ["float", "fullscreen", "togglesplit", *(["movetows"] * 9), "close"]
         upper = menu.locator(".menu-window").inner_text()

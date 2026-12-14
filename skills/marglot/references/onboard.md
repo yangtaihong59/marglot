@@ -96,12 +96,16 @@ cd /path/to/marglot
 python -m marglot init-docs --paper <论文> [--repo <仓库>]          # 预览
 python -m marglot init-docs --paper <论文> [--repo <仓库>] --write  # 核对后写入
 python -m marglot doctor [--repo <仓库>]                          # 检查 PDF 位置和编译配置
-python -m marglot rebuild --paper <论文> [--repo <仓库>] --all      # 启用编译后可加 --compile
+python -m marglot rebuild --paper <论文> [--repo <仓库>] --all      # 核对 build 后可加 --compile
 ```
 
 `init-docs` 会生成每份文档的 `build_dir` 和分语言的 `build` 命令。核对正文、补充材料和回复稿各自的同名 PDF 在 `build/` 还是主文件旁（`build_dir = "."`）。中英文共用一个相对目录，优先选有更多 PDF 的位置，同数时优先有 SyncTeX 的位置。`-outdir` 应与 `build_dir` 一致。主文件导言区直接加载 `ctex`、`xeCJK`、`fontspec` 时选 `latexmk -xelatex`，其余选 `latexmk -pdf`。若由模板间接加载，请人工核对引擎。已有清单时按 `doctor` 提示逐项修正，保留手写配置。
 
-基础预设默认关闭 `builds` 和 `block-edit`。前者执行本机命令，后者写入源码。只在信任稿件并核对命令后，按需把插件名加入服务配置的 `[plugins]` 下的 `enable` 列表，重启服务。各命令使用与服务相同的 `--config` 和 `--repo`。
+主配置与论文清单分开。没有 `[plugins]` 时已启用 `default` 的八个可选插件。普通安装可在仓库根用 `marglot init-config` 预览，确认后加 `--write`。只有用户需要最小功能时才加 `--preset minimal`。已有主配置保留原 `enable` 列表，所有命令使用和服务相同的 `--config` 和 `--repo`。
+
+先用 `marglot plugins list` 核对实际集合。网页齿轮 → 插件与命令行共用逐项覆盖，优先于主配置，`doctor --json` 可查位置和内容。调整时请用户核对联动项与权限，保存编辑后再切换。服务原端口生效，页面自动刷新。MCP 只查插件，不修改开关。
+
+首次使用前说明，`block-edit` 的“保存”会写回原 `.tex` 文件。`builds` 只执行 `paper-review.toml` 声明的 `build` 命令，保存源码后默认自动重编。请先确认稿件可信并核对每条命令，不需要编译时从清单中去掉 `build`。
 
 然后：
 
@@ -159,4 +163,4 @@ mkdir <新位置> && tar -xzf <备份>.tar.gz -C <新位置>
 
 ## 之后
 
-编号行定下后不改、不重用。有英文稿时，让同步代理逐段核对译文，再用同步脚本写 `zh=` 指纹（`docs/guide/manuscript.md` 的“同步英文”）；此前页面上英文显示“待同步”属正常。
+编号行定下后不改、不重用。有英文稿时，让同步代理逐段核对译文，再用同步脚本写 `zh=` 指纹（`docs/guide/manuscript.md` 的“同步英文”）；双语稿默认使用随包脚本，无需改配置。单语稿或 `sync = false` 跳过检查。

@@ -1,5 +1,5 @@
-// 应用“批注”（插件 rail）：当前工作区论文的全部批注总览，按文档分组、按正文顺序排，
-// 上方可按轮次与状态筛选（“上一轮”为最近一次已提交的轮次，方便看最近一次修改；默认“本轮 + 待处理”，与文档窗口的批注显示默认一致）。点一条批注：
+// 应用“批注列表”（插件 rail）：当前工作区论文的全部批注列表，按文档分组、按正文顺序排，
+// 上方可按轮次与状态筛选（“上一轮”为最近一次已提交的轮次，方便看最近一次修改；默认“本轮 + 待处理”，与阅读窗口的批注显示默认一致）。点一条批注：
 // 在这个工作区里打开着该文档的窗口里跳到这条批注（没有则在旁边新开），临时显示被窗口筛选隐藏的卡片并闪一下引文。
 'use strict';
 (function () {
@@ -8,9 +8,9 @@
   const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
 
   window.Tiling.app('notes', {
-    label: '批注',
+    label: '批注列表',
     plugin: 'rail',
-    launchItems: () => [{ label: '批注', hint: '本论文全部批注', state: {}, single: true }],
+    launchItems: () => [{ hint: '本论文全部批注', state: {}, single: true }],
     create: (host) => notesWindow(host),
   });
 
@@ -70,7 +70,7 @@
       const seq = ++request;
       const pid = env.paper();
       shownPid = pid;
-      host.setSub(pid ? env.paperName(pid) : '');
+      host.setObject(pid ? env.paperName(pid) : '');
       count.textContent = '';
       if (!pid) { list.innerHTML = '<p class="muted">先在这个工作区打开一篇论文。</p>'; return; }
       list.innerHTML = '<p role="status" class="muted">正在载入批注…</p>';
@@ -115,7 +115,7 @@
         '</button>';
     }
 
-    // ---------------------------------------------------------------- 点条目：到文档窗口里显示这条批注
+    // ---------------------------------------------------------------- 点条目：到阅读窗口里显示这条批注
     list.addEventListener('click', (ev) => {
       if (ev.target.matches('[data-act="retry"]')) { render(); return; }
       const b = ev.target.closest('.nl-item');

@@ -45,7 +45,7 @@ Bilingual manuscripts are usually written in one language first and then transla
 - 编号形如 `<前缀>-<数字>`，前缀通常是所在节的缩写。编号**定下后不要改、不要重用**：批注、已读标记和对比都挂在编号上。
 - 英文编号行的 `zh=<指纹>` 记下这段英文是对照哪一版中文翻的。中文改了而指纹没更新，页面就标“英文待同步”。指纹由同步脚本计算，不要手工批量改，以免绕过逐段核对。
 - 编号行还可以带 `key=value` 元数据，例如 `after=meth-15` 指定图表在页面上放在哪段之后（见下文“图表位置”）。元数据不计入指纹。
-- 只有一种语言有的段落照常显示，标为“单语”；双栏视图里连续的单侧段落会折叠成一行。
+- 单语文档只显示已有的语言，不显示同步徽标。双栏视图里连续的单侧段落会折叠成一行。
 
 ### 同步英文
 
@@ -60,7 +60,7 @@ $SYNC report  --root <稿件目录> --zh-pdf <中文PDF> --en-pdf <英文PDF>   
 $SYNC mark-synced --root <稿件目录>                                     # 无告警后建快照与 zh-en-sync/* 标签
 ```
 
-`check` 检查数字与引用集合、术语和指纹漂移，但不能替代人工核对译文。`mark-synced` 会写 Git 对象和标签，但不会 push。页面上的同步徽标由 `sync-badges` 插件显示，数据来自 `zh-en-sync` 插件调用 `check --json`；这两个插件在公开版里默认关闭，见[插件总览](../plugins/)。
+`check` 检查数字与引用集合、术语和指纹漂移，但不能替代人工核对译文。`mark-synced` 会写 Git 对象和标签，但不会 push。页面上的同步徽标由 `sync-badges` 插件显示，数据来自 `zh-en-sync` 插件调用 `check --json`。这两个插件默认开启。双语稿自动使用随包脚本。若指定自定义路径，优先读取 `[plugins.zh-en-sync] tool`，再读取论文或 `[defaults]` 的 `sync_tool`。单语稿和明确指定 `sync = false` 的文档不运行检查，也不显示徽标。
 
 ## 文档清单 `paper-review.toml` {#doc-list}
 
@@ -100,9 +100,9 @@ python -m marglot init-docs --paper my-paper --write    # 写入 paper-review.to
 
 每种语言单独选引擎。主文件导言区直接使用 `ctex` 文档类或宏包、`xeCJK`、`fontspec` 时生成 `latexmk -xelatex`，其余生成 `latexmk -pdf`。命令包含 `-interaction=nonstopmode`、`-synctex=1` 和与 `build_dir` 一致的 `-outdir`。模板间接加载宏包时请核对引擎。已有的编译命令会保留。
 
-用 `marglot doctor` 检查 PDF 位置、编译命令和插件是否匹配，`--json` 结果中的 `hints` 列出修改建议。生成清单和检查配置都不会编译，也不会启用插件。需要编译时见[常见问题](./quick-start#faq)。
+用 `marglot doctor` 检查 PDF 位置、编译命令和插件是否匹配，`--json` 结果中的 `hints` 列出修改建议。生成清单和检查配置都不会编译。`builds` 默认启用，写入清单前请核对命令。没有 `build` 时不会编译。需要编译时见[常见问题](./quick-start#faq)。
 
-**没有声明文件时**，Marglot 会自动猜：稿件目录里的 `main.tex`、`supplementary.tex`（中文版在 `zh/` 下同名），以及论文目录里文件名含 cover、response、rebuttal、reply、letter、appendix、attach，且含 `\begin{document}` 的 `.tex`（中文版放在同级 `zh/`，或文件名带 `_zh` / `-zh`）。`archive/`、`materials/`、`video/` 等目录不会被搜索。猜出来的清单在“设置 → 信息 → 文档与构建”里标“自动识别”；声明文件有错时也会退回猜测，并显示原因。
+**没有声明文件时**，Marglot 会自动猜：稿件目录里的 `main.tex`、`supplementary.tex`（中文版在 `zh/` 下同名），以及论文目录里文件名含 cover、response、rebuttal、reply、letter、appendix、attach，且含 `\begin{document}` 的 `.tex`（中文版放在同级 `zh/`，或文件名带 `_zh` / `-zh`）。`archive/`、`materials/`、`video/` 等目录不会被搜索。猜出来的清单在“文档管理 → 文档与构建”里标“自动识别”；声明文件有错时也会退回猜测，并显示原因。
 
 每份文档都有独立的批注、已读、对比基准与页数。批注的**轮次按论文计**：一次提交覆盖这篇论文的全部文档。
 
@@ -115,7 +115,7 @@ python -m marglot init-docs --paper my-paper --write    # 写入 paper-review.to
 3. 图表在源码中先于第一次 `\ref` 它的段落，移到那段之后。
 4. 其余不动。
 
-被移动的图表上方会注明它在 PDF 里的位置和移动依据。页面的“设置 → 视图 → 图表位置”可以切回 LaTeX 源码顺序；在配置里写 `floats = "source"` 可以整体关掉（见[配置](./configuration)）。
+被移动的图表上方会注明它在 PDF 里的位置和移动依据。页面的“设置 → 常规 → 文档显示 → 图表位置”可以切回 LaTeX 源码顺序；在配置里写 `floats = "source"` 可以整体关掉（见[配置](./configuration)）。
 
 ## 渲染范围
 

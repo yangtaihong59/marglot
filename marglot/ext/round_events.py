@@ -38,6 +38,6 @@ def _setup(ctx: PluginContext) -> None:
 
 
 ROUND_EVENTS = Plugin(
-    name="round-events", version="1", default=False, summary="提交一轮后写 events/round-<轮>-<UTC>.json，供统筹守望",
+    name="round-events", display_name="轮次事件", version="1", default=False, summary="提交一轮后写 events/round-<轮>-<UTC>.json，供统筹守望",
     setup=_setup, capabilities=("write:<论文>/paper-session/review/events/",),
 )

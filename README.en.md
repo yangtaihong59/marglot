@@ -93,7 +93,11 @@ pipx install "git+https://github.com/yangtaihong59/marglot.git"
 
 </details>
 
-From the root of your paper repository, run `marglot init-config --preset author` to preview a setup with compilation, block editing, evidence checks, and writing preferences. Add `--write` to create `marglot.toml`. Choose `basic` to start with reading and comments. For a guided tour, ask your AI assistant to follow [marglot-tutor](skills/marglot-tutor/SKILL.md).
+Run `marglot init-config` in the paper repository to preview the `default` preset. Add `--write` to create `marglot.toml`. Omitting `enable` turns on [eight optional plugins](docs/plugins/index.md), including compilation, block editing, and evidence checks. Bilingual manuscripts use the bundled sync script automatically. For the basics, run `marglot init-config --preset minimal --write` or set `enable = []` under `[plugins]` in an existing file. For a guided tour, ask your AI assistant to follow [marglot-tutor](skills/marglot-tutor/SKILL.md).
+
+Open **设置 → 插件** or run `marglot plugins list`, then use `marglot plugins enable NAME` or `marglot plugins disable NAME`. Changes take effect immediately. Marglot saves overrides in your user configuration directory for each repository and configuration file. They take precedence over the main configuration. Run `marglot doctor` to find the file.
+
+**Check the manuscript and its build commands first.** Saving source edits writes to the original `.tex` file. If `paper-review.toml` declares a `build` command, Marglot runs it by default after saving.
 
 If the demo is running, stop it with Ctrl+C. From `my-papers/`, check your environment, list the papers Marglot found, and start the server.
 
@@ -132,7 +136,20 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
 
 </details>
 
+## Upgrade
+
+If your version lacks `upgrade` and you installed from a local clone with pipx, update manually once. Check that your original Marglot clone has a clean working tree, then run these commands from that directory.
+
+```bash
+git pull --ff-only
+pipx install --force .
+```
+
+For later updates, run `marglot upgrade --check` to see what changed. Run `marglot upgrade` and enter `y` to confirm. Restart the service with your usual command. See the [upgrade guide](docs/guide/quick-start.md#upgrade-faq) for other installation methods.
+
 ## More review tools
+
+Open **阅读** (Reader), **批注列表** (Comments), or **帮助** (Help) from the launcher. Window titles show the app and current item, such as **阅读 · 补充材料**.
 
 <table>
   <tr>
@@ -158,16 +175,16 @@ On tablets, the bottom bar shows your reading progress. Use the two buttons on t
 
 On desktop, use the two split buttons to open a window to the right or below. Open ⋯ for window commands at the top and settings for this window below. In a document, this is where you choose what to display and filter. Click × to close the window. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
 
-The document footer shows word and character counts for the text and your selection. You can turn counts off in Settings under Document. With the [evidence plugin](docs/guide/mcp.md#data) enabled, click a linked number in the text or a table to inspect its source and see the recalculated value.
+The document footer shows word and character counts for the text and your selection. You can turn counts off in **设置 → 常规 → 文档显示**. With the [evidence plugin](docs/guide/mcp.md#data) enabled, click a linked number in the text or a table to inspect its source and see the recalculated value.
 
 With ⋯ in focus, press Enter or Space to open the menu. Use ↑ and ↓ to move between items. Press Esc to close the menu and return focus to ⋯.
 
-Enable the [`block-edit` plugin](docs/guide/block-edit.md) to edit and preview LaTeX one block at a time and save changes to the `.tex` file.
+The [`block-edit` plugin](docs/guide/block-edit.md) lets you edit and preview one LaTeX block at a time. The reader keeps your place when you save, and the PDF keeps its page and scroll position after recompilation.
 
 <details>
 <summary>Local setup and remote access</summary>
 
-The server listens on loopback by default. KaTeX and the PDF reader come with the package. No frontend build is required. Use SSH port forwarding for remote access. To compile from the browser, enable the `builds` plugin.
+The server listens on loopback by default. KaTeX and the PDF reader come with the package. No frontend build is required. Use SSH port forwarding for remote access.
 
 [Security and access](docs/guide/security.md)
 
@@ -176,7 +193,7 @@ The server listens on loopback by default. KaTeX and the PDF reader come with th
 <details>
 <summary>Extensions and development</summary>
 
-Plugins can add UI, commands, and review event handlers. Plugin commands are also available through MCP. The `author` preset groups actions into nine tools. Use `action="help"` to check parameters and follow `nextSteps` to explore review rounds, evidence, and the argument outline.
+Plugins can add UI, commands, and review event handlers. MCP supports manuscript commands and read-only access to plugin settings. The `default` preset groups actions into nine tools. Use `action="help"` to check parameters and follow `nextSteps` to explore review rounds, evidence, and the argument outline.
 
 - [Plugin overview](docs/plugins/index.md) · [Development guide](PLUGINS.md) · [Minimal plugin](examples/marglot-hello/) · [Window design guidelines](skills/marglot-ui-design/SKILL.md)
 - [CLI and MCP](docs/guide/mcp.md) · [LaTeX rendering rules](docs/guide/render-rules.md)

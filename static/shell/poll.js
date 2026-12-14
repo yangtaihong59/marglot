@@ -7,7 +7,7 @@
   const notesStamp = (d) => d.annotations.length + '|' + d.annotations.map((n) => n.updated_at).sort().pop() + '|' +
     d.rounds.map((r) => r.round + ':' + (r.submitted_at || '')).join(',');
 
-  // 打开着的文档窗口，按（论文、文档、对比基准）分组：同一份载入结果只查一次签名。
+  // 打开着的阅读窗口，按（论文、文档、对比基准）分组：同一份载入结果只查一次签名。
   function docGroups() {
     const groups = new Map();
     for (const w of env.windows()) {

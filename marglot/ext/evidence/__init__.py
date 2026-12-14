@@ -35,7 +35,7 @@ def _setup_frontend(ctx: PluginContext) -> None:
 
 
 EVIDENCE = Plugin(
-    name="evidence", version="1", default=False, summary="证据与双重核实：主张库、AI 签名、作者确认的接口与命令行",
+    name="evidence", display_name="证据", version="1", default=False, summary="证据与双重核实：主张库、AI 签名、作者确认的接口与命令行",
     setup=_setup_backend, requires=("source-latex",),
     capabilities=("write:<论文>/evidence/attestations.jsonl（作者确认，只追加）",
                   "read:roots.toml 映射的数据文件和固定提交（经 gitinfo 只读查询）",
@@ -44,6 +44,6 @@ EVIDENCE = Plugin(
                   "exec:pdftotext、pdftoppm（仅命令行 check/crop/extract）"),
 )
 EVIDENCE_UI = Plugin(
-    name="evidence-ui", version="1", default=False, summary="证据徽标、应用“证据”（总览与单条主张）与筛选（前端）",
+    name="evidence-ui", display_name="证据界面", version="1", default=False, summary="证据徽标、应用“证据”（总览与单条主张）与筛选（前端）",
     setup=_setup_frontend, requires=("evidence",),
 )

@@ -1,6 +1,6 @@
 # 启动与服务
 
-环境先查 `doctor`，需要详情再查 `doctor --json`。插件先查 `plugins`，按名用 `plugins --id NAME` 查权限与外部命令。
+环境先查 `doctor`，需要详情再查 `doctor --json`。插件先查 `plugins list`，按名用 `plugins --id NAME` 查权限与外部命令。网页齿轮 → 插件与 `plugins enable NAME`、`plugins disable NAME` 共用覆盖文件，按仓库与主配置路径隔离，优先于主配置。请用户核对依赖和权限后再确认。切换无需重启网页服务。MCP 只提供查询。
 
 ## 启动
 

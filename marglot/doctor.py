@@ -15,7 +15,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 
-from . import config, tools
+from . import config, plugin_settings, tools
 
 # 版本探测的参数：个别程序（poppler 系）用 -v，其余用 --version。
 VERSION_FLAGS = {"latexmk": "--version", "xelatex": "--version", "pdflatex": "--version", "bibtex": "--version",
@@ -130,23 +130,30 @@ def document_hints(cfg: config.Config, compiler: str, enabled: bool) -> list[str
                                  f'{config.DECLARATION} 的该 [[docs]] 中设 build_dir = "."。')
                     directory = "."
             if doc.build and not enabled:
-                hints.append(f'{where} 已配置 build，但未启用 {compiler}。核对本机命令后，在服务配置 [plugins] '
-                             f'的 enable 列表中加入 "{compiler}" 并重启服务。')
+                hints.append(f'{where} 已配置 build，当前配置关闭了 {compiler}。如需编译，请先核对命令，'
+                             f'再从设置 → 插件开启 "{compiler}"，网页选择优先于 [plugins]。')
             elif enabled and not all(lang in doc.build for lang in doc.langs()):
-                hints.append(f"{where} 已启用 {compiler}，但缺少 build 命令。请在 {config.DECLARATION} 的该 [[docs]] "
+                hints.append(f"{where} 缺少 build 命令，对应语言不会编译。如需编译，请在 {config.DECLARATION} 的该 [[docs]] "
                              f"中设置 {config.build_toml(doc, directory)}")
     return hints
 
 
-def run_doctor(args, cfg: config.Config, compiler: str, enabled: bool) -> int:
+def run_doctor(args, cfg: config.Config, compiler: str, host) -> int:
     rows = run_checks()
-    hints = document_hints(cfg, compiler, enabled)
+    hints = document_hints(cfg, compiler, host.hook("doc.compile") is not None)
+    sync = ("双语稿默认使用随包脚本，插件的 tool 优先于论文或 [defaults] 的 sync_tool。单语稿跳过检查。"
+            if host.hook("doc.sync") else "同步检查插件已关闭。")
+    path = plugin_settings.settings_path(cfg)
+    settings = {"path": str(path), "overrides": plugin_settings.read(path),
+                "priority": "网页或 CLI 覆盖 > 主配置 [plugins] > 默认预设"}
     missing = [r["name"] for r in rows if r["required"] and not r["found"]]
     if args.json:
         print(json.dumps({"ok": not missing, "platform": platform_key(), "missing_required": missing, "checks": rows,
-                          "hints": hints},
+                          "hints": hints, "plugin_settings": settings, "sync": sync},
                          ensure_ascii=False, indent=2))
         return 1 if missing else 0
+    print(sync)
+    print(f"插件优先级为 {settings['priority']}。覆盖文件 {path}（{len(settings['overrides'])} 项）")
     width = max(len(r["name"]) for r in rows)
     print(f"{'项目':<{width}}  {'级别':<4}  {'状态':<6}  {'版本':<40}  用途")
     for r in rows:

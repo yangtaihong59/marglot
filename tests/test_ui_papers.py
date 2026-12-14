@@ -1,6 +1,6 @@
 """浏览器端：每个工作区绑定一篇论文（static/DESIGN.md §2.3）。两篇最小论文：
 两个工作区各放一篇，批注、已读、提交计数互不串扰；切工作区时论文选择器跟随；拖窗口到别的论文的工作区被拒；
-序列化往返与 URL ?paper= 打开到对应工作区；在工作区里换论文时文档窗口原位改开。"""
+序列化往返与 URL ?paper= 打开到对应工作区；在工作区里换论文时阅读窗口原位改开。"""
 
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ def test_drag_to_other_paper_workspace_is_refused(browser, site):
 def test_url_paper_and_round_trip(browser, site):
     url, _ = site
     ctx, page, errors = open_paper(browser, url, A)
-    # URL 指向还没有工作区的论文：占第一个空工作区（2），默认版面左目录（w3）、右正文（w2），焦点在正文
+    # URL 指向还没有工作区的论文：占第一个空工作区（2），默认版面左目录（w3）、右阅读（w2），焦点在阅读窗口
     page.goto(url + f"?paper={B}", wait_until="networkidle")
     page.wait_for_selector(".win[data-id=w2] .doc-root > .row")
     assert page.evaluate("Tiling.state.active") == 2 and workspaces(page) == {"1": A, "2": B}
@@ -217,7 +217,8 @@ def test_change_paper_reopens_windows_in_place(browser, site):
     assert [s["pid"] for s in states] == [B, B]
     assert [s["doc"] for s in states] == ["main", "main"]  # B 没有 cover letter：改开正文
     assert page.evaluate("Tiling.state.workspaces[1].tree") == tree  # 布局不变
-    assert page.text_content(".win[data-id=w1] .win-title") == B
+    assert page.text_content(".win[data-id=w1] .win-title") == "阅读"
+    assert page.text_content("#paper-name") == B
     assert errors == []
     ctx.close()
 
@@ -261,7 +262,7 @@ def test_url_doc_and_paragraph_target(browser, site):
     page.goto(url + f"?paper={A}#p-intro-01", wait_until="networkidle")
     wait_until(page, "!!document.querySelector('.win .doc-root > .row[data-pid=\"intro-01\"].flash')")
     assert page.evaluate("Tiling.state.active") == 1 and workspaces(page) == {"1": A}
-    assert sorted(page.evaluate("Object.keys(Tiling.state.windows)")) == ["w1", "w2"], "改用已开着的文档窗口，不再新开"
+    assert sorted(page.evaluate("Object.keys(Tiling.state.windows)")) == ["w1", "w2"], "改用已开着的阅读窗口，不再新开"
     assert errors == []
     ctx.close()
 

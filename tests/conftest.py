@@ -27,7 +27,7 @@ def page_plugins(html: str) -> list[str]:
 
 
 def tbl(disable=(), **namespaces) -> dict:
-    """测试用的 [plugins] 表：与本机私有 config.toml 一样启用全部内置插件（含公开版默认关闭的），再关掉 disable。"""
+    """测试用的 [plugins] 表：启用全部内置插件，再关掉 disable 指定的插件。"""
     from marglot.builtin import BUILTIN
 
     off = list(disable)
@@ -38,8 +38,7 @@ def tbl(disable=(), **namespaces) -> dict:
 def all_plugins_default_host():
     """直接构造 PaperState（不经 create_app）时用的默认插件宿主：与 tbl() 一样启用全部内置插件。
 
-    公开版 config.toml 没有 [plugins]，默认关闭 zh-en-sync 等；测试按插件化之前的完整行为断言，
-    公开默认集合由 test_integration.py 单独覆盖。"""
+    示例配置的默认插件集合由 test_integration.py 单独覆盖。"""
     from marglot import document
     from marglot.builtin import BUILTIN
     from marglot.plugins import PluginHost, available_plugins
@@ -142,8 +141,8 @@ def wait_until(page, js: str, tries: int = 100) -> None:
 
 
 def single_doc_layout(ctx, pid: str) -> None:
-    """让浏览器 context 从只有一个正文窗口（w1）的布局开始，测窗口操作时窗口编号不受默认版面影响；
-    默认版面（左目录、右正文，test_ui_shell.py::test_default_layout_toc_left_doc_right）另测。已有布局记录时不覆盖。"""
+    """让浏览器 context 从只有一个阅读窗口（w1）的布局开始，测窗口操作时窗口编号不受默认版面影响；
+    默认版面（左目录、右阅读，test_ui_shell.py::test_default_layout_toc_left_doc_right）另测。已有布局记录时不覆盖。"""
     state = {"version": 2, "active": 1, "nextId": 2, "windows": {"w1": {"app": "doc", "state": {"pid": pid, "doc": "main"}}},
              "workspaces": {"1": {"tree": {"win": "w1"}, "floats": [], "focus": "w1", "fullscreen": None, "paper": pid}}}
     ctx.add_init_script("try { if (!localStorage.getItem('paper-review:tiling')) "

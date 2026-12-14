@@ -211,7 +211,7 @@ kbd {
 
 .spacer { flex: 1; min-width: var(--s-2); }
 
-/* 筛选小标签（文档窗口顶部）：有筛选时才出现 */
+/* 筛选小标签（阅读窗口顶部）：有筛选时才出现 */
 .chip-f {
   display: inline-flex;
   align-items: center;

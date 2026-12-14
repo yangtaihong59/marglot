@@ -65,10 +65,12 @@ class Plugin:
     summary: str
     setup: Callable[["PluginContext"], None]
     requires: tuple[str, ...] = ()
-    default: bool = True               # 未在配置里提到时是否启用（公开版默认集合）
+    default: bool = True               # 基础插件，所有预设都启用，仍可用 disable 关闭非必需项
     capabilities: tuple[str, ...] = ()  # 声明性：写入哪些目录、执行哪些外部命令（见 DESIGN-plugins.md 安全一节）
     essential: bool = False            # 必须启用（disable 时启动报错）；访问守卫链的第一个守卫只能来自这类插件。
     #                                    只对宿主的内置清单生效：entry points 加载的第三方插件不能声明 essential。
+
+    display_name: str = ""            # 设置中的中文短名，省略时显示插件标识。
 
     def __post_init__(self):
         if not NAME_RE.match(self.name):
@@ -199,13 +201,20 @@ def entry_point_plugins(names: Iterable[str]) -> list[Plugin]:
     wanted = list(dict.fromkeys(names))
     if not wanted:
         return []
-    found = {ep.name: ep for ep in entry_points(group=ENTRY_GROUP)}
+    found = {}
+    for ep in entry_points(group=ENTRY_GROUP):
+        if ep.name in wanted and ep.name in found:
+            raise PluginError(f"已安装多个同名插件 {ep.name}，请先解决冲突")
+        found[ep.name] = ep
     out = []
     for name in wanted:
         ep = found.get(name)
         if ep is None:
             raise PluginError(f"[plugins] enable 点名了 {name}，但没有找到已安装的插件（entry points 组 {ENTRY_GROUP}）")
-        plugin = ep.load()
+        try:
+            plugin = ep.load()
+        except Exception as exc:
+            raise PluginError(f"无法加载插件 {name}：{exc}") from exc
         if not isinstance(plugin, Plugin) or plugin.name != name:
             raise PluginError(f"entry point {name} 必须指向 name={name!r} 的 marglot.plugins.Plugin，实际是 {plugin!r}")
         if plugin.essential:
@@ -222,7 +231,7 @@ def available_plugins(builtin: Sequence[Plugin], table: dict | None) -> tuple[Pl
 
 
 def enabled_names(available: Sequence[Plugin], table: dict | None) -> list[str]:
-    """``[plugins]`` 表：enable = [...] 追加默认关闭的插件，disable = [...] 关掉插件；其余取 Plugin.default。"""
+    """基础插件加上 enable 指定的插件。省略 enable 时使用默认预设，disable 从中扣除。"""
     table = table or {}
     names = {p.name for p in available}
     enable = list(table.get("enable", []) or [])
@@ -236,6 +245,11 @@ def enabled_names(available: Sequence[Plugin], table: dict | None) -> list[str]:
     for p in available:
         if p.essential and p.name in disable:
             raise PluginError(f"插件 {p.name} 必须启用（{p.summary}），不能在 [plugins] disable 里关闭")
+    if "enable" not in table:
+        from .builtin import BUILTIN, PRESETS
+
+        # 预设只作用于内置插件，不为第三方插件或独立宿主隐式开启同名插件。
+        enable = [p.name for p in available if p.name in PRESETS["default"] and p in BUILTIN]
     return [p.name for p in available if (p.default or p.name in enable) and p.name not in disable]
 
 
@@ -380,8 +394,9 @@ class PluginHost:
 
     def describe(self) -> list[dict]:
         on = set(self.enabled)
+        defaults = set(enabled_names(self.available, None))
         return [{"name": p.name, "version": p.version, "summary": p.summary, "enabled": p.name in on,
-                 "default": p.default, "requires": list(p.requires), "capabilities": list(p.capabilities),
+                 "default": p.name in defaults, "requires": list(p.requires), "capabilities": list(p.capabilities),
                  "hooks": sorted(h for h, fns in self._hooks.items() if any(o == p.name for o, _ in fns)),
                  "commands": [c.name for c in self._commands.values() if c.plugin == p.name],
                  "extra_tools": self.extra_tools.get(p.name, [])}

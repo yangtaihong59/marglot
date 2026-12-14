@@ -1,6 +1,6 @@
 // 顶栏的审阅部分：待处理与待确认的批注、阅读进度与未读跳转（u / p）、“N 段读后有改动”（i）、提交批注。
-// 进度与跳转跟随焦点文档窗口（焦点不在文档窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
-// “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有文档窗口也照常显示）。
+// 进度与跳转跟随焦点阅读窗口（焦点不在阅读窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
+// “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有阅读窗口也照常显示）。
 'use strict';
 (function () {
   const { statusNames: STATUS_NAME, displayStatus } = window.Review;
@@ -144,7 +144,7 @@
 
   async function submitRound() {
     const btn = $('#submit-round');
-    const i = info() || { pid: env.paper(), doc: null, rows: [] };  // 工作区里没有文档窗口时只按文档列出
+    const i = info() || { pid: env.paper(), doc: null, rows: [] };  // 工作区里没有阅读窗口时只按文档列出
     if (btn.disabled) return;
     const store = env.review(i.pid);
     const cur = store.currentRound();

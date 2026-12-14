@@ -1,9 +1,9 @@
-// 应用“目录”（插件 toc）：跟随当前工作区的焦点文档窗口（DESIGN.md §5.3），
+// 应用“目录”（插件 toc）：跟随当前工作区的焦点阅读窗口（DESIGN.md §5.3），
 // 列出该文档的节级标题、各节未读段数与“改 n / 注 n”计数、结构差异提示，滚动时高亮当前节，筛选后没有可见段的节变灰；
-// 点条目在那个文档窗口里跳转。工作区里没有文档窗口时显示本论文正文的目录，点条目在旁边新开正文窗口并跳到该节。
+// 点条目在那个阅读窗口里跳转。工作区里没有阅读窗口时显示本论文正文的目录，点条目在旁边新开阅读窗口并跳到该节。
 //
-// 目录按一种语言的标题序列建（服务端 toc_langs）：语言默认跟随文档窗口的视图（英文视图用英文，其余用中文），
-// 头部“中 / 英”可临时切换，文档窗口换视图后恢复跟随；双栏时能配对的另一语言标题作为小号副标题。
+// 目录按一种语言的标题序列建（服务端 toc_langs）：语言默认跟随阅读窗口的视图（英文视图用英文，其余用中文），
+// 头部“中 / 英”可临时切换，阅读窗口换视图后恢复跟随；双栏时能配对的另一语言标题作为小号副标题。
 'use strict';
 (function () {
   const OTHER = { zh: 'en', en: 'zh' };
@@ -32,7 +32,7 @@
     return lines.join('\n');
   }
 
-  // 目录条目：按语言的标题序列，每条带它管到的行（行下标，按文档窗口当前的行顺序）。
+  // 目录条目：按语言的标题序列，每条带它管到的行（行下标，按阅读窗口当前的行顺序）。
   function entriesOf(data, lang) {
     const outline = (data.toc_langs || {})[lang] || { entries: [], order: [] };
     const other = (data.toc_langs || {})[OTHER[lang]] || { entries: [] };
@@ -53,7 +53,7 @@
   window.Tiling.app('toc', {
     label: '目录',
     plugin: 'toc',
-    launchItems: () => [{ label: '目录', hint: '跟随焦点文档窗口', state: {}, single: true }],
+    launchItems: () => [{ hint: '跟随焦点阅读窗口', state: {}, single: true }],
     startLeft: 0.28,   // 新论文工作区默认开在正文左侧，占 28% 宽（DESIGN.md §6）
     create: (host) => tocWindow(host),
   });
@@ -98,6 +98,7 @@
 
     // ---------------------------------------------------------------- 渲染
     function render() {
+      host.setObject(src?.data.document?.name || '');
       host.setSub(src && src.pid !== env.paper() ? env.paperName(src.pid) : '');
       if (!src) { host.tools.replaceChildren(); nav.innerHTML = '<p class="muted toc-empty">先在这个工作区打开一篇论文。</p>'; shape = ''; return; }
       lang = tocLang();
@@ -108,7 +109,6 @@
       shownData = src.data;
       entries = entriesOf(src.data, lang);
       const rows = src.data.rows;
-      host.setTitle(src.id ? '目录' : '目录（正文）');
       nav.classList.toggle('has-chapters', entries.some((e) => e.level === 'chapter'));  // 书籍类：节以下各缩进一级
       nav.innerHTML = entries.map((e, k) => {
         const target = e.index < 0 ? R().rowDomId(rows[0], 0) : R().rowDomId(rows[e.index], e.index);
@@ -140,7 +140,7 @@
       });
     }
 
-    // 各节计数：未读段数（右侧蓝色数字），本轮修改段数与批注条数（标题下一行）。批注按文档窗口的批注显示筛选计。
+    // 各节计数：未读段数（右侧蓝色数字），本轮修改段数与批注条数（标题下一行）。批注按阅读窗口的批注显示筛选计。
     function counts() {
       const reading = src.win && src.win.part('reading');
       const notes = src.win && src.win.part('notes');
@@ -185,7 +185,7 @@
       });
     }
 
-    // 当前节：已经滚过文档窗口顶部的标题里离顶部最近的一条（英文标题序列在行顺序里不一定单调）。
+    // 当前节：已经滚过阅读窗口顶部的标题里离顶部最近的一条（英文标题序列在行顺序里不一定单调）。
     const visibleEl = (el) => !!(el && !el.hidden && el.offsetParent !== null);
     function spy() {
       if (!src.win) return;
@@ -202,7 +202,7 @@
     }
 
     // ---------------------------------------------------------------- 点击：跳转、目录语言、图例
-    // 标题行在文档窗口当前视图下看得见时跳到它；看不见（如目录选了英文、视图是中文，而该标题只在英文稿里）时跳到本节第一行看得见的内容。
+    // 标题行在阅读窗口当前视图下看得见时跳到它；看不见（如目录选了英文、视图是中文，而该标题只在英文稿里）时跳到本节第一行看得见的内容。
     function jump(e, href) {
       if (!src.win || !env.isVisible(src.id)) { env.showDoc(src.pid, src.doc, href.slice(1)); return; }
       const els = src.win.rowEls();
@@ -232,7 +232,7 @@
       jump(entries[+a.dataset.k], a.getAttribute('href'));
     });
 
-    // ---------------------------------------------------------------- 跟随：焦点变化、文档窗口重画 / 换视图 / 滚动 / 筛选
+    // ---------------------------------------------------------------- 跟随：焦点变化、阅读窗口重画 / 换视图 / 滚动 / 筛选
     const offs = [
       env.on('focus', () => follow()),
       env.on('mode', () => follow()),

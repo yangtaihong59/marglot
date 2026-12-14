@@ -10,3 +10,4 @@ config.local.toml
 node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+/marglot.egg-info/
