@@ -8,16 +8,26 @@ import re
 import shlex
 import shutil
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from importlib import metadata, util
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from . import branding, tools
 
 tools.declare("upgrade", ("exec:git、python、pipx（检查与重装）", "exec:ps、ss、lsof（查本机服务）"))
+
+STAGES = (
+    ("checking", "检查"),
+    ("pulling", "拉取"),
+    ("reinstalling", "重装"),
+    ("verifying", "验证"),
+)
 
 MANUAL = """无法识别安装来源。请按原方式手动升级：
   在干净的克隆目录运行 git pull --ff-only，再运行 pipx install --force .
@@ -260,9 +270,32 @@ def servers() -> list[dict]:
     return found
 
 
+def installed_python() -> str:
+    """升级重装后用于导入验证与原地重启的 Python 解释器路径。"""
+    if Path(sys.executable).is_file():
+        return sys.executable
+    for name in ("python3", "python"):
+        candidate = Path(sys.prefix) / "bin" / name
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
+def verify_import(python: str | None = None, *, timeout: float = 30.0) -> str:
+    """在新环境里用安装后的解释器运行 -m marglot --version 做导入验证，失败抛出 ValueError。"""
+    exe = python or installed_python()
+    proc = tools.run("upgrade", [exe, "-m", branding.PACKAGE, "--version"], timeout=timeout)
+    out = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not out:
+        err = (proc.stderr or "").strip()
+        detail = f"：{err.splitlines()[-1]}" if err else ""
+        raise ValueError(f"新版本导入验证失败，未重启服务{detail}。请运行 marglot doctor 检查后手动重启。")
+    return out
+
+
 def finish(result: dict) -> None:
     result.update(status="upgraded", servers=servers())
-    proc = tools.run("upgrade", [sys.executable, "-I", "-m", branding.PACKAGE, "doctor", "--json"], timeout=240)
+    proc = tools.run("upgrade", [installed_python(), "-I", "-m", branding.PACKAGE, "doctor", "--json"], timeout=240)
     try:
         doctor = json.loads(proc.stdout)
         result["doctor"] = {"missing_required": doctor["missing_required"],
@@ -301,7 +334,12 @@ def reinstall(source: Installation, command: list[str], target: str) -> None:
             raise ValueError("安装的 Git 提交与预览不符，请核对原安装来源并重新检查。")
 
 
-def upgrade(args, result: dict) -> int:
+def upgrade(args, result: dict, *, on_stage=None, quiet: bool = False) -> int:
+    def report(stage: str) -> None:
+        if on_stage is not None:
+            on_stage(stage)
+
+    report("checking")
     source = installation()
     result["kind"] = source.kind
     if not shutil.which("git"):
@@ -311,7 +349,7 @@ def upgrade(args, result: dict) -> int:
     from . import update_check
 
     update_check.record_upgrade_result(result)
-    if not args.json:
+    if not args.json and not quiet:
         print(preview(result), flush=True)
     if root and not args.check:
         ensure_clean(root, result)
@@ -336,6 +374,7 @@ def upgrade(args, result: dict) -> int:
             result.update(status="cancelled", message="已取消。")
             return 0
     if root:
+        report("pulling")
         if (git(root, "symbolic-ref", "-q", "HEAD", optional=True) != branch
                 or git(root, "rev-parse", "HEAD") != result["head"]):
             raise ValueError("检查后分支已改变，请重新运行 marglot upgrade。")
@@ -343,10 +382,155 @@ def upgrade(args, result: dict) -> int:
         # 仅快进到用户刚确认的对象，避免二次访问远端时拉入未预览的提交。
         git(root, "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules",
             "--no-tags", ".", result["commit"])
+    report("reinstalling")
     reinstall(source, command, result["commit"])
+    report("verifying")
     finish(result)
     update_check.record_upgraded(result)
     return 0
+
+
+class UpgradeManager:
+    """网页一键升级管理器：后台线程执行 upgrade.py 流程，同一时间只允许一个任务，导入验证通过后触发重启。"""
+
+    def __init__(self, *, on_event=None, upgrade_fn=None, verify_fn=None, restart_fn=None):
+        self._lock = threading.Lock()
+        self._on_event = on_event
+        self._upgrade_fn = upgrade_fn
+        self._verify_fn = verify_fn
+        self._restart_fn = restart_fn
+        self._thread: threading.Thread | None = None
+        self._seq = 0
+        self._state: dict = self._idle_state()
+
+    @staticmethod
+    def _idle_state() -> dict:
+        return {
+            "seq": 0,
+            "state": "idle",        # idle | running | restarting | failed | done
+            "stage": "",            # checking | pulling | reinstalling | verifying | restarting
+            "stages": [{"id": sid, "label": label} for sid, label in STAGES],
+            "from_version": "",
+            "target_version": "",
+            "message": "",
+            "error": "",
+            "started_at": None,
+            "finished_at": None,
+        }
+
+    def set_restart_handler(self, handler) -> None:
+        with self._lock:
+            self._restart_fn = handler
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {**self._state, "stages": [dict(s) for s in self._state["stages"]]}
+
+    def wait(self, timeout: float = 10.0) -> bool:
+        with self._lock:
+            thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    def start(self, *, from_version: str = "", target_version: str = "") -> dict:
+        """启动后台升级任务；已有任务正在运行或重启中时抛出 RuntimeError。"""
+        with self._lock:
+            if self._state["state"] in ("running", "restarting"):
+                raise RuntimeError("已有升级任务正在进行，请稍候。")
+            self._seq += 1
+            self._state = {
+                **self._idle_state(),
+                "seq": self._seq,
+                "state": "running",
+                "stage": "checking",
+                "from_version": from_version,
+                "target_version": target_version,
+                "started_at": time.time(),
+            }
+            snap = {**self._state, "stages": [dict(s) for s in self._state["stages"]]}
+            self._thread = threading.Thread(target=self._run, name="marglot-upgrade", daemon=True)
+            self._thread.start()
+        self._emit({"event": "upgrade", "upgrade": snap})
+        return snap
+
+    def _set_state(self, **updates) -> dict:
+        with self._lock:
+            self._seq += 1
+            self._state.update(updates, seq=self._seq)
+            return {**self._state, "stages": [dict(s) for s in self._state["stages"]]}
+
+    def _emit(self, payload: dict) -> None:
+        if self._on_event is not None:
+            try:
+                self._on_event(payload)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _on_stage(self, stage: str) -> None:
+        snap = self._set_state(stage=stage)
+        self._emit({"event": "upgrade", "upgrade": snap})
+
+    def _run(self) -> None:
+        from . import update_check
+
+        result: dict = {}
+        try:
+            if self._upgrade_fn is not None:
+                self._upgrade_fn(result, self._on_stage)
+            else:
+                args = SimpleNamespace(check=False, yes=True, json=False)
+                upgrade(args, result, on_stage=self._on_stage, quiet=True)
+            if result.get("status") == "current":
+                snap = self._set_state(
+                    state="done",
+                    stage="",
+                    message=str(result.get("message") or "已是最新，无需升级。"),
+                    finished_at=time.time(),
+                )
+                self._emit({"event": "upgrade", "upgrade": snap})
+                self._emit({"event": "update", "status": update_check.status()})
+                return
+            target_label = (
+                update_check.format_version(
+                    str(result.get("commit") or ""),
+                    str(result.get("commit_date") or ""),
+                    str(result.get("target") or result.get("current") or ""),
+                )
+                if result.get("commit") or result.get("target")
+                else self.snapshot().get("target_version", "")
+            )
+            snap = self._set_state(stage="verifying", target_version=target_label)
+            self._emit({"event": "upgrade", "upgrade": snap})
+            verify = self._verify_fn or verify_import
+            verify()
+        except (OSError, ValueError, tools.SubprocessError) as exc:
+            err = "命令超时，请检查网络与安装环境。" if isinstance(exc, tools.TimeoutExpired) else str(exc)
+            snap = self._set_state(state="failed", error=err, finished_at=time.time())
+            self._emit({"event": "upgrade", "upgrade": snap})
+            return
+        except Exception as exc:  # noqa: BLE001
+            snap = self._set_state(state="failed", error=str(exc) or type(exc).__name__, finished_at=time.time())
+            self._emit({"event": "upgrade", "upgrade": snap})
+            return
+
+        snap = self._set_state(
+            state="restarting",
+            stage="restarting",
+            target_version=target_label,
+            message="正在重启服务…",
+            finished_at=time.time(),
+        )
+        self._emit({"event": "restarting", "version": target_label, "upgrade": snap})
+        with self._lock:
+            restart = self._restart_fn
+        if restart is not None:
+            try:
+                restart(target_label)
+            except Exception as exc:  # noqa: BLE001
+                err_snap = self._set_state(state="failed", error=f"触发重启失败：{exc}", finished_at=time.time())
+                self._emit({"event": "upgrade", "upgrade": err_snap})
 
 
 def run_upgrade(args) -> int:

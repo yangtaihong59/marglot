@@ -110,6 +110,27 @@
     </div>
   </form>
 </dialog>
+<dialog id="upgrade-dialog">
+  <form method="dialog">
+    <h3 id="upgrade-title" tabindex="-1">升级并重启服务</h3>
+    <p id="upgrade-desc"></p>
+    <p class="muted small">升级期间服务可继续阅读，验证通过后将自动重启并恢复当前页面。</p>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn ghost" type="submit">取消</button>
+      <button value="ok" class="btn primary" type="submit" id="upgrade-confirm">确认升级并重启</button>
+    </div>
+  </form>
+</dialog>
+<div id="restart-overlay" class="restart-overlay" role="status" aria-live="polite" hidden>
+  <div class="restart-card">
+    <div class="restart-spinner" aria-hidden="true"></div>
+    <h3 class="restart-title">正在重启…</h3>
+    <p class="restart-desc">服务恢复后将自动接回，当前工作区和阅读位置会保留。</p>
+    <div class="restart-actions" hidden>
+      <button type="button" class="btn primary small restart-reload">刷新页面</button>
+    </div>
+  </div>
+</div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

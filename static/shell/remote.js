@@ -151,6 +151,7 @@
     const source = new EventSource(`api/ui/events?client=${ID}&mode=${T.mode}`);
     source.onopen = () => {
       report(false);
+      env.emit('sse-open');
       // 断线期间可能切换过插件或完成了后台版本检查。
       env.api('plugins').then((data) => env.emit('plugins', data.enabled)).catch(() => {});
       if (env.checkUpdate) env.checkUpdate();
@@ -159,6 +160,8 @@
       const cmd = JSON.parse(ev.data);
       if (cmd.event === 'plugins') env.emit('plugins', cmd.enabled);
       else if (cmd.event === 'update') env.emit('update', cmd.status);
+      else if (cmd.event === 'upgrade') env.emit('upgrade', cmd);
+      else if (cmd.event === 'restarting') env.emit('restarting', cmd);
       else if (cmd.event === 'briefs') {
         const changed = Array.isArray(cmd.changed) ? cmd.changed : [];
         if (changed.length) changed.forEach((id) => env.reloadDoc('_briefs', id));

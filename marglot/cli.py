@@ -24,13 +24,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import branding, plugin_settings, update_check
+from . import branding, plugin_settings, update_check, upgrade
 from . import briefs as briefsmod
 from . import config as configmod
 from . import store as storemod
@@ -219,6 +222,7 @@ def parser_host(table: dict | None = None) -> PluginHost:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
         table = plugin_table(argv)
         parse_host = parser_host(table)
@@ -230,12 +234,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_upgrade(args)
     args.config = getattr(args, "config", None) or args.global_config
     args.repo = getattr(args, "repo", None) or args.global_repo
-    code = _run_command(args, parse_host)
+    code = _run_command(args, parse_host, raw_argv=raw_argv)
     update_check.maybe_notify_cli(args.command, is_json=bool(getattr(args, "json", False)))
     return code
 
 
-def _run_command(args, parse_host: PluginHost) -> int:
+def _run_command(args, parse_host: PluginHost, *, raw_argv: list[str] | None = None) -> int:
     try:
         cfg = configmod.load(args.config, args.repo)
         path = plugin_settings.settings_path(cfg)
@@ -315,7 +319,7 @@ def _run_command(args, parse_host: PluginHost) -> int:
         else:
             paper = cfg.paper(args.paper)
         if args.command == "serve":
-            return serve(cfg, paper, args)
+            return serve(cfg, paper, args, raw_argv=raw_argv)
         if args.command == "rebuild":
             return rebuild(cfg, paper, args, host)
         args.mcp_instructions = host.mcp_instructions
@@ -346,13 +350,49 @@ def port_free(host: str, port: int) -> bool:
     return True
 
 
-def serve(cfg, paper, args) -> int:
+def wait_port_free(host: str, port: int, timeout: float = 5.0) -> bool:
+    """等待旧监听端口释放（SO_REUSEADDR），避免原地 execv 后新进程绑定失败。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if port_free(host, port):
+            return True
+        time.sleep(0.05)
+    return port_free(host, port)
+
+
+def restart_command(raw_argv: list[str], actual_port: int, requested_port: int, *,
+                    python: str | None = None, prog: str | None = None) -> tuple[str, list[str]]:
+    """构造原地重启（os.execv）的解释器与参数；原参数全部保留，--next-free 顺延过端口时锁定原实际端口。"""
+    exe = python or upgrade.installed_python()
+    args = list(raw_argv)
+    if actual_port != requested_port:
+        cleaned = []
+        skip_next = False
+        for item in args:
+            if skip_next:
+                skip_next = False
+                continue
+            if item == "--port":
+                skip_next = True
+                continue
+            if item.startswith("--port="):
+                continue
+            cleaned.append(item)
+        args = [*cleaned, "--port", str(actual_port)]
+    script = Path(sys.argv[0] if prog is None else prog)
+    if script.name == "review" and script.is_file():
+        return exe, [exe, str(script.resolve()), *args]
+    return exe, [exe, "-m", branding.PACKAGE, *args]
+
+
+def serve(cfg, paper, args, *, raw_argv: list[str] | None = None) -> int:
     import uvicorn
 
     from .server import check_host, create_app, server_config, write_server_file
 
     host = check_host(args.host or cfg.host)
-    port = args.port or cfg.port
+    requested_port = args.port or cfg.port
+    port = requested_port
     if not port_free(host, port):
         if not args.next_free:
             print(f"错误：端口 {port} 已被占用（可加 --next-free 自动顺延）", file=sys.stderr)
@@ -368,6 +408,17 @@ def serve(cfg, paper, args) -> int:
     core = {"command", "config", "repo", "state_dir", "paper", "port", "host", "next_free", "global_config", "global_repo"}
     options = {k: v for k, v in vars(args).items() if k not in core}
     app = create_app(cfg, paper.id, args.state_dir, **options)
+    server = uvicorn.Server(server_config(app, host, port))
+    restart_requested = threading.Event()
+
+    def request_restart(_version: str) -> None:
+        restart_requested.set()
+        # 留出短暂窗口让 SSE 把“正在重启”事件刷给浏览器，再主动结束 SSE 并退出 uvicorn 释放端口。
+        time.sleep(0.2)
+        app.close_sse_clients()
+        server.should_exit = True
+
+    app.upgrader.set_restart_handler(request_restart)
     server_files = [p.state_dir(args.state_dir) / "server.json" for p in cfg.papers]
     for path in server_files:
         write_server_file(path, host, port)
@@ -375,7 +426,7 @@ def serve(cfg, paper, args) -> int:
     print(f"{branding.APP_NAME_ZH}服务：http://{shown}:{port}/  （默认论文 {paper.name}）", flush=True)
     print(f"远程查看：ssh -L {port}:127.0.0.1:{port} <本机主机名>，再在浏览器打开 http://127.0.0.1:{port}/", flush=True)
     try:
-        uvicorn.Server(server_config(app, host, port)).run()
+        server.run()
     finally:
         for path in server_files:
             try:
@@ -384,6 +435,13 @@ def serve(cfg, paper, args) -> int:
                     path.unlink()
             except (OSError, ValueError):
                 pass
+    if restart_requested.is_set():
+        wait_port_free(host, port, timeout=5.0)
+        exe, exec_argv = restart_command(list(sys.argv[1:] if raw_argv is None else raw_argv), port, requested_port)
+        print(f"正在重启{branding.APP_NAME_ZH}服务…", flush=True)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(exe, exec_argv)
     return 0
 
 

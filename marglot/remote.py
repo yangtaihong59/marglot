@@ -113,7 +113,7 @@ class Remote:
             future.set_result(reply)
 
     async def stream(self, client: Client):
-        """SSE：每条指令一个 data 事件；空闲时发心跳注释。连接断开时登记随之撤销。"""
+        """SSE：每条指令一个 data 事件；空闲时发心跳注释。队列收到 None 时主动结束流，连接断开时登记随之撤销。"""
         try:
             yield ": connected\n\n"
             while True:
@@ -122,6 +122,8 @@ class Remote:
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
                     continue
+                if cmd is None:
+                    break
                 yield "data: " + json.dumps(cmd, ensure_ascii=False) + "\n\n"
         finally:
             self.disconnect(client)

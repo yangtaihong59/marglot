@@ -157,7 +157,7 @@ For later updates, run `marglot upgrade --check` to see what changed, `marglot u
 
 ### Automatic update checks
 
-When `marglot serve` runs, a background thread performs a read-only check against upstream every 6 hours without sending any local data, caching the result in `$XDG_CACHE_HOME/marglot/update.json`. If a newer commit is found, the top bar shows an update notice panel, and interactive CLI commands print at most one reminder line per day on stderr (`--json`, MCP, and non-TTY runs are unaffected).
+When `marglot serve` runs, a background thread performs a read-only check against upstream every 6 hours without sending any local data, caching the result in `$XDG_CACHE_HOME/marglot/update.json`. If a newer commit is found, the top bar shows an update notice panel where local users can click **升级并重启** to upgrade in the background and restart the server in place. Interactive CLI commands print at most one reminder line per day on stderr (`--json`, MCP, and non-TTY runs are unaffected).
 
 To disable automatic update checks, turn off **自动检查更新** under **设置 → 常规**, or set the environment variable `MARGLOT_NO_UPDATE_CHECK=1`.
 

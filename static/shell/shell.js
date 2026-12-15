@@ -54,7 +54,11 @@
       } finally { if (timer) clearTimeout(timer); }
     }
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error((data && data.detail) || `${res.status} ${res.statusText}`);
+    if (!res.ok) {
+      const e = new Error((data && data.detail) || `${res.status} ${res.statusText}`);
+      e.status = res.status;
+      throw e;
+    }
     return data;
   }
 
@@ -144,6 +148,7 @@
   };
   const env = {
     api, esc, prefs, fmtTime, toast, tooltip, docsOf, loadDocument, reloadDoc, on, emit, exts: EXTS,
+    persist: () => persist(),
     plugins: enabledPlugins(),
     paperName: (pid) => paperName(pid),
     paper: () => wsPaper(),   // 当前工作区的论文（§2.3）

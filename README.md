@@ -157,7 +157,7 @@ pipx install --force .
 
 ### 自动检查更新
 
-`marglot serve` 启动后默认在后台每 6 小时只读查询一次上游提交（不上传本地信息），结果缓存在 `$XDG_CACHE_HOME/marglot/update.json`。发现新版本时，网页顶栏会出现「有新版本」面板，交互式命令行每天最多在 stderr 末尾提醒一次（`--json`、MCP 与非 TTY 不受影响）。
+`marglot serve` 启动后默认在后台每 6 小时只读查询一次上游提交（不上传本地信息），结果缓存在 `$XDG_CACHE_HOME/marglot/update.json`。发现新版本时，网页顶栏会出现「有新版本」面板，本机访问时可直接点「升级并重启」在后台一键升级并原地重启服务；交互式命令行每天最多在 stderr 末尾提醒一次（`--json`、MCP 与非 TTY 不受影响）。
 
 如需关闭自动检查更新，可在网页「设置 → 常规」中关闭「自动检查更新」，或设置环境变量 `MARGLOT_NO_UPDATE_CHECK=1`。
 

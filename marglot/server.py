@@ -25,7 +25,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import branding, config, gitinfo, plugin_settings, remote, tools, update_check
+from . import branding, config, gitinfo, plugin_settings, remote, tools, update_check, upgrade
 from . import rounds as roundsmod
 from .briefs import (
     BRIEF_STATES,
@@ -142,23 +142,46 @@ class LiveApp:
         self.values = plugin_settings.read(self.path) if overrides is None else overrides
         self.remote = remote.Remote()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.boot_id = secrets.token_hex(8)
         self.update_checker = update_check.BackgroundChecker(on_result=self._push_update)
+        self.upgrader = upgrade.UpgradeManager(on_event=self._push_upgrade_event)
         self.current = self.build(self.values)
         self.revision = secrets.token_hex(12)
         self.briefs_stamp = self.state.registry.briefs.files_stamp()
         self.briefs_notes_stamp = self.state.registry.briefs.notes_stamp()
 
-    def _push_update(self, state: dict) -> None:
+    def _broadcast(self, payload: dict) -> None:
         loop = self._loop
         if loop is None or loop.is_closed():
             return
 
         def send():
-            for client in self.remote.clients.values():
-                client.queue.put_nowait({"event": "update", "status": state})
+            for client in list(self.remote.clients.values()):
+                client.queue.put_nowait(payload)
 
         try:
             loop.call_soon_threadsafe(send)
+        except RuntimeError:
+            pass
+
+    def _push_update(self, state: dict) -> None:
+        self._broadcast({"event": "update", "status": state, "boot_id": self.boot_id})
+
+    def _push_upgrade_event(self, payload: dict) -> None:
+        self._broadcast({**payload, "boot_id": self.boot_id})
+
+    def close_sse_clients(self) -> None:
+        """通知所有 SSE 流有序结束，避免服务关闭等待心跳超时。"""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+
+        def stop():
+            for client in list(self.remote.clients.values()):
+                client.queue.put_nowait(None)
+
+        try:
+            loop.call_soon_threadsafe(stop)
         except RuntimeError:
             pass
 
@@ -335,10 +358,7 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
     @app.post("/api/plugins/settings")
     async def settings(request: Request) -> dict:
         # 管理入口比一般写操作更严格。即使 ALLOWED_HOSTS 放行了反向代理也不开放。
-        origin = request.headers.get("origin")
-        if (request.url.hostname not in LOOPBACK or origin != f"{request.url.scheme}://{request.headers.get('host')}"
-                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
-            raise HTTPException(403, "只能从本机同源页面管理插件")
+        require_local_same_origin(request, "只能从本机同源页面管理插件")
         body = await json_body(request)
         if app is not live.current:
             raise HTTPException(409, "插件设置已变化，请刷新页面")
@@ -363,8 +383,34 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
                 "tools": {"declared": tools.declared(), "recent": tools.recent(30)}}
 
     @app.get("/api/update")
-    def update_status() -> dict:
-        return update_check.status()
+    def update_status(request: Request) -> dict:
+        return {
+            **update_check.status(),
+            "can_upgrade": is_local_same_origin(request, require_origin=False),
+            "upgrade": live.upgrader.snapshot(),
+            "boot_id": live.boot_id,
+        }
+
+    @app.get("/api/update/upgrade")
+    def upgrade_status(request: Request) -> dict:
+        return {
+            **live.upgrader.snapshot(),
+            "can_upgrade": is_local_same_origin(request, require_origin=False),
+            "boot_id": live.boot_id,
+        }
+
+    @app.post("/api/update/upgrade")
+    def start_upgrade(request: Request) -> dict:
+        require_local_same_origin(request, "只能在运行服务的电脑上升级")
+        cur = update_check.status()
+        try:
+            snap = live.upgrader.start(
+                from_version=str((cur.get("current") or {}).get("label") or ""),
+                target_version=str((cur.get("latest") or {}).get("label") or ""),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {**snap, "boot_id": live.boot_id}
 
     @app.post("/api/update/settings")
     async def update_settings_route(request: Request) -> dict:
@@ -741,6 +787,25 @@ def check_required(host: PluginHost) -> None:
         raise PluginError(f"访问守卫的顺序不对：必需插件（{'、'.join(essential) or '无'}）的守卫必须排在最前，现在是 {owners}")
     if host.hook("store.open") is None:
         raise PluginError("没有启用存储插件（钩子 store.open），批注无处保存")
+
+
+def is_local_same_origin(request: Request, *, require_origin: bool = True) -> bool:
+    """本机同源校验：仅允许回环 Host 与同源页面，即使 ALLOWED_HOSTS 放行反向代理也不开放。"""
+    if request.url.hostname not in LOOPBACK:
+        return False
+    if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        return False
+    origin = request.headers.get("origin")
+    expected = f"{request.url.scheme}://{request.headers.get('host')}"
+    if require_origin:
+        return origin == expected
+    return origin is None or origin == expected
+
+
+def require_local_same_origin(request: Request, detail: str) -> None:
+    """本机同源管理操作守卫（插件设置与网页一键升级共用）。"""
+    if not is_local_same_origin(request, require_origin=True):
+        raise HTTPException(403, detail)
 
 
 def check_host(host: str) -> str:
