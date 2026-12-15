@@ -278,8 +278,11 @@
   }
 
   // ---------------------------------------------------------------- 工作区与论文
-  // 窗口所属论文即应用状态里的 pid（文档类窗口有；帮助、设置等没有，可放在任何工作区）。
-  const paperOfWindow = (state, id) => (state.windows[id].state || {}).pid || null;
+  // 窗口所属论文即应用状态里的 pid（文档类窗口有；帮助、设置、简报阅读等没有，可放在任何工作区）。
+  const paperOfWindow = (state, id) => {
+    const pid = (state.windows[id].state || {}).pid || null;
+    return pid && pid !== '_briefs' ? pid : null;
+  };
   const paperOf = (state, n) => (state.workspaces[n] || {}).paper || null;
   function canMoveTo(state, id, n) {
     const pid = paperOfWindow(state, id);

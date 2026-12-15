@@ -138,6 +138,12 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 
 </details>
 
+## 简报
+
+不同 AI 会话可以把实验结果、夜间进度和待决定事项写入全局简报库（默认 `$XDG_DATA_HOME/marglot/briefs/`，可在主配置 `[briefs] dir` 修改）。网页端打开「简报」应用按状态分组查看（`waiting` 置顶、`done` 默认折叠），点开正文划句批注；AI 会话运行 `marglot brief inbox --session exp-agent` 查待处理批注，再用 `note show` / `reply --paper _briefs` 回复。
+
+有待决简报或待确认回复时，顶栏会显示待决提示（窄屏收进 ⋯ 菜单），点一下或运行 `marglot ui morning` 即可进入「早晨」版面（左简报列表、右首条待决简报）。简报正文支持 `marglot:` 站内链接（可用 `marglot brief link` 生成并校验论文段落、批注、轮次或简报链接）；已有看板目录也可用 `marglot brief import-board ~/board --dry-run` 预览并只读导入。详情见[简报指南](docs/guide/briefs.md)。
+
 ## 升级
 
 如果旧版还没有 `upgrade` 命令，且你按上文示例用 pipx 从本地克隆安装，首次需手动升级。在原 Marglot 克隆目录确认工作区干净后运行
@@ -147,7 +153,13 @@ git pull --ff-only
 pipx install --force .
 ```
 
-之后在平时运行 Marglot 的终端执行 `marglot upgrade --check` 查看更新，运行 `marglot upgrade` 并输入 `y` 确认升级。升级后按原启动命令重启服务。其他安装方式见[升级说明](docs/guide/quick-start.md#upgrade-faq)。
+之后在平时运行 Marglot 的终端执行 `marglot upgrade --check` 查看更新，运行 `marglot upgrade` 并输入 `y` 确认升级，`marglot --version` 显示当前日期与短提交号。升级后按原启动命令重启服务。其他安装方式见[升级说明](docs/guide/quick-start.md#upgrade-faq)。
+
+### 自动检查更新
+
+`marglot serve` 启动后默认在后台每 6 小时只读查询一次上游提交（不上传本地信息），结果缓存在 `$XDG_CACHE_HOME/marglot/update.json`。发现新版本时，网页顶栏会出现「有新版本」面板，交互式命令行每天最多在 stderr 末尾提醒一次（`--json`、MCP 与非 TTY 不受影响）。
+
+如需关闭自动检查更新，可在网页「设置 → 常规」中关闭「自动检查更新」，或设置环境变量 `MARGLOT_NO_UPDATE_CHECK=1`。
 
 ## 其他审阅工具
 
@@ -195,10 +207,10 @@ pipx install --force .
 <details>
 <summary>扩展与开发</summary>
 
-插件可添加界面、命令和审阅事件处理。MCP 可调用稿件命令，插件开关仅供查询。`default` 预设提供 9 个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
+插件可添加界面、命令和审阅事件处理。MCP 可调用稿件命令，插件开关仅供查询。`default` 预设提供 10 个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
 
 - [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/) · [窗口设计规范](skills/marglot-ui-design/SKILL.md)
-- [命令行与 MCP](docs/guide/mcp.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
+- [命令行与 MCP](docs/guide/mcp.md) · [简报](docs/guide/briefs.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
 - [从 paper-review 升级](docs/guide/upgrade.md) · [更新日志](CHANGELOG.md)
 
 </details>

@@ -138,6 +138,12 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
 
 </details>
 
+## Briefs
+
+AI sessions can write experiment results, overnight progress, and items awaiting decisions to the global briefs store (`$XDG_DATA_HOME/marglot/briefs/` by default, or `[briefs] dir` in your main config). Open **简报** (Briefs) in the web UI to review items grouped by state (`waiting` pinned at the top, `done` collapsed) and leave inline comments. Sessions check pending comments with `marglot brief inbox --session exp-agent` and reply with `note show` / `reply --paper _briefs`.
+
+When briefs are waiting for a decision or have pending replies, a compact pill appears in the top bar (or in the ⋯ menu on narrow screens) to open the **morning** layout (briefs list on the left, first waiting brief on the right; also available via `marglot ui morning`). Briefs support internal `marglot:` links (generated and verified with `marglot brief link`) and read-only migration from an existing board directory via `marglot brief import-board ~/board --dry-run` and `marglot brief import-board ~/board`. See the [briefs guide](docs/guide/briefs.md).
+
 ## Upgrade
 
 If your version lacks `upgrade` and you installed from a local clone with pipx, update manually once. Check that your original Marglot clone has a clean working tree, then run these commands from that directory.
@@ -147,7 +153,13 @@ git pull --ff-only
 pipx install --force .
 ```
 
-For later updates, run `marglot upgrade --check` to see what changed. Run `marglot upgrade` and enter `y` to confirm. Restart the service with your usual command. See the [upgrade guide](docs/guide/quick-start.md#upgrade-faq) for other installation methods.
+For later updates, run `marglot upgrade --check` to see what changed, `marglot upgrade` and enter `y` to confirm, or `marglot --version` to print the current commit date and short hash. Restart the service with your usual command. See the [upgrade guide](docs/guide/quick-start.md#upgrade-faq) for other installation methods.
+
+### Automatic update checks
+
+When `marglot serve` runs, a background thread performs a read-only check against upstream every 6 hours without sending any local data, caching the result in `$XDG_CACHE_HOME/marglot/update.json`. If a newer commit is found, the top bar shows an update notice panel, and interactive CLI commands print at most one reminder line per day on stderr (`--json`, MCP, and non-TTY runs are unaffected).
+
+To disable automatic update checks, turn off **自动检查更新** under **设置 → 常规**, or set the environment variable `MARGLOT_NO_UPDATE_CHECK=1`.
 
 ## More review tools
 
@@ -195,10 +207,10 @@ The server listens on loopback by default. KaTeX and the PDF reader come with th
 <details>
 <summary>Extensions and development</summary>
 
-Plugins can add UI, commands, and review event handlers. MCP supports manuscript commands and read-only access to plugin settings. The `default` preset groups actions into nine tools. Use `action="help"` to check parameters and follow `nextSteps` to explore review rounds, evidence, and the argument outline.
+Plugins can add UI, commands, and review event handlers. MCP supports manuscript commands and read-only access to plugin settings. The `default` preset groups actions into ten tools. Use `action="help"` to check parameters and follow `nextSteps` to explore review rounds, evidence, and the argument outline.
 
 - [Plugin overview](docs/plugins/index.md) · [Development guide](PLUGINS.md) · [Minimal plugin](examples/marglot-hello/) · [Window design guidelines](skills/marglot-ui-design/SKILL.md)
-- [CLI and MCP](docs/guide/mcp.md) · [LaTeX rendering rules](docs/guide/render-rules.md)
+- [CLI and MCP](docs/guide/mcp.md) · [Briefs](docs/guide/briefs.md) · [LaTeX rendering rules](docs/guide/render-rules.md)
 - [Upgrade from paper-review](docs/guide/upgrade.md) · [Changelog](CHANGELOG.md)
 
 </details>

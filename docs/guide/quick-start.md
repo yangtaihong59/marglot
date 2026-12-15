@@ -103,10 +103,15 @@ env -u TMUX tmux -L marglot kill-session -t marglot     # 停止；重启即先�
 
 ## 升级 Marglot {#upgrade}
 
-在原安装环境运行以下命令。网页和服务启动时不会查询上游。
+`marglot serve` 启动后默认在后台每 6 小时做一次只读检查（`git ls-remote` 查询上游最新提交，不上传任何本地信息，超时或断网静默跳过，不阻塞服务启动与改稿）。检查结果缓存在 `$XDG_CACHE_HOME/marglot/update.json`（默认 `~/.cache/marglot/update.json`），多个服务进程共享。
+
+有新版本时，页面顶栏右侧会出现「有新版本」提示，点开可查看当前/最新版本（日期 · 短提交号）、更新要点、一键复制 `marglot upgrade`，或选择「此版本不再提示」。普通交互式命令行每天也会在 stderr 末尾提醒一次（非 TTY、`--json` 与 MCP 不受影响）。可在设置 → **常规** → **自动检查更新**关闭，或设置环境变量 `MARGLOT_NO_UPDATE_CHECK=1`。
+
+手动查看当前版本或升级：
 
 ```bash
-marglot upgrade --check   # 只检查，版本号相同时也能看到新提交
+marglot --version         # 显示当前版本（日期 · 短提交号）
+marglot upgrade --check   # 立即检查并刷新缓存，版本号相同时也能看到新提交
 marglot upgrade           # 输入 y 确认升级，默认取消
 ```
 

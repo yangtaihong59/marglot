@@ -58,6 +58,10 @@
         check('autoNextUnread', '标已读后跳到下一段未读') + '</div>' : '') +
       (has('block-edit') ? '<h4>编辑</h4><div class="group">' + check('autoCompile', '保存源码后自动重编 PDF') + '</div>' : '') +
       '<h4>触屏</h4><div class="group">' + check('swipe', '在阅读窗口左右滑动切换中 / 双 / 英') + '</div>' +
+      '<h4>更新</h4><div class="group">' +
+      '<label class="check set-row"><span>自动检查更新</span><input type="checkbox" class="s-auto-update" checked></label>' +
+      '<div class="set-row"><span class="set-label">当前版本</span><span class="s-version muted">–</span></div></div>' +
+      '<p class="muted small s-update-note">后台每 6 小时只读查询上游提交，不上传本地信息；也可设环境变量 MARGLOT_NO_UPDATE_CHECK=1 关闭。</p>' +
       '</div>';
   }
 
@@ -200,7 +204,36 @@
         if (b) { window.Tiling.setTheme(b.dataset.theme); mark(b.dataset.theme); }
       });
       bindPrefs(host.body);
-      return pluginSettings(host);
+      const autoBox = host.body.querySelector('.s-auto-update');
+      const verEl = host.body.querySelector('.s-version');
+      const noteEl = host.body.querySelector('.s-update-note');
+      const applyUpdate = (data) => {
+        if (!data || !autoBox.isConnected) return;
+        autoBox.checked = !!data.enabled;
+        autoBox.disabled = !!data.env_disabled;
+        verEl.textContent = (data.current && data.current.label) || '–';
+        noteEl.textContent = data.env_disabled
+          ? '已由环境变量 MARGLOT_NO_UPDATE_CHECK 关闭自动检查。'
+          : '后台每 6 小时只读查询上游提交，不上传本地信息；也可设环境变量 MARGLOT_NO_UPDATE_CHECK=1 关闭。';
+      };
+      if (env.updateState && env.updateState()) applyUpdate(env.updateState());
+      env.api('update').then(applyUpdate).catch(() => {});
+      const offUpdate = env.on('update-state', applyUpdate);
+      autoBox.addEventListener('change', async () => {
+        const nextVal = autoBox.checked;
+        autoBox.disabled = true;
+        try {
+          const next = await env.api('update/settings', { method: 'POST', body: { auto_update_check: nextVal } });
+          env.emit('update', next);
+          applyUpdate(next);
+        } catch (err) {
+          autoBox.checked = !nextVal;
+          autoBox.disabled = false;
+          env.toast(err.message, true);
+        }
+      });
+      const base = pluginSettings(host);
+      return { ...base, destroy: () => offUpdate() };
     },
   });
 })();

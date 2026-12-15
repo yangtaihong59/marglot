@@ -680,7 +680,7 @@ def test_window_menu_keyboard(browser, live_url):
 
 
 APP_NAMES = {
-    "doc": "阅读", "toc": "目录", "pdf": "PDF", "notes": "批注列表", "skeleton": "骨架",
+    "doc": "阅读", "toc": "目录", "pdf": "PDF", "notes": "批注列表", "briefs": "简报", "skeleton": "骨架",
     "settings": "设置", "evidence": "证据", "style": "写作倾向", "docs": "文档管理", "help": "帮助",
 }
 
@@ -692,7 +692,7 @@ def test_launcher_and_reader_title(browser, rich_url):
     page.click("#launch-btn")
     page.wait_for_selector("#launcher-list li")
     labels = page.locator("#launcher-list .li-label").all_text_contents()
-    assert set(labels) == (set(APP_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果"}
+    assert set(labels) == (set(APP_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果", "简报 · 早晨版面"}
     page.keyboard.press("Escape")
     pane = page.locator(".win[data-id=w1]")
     picker = pane.locator(".doc-picker")
@@ -726,7 +726,7 @@ def test_menu_sections_across_apps(browser, live_url):
         assert win.locator(".win-head").get_attribute("aria-label") == label
         if app == "pdf":
             expect(win.locator(".pdf-status")).to_contain_text("还没有构建出的 PDF")
-        if app in ("help", "settings", "pdf"):
+        if app in ("help", "settings", "pdf", "briefs"):
             assert win.evaluate("w => Tiling.windowTitle(w)") == label
         else:
             obj = win.locator(".win-current:not(:empty)")

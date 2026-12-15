@@ -87,13 +87,17 @@ def installation() -> Installation:
     raise ValueError(MANUAL)
 
 
-def git(repo: Path, *args: str, optional=False) -> str:
+def git_env() -> dict[str, str]:
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     # 即使从 Git 钩子中启动，也只操作安装来源指定的克隆。
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"):
         env.pop(key, None)
-    proc = tools.run("upgrade", ["git", *args], cwd=repo, timeout=120, text=False,
-                     env=env)
+    return env
+
+
+def git(repo: Path | None, *args: str, optional=False, timeout: float = 120) -> str:
+    proc = tools.run("upgrade", ["git", *args], cwd=repo, timeout=timeout, text=False,
+                     env=git_env())
     if proc.returncode:
         if optional:
             return ""
@@ -105,29 +109,36 @@ def git(repo: Path, *args: str, optional=False) -> str:
     return os.fsdecode(proc.stdout).rstrip("\n")
 
 
-def branch_info(root: Path) -> tuple[str, str, str]:
-    branch = git(root, "symbolic-ref", "-q", "HEAD", optional=True)
+def resolve_remote(root: Path, remote: str, *, timeout: float = 120) -> str:
+    url = git(root, "remote", "get-url", remote, timeout=timeout)
+    if not urlsplit(url).scheme and not Path(url).is_absolute() and ":" not in url:
+        url = str(root / url)
+    return url
+
+
+def branch_info(root: Path, *, timeout: float = 120) -> tuple[str, str, str]:
+    branch = git(root, "symbolic-ref", "-q", "HEAD", optional=True, timeout=timeout)
     if not branch:
         raise ValueError("当前是分离 HEAD，请先切回要升级的分支。")
-    upstream = git(root, "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)", branch)
+    upstream = git(root, "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)", branch, timeout=timeout)
     remote, _, ref = upstream.partition("\t")
     if not remote or not ref or remote == ".":
         raise ValueError("当前分支没有远端上游，请用 git branch -vv 核对并设置跟踪分支。")
     return branch, remote, ref
 
 
-def summary(repo: Path, old: str, new: str, prefix: str) -> tuple[str, list[str]]:
+def summary(repo: Path, old: str, new: str, prefix: str, *, timeout: float = 120) -> tuple[str, list[str]]:
     # 只读 Git 对象，不导入上游代码。版本号不变时也显示短哈希。
     version = ""
     for name in ("marglot/__init__.py", "pyproject.toml"):
-        source = git(repo, "show", f"{new}:{prefix}{name}", optional=True)
+        source = git(repo, "show", f"{new}:{prefix}{name}", optional=True, timeout=timeout)
         match = re.search(r"""(?m)^(?:__version__|version)\s*=\s*["']([^"']+)["']""", source)
         if match:
             version = "".join(c for c in match[1] if c.isprintable())[:48]
             break
     titles = []
     for name in ("CHANGELOG.md", "docs/changelog.md"):
-        patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "-U0", old, new, "--", prefix + name)
+        patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "-U0", old, new, "--", prefix + name, timeout=timeout)
         for line in patch.splitlines():
             match = re.match(r"^\+(?:#{2,6}\s+(.+)|[-*] \*\*(.+?)\*\*)", line)
             if match:
@@ -164,42 +175,43 @@ def dirty_message(root: Path, files: dict[str, str], upstream: set[str]) -> str:
     return "\n".join(lines)
 
 
-def inspect_install(source: Installation, check: bool, temp: Path, result: dict) -> tuple[Path | None, str]:
+def inspect_install(source: Installation, check: bool, temp: Path, result: dict, *, timeout: float = 120) -> tuple[Path | None, str]:
     root = None
     branch = ""
     if source.path:
         if not source.path.is_dir():
             raise ValueError(f"原安装目录已不存在：{source.path}。请重新克隆后按原方式安装。")
-        top = git(source.path, "rev-parse", "--show-toplevel", optional=True)
+        top = git(source.path, "rev-parse", "--show-toplevel", optional=True, timeout=timeout)
         if not top:
             raise ValueError(f"{source.path} 不是 Git 克隆。请重新克隆后按原方式安装。")
         root = Path(top)
-        prefix = git(source.path, "rev-parse", "--show-prefix")
-        branch, remote, ref = branch_info(root)
-        old = git(root, "rev-parse", "HEAD")
+        prefix = git(source.path, "rev-parse", "--show-prefix", timeout=timeout)
+        branch, remote, ref = branch_info(root, timeout=timeout)
+        old = git(root, "rev-parse", "HEAD", timeout=timeout)
         result.update(directory=str(source.path), branch=branch.removeprefix("refs/heads/"),
                       upstream=f"{remote}/{ref.removeprefix('refs/heads/')}")
         repo = root
         if check:
             # 临时裸库借用已有对象，不写原库的 FETCH_HEAD、跟踪引用、对象或索引。
-            remote = git(root, "remote", "get-url", remote)
-            if not urlsplit(remote).scheme and not Path(remote).is_absolute() and ":" not in remote:
-                remote = str(root / remote)
-            git(root, "clone", "--bare", "--shared", "--no-tags", "--", str(root), str(temp))
+            remote = resolve_remote(root, remote, timeout=timeout)
+            git(root, "clone", "--bare", "--shared", "--no-tags", "--", str(root), str(temp), timeout=timeout)
             repo = temp
     else:
         repo = temp
-        git(repo, "init", "--bare")
+        git(repo, "init", "--bare", timeout=timeout)
         remote, ref, old = source.url, source.revision or "HEAD", source.commit
         prefix = source.subdir.rstrip("/") + "/" if source.subdir else ""
 
-    git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--", remote, ref)
-    new = git(repo, "rev-parse", "FETCH_HEAD^{commit}")
-    if not git(repo, "rev-parse", "--verify", old + "^{commit}", optional=True):
+    git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--", remote, ref, timeout=timeout)
+    new = git(repo, "rev-parse", "FETCH_HEAD^{commit}", timeout=timeout)
+    if not git(repo, "rev-parse", "--verify", old + "^{commit}", optional=True, timeout=timeout):
         raise ValueError("上游历史中找不到安装时的提交，请核对原仓库和版本。")
-    ahead, behind = map(int, git(repo, "rev-list", "--left-right", "--count", f"{old}...{new}").split())
-    version, titles = summary(repo, old, new, prefix)
-    result.update(current=source.version, target=version, head=old, commit=new, commits=behind, ahead=ahead,
+    ahead, behind = map(int, git(repo, "rev-list", "--left-right", "--count", f"{old}...{new}", timeout=timeout).split())
+    version, titles = summary(repo, old, new, prefix, timeout=timeout)
+    head_date = git(repo, "log", "-1", "--format=%cs", old, optional=True, timeout=timeout)
+    commit_date = git(repo, "log", "-1", "--format=%cs", new, optional=True, timeout=timeout)
+    result.update(current=source.version, target=version, head=old, head_date=head_date,
+                  commit=new, commit_date=commit_date, commits=behind, ahead=ahead,
                   available=bool(behind), changelog=titles)
     return root, branch
 
@@ -296,6 +308,9 @@ def upgrade(args, result: dict) -> int:
         raise ValueError("找不到 git，请安装 Git 后重试。")
     with TemporaryDirectory(prefix="marglot-check-") as directory:
         root, branch = inspect_install(source, args.check, Path(directory), result)
+    from . import update_check
+
+    update_check.record_upgrade_result(result)
     if not args.json:
         print(preview(result), flush=True)
     if root and not args.check:
@@ -330,6 +345,7 @@ def upgrade(args, result: dict) -> int:
             "--no-tags", ".", result["commit"])
     reinstall(source, command, result["commit"])
     finish(result)
+    update_check.record_upgraded(result)
     return 0
 
 

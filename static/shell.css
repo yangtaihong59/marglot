@@ -198,6 +198,39 @@ body.wm-desk .win-head:has(.win-tools:not(:empty)) :is(.win-title, .win-sub) { m
 }
 .dock-preview.swap { background: color-mix(in srgb, var(--dot-purple) 14%, transparent); box-shadow: inset 0 0 0 2px var(--dot-purple); }
 
+/* 顶栏新版本提示与小面板（有更新时出现，无更新或失败时隐藏） */
+.update-chip { color: var(--text-2); }
+.update-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.update-chip[aria-expanded="true"] { background: var(--accent-soft); color: var(--text); }
+.s-version { font-family: var(--mono); font-size: var(--t-12); }
+
+#update-pop {
+  position: fixed;
+  z-index: 110;
+  width: min(320px, 100vw - 16px);
+  padding: var(--s-4);
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  font: var(--t-13)/1.45 var(--ui);
+  color: var(--text);
+}
+#update-pop .up-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); margin-bottom: var(--s-3); }
+#update-pop .up-title { margin: 0; font-size: var(--t-15); font-weight: 600; outline: none; }
+#update-pop .up-count { color: var(--muted); font-size: var(--t-12); }
+#update-pop .up-meta { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s-3); margin: 0 0 var(--s-3); font-size: var(--t-12); }
+#update-pop .up-meta dt { color: var(--muted); }
+#update-pop .up-meta dd { margin: 0; font-family: var(--mono); text-align: right; color: var(--text-2); }
+#update-pop .up-notes { margin: 0 0 var(--s-3); padding-top: var(--s-2); border-top: .5px solid var(--sep); }
+#update-pop .up-sub { margin-bottom: 4px; color: var(--muted); font-size: var(--t-12); font-weight: 600; }
+#update-pop .up-notes ul { margin: 0; padding-left: 16px; color: var(--text-2); font-size: var(--t-12); }
+#update-pop .up-notes li { margin: 2px 0; overflow-wrap: anywhere; }
+#update-pop .up-cmd { display: flex; align-items: center; gap: var(--s-2); padding: 6px 6px 6px var(--s-3); border-radius: var(--r-md); background: var(--fill-1); }
+#update-pop .up-cmd code { flex: 1; min-width: 0; overflow-x: auto; font: var(--t-12)/1.4 var(--mono); color: var(--text); white-space: nowrap; }
+#update-pop .up-foot { display: flex; justify-content: flex-end; margin-top: var(--s-2); }
+#update-pop .up-dismiss { color: var(--muted); font-size: var(--t-12); }
+body.wm-touch #update-pop button { min-height: var(--tap); }
+
 /* 窗口菜单（⋯ 或标题栏右键），高于全屏窗口的 100 */
 #win-menu {
   position: fixed;
@@ -657,7 +690,7 @@ body.wm-phone #wbar {
   transition: margin var(--dur-2) var(--ease);
 }
 body.wm-phone #ws-list, body.wm-phone #launch-btn, body.wm-phone #help-btn, body.wm-phone #pending-group,
-body.wm-phone #pages-chip, body.wm-phone #ev-chip { display: none !important; }
+body.wm-phone #briefs-chip, body.wm-phone #pages-chip, body.wm-phone #ev-chip, body.wm-phone #update-chip { display: none !important; }
 body.wm-phone #paper-picker { margin-left: var(--s-1); max-width: 55vw; font-size: var(--t-15); }
 body.wm-phone #paper-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.wm-phone #settings-btn { width: var(--tap); height: var(--tap); }
@@ -736,6 +769,7 @@ body.wm-tablet #paper-picker, body.wm-tablet #wbar .bar-chip, body.wm-tablet #wb
 @media (max-width: 1100px) {
   body.wm-tablet .ws-dot.spare { display: none; }
   body.wm-tablet .ws-dot .ws-paper { display: none; }
+  body.wm-tablet #briefs-chip { display: none; }
   body.wm-tablet #wbar { gap: var(--s-1); }
 }
 /* 手机底部栏：窗口、目录靠左成组，阅读进度居中，启动器靠右 */

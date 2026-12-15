@@ -4,6 +4,7 @@
 (function () {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const LANG_NAME = { zh: '中文', en: '英文' };
+  const BRIEF_STATE = { waiting: '等用户决定', running: '运行中', blocked: '受阻', paused: '已暂停', done: '已完成' };
   const HEADING_TAG = { part: 'h2', chapter: 'h2', section: 'h2', subsection: 'h3', subsubsection: 'h4' };
   const pidOf = (row) => row.id || row.key;
   const rowDomId = (row, i) => (row.id ? 'p-' + row.id : 'r-' + i);
@@ -102,17 +103,43 @@
     return runs;
   }
 
+  function briefHeadHtml(brief) {
+    if (!brief) return '';
+    const state = brief.state || 'running';
+    const fields = [];
+    if (brief.summary) fields.push(`<div class="bh-field"><dt>现状</dt><dd>${esc(brief.summary)}</dd></div>`);
+    if (brief.next) fields.push(`<div class="bh-field"><dt>下一步</dt><dd>${esc(brief.next)}</dd></div>`);
+    if (brief.eta) fields.push(`<div class="bh-field"><dt>预计</dt><dd>${esc(brief.eta)}</dd></div>`);
+    if (Array.isArray(brief.paths) && brief.paths.length) {
+      const paths = brief.paths.map((p) => `<code>${esc(p)}</code>`).join('');
+      fields.push(`<div class="bh-field"><dt>路径</dt><dd class="bh-paths">${paths}</dd></div>`);
+    }
+    const fmt = window.Tiling?.env?.fmtTime ? window.Tiling.env.fmtTime(brief.updated) : (brief.updated || '');
+    const ver = brief.version ? ` · v${brief.version}` : '';
+    const area = brief.area ? `<span class="br-area">${esc(brief.area)}</span>` : '';
+    return `<header class="brief-head"><div class="bh-meta">` +
+      `<span class="br-st st-${esc(state)}"><span class="br-dot st-${esc(state)}"></span>${esc(BRIEF_STATE[state] || state)}</span>` +
+      `<span class="br-sess">${esc(brief.session || '')}</span>${area}<span class="grow"></span>` +
+      `<span class="br-time" title="${esc(brief.updated || '')}">${esc(fmt)}${esc(ver)}</span></div>` +
+      `<h1 class="bh-title">${esc(brief.title || brief.id)}</h1>` +
+      (fields.length ? `<dl class="bh-fields">${fields.join('')}</dl>` : '') +
+      '</header>';
+  }
+
   // 整篇文档 → HTML。
   function documentHtml(view, parts) {
     const rows = view.data.rows;
-    const runs = oneSidedRuns(rows);
-    return rows.map((row, i) => {
+    const brief = view.data.header && view.data.header.brief;
+    const runs = brief ? new Map() : oneSidedRuns(rows);
+    const body = rows.map((row, i) => {
       const info = runs.get(i);
       let html = row.type === 'heading' ? headingHtml(row, i, view, parts) : blockHtml(row, i, view, parts);
       if (!info) return html;
       html = html.replace('<section class="row ', `<section data-run="${info.run}" class="row one-sided miss-${info.side} `);
       return info.start ? foldBarHtml(rows, info, view, parts) + html : html;
     }).join('');
+    if (!brief) return body;
+    return briefHeadHtml(brief) + (body || '<p class="brief-empty muted">（暂无详细正文）</p>');
   }
 
   window.DocRender = Object.freeze({ documentHtml, esc, isChanged, pidOf, anchorId, rowDomId });

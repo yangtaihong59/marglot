@@ -96,11 +96,13 @@
         (long ? '<button class="link reply-more" type="button">展开回复</button>' : '');
     }
     const aiAuthorHtml = (note) => note.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(note.author)}</span>`;
+    const isBrief = () => win.pid === '_briefs';
+    const roundLabel = (r) => (isBrief() ? '' : ` · 第 ${r} 轮`);
     function threadHtml(note) {
       return (childrenOf.get(note.id) || []).map((k) =>
         `<div class="note-child st-${k.status}${k.author !== 'user' ? ' ai-note' : ''}" data-cid="${k.id}"><div class="nc-meta"><span class="chip st-${k.status}">${STATUS_NAME[k.status] || k.status}</span>` +
         aiAuthorHtml(k) +
-        `<span>#${k.id} · 追问 · 第 ${k.round} 轮 · ${fmtTime(k.created_at)}</span><span class="grow"></span>` +
+        `<span>#${k.id} · 追问${roundLabel(k.round)} · ${fmtTime(k.created_at)}</span><span class="grow"></span>` +
         (editable(k) ? '<button class="link danger act-del-child" type="button">删除</button>' : '') + '</div>' +
         `<div class="note-text">${esc(k.text)}</div>${replyHtml(k)}</div>`).join('');
     }
@@ -127,7 +129,7 @@
         `<div class="note-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>` +
         aiAuthorHtml(note) +
         (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
-        `<span class="when" title=""${esc(fmtTime(note.created_at))}">#${note.id} · 第 ${note.round} 轮 · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
+        `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
         (row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`) +
         (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
         `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note, extras)}</article>`;
@@ -169,7 +171,8 @@
     // 平板两格各自的批注导航，不借用顶栏的焦点目标。
     const nav = document.createElement('span');
     nav.className = 'doc-pending';
-    win.host.tools.querySelector('.seg').before(nav);
+    const seg = win.host.tools.querySelector('.seg');
+    if (seg) seg.before(nav); else win.host.tools.append(nav);
     function noteCommands() {
       const { open, replied } = store().pending(win.doc);
       const items = [];
@@ -344,7 +347,7 @@
     function jumpNotes(dir, status) {
       if (!win.data || !env.isVisible(win.id)) return;
       const label = STATUS_NAME[status];
-      const list = roots.filter((n) => displayStatus(n) === status && (status !== 'open' || !editable(n)));
+      const list = roots.filter((n) => displayStatus(n) === status && (status !== 'open' || isBrief() || !editable(n)));
       if (!list.length) { env.toast(`没有${label}的批注`); return; }
       let k = sticky != null ? list.findIndex((n) => n.id === +sticky) : -1;
       if (k >= 0) k = (k + dir + list.length) % list.length;
@@ -485,7 +488,7 @@
           await env.api(`papers/${win.pid}/annotations/${note.id}/followup`, { method: 'POST', retries: 2, timeoutMs: 15000,
             body: { text, client_request_id: form.dataset.rid } });
           await store().refreshNotes();
-          env.toast('追问已保存（本轮提交后交给统筹），这条批注回到待处理');
+          env.toast(isBrief() ? '追问已保存，这条批注回到待处理' : '追问已保存（本轮提交后交给统筹），这条批注回到待处理');
         } catch (err) {
           env.toast(err.message, true);
           delete form.dataset.saving;

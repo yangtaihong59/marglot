@@ -26,6 +26,7 @@
     if (g.base) q.set('base', g.base);
     const v = await env.api(`papers/${g.pid}/version?${q}`);
     if (v.signature === g.data.signature) return;
+    if (g.pid === '_briefs') { env.reloadDoc(g.pid, g.doc); return; }
     for (const inst of g.wins) inst.showBanner('稿件、构建或 Git 状态已更新。', '重新载入', () => env.reloadDoc(g.pid, g.doc));
   }
 
@@ -39,7 +40,11 @@
 
   async function poll() {
     if (document.hidden) return;
-    const jobs = [...docGroups().map(checkDoc), ...env.papersInUse().map(checkNotes)];
+    const docs = docGroups();
+    const notePids = new Set(env.papersInUse());
+    for (const g of docs) notePids.add(g.pid);
+    if (env.windows().some((w) => w.app === 'briefs')) notePids.add('_briefs');
+    const jobs = [...docs.map(checkDoc), ...[...notePids].map(checkNotes)];
     await Promise.allSettled(jobs);   // 服务暂不可用时下次再试
   }
 

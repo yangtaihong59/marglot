@@ -1,7 +1,13 @@
 # 更新日志
 
+## 2026-12-15
+
+- **[简报第二期：站内链接、早晨工作区与旧看板迁移](./guide/briefs)**。简报 Markdown 新增 `marglot:` 站内链接（`marglot:paper/<论文>/<文档>#<段落>`、`marglot:note/<论文>/<批注id>`、`marglot:round/<论文>/<轮次>`、`marglot:brief/<简报id>`），点击后在 Marglot 内直接跳转定位而不新开标签页；渲染时严格只放行 `http(s)` 与合法站内链接，目标缺失时显示为失效样式并带原因提示；新增 `marglot brief link`（同步 MCP）生成可直接粘贴的 Markdown 链接。新增一键“早晨”工作区（左简报列表、右首条等用户决定的简报），可通过顶栏待决/待确认小提示（窄屏收进 ⋯ 菜单）、启动器、简报窗口 ⋯ 菜单与遥控 `marglot ui morning` 打开。新增 `marglot brief import-board <看板目录>` 只读迁移旧看板任务与图片，支持重复更新、冲突跳过报告与 `--dry-run` 预览。
+
 ## 2026-12-14
 
+- **[简报](./guide/briefs)**。新增全局简报库（默认 `$XDG_DATA_HOME/marglot/briefs/`，可在主配置 `[briefs] dir` 改路径）与应用“简报”。AI 会话通过 `marglot brief`（及同名 MCP 工具组）写入带版本锁和会话隔离的 Markdown 简报与本地图片，并用 `brief inbox --session S` 查待处理批注、沿用 `note show` / `reply --paper _briefs` 回复。网页按状态分组展示（`waiting` 置顶、`done` 默认折叠）、支持会话筛选；点开简报复用阅读窗口划句批注、自动刷新保位置与“原段落已删除的批注”区块，原始 HTML 按文本转义并限制外部图片。
+- **[后台自动检查新版本](./guide/quick-start#upgrade)**。`marglot serve` 启动后在后台守护线程中每 6 小时只读查询一次上游提交，不上传任何本地信息，也不阻塞服务启动或改稿；结果缓存在 `$XDG_CACHE_HOME/marglot/update.json` 供多进程共享。有新版本时网页顶栏右侧出现「有新版本」提示，点开可查看日期与短提交号、更新要点、一键复制 `marglot upgrade` 或对此版本不再提示；交互式终端命令行每天最多在 stderr 末尾提醒一次（`--json`、MCP 与非 TTY 不受影响）。`marglot --version` 显示「日期 · 短提交号」。可在设置 → 常规关闭「自动检查更新」，或设环境变量 `MARGLOT_NO_UPDATE_CHECK=1`。
 - **原段落已删除的批注**。原段落或小节标题删除后，批注保留在阅读窗口文末。可从批注列表或顶栏跳到卡片，继续接受、再改或查看原文。跨段批注会跟随仍在的段落。带段落位置的导出也会标明原段落已删除。
 - **全文已读**。在阅读窗口点 ⋯ → 全部标为已读，确认后一次标记当前语言视图下的所有未读段，包括被筛选隐藏和读后有改动的段落。点提示中的“撤销”可恢复原来的阅读记录。命令行用 `marglot reads mark --paper P --all`，MCP 用 `reads(action="mark", paper=P, all=true)`，两者按双栏视图统计。
 - **设置窗口排版**。修复设置窗口“常规”页未水平居中的问题，与“插件”页共用同一内容容器宽度、居中与窄窗内边距样式。

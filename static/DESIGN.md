@@ -638,6 +638,7 @@ marglot ui goto …  ──POST /api/ui/command {client?, action, args, timeout}
 | `close { window }` | 关窗 | `closed` |
 | `close-workspace { n }` | `Tiling.closeWorkspace(n)`：关整个工作区（窗口与论文绑定），页面上同样给撤销提示；有未保存的源码修改时页面先确认，取消则 `closed` 为 0 | `workspace`、`closed`（关掉的窗口数） |
 | `view { window, view }` | 阅读窗口的视图 `zh` / `both` / `en`（同标题栏“中 / 双 / 英”，保持阅读位置；单语文档不换） | `window`、`view` |
+| `morning { workspace? }` | 打开早晨版面：复用早晨工作区或占空工作区，左简报列表、右首条“等用户决定”的简报（没有则不开阅读窗） | `workspace`、`briefs`、`doc`、`brief` |
 
 只做这几种：窗口的停靠、浮动、调比例等留给键盘和鼠标。壳为遥控只加了很少的接口：`Tiling.showWorkspace(n, pid, layout)`、`Tiling.closeWorkspace(n)`、`env.showApp` 返回窗口编号、
 阅读窗口实例的 `setView`；阅读窗口里的句子高亮由 `sentence.js` 提供，PDF 阅读器与遥控共用。

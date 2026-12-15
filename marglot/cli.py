@@ -30,10 +30,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import branding, plugin_settings
+from . import branding, plugin_settings, update_check
+from . import briefs as briefsmod
 from . import config as configmod
 from . import store as storemod
 from . import tools
+from .briefs_cli import add_brief, run_brief
 from .doctor import add_doctor, run_doctor
 from .init_config import add_init_config, run_init_config
 from .output import compact, emit, navigated, read_step
@@ -131,7 +133,23 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                      "workspace": McpAction("workspace*(n) 可绑定"),
                      "close-workspace": McpAction("close-workspace*(n) 关闭全部窗口并解绑"),
                      "focus": McpAction("focus*(window)"), "close": McpAction("close*(window)"),
-                     "view": McpAction("view*(window,view)")}),
+                     "view": McpAction("view*(window,view)"),
+                     "morning": McpAction("morning*() 打开早晨版面")}),
+                 CliCommand("brief", add_brief, None, "", 89, group="brief", actions={
+                     "list": McpAction("简报 list([session,state])"),
+                     "get": McpAction("get(id) 读全文与版本号"),
+                     "set": McpAction("set*(id,session,file|data[,if_version]) 新建不带 if_version，覆盖必带",
+                                      "新建简报不传 if_version；覆盖已有简报须传当前 version 且 session 匹配。file 传文件路径，或用 data 传 JSON 字符串。",
+                                      {"id": "demo-brief", "session": "agent-1", "data": '{"title":"进展","state":"running"}'}),
+                     "update": McpAction("update*(id,session,if_version,file|data) 合并字段，null 删除",
+                                         "只合并给出的字段，值为 null 删除对应字段，未给 updated 自动填当前 UTC 时间。",
+                                         {"id": "demo-brief", "session": "agent-1", "if_version": 1, "data": '{"state":"waiting"}'}),
+                     "delete": McpAction("delete*(id,session,if_version) 删除本会话简报"),
+                     "add-image": McpAction("add-image*(path) 复制图片到 assets 并返回引用写法"),
+                     "inbox": McpAction("inbox(session) 查本会话待处理批注索引，再按 note.show(paper=_briefs,id) 读全文"),
+                     "link": McpAction("link(paper|brief[,doc,para|note|round]) 生成站内 Markdown 链接",
+                                       "生成可直接粘贴进简报 detail 的 marglot: 站内 Markdown 链接。",
+                                       {"paper": "demo", "para": "intro-01"})}),
                  CliCommand("list", add_list, None, "", 90, group="paper", actions={"list": McpAction("选论文与文档 list()")}),
                  CliCommand("doctor", add_doctor, None, "", 91, group="system", actions={"doctor": McpAction("环境诊断 doctor()")}),
                  CliCommand("init-config", add_init_config, None, "", 91, group="system", actions={
@@ -164,9 +182,19 @@ def plugin_table(argv: list[str] | None) -> dict:
         return {}
 
 
+class _VersionAction(argparse.Action):
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help="显示当前版本并退出"):
+        super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(f"{branding.PACKAGE} {update_check.version_label()}")
+        parser.exit()
+
+
 def build_parser(table: dict | None = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=branding.PACKAGE, description=f"{branding.APP_NAME}：{branding.APP_TAGLINE}",
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    parser.add_argument("-V", "--version", action=_VersionAction)
     # 子命令之前的 --config / --repo（帮助里不列出，与子命令上的同名参数等价）。
     parser.add_argument("--config", dest="global_config", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--repo", dest="global_repo", type=Path, default=None, help=argparse.SUPPRESS)
@@ -202,6 +230,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_upgrade(args)
     args.config = getattr(args, "config", None) or args.global_config
     args.repo = getattr(args, "repo", None) or args.global_repo
+    code = _run_command(args, parse_host)
+    update_check.maybe_notify_cli(args.command, is_json=bool(getattr(args, "json", False)))
+    return code
+
+
+def _run_command(args, parse_host: PluginHost) -> int:
     try:
         cfg = configmod.load(args.config, args.repo)
         path = plugin_settings.settings_path(cfg)
@@ -266,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
             raise PluginError(f"--compile 需要插件 {owner}（钩子 doc.compile），它在 config.toml 的 [plugins] 中未启用")
         if args.command == "ui":
             return run_ui(cfg, args)
+        if args.command == "brief":
+            return run_brief(cfg, args)
         if args.command == "rebuild" and args.all_papers:
             return rebuild_all(cfg, args, host)
         if args.command in ("serve",) and not args.paper:
@@ -274,6 +310,8 @@ def main(argv: list[str] | None = None) -> int:
             paper = cfg.papers[0]
         elif not args.paper:
             raise KeyError("需要 --paper")
+        elif args.paper == briefsmod.BRIEFS_PAPER_ID and args.command in ("note", "reply"):
+            paper = briefsmod.briefs_paper(cfg)
         else:
             paper = cfg.paper(args.paper)
         if args.command == "serve":

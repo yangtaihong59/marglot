@@ -77,7 +77,7 @@
   // base：对比基准（缺省为后端默认）；不同基准是不同的载入结果。
   function loadDocument(pid, doc, base = '') {
     const q = new URLSearchParams();
-    if (doc && doc !== 'main') q.set('doc', doc);
+    if (doc && (doc !== 'main' || pid === '_briefs')) q.set('doc', doc);
     if (base) q.set('base', base);
     return once(`doc:${pid}:${doc}:${base}`, () => api(`papers/${pid}/document?${q}`));
   }
@@ -157,6 +157,8 @@
       showDoc(pid, doc, null);
       whenDoc(pid, doc, (inst) => inst.win.part('notes').show(id));
     },
+    openBriefLink: (link) => openBriefLink(link),
+    openMorning: (opts) => openMorning(opts),
     windows: () => windows(),
     papersInUse: () => [...new Set(WS_NUMBERS.map((n) => wsPaper(n)).filter(Boolean))],
     mode: () => W.mode,
@@ -347,7 +349,8 @@
     const url = new URL(location.href);
     const q = url.searchParams;
     const pid = wsPaper();
-    const doc = focusedDoc()?.inst.serialize().doc || 'main';
+    const fd = focusedDoc()?.inst.serialize();
+    const doc = (fd && fd.pid === pid ? fd.doc : null) || 'main';
     if (q.get('paper') !== pid || (urlDoc(q) || 'main') !== doc) url.hash = '';
     if (pid) q.set('paper', pid); else q.delete('paper');
     if (doc !== 'main') q.set('doc', doc); else q.delete('doc');
@@ -360,9 +363,105 @@
   // 新占的工作区：声明了 startLeft（所占宽度比例）的应用（目录）默认开在文档左侧，焦点留在文档（§6）。
   function openPaper(pid, doc, target) {
     const n = wsPaper() === pid ? W.state.active : WS_NUMBERS.find((k) => wsPaper(k) === pid);
-    if (!n) { firstLayout(pid, doc, target); return; }
+    if (!n) {
+      // 当前工作区未绑定论文但已有窗口（如早晨工作区）时，优先占空工作区，不打乱原工作区。
+      if (!wsPaper() && windowCount(W.state.active)) {
+        const free = WS_NUMBERS.find((k) => !windowCount(k) && !wsPaper(k));
+        if (free) commit(C.switchWorkspace(W.state, free), { animate: false });
+      }
+      firstLayout(pid, doc, target);
+      return;
+    }
     commit(C.switchWorkspace(W.state, n));
     if (doc || target) showDoc(pid, doc || 'main', target);
+  }
+  // 切到该论文的工作区（已有则切换，没有则占空工作区并绑定），不强行开默认文档。
+  function ensurePaperWorkspace(pid) {
+    const existing = wsPaper() === pid ? W.state.active : WS_NUMBERS.find((k) => wsPaper(k) === pid);
+    if (existing) {
+      if (existing !== W.state.active) commit(C.switchWorkspace(W.state, existing));
+      return existing;
+    }
+    const free = (!windowCount(W.state.active) && !wsPaper())
+      ? W.state.active
+      : WS_NUMBERS.find((k) => !windowCount(k) && !wsPaper(k));
+    if (!free) { toast(`没有空的工作区可放 ${paperName(pid)}`, true); return null; }
+    commit(C.setPaper(C.switchWorkspace(W.state, free), free, pid));
+    return free;
+  }
+  // 简报正文站内链接路由（paper / note / round / brief），全部复用现有工作区与窗口机制。
+  function openBriefLink(link) {
+    const kind = link.marglotKind || link.kind;
+    if (kind === 'paper') {
+      openPaper(link.paper, link.doc || 'main', link.para ? `p-${link.para}` : undefined);
+      return;
+    }
+    if (kind === 'note') {
+      const pid = link.paper;
+      if (pid !== '_briefs' && !ensurePaperWorkspace(pid)) return;
+      env.showNote(pid, link.doc || 'main', +link.note);
+      return;
+    }
+    if (kind === 'round') {
+      if (!APPS.has('notes')) { toast('未启用批注列表应用', true); return; }
+      if (!ensurePaperWorkspace(link.paper)) return;
+      const filter = { round: String(link.round), status: '' };
+      showApp('notes', filter, filter);
+      return;
+    }
+    if (kind === 'brief') {
+      showDoc('_briefs', link.brief, link.para ? `p-${link.para}` : undefined);
+    }
+  }
+  // “早晨”工作区：左简报列表，右第一条 waiting 简报（没有则不开阅读窗口）。
+  async function openMorning({ workspace } = {}) {
+    const data = await api('briefs');
+    const firstWaiting = (data.briefs || []).find((b) => b.state === 'waiting') || null;
+    let targetWs = workspace || null;
+    if (targetWs) {
+      if (wsPaper(targetWs) && windowCount(targetWs)) {
+        throw new Error(`工作区 ${targetWs} 放的是 ${paperName(wsPaper(targetWs))}`);
+      }
+    } else {
+      targetWs = WS_NUMBERS.find((k) => !wsPaper(k) && C.allIds(W.state.workspaces[k] || C.emptyWorkspace())
+        .some((id) => W.state.windows[id]?.app === 'briefs'))
+        || (!windowCount(W.state.active) && !wsPaper() ? W.state.active : null)
+        || WS_NUMBERS.find((k) => !windowCount(k) && !wsPaper(k))
+        || W.state.active;
+    }
+    if (targetWs !== W.state.active) commit(C.switchWorkspace(W.state, targetWs), { animate: false });
+    const ids = C.allIds(curWs());
+    let briefsId = ids.find((id) => W.state.windows[id]?.app === 'briefs') || null;
+    let docId = ids.find((id) => W.state.windows[id]?.app === 'doc' && W.state.windows[id]?.state?.pid === '_briefs') || null;
+    if (!ids.length) {
+      const area = W.view.area();
+      const gap = W.view.gap;
+      const res1 = C.openWindow(W.state, 'briefs', {}, { area, gap });
+      briefsId = res1.id;
+      if (firstWaiting) {
+        const res2 = C.openWindow(res1.state, 'doc', { pid: '_briefs', doc: firstWaiting.id }, { area, gap, dir: 'h' });
+        docId = res2.id;
+        commit(C.updateWorkspace(res2.state, res2.state.active, (ws) =>
+          C.focusWindow({ ...ws, tree: { split: 'h', ratio: 0.36, a: { win: briefsId }, b: { win: docId } } }, docId)), { animate: false });
+      } else {
+        commit(res1.state, { animate: false });
+      }
+    } else {
+      if (!briefsId) briefsId = openWindow({ app: 'briefs', state: {} });
+      if (firstWaiting) {
+        if (docId) {
+          const inst = env.instance(docId);
+          if (inst?.info?.().doc !== firstWaiting.id) inst?.switchDoc?.(firstWaiting.id);
+          focusId(docId);
+        } else {
+          docId = openWindow({ app: 'doc', state: { pid: '_briefs', doc: firstWaiting.id } }, { from: briefsId, dir: 'h' });
+        }
+      } else if (briefsId) {
+        focusId(briefsId);
+      }
+    }
+    env.instance(briefsId)?.open?.();
+    return { workspace: W.state.active, briefs: briefsId, doc: docId || null, brief: firstWaiting ? firstWaiting.id : null };
   }
   // 首次打开的版面：开文档（openWindow 按论文找工作区），左侧是声明了 startLeft 的应用，焦点在文档。
   function firstLayout(pid, doc, target) {
@@ -493,7 +592,7 @@
   // 当前工作区未选论文时随之绑定。
   function openWindow(req, { float = false, from = null, dir = null, beside = false } = {}) {
     let state = W.state;
-    const pid = req.state.pid;
+    const pid = req.state.pid && req.state.pid !== '_briefs' ? req.state.pid : null;
     if (pid && wsPaper() && wsPaper() !== pid) {
       const n = workspaceFor(pid);
       if (!n) { toast(`没有空的工作区可放 ${paperName(pid)}`, true); return null; }
@@ -539,6 +638,7 @@
       case 'select': focusId(arg); return;          // 手机窗口列表：切到这个窗口
       case 'promote': promoteSheet(); return;       // 底部面板 → 正式窗口
       case 'sheet-close': dismissSheet(); return;
+      case 'morning': openMorning().catch((err) => toast(err.message, true)); return;
     }
     if (action === 'split-h' || action === 'split-v') { openLauncher({ from: id, dir: action === 'split-h' ? 'h' : 'v' }); return; }
     if (!id) return;
@@ -637,6 +737,7 @@
   function pickLauncher(li, float) {
     const it = launchItems[+li.dataset.i];
     closeLauncher();
+    if (it.run) { Promise.resolve(it.run()).catch((err) => toast(err.message, true)); return; }
     const opts = { ...launchOpts, float };
     if (it.single) openSingleton(it.app, opts);
     else openWindow({ app: it.app, state: it.state }, opts);
@@ -674,12 +775,16 @@
     const ws = curWs();
     const desk = W.mode === 'desk';
     const floating = C.isFloating(ws, id);
+    const bChip = $('#briefs-chip');
+    const briefEntry = bChip && !bChip.hidden && getComputedStyle(bChip).display === 'none' && W.state.windows[id]?.app !== 'briefs'
+      ? menuButton('morning', `${bChip.textContent} · 早晨版面`)
+      : '';
     return (desk ? menuButton('float', floating ? '取消浮动' : '浮动') : '') +
       (W.mode === 'phone' ? '' : menuButton('fullscreen', ws.fullscreen === id ? '还原' : '全屏')) +
       (desk && !floating ? menuButton('togglesplit', '切换分割方向') : '') +
       '<div class="menu-ws"><span>移到工作区</span>' +
       WS_NUMBERS.map((n) => menuButton('movetows', String(n), n, !C.canMoveTo(W.state, id, n))).join('') +
-      '</div>' + menuButton('close', '关闭');
+      '</div>' + briefEntry + menuButton('close', '关闭');
   }
 
   // 下节中收纳的控件复用窗头动作。切换视图或文件可能改变可用命令，重新读取并保留焦点。
@@ -830,8 +935,8 @@
     $('#paper-select').value = wsPaper() || '';
     $('#paper-name').textContent = wsPaper() ? paperName(wsPaper()) : '选择论文';
   }
-  const paperShort = (pid) => { const p = W.papers.find((x) => x.id === pid); return (p && p.short) || pid; };
-  const paperName = (pid) => { const p = W.papers.find((x) => x.id === pid); return p ? (p.name || p.dir) : pid; };
+  const paperShort = (pid) => { if (pid === '_briefs') return '简报'; const p = W.papers.find((x) => x.id === pid); return (p && p.short) || pid; };
+  const paperName = (pid) => { if (pid === '_briefs') return '简报'; const p = W.papers.find((x) => x.id === pid); return p ? (p.name || p.dir) : pid; };
   function bindBar() {
     const list = $('#ws-list');
     let dragged = false;   // 刚拖完：吞掉随后的 click，不当成切换

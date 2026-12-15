@@ -26,6 +26,9 @@ from marglot.document import PaperState  # noqa: E402
 def isolate_config(patch, home):
     patch.setenv("HOME", str(home))
     patch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    patch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+    patch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+    patch.setenv("MARGLOT_NO_UPDATE_CHECK", "1")
 
 
 def pytest_configure(config):

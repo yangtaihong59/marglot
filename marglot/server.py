@@ -22,11 +22,23 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import branding, config, gitinfo, plugin_settings, remote, tools
+from . import branding, config, gitinfo, plugin_settings, remote, tools, update_check
 from . import rounds as roundsmod
+from .briefs import (
+    BRIEF_STATES,
+    BRIEFS_PAPER_ID,
+    STATE_LABELS,
+    BriefError,
+    BriefsPaper,
+    BriefsStore,
+    brief_note_counts,
+    brief_signature,
+    briefs_dir,
+)
+from .briefs_md import parse_markdown_rows, render_brief_document
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
 from .plugins import PluginError, PluginHost, available_plugins
@@ -70,9 +82,13 @@ class Registry:
         self.state_root = state_root
         self.states: dict[tuple[str, str], PaperState] = {}
         self.stores: dict[str, Store] = {}
+        self.briefs = BriefsStore(briefs_dir(cfg))
+        self._briefs_paper = BriefsPaper(root=self.briefs.root)
         self.lock = threading.Lock()
 
     def paper(self, pid: str) -> PaperConfig:
+        if pid == BRIEFS_PAPER_ID:
+            return self._briefs_paper  # type: ignore[return-value]
         for paper in self.cfg.papers:
             if paper.id == pid or paper.name == pid:
                 return paper
@@ -84,8 +100,9 @@ class Registry:
             raise HTTPException(400, "doc 不合法")
         try:
             return paper.doc(doc)
-        except KeyError as exc:
-            raise HTTPException(404, exc.args[0] if exc.args else str(exc)) from None
+        except (KeyError, BriefError) as exc:
+            status = exc.status if isinstance(exc, BriefError) else 404
+            raise HTTPException(status, exc.args[0] if exc.args else str(exc)) from None
 
     def state(self, pid: str, doc: str | None = None) -> PaperState:
         paper = self.paper(pid)
@@ -124,8 +141,26 @@ class LiveApp:
         self.stamp = self.file_stamp()
         self.values = plugin_settings.read(self.path) if overrides is None else overrides
         self.remote = remote.Remote()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self.update_checker = update_check.BackgroundChecker(on_result=self._push_update)
         self.current = self.build(self.values)
         self.revision = secrets.token_hex(12)
+        self.briefs_stamp = self.state.registry.briefs.files_stamp()
+        self.briefs_notes_stamp = self.state.registry.briefs.notes_stamp()
+
+    def _push_update(self, state: dict) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+
+        def send():
+            for client in self.remote.clients.values():
+                client.queue.put_nowait({"event": "update", "status": state})
+
+        try:
+            loop.call_soon_threadsafe(send)
+        except RuntimeError:
+            pass
 
     @property
     def state(self):
@@ -165,19 +200,45 @@ class LiveApp:
         except Exception:
             logging.getLogger(__name__).exception("无法应用插件设置，保留当前实例")
 
+    def check_briefs(self):
+        # 简报文件或简报批注库有变化时，经现有 SSE 连接推给打开着的页面，实现自动刷新。
+        try:
+            briefs = self.state.registry.briefs
+            files = briefs.files_stamp()
+            if files != self.briefs_stamp:
+                old = self.briefs_stamp
+                self.briefs_stamp = files
+                changed = sorted(
+                    (old.keys() ^ files.keys())
+                    | {k for k in (old.keys() & files.keys()) if old[k] != files[k]}
+                )
+                for client in self.remote.clients.values():
+                    client.queue.put_nowait({"event": "briefs", "changed": changed})
+            notes = briefs.notes_stamp()
+            if notes != self.briefs_notes_stamp:
+                self.briefs_notes_stamp = notes
+                for client in self.remote.clients.values():
+                    client.queue.put_nowait({"event": "briefs-notes"})
+        except Exception:
+            logging.getLogger(__name__).exception("检查简报变化失败")
+
     async def watch(self):
         # 页面空闲时可能只有 SSE 长连接。让 CLI 改动也能及时通知页面。
         while True:
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.5)
             if self.remote.clients:
                 self.check_file()
+                self.check_briefs()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
+            self._loop = asyncio.get_running_loop()
             watcher = asyncio.create_task(self.watch())
+            self.update_checker.start()
             try:
                 await self.current(scope, receive, send)
             finally:
+                self.update_checker.stop()
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
             return
@@ -301,6 +362,22 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
         return {"plugins": host.describe(), "enabled": host.enabled, "errors": host.errors[-20:],
                 "tools": {"declared": tools.declared(), "recent": tools.recent(30)}}
 
+    @app.get("/api/update")
+    def update_status() -> dict:
+        return update_check.status()
+
+    @app.post("/api/update/settings")
+    async def update_settings_route(request: Request) -> dict:
+        body = await json_body(request)
+        try:
+            result = update_check.update_settings(body)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if body.get("auto_update_check") is True:
+            live.update_checker.wake()
+        live._push_update(result)
+        return result
+
     @app.get("/api/papers")
     def papers() -> dict:
         found = cfg.papers
@@ -311,12 +388,145 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
             "papers": [{"id": p.id, "dir": p.name, "name": p.display_name, "short": p.label, "source": p.source} for p in found],
         }
 
+    @app.get("/api/briefs")
+    def list_briefs(session: str | None = None, state: str | None = None) -> dict:
+        try:
+            all_items = registry.briefs.list()
+            items = registry.briefs.list(session=session or None, state=state or None)
+        except BriefError as exc:
+            raise store_error(exc) from None
+        counts = brief_note_counts(registry.store(BRIEFS_PAPER_ID))
+        sessions = sorted({b["session"] for b in all_items if b.get("session")})
+        rows = []
+        for b in items:
+            c = counts.get(b["id"], {})
+            entry = {k: b[k] for k in ("id", "session", "area", "title", "state", "summary", "next", "eta",
+                                       "paths", "updated", "order", "version") if k in b}
+            entry["open_notes"] = c.get("open", 0)
+            entry["replied_notes"] = c.get("replied", 0)
+            entry["total_notes"] = c.get("total", 0)
+            rows.append(entry)
+        return {"briefs": rows, "sessions": sessions, "states": list(BRIEF_STATES), "state_labels": dict(STATE_LABELS)}
+
+    @app.get("/api/briefs/assets/{filename}")
+    def brief_asset(filename: str) -> FileResponse:
+        try:
+            path, media = registry.briefs.resolve_asset(filename)
+        except BriefError as exc:
+            raise store_error(exc) from None
+        return FileResponse(path, media_type=media, headers={"Cache-Control": "public, max-age=3600"})
+
     @app.get("/api/papers/{pid}/docs")
     def docs(pid: str) -> dict:
+        if pid == BRIEFS_PAPER_ID:
+            brief_docs, info = registry.paper(pid).docs()
+            counts = registry.store(pid).doc_counts()
+            items = [{**d.as_dict(), "counts": counts.get(d.id, {})} for d in brief_docs]
+            return {"paper": {"id": BRIEFS_PAPER_ID, "dir": BRIEFS_PAPER_ID}, "docs": items,
+                    "declared": True, "declaration": "", "errors": info["errors"], "orphans": {}}
         return doc_entries(registry.paper(pid))
+
+    def brief_link_resolver():
+        """构造单次简报渲染用的站内链接校验器（带文档行与简报块局部缓存，任何缺失只返回失效原因不报错）。"""
+        doc_paras: dict[tuple[str, str], set[str] | None] = {}
+        brief_paras: dict[str, set[str]] = {}
+
+        def find_para(paras: set[str], wanted: str) -> str | None:
+            if wanted in paras:
+                return wanted
+            if wanted.startswith("p-") and wanted[2:] in paras:
+                return wanted[2:]
+            return None
+
+        def resolve(link: dict) -> dict:
+            kind = link["kind"]
+            if kind == "paper":
+                pid = link["paper"]
+                if pid == BRIEFS_PAPER_ID:
+                    return {"ok": False, "reason": "简报链接请使用 marglot:brief/<id>"}
+                try:
+                    paper = registry.paper(pid)
+                    d = registry.doc(paper.id, link["doc"])
+                except HTTPException as exc:
+                    return {"ok": False, "reason": str(exc.detail)}
+                para = link.get("para")
+                if para is not None:
+                    key = (paper.id, d.id)
+                    if key not in doc_paras:
+                        try:
+                            built = registry.state(paper.id, d.id).get()
+                            doc_paras[key] = {
+                                pid_val for r in built.doc["rows"] if not r.get("deleted")
+                                for pid_val in (r.get("id"), r.get("key")) if pid_val
+                            }
+                        except Exception:  # noqa: BLE001 - 文档解析失败时不让整份简报报错
+                            doc_paras[key] = None
+                    paras = doc_paras[key]
+                    if paras is None:
+                        return {"ok": False, "reason": f"文档 {paper.id}/{d.id} 暂时无法解析"}
+                    matched = find_para(paras, para)
+                    if matched is None:
+                        return {"ok": False, "reason": f"文档 {paper.id}/{d.id} 中没有段落 {para}"}
+                    para = matched
+                return {"ok": True, "paper": paper.id, "doc": d.id, "para": para}
+
+            if kind == "note":
+                try:
+                    paper = registry.paper(link["paper"])
+                except HTTPException as exc:
+                    return {"ok": False, "reason": str(exc.detail)}
+                try:
+                    note = registry.store(paper.id).get(link["note"])
+                except StoreError:
+                    return {"ok": False, "reason": f"{paper.id} 中没有批注 #{link['note']}"}
+                return {"ok": True, "paper": paper.id, "doc": note.get("doc") or "main",
+                        "note": note.get("parent_id") or note["id"]}
+
+            if kind == "round":
+                if link["paper"] == BRIEFS_PAPER_ID:
+                    return {"ok": False, "reason": "简报不按轮次查看"}
+                try:
+                    paper = registry.paper(link["paper"])
+                except HTTPException as exc:
+                    return {"ok": False, "reason": str(exc.detail)}
+                rounds_set = {r["round"] for r in registry.store(paper.id).rounds()}
+                if link["round"] not in rounds_set:
+                    return {"ok": False, "reason": f"论文 {paper.id} 中没有第 {link['round']} 轮批注"}
+                return {"ok": True, "paper": paper.id, "round": link["round"]}
+
+            if kind == "brief":
+                bid = link["brief"]
+                try:
+                    target_brief = registry.briefs.get(bid)
+                except BriefError:
+                    return {"ok": False, "reason": f"简报不存在：{bid}"}
+                para = link.get("para")
+                if para is not None:
+                    if bid not in brief_paras:
+                        brief_paras[bid] = {r["id"] for r in parse_markdown_rows(target_brief.get("detail") or "") if r.get("id")}
+                    matched = find_para(brief_paras[bid], para)
+                    if matched is None:
+                        return {"ok": False, "reason": f"简报 {bid} 中没有段落 {para}"}
+                    para = matched
+                return {"ok": True, "brief": target_brief["id"], "para": para}
+
+            return {"ok": False, "reason": "不支持的站内链接格式"}
+
+        return resolve
 
     @app.get("/api/papers/{pid}/document")
     def document(pid: str, base: str | None = None, supp: int = 0, refresh: int = 0, doc: str | None = None) -> Response:
+        if pid == BRIEFS_PAPER_ID:
+            if not doc:
+                raise HTTPException(400, "缺少简报 id（doc 参数）")
+            try:
+                brief = registry.briefs.get(doc)
+            except BriefError as exc:
+                raise store_error(exc) from None
+            store = registry.store(pid)
+            payload = render_brief_document(brief, store.current_round(), resolver=brief_link_resolver())
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            return Response(body, media_type="application/json")
         state = registry.state(pid, doc)
         if base and (len(base) > 200 or base.startswith("-")):
             raise HTTPException(400, "基准 ref 不合法")
@@ -332,6 +542,14 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
 
     @app.get("/api/papers/{pid}/version")
     def version(pid: str, base: str | None = None, supp: int = 0, doc: str | None = None) -> dict:
+        if pid == BRIEFS_PAPER_ID:
+            if not doc:
+                raise HTTPException(400, "缺少简报 id（doc 参数）")
+            try:
+                brief = registry.briefs.get(doc)
+            except BriefError as exc:
+                raise store_error(exc) from None
+            return {"signature": brief_signature(brief)}
         state = registry.state(pid, doc)
         return {"signature": state.current_signature(base or None, bool(supp))}
 
@@ -459,7 +677,7 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             raise HTTPException(400, "items 必须是段落记录列表")
         commit = None
-        if any(item.get("read", True) and "restore" not in item for item in items):
+        if pid != BRIEFS_PAPER_ID and any(item.get("read", True) and "restore" not in item for item in items):
             # 记下读时的稿件版本（提交，或含未提交改动的工作区快照），“读后有改动”据此复原读时那一版。
             paper = registry.paper(pid)
             commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo),

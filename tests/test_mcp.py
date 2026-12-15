@@ -51,7 +51,7 @@ def demo_config(demo_cfg, tmp_path) -> Path:
 def test_tools_follow_command_registry(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
     names = [t["name"] for t in box.list()]
-    base = {"note", "round", "ui", "reads", "paper", "system", "skeleton"}
+    base = {"note", "round", "ui", "reads", "paper", "system", "skeleton", "brief"}
     assert set(names) == base | {"evidence", "style"}
     demo_config.write_text(demo_config.read_text() + '\n[plugins]\nenable = []\n')
     assert {t["name"] for t in mcp.Toolbox(demo_config).list()} == base

@@ -116,7 +116,11 @@
     return { window: id, view: inst.serialize().view };
   }
 
-  const ACTIONS = { layout, open, goto, workspace, focus, close, 'close-workspace': closeWorkspace, view };
+  function morning({ workspace }) {
+    return env.openMorning({ workspace });
+  }
+
+  const ACTIONS = { layout, open, goto, workspace, focus, close, 'close-workspace': closeWorkspace, view, morning };
 
   async function execute(cmd) {
     let reply;
@@ -147,13 +151,23 @@
     const source = new EventSource(`api/ui/events?client=${ID}&mode=${T.mode}`);
     source.onopen = () => {
       report(false);
-      // 断线期间可能切换过插件。
+      // 断线期间可能切换过插件或完成了后台版本检查。
       env.api('plugins').then((data) => env.emit('plugins', data.enabled)).catch(() => {});
+      if (env.checkUpdate) env.checkUpdate();
     };
     source.onmessage = (ev) => {
       const cmd = JSON.parse(ev.data);
       if (cmd.event === 'plugins') env.emit('plugins', cmd.enabled);
-      else execute(cmd);
+      else if (cmd.event === 'update') env.emit('update', cmd.status);
+      else if (cmd.event === 'briefs') {
+        const changed = Array.isArray(cmd.changed) ? cmd.changed : [];
+        if (changed.length) changed.forEach((id) => env.reloadDoc('_briefs', id));
+        else env.reloadDoc('_briefs');
+        env.emit('briefs', cmd);
+      } else if (cmd.event === 'briefs-notes') {
+        if (!document.querySelector('.note-editor')) env.review('_briefs').refreshNotes().catch(() => {});
+        env.emit('briefs', cmd);
+      } else execute(cmd);
     };
     for (const name of ['keydown', 'pointerdown', 'wheel']) document.addEventListener(name, () => report(true), { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => report(!document.hidden));

@@ -116,16 +116,20 @@
     }
     const offsetIn = (el) => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 
+    const isBrief = st.pid === '_briefs';
     const notes = window.DocNotes(win);
     // 最后一个部件只负责告诉配套应用（目录等）筛选结果变了。
     const notify = { afterFilter() {
       env.emit('progress', host.id);
       env.emit('doc', { id: host.id, kind: 'filter' });
     } };
-    const parts = [...env.exts.map((x) => (x.attach ? x.attach(win) : x)), notes, window.DocRail(win), notify];
+    // 简报窗口只挂载批注、旁注与筛选，不挂载 LaTeX 论文专用扩展（源码编辑、同步徽标、PDF 定位等）。
+    const exts = isBrief ? [] : env.exts;
+    const parts = [...exts.map((x) => (x.attach ? x.attach(win) : x)), notes, window.DocRail(win), notify];
     const filter = window.DocFilter(win, parts);
     const provided = Object.assign({}, ...parts.map((p) => p.provides || {}));
     const each = (hook, ...args) => { for (const p of parts) if (p[hook]) p[hook](...args); };
+    if (isBrief) host.tools.querySelector('.seg')?.remove();
 
     // ---------------------------------------------------------------- 载入与渲染
     // 在菜单内连续切换对比基准时，只显示最后一次选择的结果。
@@ -262,7 +266,7 @@
     }
 
     function applyView() {
-      root.className = `doc-root view-${st.view}`;
+      root.className = `doc-root view-${st.view}${isBrief ? ' is-brief' : ''}`;
       const mono = data && data.document && data.document.monolingual;
       host.tools.querySelectorAll('button[data-view]').forEach((b) => {
         b.setAttribute('aria-pressed', String(b.dataset.view === st.view));
@@ -379,7 +383,7 @@
       let want = id;
       if (st.view === 'en') want = want.replace(/^L-zh-/, 'L-en-');
       if (st.view === 'zh') want = want.replace(/^L-en-/, 'L-zh-');
-      const el = root.querySelector(`[id="${CSS.escape(want)}"]`) || root.querySelector(`[id="${CSS.escape(id)}"]`);
+      const el = root.querySelector(`[id="${CSS.escape(want)}"]`) || root.querySelector(`[id="${CSS.escape(id)}"]`) || win.rowElOf(id);
       if (!el) { env.toast(`没有找到 ${id}`, true); return; }
       const row = el.closest('.row');
       if (row) revealRow(row);
@@ -432,6 +436,16 @@
         for (const [sel, fn] of Object.entries(p.clicks || {})) if (rowEl && t.closest(sel)) { fn(rowEl, t, ev); return; }
       }
       for (const p of parts) if (p.onClick && p.onClick(ev, t, rowEl)) return;
+      const briefLink = t.closest('a.brief-link');
+      if (briefLink) {
+        ev.preventDefault();
+        if (briefLink.classList.contains('is-broken')) {
+          env.toast(`链接失效：${briefLink.dataset.brokenReason || '目标不存在'}`, true);
+        } else {
+          env.openBriefLink(briefLink.dataset);
+        }
+        return;
+      }
       const xref = t.closest('a.xref');
       if (xref) { ev.preventDefault(); host.openBeside(refRequest(xref), { float: ev.shiftKey }); return; }
       const cite = !canHover() && t.closest('.cite[data-cite]');
@@ -479,17 +493,27 @@
 
     // ---------------------------------------------------------------- 标题栏：文档切换、视图
     const dirty = () => parts.some((p) => p.dirty?.());
-    host.tools.querySelector('select').addEventListener('change', (ev) => {
-      if (dirty() && !confirm('切换文档将丢失未保存的修改，仍要切换？')) { ev.target.value = st.doc; return; }
-      st.doc = ev.target.value;
-      host.tools.querySelector('.picker-label').textContent = ev.target.selectedOptions[0].textContent;
+    function switchDoc(nextDoc) {
+      if (nextDoc === st.doc) return true;
+      if (dirty() && !confirm('切换文档将丢失未保存的修改，仍要切换？')) {
+        host.tools.querySelector('select').value = st.doc;
+        return false;
+      }
+      st.doc = nextDoc;
+      const sel = host.tools.querySelector('select');
+      if (sel.querySelector(`option[value="${CSS.escape(nextDoc)}"]`)) {
+        sel.value = nextDoc;
+        host.tools.querySelector('.picker-label').textContent = sel.selectedOptions[0].textContent;
+      }
       releasePosition();
       st.anchor = null;
       env.emit('doc-select');
       host.save();
       load();
-    });
-    host.tools.querySelector('.seg').addEventListener('click', (ev) => {
+      return true;
+    }
+    host.tools.querySelector('select').addEventListener('change', (ev) => { switchDoc(ev.target.value); });
+    host.tools.querySelector('.seg')?.addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-view]');
       if (b) setView(b.dataset.view);
     });
@@ -532,6 +556,7 @@
       menuItems: () => parts.flatMap((p) => p.menuItems?.() || []),
       menuSettings: filter.menuSettings,
       setView,
+      switchDoc,
       win,
       showBanner,
       keys: Object.assign({}, ...parts.map((p) => p.keys || {})),

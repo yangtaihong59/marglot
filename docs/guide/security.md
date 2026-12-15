@@ -48,6 +48,7 @@ MARGLOT_ALLOWED_HOSTS="myhost,myhost.example.internal" python -m marglot serve -
   - `round-events` 默认在提交后写入状态目录下的 `events/`。`style-memory` 默认启用，保存写作倾向会更新论文或运行账号的倾向文件。
   - `evidence` 默认启用。[数据来源](./mcp#data)只读本机根映射内的文件和固定 Git 版本。仅为可信论文配置所需目录。数据节点及命令参数不要写本机绝对路径或凭据。CLI 和 MCP 的 data-put、data-bind 加 write 才写论文的 evidence/data 和 evidence/claims。作者在网页上决定或工具记录检查结果时，追加写入 `<论文>/evidence/attestations.jsonl`。
   - `block-edit` 默认启用。在页面里按块编辑源码并保存时，**会把这一块写回原 `.tex` 文件**（只替换这一块的行区间，临时文件 + 改名原子写入）。只写论文目录内、本文档经 `\input` 实际引用的 `.tex`，带 `X-Paper-Review` 头，磁盘上这一块已被改过时拒绝（见[按块编辑源码](./block-edit)）。不提交 Git。
+  - **自动检查新版本**默认开启：`serve` 后台每 6 小时通过只读 Git 查询上游最新提交，不上传任何本地信息，缓存写入 `$XDG_CACHE_HOME/marglot/update.json`，开关记在 `$XDG_CONFIG_HOME/marglot/settings.json`。可在设置 → **常规**中关闭，或设置环境变量 `MARGLOT_NO_UPDATE_CHECK=1`。
 
 ## 外部命令
 

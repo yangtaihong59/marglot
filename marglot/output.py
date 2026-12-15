@@ -88,6 +88,8 @@ def continuation(args, name, items, total, **selectors) -> list[dict]:
 
 
 def paper_instructions(cfg, paper, args) -> dict:
+    if getattr(paper, "is_briefs", False):
+        return {}
     if os.environ.get("MARGLOT_CALLER") == "mcp" and len(cfg.papers) == 1:
         return {}
     text = args.mcp_instructions(cfg, paper)

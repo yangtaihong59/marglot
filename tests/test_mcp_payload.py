@@ -12,7 +12,7 @@ from marglot.plugins import Plugin
 from scripts.mcp_initial_cost import breakdown, measure
 
 
-@pytest.mark.parametrize("preset,groups,cap", [("minimal", 7, 10240), ("default", 9, 12288)])
+@pytest.mark.parametrize("preset,groups,cap", [("minimal", 8, 11264), ("default", 10, 13312)])
 def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     path = demo_cfg.repo / "marglot.toml"
@@ -23,7 +23,7 @@ def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     rows = breakdown(box)
     assert set(rows) == {"core", "personal", *box.host.enabled}
     assert tuple(map(sum, zip(*rows.values()))) == (i, size, total)
-    assert sum(map(len, box.groups.values())) == (66 if groups == 9 else 40)
+    assert sum(map(len, box.groups.values())) == (75 if groups == 10 else 49)
     monkeypatch.setattr(mcp.tools, "run", lambda *a, **k: pytest.fail("help 启动了子进程"))
     parser = cli.build_parser(box.cfg.extra["plugins"])
     for spec in box.specs:
@@ -111,4 +111,4 @@ def test_style_sample(char, demo_cfg, tmp_path, monkeypatch):
     assert rows["personal"][2] <= 2400
     assert box.instructions().count(char * 58) == 8
     n, i, size, total = measure("--config", str(cfg), "--paper", "demo", "--state-dir", str(root))
-    assert n == 9 and i + size == total == sum(row[2] for row in rows.values()) <= 16384
+    assert n == 10 and i + size == total == sum(row[2] for row in rows.values()) <= 16384

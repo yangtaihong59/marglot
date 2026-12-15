@@ -55,7 +55,7 @@
     store.pending = (doc) => {
       const roots = store.notesOf(doc).filter((n) => !n.parent_id);
       return {
-        open: roots.filter((n) => displayStatus(n) === 'open' && !store.editable(n)).length,
+        open: roots.filter((n) => displayStatus(n) === 'open' && (pid === '_briefs' || !store.editable(n))).length,
         replied: roots.filter((n) => displayStatus(n) === 'replied').length,
       };
     };

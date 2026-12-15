@@ -29,7 +29,7 @@ MAX_QUOTE = 5000
 # 幂等：客户端请求 ID 唯一；兜底：同段同引文同内容在窗口内重复提交视为网络重发。
 DEDUPE_WINDOW_SECONDS = 60
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,80}")
-DOC_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+DOC_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}")
 DEFAULT_DOC = "main"
 
 ANNOTATIONS_TABLE = """
@@ -325,7 +325,7 @@ class Store:
         if "doc" in fields or not partial:
             doc = str(fields.get("doc") or DEFAULT_DOC).strip()
             if not DOC_RE.fullmatch(doc):
-                raise StoreError("doc 不合法（字母、数字、_ 与 -，不超过 40 字符）")
+                raise StoreError("doc 不合法（字母、数字、_ 与 -，不超过 80 字符）")
             clean["doc"] = doc
             pid = str(fields.get("para_id") or "").strip()
             if not pid or len(pid) > 200:

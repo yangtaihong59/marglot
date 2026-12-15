@@ -1,5 +1,11 @@
 # 更新记录
 
+## 2026-12-15（自动检查更新与简报）
+
+- **后台自动检查新版本**。`marglot serve` 启动后每 6 小时在后台只读查询一次上游提交，不上传本地信息，结果缓存在 `$XDG_CACHE_HOME/marglot/update.json`。有新版本时网页顶栏出现「有新版本」面板，可查看日期与短提交号、更新要点、复制升级命令或对此版本不再提示；交互式命令行每天最多在 stderr 末尾提醒一次（`--json`、MCP 与非 TTY 不受影响）；`marglot --version` 显示「日期 · 短提交号」。可在「设置 → 常规」关闭「自动检查更新」，或设环境变量 `MARGLOT_NO_UPDATE_CHECK=1`。
+- **简报（第一期）**。新增全局简报库（默认 `$XDG_DATA_HOME/marglot/briefs/`，可在主配置 `[briefs] dir` 修改）、`marglot brief` 命令与同名 MCP 工具组，以及网页「简报」应用。AI 会话写入带乐观版本锁与会话隔离的 Markdown 简报与本地图片（基于 `markdown-it-py` 渲染，原始 HTML 按文本转义并限制外部图片）；网页按状态分组与会话筛选，点开后复用阅读窗口划句批注、自动刷新保位置并支持「原段落已删除的批注」，AI 通过 `brief inbox --session S` 查待处理批注并用 `note show` / `reply --paper _briefs` 回复。
+- **简报（第二期）**。支持 `marglot:` 站内链接（`paper`/`note`/`round`/`brief`），点开在应用内直接跳转定位，目标缺失时显示失效提示；新增 `marglot brief link`（同步 MCP）生成并校验 Markdown 链接。新增顶栏待决/待确认提示与一键「早晨」版面（左简报列表、右首条待决简报，亦支持 `marglot ui morning`）。新增 `marglot brief import-board <看板目录>` 只读迁移其他看板目录的任务与图片，支持重复更新、冲突跳过与 `--dry-run` 预览。见[简报指南](docs/guide/briefs.md)。
+
 ## 2026-12-14（全文已读与原段落已删除的批注）
 
 - **全部标为已读**。在阅读窗口点「⋯ → 全部标为已读」，确认后一次请求标记当前语言视图中的所有未读段落，包括被筛选隐藏和读后有改动的段落。点提示中的「撤销」可恢复原来的阅读记录。
