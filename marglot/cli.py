@@ -102,6 +102,7 @@ def add_plugins(sub, add_common) -> None:
     plugins.add_argument("plugin_name", nargs="?", help="开启或关闭的插件名")
     plugins.add_argument("--yes", action="store_true", help="确认依赖联动及写入、执行权限")
     plugins.add_argument("--id", help="按插件名查版本、简介、依赖、钩子、权限和外部命令")
+    plugins.add_argument("--json", action="store_true", help="以 JSON 输出（含 source/tier/category）")
 
 
 def add_mcp(sub, add_common) -> None:
@@ -457,16 +458,46 @@ def list_plugins(host, args) -> int:
     plugins = host.describe()
     active = {p["name"] for p in plugins}
     plugins.extend({**item, "commands": []} for item in plugin_settings.catalog(host) if item["name"] not in active)
+    plugins.sort(key=plugin_settings.sort_key)
     if args.id is not None:
         plugin = next((p for p in plugins if p["name"] == args.id), None)
         if not plugin:
             raise ValueError(f"没有插件 {args.id}")
         out = {**plugin, "tools": tools.declared().get(args.id, [])}
-    else:
-        out = {"enabled": host.enabled,
-               "plugins": [{k: p[k] for k in ("name", "enabled", "commands")} for p in plugins]}
+        return emit(compact(out) + "\n", hint="用 --id NAME 查看单插件。")
+    if args.json or os.environ.get("MARGLOT_CALLER") == "mcp":
+        out = {
+            "enabled": host.enabled,
+            "plugins": [
+                {k: p[k] for k in ("name", "display_name", "enabled", "source", "tier", "category", "commands")}
+                for p in plugins
+            ],
+        }
         out["nextSteps"] = [read_step(args, "system", "plugins", id=plugins[0]["name"])]
-    return emit(compact(out) + "\n", hint="用 --id NAME 查看单插件。")
+        return emit(compact(out) + "\n", hint="用 --id NAME 查看单插件。")
+    sections = [
+        ("官方 · 基础", [p for p in plugins if p["source"] == "official" and p["tier"] == "base"]),
+        ("官方 · 扩展", [p for p in plugins if p["source"] == "official" and p["tier"] == "extension"]),
+        ("第三方", [p for p in plugins if p["source"] == "third-party"]),
+    ]
+    lines: list[str] = []
+    for title, items in sections:
+        if lines:
+            lines.append("")
+        if not items:
+            lines.append(f"{title}（无已安装）")
+            continue
+        lines.append(f"{title}（{sum(1 for p in items if p['enabled'])}/{len(items)} 已启用）")
+        seen_cats = list(dict.fromkeys(p["category"] for p in items))
+        for cat in seen_cats:
+            lines.append(f"  [{cat}]")
+            for p in items:
+                if p["category"] != cat:
+                    continue
+                mark = "x" if p["enabled"] else " "
+                label = f" {p['display_name']}" if p.get("display_name") and p["display_name"] != p["name"] else ""
+                lines.append(f"    [{mark}] {p['name']}{label} — {p['summary']}")
+    return emit("\n".join(lines) + "\n", hint="用 --id NAME 查看单插件，--json 输出结构化数据。")
 
 
 def rebuild(cfg, paper, args, host: PluginHost) -> int:

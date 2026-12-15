@@ -1,9 +1,9 @@
 """命令行：evidence 子命令（统筹与各代理写入主张、AI 签名与机械检查）。
 
-  review evidence list    --paper my-paper [--doc main] [--status unverified|stale|disputed|awaiting-author|verified|author-rejected|unanchored]
+  review evidence list    --paper my-paper [--doc main] [--status unverified|stale|disputed|awaiting-author|verified|author-rejected|retracted|unanchored]
                           [--blind] [--unsigned-by MODEL] [--claim c1,c2] [--para p1,p2] [--limit N] [--offset M] [--json]
   review evidence show    --paper my-paper --doc main --claim c0007             # 单条原件、摘录与核验记录
-  （输出写到终端或管道时最多 32 KiB，超出整份不输出并提示；直接重定向到普通文件不限。AI 先看汇总，再按条下钻。）
+  （输出写到终端或管道时最多 32 KiB，超出整份不输出并提示；直接重定向到普通文件 不限。AI 先看汇总，再按条下钻。）
   review evidence data-list --paper P [--doc supp] [--para ID] [--status unbound|bound|preview|stale]
   review evidence data-show --paper P --id ID [--used-by]
   review evidence data-put  --paper P --file node.json [--hash REV] [--write]
@@ -11,11 +11,13 @@
   review evidence data-check --paper P (--id ID | --claim C [--write])
   （数据动作始终限 32 KiB，列表每页最多 50 项。）
   review evidence para    --paper my-paper --para rel-02 [--lang zh]        # 段落的网页文字（anchor.quote 按它写）
-  review evidence add     --paper my-paper --file claim.json [--by 会话名]
-  review evidence import  --paper my-paper --file claims.jsonl [--by 会话名]  # 先全部校验再写
+  review evidence add     --paper my-paper --file claim.json [--hash 旧哈希] [--by 会话名]  # 带 id 即更新，须传当前哈希
+  review evidence import  --paper my-paper --file claims.jsonl [--by 会话名]                # 全部校验后写入；带 id 即更新（条目写 hash）
+  review evidence retract --paper my-paper --claim c0007 --hash <当前哈希> --reason "…" --by 会话名  # 软删除，保留历史
   review evidence sign    --paper my-paper --claim c0007 --hash <当前哈希> --model X --verdict support --reason "…" [--agent 会话名]
   review evidence sign    --paper my-paper --batch signs.json                  # [{"claim","hash","model","verdict","reason"}, …]
-  review evidence check   --paper my-paper [--claim c0007] [--failed-only] [--write]          # 摘录对 PDF、图片 sha、引文在段中；--write 记 tool 记录
+  review evidence check   --paper my-paper [--claim c0007] [--failed-only] [--write]          # 摘录对 PDF、图片 sha、内部引用、引文在段中；--write 记 tool 记录
+  review evidence xref-orphans --paper my-paper --doc supp [--from main] [--json]             # 反查未被 \\ref 或 xref 证据指向的带 label 节/表/图
   review evidence migrate --paper my-paper [--write]                      # 哈希 v2→v3：列出（--write 才追加）migration 记录
   review evidence crop    --paper my-paper --pdf materials/…/x.pdf --page 3 [--bbox x,y,w,h] [--dpi 200] --out img/c0007-1.png
   review evidence extract --paper my-paper [--doc main] [--para rel-01,rel-02] [--lang zh]
@@ -39,7 +41,19 @@ from ...output import OUTPUT_LIMIT, add_page_args, compact, continuation, emit, 
 from ...plugins import McpAction
 from .bindings import Bindings, data_items
 from .data import Graph
-from .evidence import STATUS_NAMES, EvidenceError, EvidenceStore, content_hash, mechanical_checks, para_texts, payload, select_claims
+from .evidence import (
+    STATUS_NAMES,
+    EvidenceError,
+    EvidenceStore,
+    content_hash,
+    find_quote,
+    has_tex_backslash,
+    mechanical_checks,
+    para_texts,
+    payload,
+    select_claims,
+)
+from .xref import find_orphans
 
 
 def mcp_actions():
@@ -58,10 +72,16 @@ def mcp_actions():
                        "按编号读单条，doc 要与主张一致，补充材料显式传 supp。全文含原文、译文及记录，独立核验全程 blind。",
                        {"claim": "c0001", "doc": "main", "blind": True}, ("claim",)),
         "para": action("para(paper,para)", "doc para lang", "查看指定语言网页原文，供核对 anchor.quote。", required=("para",)),
-        "add": action("add*(paper,file)", "doc file by", "写单条 JSON 主张，by 署名，回 ID 与完整 hash。",
+        "add": action("add*(paper,file)", "doc file hash by",
+                      "写单条 JSON 主张（带 id 即更新，须传当前 hash 或在 JSON 中写 hash），by 署名，回 ID 与完整 hash。",
                       {"file": "claim.json"}, ("file",)),
-        "import": action("import*(paper,file)", "doc file by", "批量 JSON 数组或 JSONL，全部校验后写入，by 署名。",
+        "import": action("import*(paper,file)", "doc file hash by",
+                         "批量 JSON 数组或 JSONL（带 id 即更新，条目须写当前 hash），按各自 doc 校验段落与引文后整批写入，by 署名。",
                          {"file": "claims.jsonl"}, ("file",)),
+        "retract": action("retract*(paper,claim,hash,reason,by)", "claim hash reason by",
+                          "软删除主张，保留文件与历史；list/check/网页默认隐藏，可用 status=retracted 查看。",
+                          {"claim": "c0001", "hash": "0" * 64, "reason": "改由他条替代", "by": "agent"},
+                          ("claim", "hash", "reason", "by")),
         "sign": action("sign*(paper,batch 或 claim,hash,model,verdict,reason)",
                        "claim hash model agent verdict reason batch",
                        "单条需 claim、当前完整 hash、model、verdict、reason，agent 可选。或用 batch JSON 数组，"
@@ -91,17 +111,22 @@ def mcp_actions():
                             "一个数字或一个复合格的 bindings 数组，每项含 position 和 ref。更新带 claim 和 hash。", required=("file",)),
         "data-check": action("data-check(id/claim)", "doc id claim write", "复核一个数据项或主张，记录结果需 claim 与 write。"),
         "migrate": action("migrate(paper) write* 追加", "write", "预览 v2 到 v3 的哈希映射，write 追加迁移记录。"),
+        "xref-orphans": action("xref-orphans(paper,doc)", "doc from_doc json",
+                               "反查目标文档带 label 节、表、图，分列真正孤立（orphans）、祖先节已指向（covered_by_parent）与全部子节已指向（covered_by_children）。",
+                               {"doc": "supp", "json": True}, ("doc",)),
     }
 
 
 def add_parser(sub, add_common) -> None:
     ev = sub.add_parser("evidence", help="结构化证据与双重核实：主张、AI 签名、机械检查、候选抽取",
                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    ev.add_argument("action", choices=("list", "show", "para", "add", "import", "sign", "check", "crop", "extract",
-                                        "sources", "refnote", "migrate", "data-list", "data-show", "data-put", "data-bind", "data-check"))
+    ev.add_argument("action", choices=("list", "show", "para", "add", "import", "retract", "sign", "check", "crop", "extract",
+                                        "sources", "refnote", "migrate", "xref-orphans",
+                                        "data-list", "data-show", "data-put", "data-bind", "data-check"))
     add_common(ev)
     ev.add_argument("--paper", required=True)
     ev.add_argument("--doc", default=None, help="文档 id（默认 main）")
+    ev.add_argument("--from", dest="from_doc", default="main", help="xref-orphans：来源文档 id（默认 main）")
     ev.add_argument("--evidence-repo", type=Path, default=None,
                     help="证据库所在的 papers checkout（默认同 --repo，即论文目录下的 evidence/）")
     ev.add_argument("--id", help="数据项 ID")
@@ -145,8 +170,19 @@ def store_for(paper, args, cfg) -> EvidenceStore:
     base = (args.evidence_repo.resolve() / paper.name) if args.evidence_repo else paper.dir
     from ...document import build_doc
 
+    docs: dict[str, dict | None] = {}
+
+    def read_doc(doc_id: str) -> dict | None:
+        if doc_id not in docs:
+            try:
+                docs[doc_id] = build_doc(cfg, paper, args.state_dir, doc=doc_id)[1].doc
+            except KeyError:
+                docs[doc_id] = None
+        return docs[doc_id]
+
     return EvidenceStore(base, pdf_base=paper.dir, paper_id=paper.id,
-                         read_rows=lambda doc: build_doc(cfg, paper, args.state_dir, doc=doc)[1].doc["rows"])
+                         read_rows=lambda doc: build_doc(cfg, paper, args.state_dir, doc=doc)[1].doc["rows"],
+                         read_doc=read_doc)
 
 
 def rows_for(cfg, paper, args) -> list[dict]:
@@ -198,7 +234,8 @@ def step(args, action, **kwargs):
 
 def do_list(cfg, paper, args, store) -> int:
     doc = paper.doc(args.doc).id
-    data = payload(store, rows_for(cfg, paper, args), doc, blind=args.blind)
+    data = payload(store, rows_for(cfg, paper, args), doc, blind=args.blind,
+                   include_retracted=(args.status == "retracted"))
     items = select_claims(data, store, status=args.status, claim=args.claim, para=args.para, unsigned_by=args.unsigned_by)
     matched = len(items)
     directory = not (args.para or args.claim)
@@ -260,7 +297,7 @@ def do_list(cfg, paper, args, store) -> int:
 def do_show(cfg, paper, args, store) -> int:
     claim = store.claim(args.claim or "")
     doc = claim.get("doc", "main")
-    data = payload(store, rows_for(cfg, paper, args), doc, blind=args.blind)
+    data = payload(store, rows_for(cfg, paper, args), doc, blind=args.blind, include_retracted=True)
     item = next(c for c in data["claims"] if c["id"] == claim["id"])
     text = json.dumps(item, ensure_ascii=False, indent=2)
     return emit(text + "\n", hint=f"摘要用 list --json --claim {claim['id']}。")
@@ -279,24 +316,63 @@ def do_add(cfg, paper, args, store) -> int:
     items = read_items(args.file)
     if args.action == "add" and len(items) != 1:
         raise EvidenceError("add 一次一条；多条用 import")
-    texts = para_texts(rows_for(cfg, paper, args))
-    for claim in items:
-        para = (claim.get("anchor") or {}).get("para")
-        for lang, quote in ((claim.get("anchor") or {}).get("quote") or {}).items():
-            if quote and para in texts and not _in(texts[para].get(lang, ""), quote):
-                print(f"警告：{para} 的 {lang} 文字里找不到引文：{quote[:40]}…（用 evidence para 查看网页文字）",
-                      file=sys.stderr)
-            elif para not in texts:
-                print(f"警告：没有段落 {para}", file=sys.stderr)
-    ids = store.save_claims(items, by=args.by)
+    texts_by_doc: dict[str, dict[str, dict[str, str]] | None] = {}
+
+    def texts_of(doc_id: str) -> dict[str, dict[str, str]] | None:
+        if doc_id not in texts_by_doc:
+            built = store.read_doc(doc_id)
+            texts_by_doc[doc_id] = para_texts(built["rows"]) if built is not None else None
+        return texts_by_doc[doc_id]
+
+    missing: list[str] = []
+    cleaned: list[dict] = []
+    expected_hashes: dict[str, str | None] = {}
+    for raw in items:
+        if not isinstance(raw, dict):
+            raise EvidenceError("主张必须是 JSON 对象")
+        claim = dict(raw)
+        item_hash = claim.pop("hash", None)
+        if claim.get("id"):
+            if args.hash and item_hash and args.hash != item_hash:
+                raise EvidenceError(f"{claim['id']}：--hash 与条目中的 hash 不一致")
+            expected_hashes[claim["id"]] = item_hash or (args.hash if len(items) == 1 else None)
+        anchor = claim.get("anchor")
+        para = anchor.get("para") if isinstance(anchor, dict) else None
+        if para:
+            doc_id = claim.get("doc") or "main"
+            texts = texts_of(doc_id)
+            if texts is None or para not in texts:
+                missing.append(f"段落 {para} 不在文档 {doc_id} 中")
+        cleaned.append(claim)
+    if missing:
+        raise EvidenceError("；".join(missing))
+    ids = store.save_claims(cleaned, by=args.by, expected_hashes=expected_hashes, require_hash=True)
+    warnings: list[str] = []
+    for cid, claim in zip(ids, cleaned):
+        doc_id = claim.get("doc") or "main"
+        para = claim["anchor"]["para"]
+        para_map = (texts_of(doc_id) or {}).get(para, {})
+        for lang, quote in (claim["anchor"].get("quote") or {}).items():
+            if quote and not find_quote(para_map.get(lang, ""), quote):
+                if has_tex_backslash(quote):
+                    warnings.append(f"{cid} ({doc_id}/{para} {lang})：引文似为 TeX 源码，请按 `evidence para` 显示的文字写：{quote[:40]}…")
+                else:
+                    warnings.append(f"{cid} ({doc_id}/{para} {lang})：文字里找不到引文：{quote[:40]}…（用 evidence para 查看网页文字）")
     text = "".join(f"{cid}\t{content_hash(store.claim(cid))}\n" for cid in ids)
+    if warnings:
+        text += f"\n警告（{len(warnings)} 条）：\n" + "".join(f"- {w}\n" for w in warnings)
+        for w in warnings:
+            print(f"警告：{w}", file=sys.stderr)
     return emit(text, hint=f"已写入 {len(ids)} 条，请用 list --json --limit 20 分页核对。")
 
 
-def _in(text: str, quote: str) -> bool:
-    from .evidence import find_quote
-
-    return find_quote(text, quote)
+def do_retract(cfg, paper, args, store) -> int:
+    if not (args.claim and args.hash and args.reason and args.by):
+        raise EvidenceError("retract 需要 --claim --hash --reason --by")
+    claim = store.retract(args.claim, args.hash, args.reason, args.by)
+    ret = claim["retracted"]
+    return emit(f"{claim['id']}\tretracted\t{ret['at']}\t{ret['by']}\t{ret['reason']}\n",
+                hint=f"已撤回 {claim['id']}；可用 list --status retracted 查看。")
 
 
 def do_sign(cfg, paper, args, store) -> int:
@@ -318,10 +394,13 @@ def do_sign(cfg, paper, args, store) -> int:
 def do_check(cfg, paper, args, store) -> int:
     doc = paper.doc(args.doc).id
     if args.claim:
-        claims = [store.claim(args.claim)]
-        args.doc = claims[0].get("doc", "main")  # 按主张所在文档取段落文字
+        claim = store.claim(args.claim)
+        if claim.get("retracted"):
+            raise EvidenceError(f"{claim['id']} 已撤回")
+        claims = [claim]
+        args.doc = claim.get("doc", "main")  # 按主张所在文档取段落文字
     else:
-        claims = [c for c in store.claims()[0] if c.get("doc", "main") == doc]
+        claims = [c for c in store.claims()[0] if c.get("doc", "main") == doc and not c.get("retracted")]
     rows = rows_for(cfg, paper, args)
     texts = para_texts(rows)
     bindings = Bindings(store, rows, paper.doc(args.doc).id)
@@ -389,7 +468,7 @@ def references(paper, args, store):
 
 def do_sources(cfg, paper, args, store) -> int:
     refs = references(paper, args, store)
-    claims = [store.claim(args.claim)] if args.claim else store.claims()[0]
+    claims = [store.claim(args.claim)] if args.claim else [c for c in store.claims()[0] if not c.get("retracted")]
     changed = []
     detail = ""
     cited, missing_ids = [], []
@@ -437,7 +516,7 @@ def do_extract(cfg, paper, args, store) -> int:
         if args.para:
             items = [c for c in items if c["anchor"]["para"] in set(args.para.split(","))]
         total = len(items)
-        items, matched = dedupe_against(items, store.claims()[0])
+        items, matched = dedupe_against(items, [c for c in store.claims()[0] if not c.get("retracted")])
         refs = references(paper, args, store)
         for item in items:
             item["sources"] = refs.sources(item["anchor"]["cite"])
@@ -451,7 +530,7 @@ def do_extract(cfg, paper, args, store) -> int:
         print(f"{doc.id}：\\cite 命令 {total} 处，已有主张覆盖 {len(matched)}（" +
               "，".join(cid for cid, _ in matched) + f"），新主张 {len(items)}", file=sys.stderr)
         return 0
-    claims = store.claims()[0]
+    claims = [c for c in store.claims()[0] if not c.get("retracted")]
     used = {q for c in claims for q in (c["anchor"].get("quote") or {}).values() if q}
     paras = set(args.para.split(",")) if args.para else None
     items = extract(rows_for(cfg, paper, args), args.lang, paper.manuscript / "numbers_ledger.md",
@@ -492,7 +571,7 @@ def do_refnote(cfg, paper, args, store) -> int:
     if not args.key:
         raise EvidenceError("refnote 需要 --key（list 除外）")
     if args.op in ("show", "init") and notes.read(args.key) is None:
-        claims = store.claims()[0]
+        claims = [c for c in store.claims()[0] if not c.get("retracted")]
         ids = [c["id"] for c in claims if args.key in ((c.get("anchor") or {}).get("cite") or [])]
         source = next((s for c in claims for s in c.get("sources") or [] if s.get("bib") == args.key), None)
         if source is None:
@@ -514,9 +593,40 @@ def do_refnote(cfg, paper, args, store) -> int:
     return emit(text + "\n", hint=f"可直接读取 {path}。")
 
 
-ACTIONS = {"list": do_list, "show": do_show, "para": do_para, "add": do_add, "import": do_add, "sign": do_sign,
-           "check": do_check, "crop": do_crop, "extract": do_extract, "sources": do_sources,
-           "refnote": do_refnote, "migrate": do_migrate}
+def do_xref_orphans(cfg, paper, args, store) -> int:
+    """反查目标文档里带 label 的节、表、图，按直接引用、父节覆盖、子节覆盖与真正孤立分类输出。"""
+    if not args.doc:
+        raise EvidenceError("xref-orphans 需要 --doc")
+    try:
+        target_id = paper.doc(args.doc).id
+        from_id = paper.doc(args.from_doc).id
+    except KeyError as exc:
+        raise EvidenceError(str(exc)) from None
+    result = find_orphans(store.read_doc(target_id), store.read_doc(from_id), store.claims()[0])
+    if args.json:
+        return emit(compact(result) + "\n")
+
+    def fmt(items: list[dict]) -> str:
+        return "".join(f"{o['label']}\t{o['kind']}\t{o['display']}\t{o['para']}\n" for o in items)
+
+    orphans, by_parent, by_children = result["orphans"], result["covered_by_parent"], result["covered_by_children"]
+    if by_parent or by_children:
+        blocks = [f"# {title}（{len(items)}）\n{fmt(items)}"
+                  for title, items in (("孤立", orphans), ("祖先节已指向", by_parent), ("全部子节已指向", by_children)) if items]
+        text = "\n".join(blocks)
+    else:
+        text = fmt(orphans)
+    code = emit(text)
+    if not code:
+        extra = (f"，祖先节覆盖 {len(by_parent)} 个" if by_parent else "") + (f"，子节覆盖 {len(by_children)} 个" if by_children else "")
+        print(f"{target_id}（来源 {from_id}）：共 {result['total']} 个带 label 的节/表/图，孤立 {result['orphan_count']} 个{extra}",
+              file=sys.stderr)
+    return code
+
+
+ACTIONS = {"list": do_list, "show": do_show, "para": do_para, "add": do_add, "import": do_add, "retract": do_retract,
+           "sign": do_sign, "check": do_check, "crop": do_crop, "extract": do_extract, "sources": do_sources,
+           "refnote": do_refnote, "migrate": do_migrate, "xref-orphans": do_xref_orphans}
 
 
 def do_data(paper, args, store):
@@ -544,7 +654,7 @@ def do_data(paper, args, store):
     if args.action == "data-list":
         doc = paper.doc(args.doc).id
         bindings = Bindings(store, store.read_rows(doc), doc)
-        entries = list(data_index(bindings, store.claims()[0], args.lang, args.para, args.status))
+        entries = list(data_index(bindings, [c for c in store.claims()[0] if not c.get("retracted")], args.lang, args.para, args.status))
         filters = dict(doc=doc, lang=args.lang, status=args.status)
         if args.para:
             out = paged(entries, para=args.para, **filters)

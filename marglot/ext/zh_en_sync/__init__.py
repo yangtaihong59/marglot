@@ -76,7 +76,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 ZH_EN_SYNC = Plugin(
-    name="zh-en-sync", display_name="中英同步", version="1", default=False, summary="中英同步检查：逐段同步状态、同步点与告警（zh_en_sync.py check --json）",
+    name="zh-en-sync", display_name="中英同步", category="中英同步", version="1", default=False, summary="中英同步检查：逐段同步状态、同步点与告警（zh_en_sync.py check --json）",
     setup=_setup, requires=("source-latex",),
     capabilities=("exec:python（运行 zh_en_sync.py check --json，只读；参与检查的双语稿默认使用随包脚本）",),
 )

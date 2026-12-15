@@ -15,7 +15,7 @@
     pass: ['通过', 'ok'], fail: ['未通过', 'bad'], confirm: ['作者确认', 'ok'], reject: ['作者存疑', 'bad'], revoke: ['撤销', 'muted'],
   };
   const GLYPH = { verified: '✓', 'awaiting-author': '◐', disputed: '!', 'author-rejected': '!', unverified: '○', stale: '⌀' };
-  const KIND_NAME = { excerpt: '原文摘录', image: '原图', data: '数据来源', 'figure-data': '图表数据', note: '说明' };
+  const KIND_NAME = { excerpt: '原文摘录', image: '原图', data: '数据来源', 'figure-data': '图表数据', note: '说明', xref: '内部引用' };
   // 筛选值：一个状态，或 problem（失效或失锚）。
   const FILTERS = [
     ['', '全部'], ['any', '有证据'], ['unverified', '未核实'], ['disputed', '有分歧'],
@@ -201,8 +201,9 @@
         win.rowEls().forEach(decorate);
         updateChip();
       },
-      // 返回 false：同处的批注高亮照常响应（点一下既打开证据也聚焦批注）。
+      // 返回 false：同处的批注高亮照常响应（点一下既打开证据也聚焦批注）；点交叉引用链接只跳目标，不顺带开证据窗。
       onClick(ev, t) {
+        if (t.closest('a.xref')) return false;
         const hit = t.closest('.ev-badge[data-claim], .ev-mark[data-claim], .ev-math[data-claim]');
         if (hit) {
           openClaim(hit.dataset.claim);
@@ -310,11 +311,14 @@
         const w = where(c);
         const cites = c.anchor.cite || [];
         const citeText = cites.length > 2 ? `${cites.slice(0, 2).join(', ')} 等 ${cites.length} 篇` : cites.join(', ');
+        const xrefs = Object.values(c.check.xref?.targets || {}).map((x) => (x.ok ? `→ ${x.display}` : '→ 目标缺失'));
+        const colTitle = cites.length ? cites.join(', ') : xrefs.join('，');
+        const colText = citeText || xrefs.join('，') || c.type_name;
         const srcs = c.sources || [];
         const local = srcs.filter((x) => x.pdf_status === 'local').length;
         return `<tr data-claim="${esc(c.id)}" tabindex="0"><td class="ev-col-st">${statusBadge(c)}</td><td class="ev-col-id">${esc(c.id)}</td>` +
           `<td class="ev-col-para" title="${esc(w.sub || w.sec)}">${esc(c.anchor.para)}</td>` +
-          `<td class="ev-col-cite" title="${esc(cites.join(', '))}">${esc(citeText || c.type_name)}</td>` +
+          `<td class="ev-col-cite" title="${esc(colTitle)}">${esc(colText)}</td>` +
           `<td class="num ev-col-pdf${local < srcs.length ? ' missing' : ''}" title="被引文献中有本地 PDF 的篇数">${srcs.length ? `${local}/${srcs.length}` : ''}</td>` +
           `<td class="ev-q">${esc(c.anchor.quote.zh || c.anchor.quote.en || '')}</td><td class="num ev-col-ai">${Object.keys(c.check.ai_latest || {}).length}</td></tr>`;
       };
@@ -409,8 +413,10 @@
           (use.column ? ` · ${esc(use.column)} · 第 ${use.part} 项` : '') + `</div>${nodeHtml(item.ref, item.rev)}</section>`;
       }
       const src = item.source || {};
-      const where = [src.bib, src.doi && `DOI ${src.doi}`, src.arxiv && `arXiv ${src.arxiv}`, src.page && `第 ${src.page} 页`, src.locator]
-        .filter(Boolean).map(esc).join(' · ');
+      const where = item.kind === 'xref'
+        ? esc([item.doc, item.label || item.para].filter(Boolean).join('#'))
+        : [src.bib, src.doi && `DOI ${src.doi}`, src.arxiv && `arXiv ${src.arxiv}`, src.page && `第 ${src.page} 页`, src.locator]
+          .filter(Boolean).map(esc).join(' · ');
       const pdf = src.pdf || (item.crop && item.crop.pdf);
       const pdfLink = pdf ? `<a class="link" target="_blank" rel="noopener" href="${fileUrl(claim, 'pdf', n)}${src.page ? '#page=' + src.page : ''}">打开 PDF${src.page ? ' 第 ' + src.page + ' 页' : ''}</a>` : '';
       let body = '';
@@ -426,6 +432,13 @@
           ((item.path || item.file) ? `<div><span class="ev-k">来源</span><code>${esc(item.path || item.file)}</code>${item.locator ? ' ' + esc(item.locator) : ''}</div>` : '') +
           (item.script ? `<div><span class="ev-k">脚本</span><code>${esc(item.script)}</code></div>` : '') +
           (item.extract ? `<div class="ev-quote"><span class="ev-k">摘录</span>${esc(item.extract)}</div>` : '');
+      } else if (item.kind === 'xref') {
+        const xr = claim.check.xref?.targets?.[String(n)];
+        const fallback = [item.doc, item.label || item.para].filter(Boolean).join('#');
+        const link = xr?.ok
+          ? `<button type="button" class="link ev-xref-link" data-xref-doc="${esc(xr.doc)}" data-xref-target="${esc(xr.anchor || xr.para)}">→ ${esc(xr.display)}</button>`
+          : `<span class="ev-xref-broken">→ ${esc(fallback)}</span><span class="ev-flag">${esc(xr?.reason || '引用目标不存在')}</span>`;
+        body = `<div class="ev-xref">${link}</div>${item.note ? `<div class="ev-note">${esc(item.note)}</div>` : ''}`;
       } else {
         body = `<div>${esc(item.text || item.notes || '')}</div>`;
       }
@@ -470,7 +483,7 @@
       host.setSub('');
       host.tools.innerHTML = `<strong class="ev-id win-current">${esc(claim.id)}</strong>` +
         '<button type="button" class="link" data-act="overview" aria-label="返回证据总览">← 总览</button>' +
-        `<span class="ev-decisions"><button type="button" class="btn small primary" data-act="confirm"${ck.data && (!ck.data.ok || ck.unanchored) ? ' disabled' : ''}>确认</button>` +
+        `<span class="ev-decisions"><button type="button" class="btn small primary" data-act="confirm"${(ck.data && (!ck.data.ok || ck.unanchored)) || (ck.xref && !ck.xref.ok) ? ' disabled' : ''}>确认</button>` +
         '<button type="button" class="btn small" data-act="reject">有问题…</button></span>';
       return `<div class="ev-claim-pane ev-pane"><div class="ev-head"><div class="ev-title"><span>${esc(claim.type_name)}</span>` +
         `<span class="ev-meta">${esc(claim.anchor.para)}</span><span class="ev-meta ev-hash" title="内容哈希 ${esc(ck.hash)}">${esc(ck.hash.slice(0, 12))}</span></div>` +
@@ -479,6 +492,7 @@
         `<section class="ev-claim">${claim.statement ? `<div class="ev-statement">${esc(claim.statement)}</div>` : ''}` +
         (ck.data?.ok && env.mode() !== 'phone' ? '<button class="link" data-act="locate">定位原文</button>' : '') +
         (ck.data?.reason ? `<div class="ev-note" role="alert">${esc(ck.data.reason)}</div>` : '') +
+        (ck.xref?.reason ? `<div class="ev-note" role="alert">${esc(ck.xref.reason)}</div>` : '') +
         quoteLine('zh', '中') + quoteLine('en', '英') +
         ((claim.anchor.cite || []).length ? `<div class="ev-line"><span class="ev-k">引用</span>${claim.anchor.cite.map(esc).join('，')}</div>` : '') +
         (claim.notes ? `<div class="ev-note">${esc(claim.notes)}</div>` : '') + '</section>' +
@@ -545,6 +559,11 @@
         else if (a === 'reject') rejectForm(true);
         return;
       }
+      const xref = t.closest('.ev-xref-link');
+      if (xref) {
+        env.showDoc(st.pid, xref.dataset.xrefDoc, xref.dataset.xrefTarget);
+        return;
+      }
       const g = t.closest('[data-group]');
       if (g) { ov.group = g.dataset.group; env.prefs.set('ev-overview', ov); draw(); return; }
       const row = t.closest('tr[data-claim]');
@@ -574,7 +593,7 @@
         const sameDoc = target.doc === st.doc && E && !E.error;
         st.doc = target.doc;
         st.claim = target.claim;
-        if (sameDoc && !E.byId.get(st.claim)?.check.data) draw(); else load();
+        if (sameDoc && !E.byId.get(st.claim)?.check.data && !E.byId.get(st.claim)?.check.xref) draw(); else load();
       },
       destroy: off,
     };

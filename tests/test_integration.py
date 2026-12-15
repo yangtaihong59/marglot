@@ -9,7 +9,7 @@ from marglot.server import create_app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-DEFAULT_OPTIONAL = {'builds', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory'}
+DEFAULT_OPTIONAL = {'builds', 'skeleton', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory'}
 
 
 def test_demo_config_and_review(tmp_path):

@@ -78,6 +78,6 @@ def _setup(ctx: PluginContext) -> None:
 
 
 FIGURES = Plugin(
-    name="figures", display_name="文档图片", version="2", summary="文档图片：PDF 图由浏览器里的 pdf.js 按显示宽度渲染（矢量清晰），PNG / JPG 原样显示",
+    name="figures", display_name="文档图片", category="稿件解析与渲染", version="2", summary="文档图片：PDF 图由浏览器里的 pdf.js 按显示宽度渲染（矢量清晰），PNG / JPG 原样显示",
     setup=_setup, requires=("source-latex",),
 )

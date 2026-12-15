@@ -113,6 +113,8 @@ def test_local_config_matches_default_preset():
 
 
 def test_installed_plugins_in_settings(demo_cfg, tmp_path, installed, monkeypatch):
+    from marglot.plugins import Plugin
+
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     url = "http://localhost:40211"
     api = "/api/plugins/settings"
@@ -121,18 +123,34 @@ def test_installed_plugins_in_settings(demo_cfg, tmp_path, installed, monkeypatc
         listing = client.post(api, json={}).json()
         hello = next(p for p in listing["plugins"] if p["name"] == "hello")
         assert hello["display_name"] == "hello"
-        assert hello["group"] == "external" and hello["summary"] and not hello["enabled"]
+        assert hello["source"] == "third-party" and hello["tier"] == "extension" and hello["category"] == "其他"
+        assert hello["summary"] and not hello["enabled"]
         assert "marglot_hello" not in sys.modules
         body = {"name": "hello", "enabled": True, "revision": listing["revision"]}
         assert client.post(api, json={**body, "name": "broken"}).status_code == 422
-        msg = client.post(api, json=body).json()["confirmation"]
-        assert "第三方" in msg and client.get("/api/x-hello").status_code == 404
-        result = client.post(api, json={**body, "confirmation": msg}).json()
+        # 无写目录/执行权限的第三方插件直接生效，不弹确认。
+        result = client.post(api, json=body).json()
+        assert "confirmation" not in result
         assert client.get("/api/x-hello").status_code == 200
         active = client.post(api, json={}).json()["plugins"]
-        assert next(p for p in active if p["name"] == "hello")["display_name"] == "hello"
-        assert client.post(api, json={"name": "hello", "enabled": False, "revision": result["revision"]}).is_success
+        active_hello = next(p for p in active if p["name"] == "hello")
+        assert active_hello["display_name"] == "hello" and active_hello["source"] == "third-party"
+        off = client.post(api, json={"name": "hello", "enabled": False, "revision": result["revision"]}).json()
         assert client.get("/api/x-hello").status_code == 404
+
+        # 带写入/执行权限的第三方插件必须经服务端 confirmation 校验。
+        import importlib.metadata
+
+        priv = Plugin("hello-priv", "1", "带权限第三方", lambda ctx: None, default=False,
+                      capabilities=("write:/tmp/hello-out", "exec:echo"))
+        monkeypatch.setattr(importlib.metadata, "entry_points", lambda group=None: [EntryPoint("hello-priv", "fake:priv", ENTRY_GROUP)])
+        monkeypatch.setattr(EntryPoint, "load", lambda ep: priv)
+        body2 = {"changes": {"hello-priv": True}, "revision": off["revision"]}
+        msg = client.post(api, json=body2).json()["confirmation"]
+        assert "第三方" in msg and "写入 /tmp/hello-out" in msg and "执行命令 echo" in msg
+        assert "enabled" not in client.post(api, json={**body2, "confirmation": True}).json()
+        ok = client.post(api, json={**body2, "confirmation": msg}).json()
+        assert "hello-priv" in ok["enabled"]
 
 
 def test_cli_validates_third_party_routes_before_saving(demo_cfg, tmp_path, installed, monkeypatch, capsys):
@@ -141,9 +159,9 @@ def test_cli_validates_third_party_routes_before_saving(demo_cfg, tmp_path, inst
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     args = ["plugins", "--config", str(demo_cfg.path), "--state-dir", str(tmp_path / "s")]
-    assert cli.main([*args, "list"]) == 0
+    assert cli.main([*args, "list", "--json"]) == 0
     entries = json.loads(capsys.readouterr().out)["plugins"]
-    assert any(p["name"] == "hello" and not p["enabled"] for p in entries)
+    assert any(p["name"] == "hello" and not p["enabled"] and p["source"] == "third-party" and p["category"] == "其他" for p in entries)
     assert "marglot_hello" not in sys.modules
 
     def bad_routes(app, services):

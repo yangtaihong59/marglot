@@ -169,7 +169,7 @@ def test_fresh_paper_without_plugins_section(tmp_path, monkeypatch, bilingual):
     if bilingual:
         (repo / "marglot.toml").write_text('repo = "."\n')
     cfg = config.load(repo=repo)
-    expected = ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory")
+    expected = ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory")
     assert PRESETS["default"] == expected
     original = tools.run
 

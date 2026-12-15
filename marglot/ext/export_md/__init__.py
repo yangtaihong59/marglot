@@ -161,7 +161,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 EXPORT_MD = Plugin(
-    name="export-md", display_name="批注导出", version="1", summary="命令行导出批注（JSON + Markdown）、批量回复与重复批注合并",
+    name="export-md", display_name="批注导出", category="编译与导出", version="1", summary="命令行导出批注（JSON + Markdown）、批量回复与重复批注合并",
     setup=_setup,
     capabilities=("write:<论文>/paper-session/review/exports/（或 --out 指定目录）",
                   "write:批注库（reply 写回状态与回复；dedupe --apply --yes 合并前先备份）"),

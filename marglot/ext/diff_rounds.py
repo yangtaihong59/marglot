@@ -406,7 +406,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 DIFF_ROUNDS = Plugin(
-    name="diff-rounds", display_name="轮次对比", version="1", summary="对比基准与本轮修改：逐段新增/修改/删除标记、行内 diff、基准选择",
+    name="diff-rounds", display_name="轮次对比", category="批注与协作轮次", version="1", summary="对比基准与本轮修改：逐段新增/修改/删除标记、行内 diff、基准选择",
     setup=_setup, requires=("source-latex", "render-latex"),
     capabilities=("read:git 历史中的稿件（经核心的 git 读取）", "write:状态目录中的基准对比缓存"),
 )

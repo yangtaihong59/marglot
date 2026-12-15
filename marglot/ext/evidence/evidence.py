@@ -31,7 +31,7 @@ from pathlib import Path
 SCHEMA = "paper_review.claim.v1"
 TYPES = ("literature", "data", "figure", "other")
 TYPE_NAMES = {"literature": "文献主张", "data": "数据", "figure": "图表", "other": "其他"}
-EVIDENCE_KINDS = ("excerpt", "image", "data", "figure-data", "note")
+EVIDENCE_KINDS = ("excerpt", "image", "data", "figure-data", "note", "xref")
 VERDICTS = {
     "ai": ("support", "partial", "refute", "unknown"),
     "tool": ("pass", "fail"),
@@ -44,6 +44,7 @@ STATUS_NAMES = {
     "awaiting-author": "待作者确认",
     "verified": "已核实",
     "author-rejected": "作者存疑",
+    "retracted": "已撤回",
 }
 CLAIM_ID = re.compile(r"^c\d{4,}$")
 HASH_EXCLUDE = {"notes", "created", "updated", "doc", "id", "schema"}
@@ -332,10 +333,60 @@ def cite_commands(fragment: str) -> tuple[str, list[tuple[int, int, list[str]]],
     return parser.text, [(s, e, k) for s, e, k, _, _ in out], parser.cells
 
 
+_TEX_UNWRAP = re.compile(r"\\(?:textsuperscript|emph|textbf)\{([^{}]*)\}")
+_TEX_REF = re.compile(r"\\(?:eq|auto|c|C|page|name|v|sub)?ref\*?\{[^}]*\}")
+_TEX_CITE = re.compile(r"\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{[^}]*\}")
+_TEX_CHARS = (("---", "—"), ("--", "–"), (r"\%", "%"), (r"\,", " "), ("~", " "))
+_W_REF, _W_CITE = "\x01", "\x02"
+
+
+def has_tex_backslash(text: str) -> bool:
+    """除 $...$ 数学式外，引文是否仍含反斜杠（似为未渲染的 TeX 源码）。"""
+    return "\\" in LAYOUT_PROTECT.sub("", text or "")
+
+
+def _normalize_tex_quote(quote: str) -> str:
+    """把引文里的常见 TeX 写法规范化为渲染文字，\\ref/\\eqref/\\cite* 换成通配标记（数学式 $...$ 原样保留）。"""
+    maths: list[str] = []
+
+    def stash(m: re.Match) -> str:
+        maths.append(m.group(0))
+        return f"\x03{len(maths) - 1}\x03"
+
+    s = LAYOUT_PROTECT.sub(stash, quote)
+    while (nxt := _TEX_UNWRAP.sub(r"\1", s)) != s:
+        s = nxt
+    for old, new in _TEX_CHARS:
+        s = s.replace(old, new)
+    s = _TEX_REF.sub(_W_REF, s)
+    s = _TEX_CITE.sub(_W_CITE, s)
+    return re.sub(r"\x03(\d+)\x03", lambda m: maths[int(m[1])], s)
+
+
 def find_quote(text: str, quote: str) -> bool:
-    """引文是否在段落文字中：两边都去掉版面编号与空白后比对（引文与段落只差引用编号、表号图号节号时仍算锚定）。"""
-    needle = quote_key(quote or "")
-    return bool(needle) and needle in quote_key(text)
+    """引文是否在段落文字中：两边都去掉版面编号与空白后比对；未命中时再做常见 TeX→渲染文字规范化与通配比对。"""
+    if not quote:
+        return False
+    hay_key = quote_key(text)
+    needle = quote_key(quote)
+    if needle and needle.strip("#") and needle in hay_key:
+        return True
+    norm = _normalize_tex_quote(quote)
+    if _W_REF not in norm and _W_CITE not in norm:
+        norm_key = quote_key(norm)
+        return bool(norm_key) and norm_key in hay_key
+    parts = re.split(f"([{_W_REF}{_W_CITE}])", layout_free(norm))
+    if not any(re.sub(r"\s+", "", p) for p in parts if p not in (_W_REF, _W_CITE)):
+        return False
+    pat = []
+    for part in parts:
+        if part == _W_REF:
+            pat.append(r"\s*\S{1,16}?\s*")
+        elif part == _W_CITE:
+            pat.append(r"\s*\S{0,16}?\s*")
+        elif chars := re.sub(r"\s+", "", part):
+            pat.append(r"\s*".join(re.escape(ch) for ch in chars))
+    return bool(re.search("".join(pat), layout_free(text)))
 
 
 def para_texts(rows: list[dict]) -> dict[str, dict[str, str]]:
@@ -358,9 +409,10 @@ def para_texts(rows: list[dict]) -> dict[str, dict[str, str]]:
 class EvidenceStore:
     """一篇论文的证据库。root = <论文>/evidence；media = <论文>/paper-session/evidence；pdf_base = 论文目录（只读）。"""
 
-    def __init__(self, paper_dir: Path, pdf_base: Path | None = None, *, paper_id=None, read_rows=None):
+    def __init__(self, paper_dir: Path, pdf_base: Path | None = None, *, paper_id=None, read_rows=None, read_doc=None):
         self.paper_id = paper_id or paper_dir.name
         self.read_rows = read_rows
+        self.read_doc = read_doc
         self.paper_dir = paper_dir.resolve()
         self.root = self.paper_dir / "evidence"
         self.claims_dir = self.root / "claims"
@@ -416,24 +468,43 @@ class EvidenceStore:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
-    def save_claims(self, claims: list[dict], by: str = "") -> list[str]:
-        """新增（无 id）或覆盖（有 id）主张；先全部校验再写。返回 id 列表。"""
+    def save_claims(self, claims: list[dict], by: str = "", *, expected_hashes: dict[str, str | None] | None = None,
+                    require_hash: bool = False) -> list[str]:
+        """新增（无 id）或更新（有 id）主张；先全部校验再写。返回 id 列表。"""
         with self.locked():
-            return self.save_locked(claims, by)
+            return self.save_locked(claims, by, expected_hashes=expected_hashes, require_hash=require_hash)
 
-    def save_locked(self, claims, by):
+    def save_locked(self, claims, by, *, expected_hashes=None, require_hash=False):
         self.claims_dir.mkdir(parents=True, exist_ok=True)
         existing = [int(p.stem[1:]) for p in self.claims_dir.glob("c*.json") if CLAIM_ID.match(p.stem)]
         next_no = max(existing, default=0) + 1
+        seen_ids: set[str] = set()
         prepared = []
         for claim in claims:
             claim = dict(claim)
+            item_hash = claim.pop("hash", None)
             claim.setdefault("schema", SCHEMA)
             if not claim.get("id"):
                 claim["id"] = f"c{next_no:04d}"
                 next_no += 1
                 claim.setdefault("created", {"by": by, "at": now()})
             else:
+                cid = claim["id"]
+                if cid in seen_ids:
+                    raise EvidenceError(f"同一批中重复出现主张 {cid}")
+                seen_ids.add(cid)
+                if require_hash:
+                    prev = self.claim(cid)
+                    if prev.get("retracted"):
+                        raise EvidenceError(f"{cid} 已撤回，不能更新")
+                    expected = expected_hashes.get(cid) if expected_hashes is not None else item_hash
+                    if not expected:
+                        raise EvidenceError(f"更新主张 {cid} 需要当前哈希（--hash 或条目中的 hash）")
+                    cur = content_hash(prev)
+                    if expected != cur:
+                        raise EvidenceError(f"{cid} 的哈希不符（当前 {cur[:12]}，提供 {str(expected)[:12]}）：请先重新读取主张")
+                    if "created" in prev:
+                        claim.setdefault("created", prev["created"])
                 claim["updated"] = {"by": by, "at": now()}
             validate_claim(claim)
             self.check_paths(claim)
@@ -443,14 +514,36 @@ class EvidenceStore:
                          json.dumps(claim, ensure_ascii=False, indent=2) + "\n")
         return [c["id"] for c in prepared]
 
+    def retract(self, cid: str, expected_hash: str, reason: str, by: str) -> dict:
+        """软删除主张：保留文件与历史，记录 retracted 时间、理由与署名。"""
+        if not (reason or "").strip():
+            raise EvidenceError("retract 需要 --reason")
+        if not (by or "").strip():
+            raise EvidenceError("retract 需要 --by")
+        with self.locked():
+            claim = self.claim(cid)
+            if claim.get("retracted"):
+                raise EvidenceError(f"{cid} 已撤回")
+            cur = content_hash(claim)
+            if expected_hash != cur:
+                raise EvidenceError(f"{cid} 的哈希不符（当前 {cur[:12]}，提供 {str(expected_hash)[:12]}）：请先重新读取主张")
+            at = now()
+            claim["retracted"] = {"at": at, "reason": reason.strip(), "by": by.strip()}
+            claim["updated"] = {"by": by.strip(), "at": at}
+            atomic_write(self.claims_dir / f"{cid}.json",
+                         json.dumps(claim, ensure_ascii=False, indent=2) + "\n")
+            return claim
+
     def append(self, records: list[dict]) -> list[dict]:
         """校验后追加核实记录（整批校验，任何一条不合法则不写）。hash 必须等于主张的当前哈希。"""
         from .bindings import Bindings, data_items
+        from .xref import XrefChecker, xref_items
 
         with self.locked():
             current: dict[str, str] = {}
             english: dict[str, str] = {}
             bindings = {}
+            xrefs = XrefChecker(self)
             checks = {}
             ready = []
             for rec in records:
@@ -458,6 +551,8 @@ class EvidenceStore:
                 cid = rec.get("claim", "")
                 if cid not in current:
                     claim = self.claim(cid)
+                    if claim.get("retracted"):
+                        raise EvidenceError(f"{cid} 已撤回，不能追加核实记录")
                     current[cid] = content_hash(claim)
                     english[cid] = en_hash(claim)
                     if data_items(claim):
@@ -465,6 +560,10 @@ class EvidenceStore:
                         if doc not in bindings:
                             bindings[doc] = Bindings(self, self.read_rows(doc) if self.read_rows else None, doc)
                         checks[cid] = bindings[doc].check(claim)
+                    if xref_items(claim) and self.read_doc:
+                        xcheck = xrefs.check(claim)
+                        if not xcheck["ok"]:
+                            checks[cid] = xcheck
                 kind = rec.get("kind")
                 if kind not in VERDICTS:
                     raise EvidenceError(f"kind 只能是 ai / tool / author：{kind}")
@@ -557,6 +656,10 @@ def validate_claim(claim: dict) -> None:
         raise EvidenceError("anchor.quote 至少要有 zh 或 en 之一")
     if not isinstance(anchor.get("cite", []), list):
         raise EvidenceError("anchor.cite 必须是列表")
+    if claim.get("retracted") is not None:
+        ret = claim["retracted"]
+        if not isinstance(ret, dict) or not all(isinstance(ret.get(k), str) and ret[k].strip() for k in ("at", "reason", "by")):
+            raise EvidenceError("retracted 必须包含非空的 at、reason、by")
     evidence = claim.get("evidence", [])
     if not isinstance(evidence, list):
         raise EvidenceError("evidence 必须是列表")
@@ -571,6 +674,21 @@ def validate_claim(claim: dict) -> None:
                 raise EvidenceError(f"证据 {n} 需要 ref、rev 和已绑定的 uses")
         if item["kind"] == "image" and not (item.get("file") and item.get("sha256")):
             raise EvidenceError(f"evidence[{n}]：图片必须有 file 与 sha256")
+        if item["kind"] == "xref":
+            doc = item.get("doc")
+            if not (isinstance(doc, str) and doc.strip()):
+                raise EvidenceError(f"evidence[{n}]：xref 必须有 doc")
+            label, para = item.get("label"), item.get("para")
+            has_label = isinstance(label, str) and bool(label.strip())
+            has_para = isinstance(para, str) and bool(para.strip())
+            if not (has_label or has_para):
+                raise EvidenceError(f"evidence[{n}]：xref 必须有 label 或 para")
+            if label is not None and not has_label:
+                raise EvidenceError(f"evidence[{n}]：xref.label 必须是非空字符串")
+            if para is not None and not has_para:
+                raise EvidenceError(f"evidence[{n}]：xref.para 必须是非空字符串")
+            if item.get("note") is not None and not isinstance(item["note"], str):
+                raise EvidenceError(f"evidence[{n}]：xref.note 必须是字符串")
 
 
 # ---------------------------------------------------------------------------
@@ -593,7 +711,9 @@ def summarize(claim: dict, records: list[dict], texts: dict[str, dict[str, str]]
     author_recs = sorted((r for r in valid if r.get("kind") == "author"), key=lambda r: r.get("at", ""))
     author = author_recs[-1] if author_recs and author_recs[-1].get("verdict") != "revoke" else None
     verdicts = {r["verdict"] for r in latest_by_model.values()}
-    if author and author["verdict"] == "reject":
+    if claim.get("retracted"):
+        status = "retracted"
+    elif author and author["verdict"] == "reject":
         status = "author-rejected"
     elif not latest_by_model:
         status = "stale" if stale else "unverified"
@@ -657,11 +777,16 @@ def select_claims(data, store, *, status=None, claim=None, para=None, unsigned_b
     return items
 
 
-def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = None, blind: bool = False) -> dict:
+def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = None, blind: bool = False,
+            include_retracted: bool = False) -> dict:
     from .bindings import Bindings, data_items
+    from .xref import XrefChecker, xref_items
 
     claims, errors = store.claims()
-    bindings = Bindings(store, rows, doc or "main")
+    doc_id = doc or "main"
+    bindings = Bindings(store, rows, doc_id)
+    seed = {doc_id: {"document": {"id": doc_id}, "rows": rows}} if rows is not None and store.read_doc is None else None
+    xrefs = XrefChecker(store, docs=seed)
     records = store.attestations()
     texts = para_texts(rows) if rows is not None else None
     out = []
@@ -669,20 +794,30 @@ def payload(store: EvidenceStore, rows: list[dict] | None, doc: str | None = Non
     for claim in claims:
         if doc and claim.get("doc", "main") != doc:
             continue
+        retracted = bool(claim.get("retracted"))
+        if retracted and not include_retracted:
+            continue
         info = summarize(claim, records, texts)
-        if data_items(claim):
-            check = bindings.check(claim)
-            info["data"] = check
-            if not check["ok"] or info["unanchored"]:
-                info.update(status="stale", status_name="无法校验" if check.get("unavailable") else "已失效",
-                            accepted=[], unanchored=info["unanchored"] or check.get("unanchored", False))
+        if not retracted:
+            if data_items(claim):
+                check = bindings.check(claim)
+                info["data"] = check
+                if not check["ok"] or info["unanchored"]:
+                    info.update(status="stale", status_name="无法校验" if check.get("unavailable") else "已失效",
+                                accepted=[], unanchored=info["unanchored"] or check.get("unanchored", False))
+            if xref_items(claim):
+                xcheck = xrefs.check(claim)
+                info["xref"] = xcheck
+                if not xcheck["ok"]:
+                    info.update(status="stale", status_name="引用目标不存在", accepted=[])
         if blind:
             info.update(ai=[], ai_latest={}, stale=[], tool=[], author=None, author_history=[],
-                        status="blind", status_name="盲审隐藏", en_changed=False,
-                        en_hint="英文未同步" if info["en_unsynced"] else "")
+                        status="retracted" if retracted else "blind",
+                        status_name="已撤回" if retracted else "盲审隐藏",
+                        en_changed=False, en_hint="英文未同步" if info["en_unsynced"] else "")
         else:
             counts[info["status"]] = counts.get(info["status"], 0) + 1
-        if info["unanchored"]:
+        if info["unanchored"] and not retracted:
             counts["unanchored"] = counts.get("unanchored", 0) + 1
         out.append({**claim, "doc": claim.get("doc", "main"), "type_name": TYPE_NAMES[claim["type"]], "check": info})
     return {"claims": out, "counts": counts, "errors": errors, "statuses": STATUS_NAMES,
@@ -714,12 +849,23 @@ def _loose(text: str) -> str:
     return re.sub(r"\s+", "", text).lower()
 
 
-def mechanical_checks(store: EvidenceStore, claim: dict, texts: dict | None = None) -> tuple[bool, list[str]]:
-    """摘录是否逐字出现在登记的 PDF（给了页码只查该页）；图片 sha256 是否一致；引文是否在段中。"""
+def mechanical_checks(store: EvidenceStore, claim: dict, texts: dict | None = None, *, xrefs=None) -> tuple[bool, list[str]]:
+    """摘录是否逐字出现在登记的 PDF（给了页码只查该页）；图片 sha256 是否一致；内部引用目标是否存在；引文是否在段中。"""
+    from .xref import XrefChecker, xref_items
+
     notes: list[str] = []
     ok = True
+    checker = xrefs or (XrefChecker(store) if xref_items(claim) else None)
     for n, item in enumerate(claim.get("evidence") or [], 1):
         src = item.get("source") or {}
+        if item["kind"] == "xref":
+            res = checker.resolve(item, claim.get("doc", "main"))
+            if res["ok"]:
+                notes.append(f"证据 {n}：内部引用 → {res['display']}")
+            else:
+                ok = False
+                notes.append(f"证据 {n}：{res['reason']}")
+            continue
         if item["kind"] == "excerpt" and src.get("pdf") and item.get("original"):
             try:
                 path = store.pdf_path(src["pdf"])
@@ -750,16 +896,25 @@ def mechanical_checks(store: EvidenceStore, claim: dict, texts: dict | None = No
                 ok = False
                 notes.append(f"证据 {n}：图片 sha256 与记录不一致")
     if texts is not None:
-        info = summarize(claim, [], texts)
-        primary = next(iter(primary_quote(claim)), "zh")
-        for lang, hit in info["anchors"].items():
-            if hit:
-                continue
-            if lang == primary:
-                ok = False
-                notes.append(f"{lang} 引文不在段落 {claim['anchor']['para']} 中")
-            else:  # 英文只作提示，不判不通过
-                notes.append(f"提示：{lang} 引文不在段落 {claim['anchor']['para']} 中（英文未同步，不影响结论）")
+        para_id = claim["anchor"]["para"]
+        if para_id not in texts:
+            ok = False
+            notes.append(f"段落 {para_id} 不在文档 {claim.get('doc', 'main')} 中")
+        else:
+            info = summarize(claim, [], texts)
+            primary = next(iter(primary_quote(claim)), "zh")
+            quotes = (claim.get("anchor") or {}).get("quote") or {}
+            for lang, hit in info["anchors"].items():
+                if hit:
+                    continue
+                msg = (f"{lang} 引文似为 TeX 源码，请按 `evidence para` 显示的文字写"
+                       if has_tex_backslash(quotes.get(lang) or "")
+                       else f"{lang} 引文不在段落 {para_id} 中")
+                if lang == primary:
+                    ok = False
+                    notes.append(msg)
+                else:  # 英文只作提示，不判不通过
+                    notes.append(f"提示：{msg}（英文未同步，不影响结论）")
     return ok, notes
 
 

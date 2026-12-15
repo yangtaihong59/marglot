@@ -95,9 +95,9 @@ pipx install "git+https://github.com/yangtaihong59/marglot.git"
 
 </details>
 
-Run `marglot init-config` in the paper repository to preview the `default` preset. Add `--write` to create `marglot.toml`. Omitting `enable` turns on [eight optional plugins](docs/plugins/index.md), including compilation, block editing, and evidence checks. Bilingual manuscripts use the bundled sync script automatically. For the basics, run `marglot init-config --preset minimal --write` or set `enable = []` under `[plugins]` in an existing file. For a guided tour, ask your AI assistant to follow [marglot-tutor](skills/marglot-tutor/SKILL.md).
+Run `marglot init-config` in the paper repository to preview the `default` preset. Add `--write` to create `marglot.toml`. Omitting `enable` turns on [nine official extension plugins](docs/plugins/index.md), including the argument skeleton, compilation, block editing, and evidence checks. Bilingual manuscripts use the bundled sync script automatically. For the basics, run `marglot init-config --preset minimal --write` or set `enable = []` under `[plugins]` in an existing file. For a guided tour, ask your AI assistant to follow [marglot-tutor](skills/marglot-tutor/SKILL.md).
 
-Open **设置 → 插件** or run `marglot plugins list`, then use `marglot plugins enable NAME` or `marglot plugins disable NAME`. Changes take effect immediately. Marglot saves overrides in your user configuration directory for each repository and configuration file. They take precedence over the main configuration. Run `marglot doctor` to find the file.
+Open **设置 → 插件** to browse, search, and toggle plugins across **官方 · 基础** (official base), **官方 · 扩展** (official extensions), and **第三方** (third-party) sections, or run `marglot plugins` and use `marglot plugins enable NAME` / `disable NAME`. In the web UI, toggles are staged as a draft with live dependency hints and applied automatically when you leave the plugin tab or close settings (preserving workspaces and scroll positions). Marglot saves overrides in your user configuration directory for each repository and configuration file. They take precedence over the main configuration. Run `marglot doctor` to find the file.
 
 **Check the manuscript and its build commands first.** Saving source edits writes to the original `.tex` file. If `paper-review.toml` declares a `build` command, Marglot runs it by default after saving.
 
@@ -189,7 +189,7 @@ On tablets, the bottom bar shows your reading progress. Use the two buttons on t
 
 On desktop, use the two split buttons to open a window to the right or below. Open ⋯ for window commands at the top and settings for this window below. In a document, this is where you choose what to display and filter. Click × to close the window. If you have unsaved edits to the source or the paper’s main argument, Marglot asks for confirmation before closing the window.
 
-The document footer shows word and character counts for the text and your selection. You can turn counts off in **设置 → 常规 → 文档显示**. With the [evidence plugin](docs/guide/mcp.md#data) enabled, click a linked number in the text or a table to inspect its source and see the recalculated value.
+The document footer shows word and character counts for the text and your selection. You can turn counts off in **设置 → 常规 → 文档显示**. With the [evidence plugin](docs/guide/mcp.md#data) enabled, click a linked number in the text or a table to inspect its source and see the recalculated value. Claims can also reference sections, tables, figures, or paragraphs across documents via [`kind="xref"`](docs/guide/mcp.md#xref) with click-to-jump cards, and `marglot evidence xref-orphans` finds labeled items not yet referenced.
 
 With ⋯ in focus, press Enter or Space to open the menu. Use ↑ and ↓ to move between items. Press Esc to close the menu and return focus to ⋯.
 

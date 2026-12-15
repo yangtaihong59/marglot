@@ -58,6 +58,6 @@ def _setup(ctx: PluginContext) -> None:
 
 
 INIT_DOCS = Plugin(
-    name="init-docs", display_name="文档清单", version="1", summary="生成文档清单 paper-review.toml（命令行写入；网页只显示文本）",
+    name="init-docs", display_name="文档清单", category="编译与导出", version="1", summary="生成文档清单 paper-review.toml（命令行写入；网页只显示文本）",
     setup=_setup, capabilities=("write:<论文>/paper-review.toml（仅命令行 --write）",),
 )

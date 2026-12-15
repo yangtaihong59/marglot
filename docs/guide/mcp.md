@@ -120,6 +120,10 @@ python -m marglot style add --paper P --scope paper --rev 0 --text "比较时先
 
 从 `evidence(action="list",paper=P,doc="main",blind=true,unsigned_by=M,json=true)` 的 paras 选段，传 para 后从 claims 选编号。回放 nextSteps，用相同的 doc 和 blind 按 claim 读原件。按原 PDF 核验并复查完整哈希再签。附录显式传 doc="supp"。来源预览不带 write 或 pdf_search。笔记按键只读取 `action="refnote",op="list",key=K`，默认 show 在缺篇时会写模板。
 
+- **带 `id` 即更新**：`evidence add --file claim.json --hash <当前哈希> --by S` 或在 `evidence import` 批量条目里同时写 `"id"` 与 `"hash"` 即为更新（不另设 `reanchor` 命令，更新锚点同样用带 `id` 的 `import`）。哈希不符或缺失则整批拒绝；已签名主张若改动进哈希字段，旧签名沿用现有规则自动失效（`stale`）。
+- **段落归属与引文比对**：主张省略 `doc` 时仍默认 `main`；`import` 与 `check` 按条目自己的 `doc` 校验，锚点段落不在该文档时明确报“段落 P 不在文档 X 中”（`import` 整批拒绝）。引文比对前先规范化常见 TeX 写法（`\%`、`\,`、`~`、`--`、`---`、`\textsuperscript`/`\emph`/`\textbf` 取内容，`\ref`/`\eqref`/`\cite*` 作短串通配）；仍未命中且含反斜杠时提示按 `evidence para` 显示的文字写。`import` 的引文预检警告按条目自己的 `doc` 判定，不阻止写入，并在最终输出中汇总列出。
+- **撤回主张**：`marglot evidence retract --paper P --claim C --hash H --reason R --by S`（MCP：`evidence(action="retract", paper=P, claim=C, hash=H, reason=R, by=S)`）作软删除，保留主张文件与核实历史，在主张上记录 `retracted`（`at`、`reason`、`by`）。`list`、`check` 与网页默认隐藏已撤回主张，用 `list --status retracted` 查看；`xref-orphans` 不计已撤回主张。
+
 ### 正文与表格的数据来源 {#data}
 
 启用 `evidence` 和 `evidence-ui` 后，用 `python -m marglot evidence 动作 --paper demo` 或 `evidence(action="动作",paper="demo")`。论文内的 `evidence/data/ID.json` 保存节点，`claims/` 保存用法。无需改 TeX。数据文件和代码仓库在外部，本机 `$XDG_CONFIG_HOME/marglot/roots.toml`（默认 `~/.config/marglot/roots.toml`）按论文 ID 配置，例如
@@ -150,6 +154,60 @@ code = "/path/to/code"
 - 文件可用 `producer` 指向 `kind=run` 的节点。登记 `root`、`dir`、上游 `inputs` 和 `steps`。每步写 `repo` 别名、完整 `commit`、相对 `script`、`sha256` 与 `argv`。可用 `manifest` 的 `rel`（相对于数据根）与 `sha256` 固定运行清单。核对目录、清单、指定提交和脚本字节，不执行命令。换盘只改本机映射，随后重验。
 - 默认精确比较。浮点可预先声明 `atol` 和 `rtol`，绝对差上限为 `atol + rtol × abs(登记值)`。计数须精确。按稿件精度四舍五入，绑定可指定正数 `scale`，百分号默认乘 100（单位已是 % 时乘 1）。
 - 点文中数字或复合格看来源，展开查看选择器、口径和哈希。作者按用途确认、存疑或撤销。登记变化、文件不符、离线或定位冲突会阻止旧确认生效。重读并人工核对后再更新。工具通过只说明所列层级一致，预览值（`scope.stage=preview`）、未登记和断链须在发布前处理。
+
+### 内部引用 {#xref}
+
+正文精简“见第 X 节”“见补充材料表 SY”等跳转文字后，可用 `kind: "xref"` 证据把原句绑定到同一论文另一文档（如 `supp`）或本文档的 `\label`（节、表、图、公式等）或段落编号。主张 `type` 沿用现有的 `"other"`（或按主张性质选现有类型）。
+
+| 字段 | 要求 | 说明 |
+|---|---|---|
+| `kind` | 必填 | 固定为 `"xref"` |
+| `doc` | 必填 | 同一论文的文档 ID，如 `"main"`、`"supp"` |
+| `label` / `para` | 二选一（`label` 优先） | 目标 `\label` 名称（如 `"supp:tab-ood"`）或段落 ID |
+| `note` | 可选 | 补充说明 |
+
+可直接用 `marglot evidence import --paper P --file xrefs.json --by S` 批量导入 JSON 数组，例如 `xrefs.json`：
+
+```json
+[
+  {
+    "type": "other",
+    "doc": "main",
+    "anchor": {
+      "para": "exp-05",
+      "quote": {
+        "zh": "在分布外故障工况下，该方法仍保持最低位置误差。"
+      }
+    },
+    "statement": "分布外故障工况的完整对比结果见补充材料表",
+    "evidence": [
+      {
+        "kind": "xref",
+        "doc": "supp",
+        "label": "supp:tab-ood"
+      }
+    ]
+  }
+]
+```
+
+- **动态编号与机械检查**：显示编号（如“补充材料表 S3”“第 IV-B 节”）每次按目标文档的当前解析结果动态生成，不写死在主张文件里，增删图表或章节后随构建自动更新。`evidence check` 与网页状态都会检查目标文档与 `label` / `para` 是否存在，缺失时标为“引用目标不存在”。
+- **网页跳转**：证据卡片将内部引用显示为 `→ 补充材料表 S3` 等可点项，点击后在 Marglot 内打开或聚焦目标文档并跳到对应段落。
+- **孤立标签反查**：用 `marglot evidence xref-orphans --paper P --doc supp [--from main] [--json]`（MCP：`evidence(action="xref-orphans", paper=P, doc="supp", from_doc="main", json=true)`）检查目标文档里带 `\label` 的节、表、图（不计已撤回主张）。结果按三类分开列出（文本输出与 `--json` 均分列，`orphan_count` 只数真正孤立）：
+  - `orphans`：真正孤立；
+  - `covered_by_parent`：祖先节已被 `\ref` 或 `xref` 指向（节内的表、图按所在节处理，所在节被指向即归入此类）；
+  - `covered_by_children`：全部子节均已被指向。
+
+```json
+{
+  "doc": "supp", "from": "main", "total": 10,
+  "referenced": {"ref": 2, "xref": 1, "both": 0},
+  "orphan_count": 2,
+  "orphans": [{"label": "supp:sec-alone", "kind": "section", "display": "第 S3 节", "para": "s-o-head"}],
+  "covered_by_parent": [{"label": "supp:tab-in-parent", "kind": "table", "display": "表 S1", "para": "s-p-tab", "by": "supp:sec-parent"}],
+  "covered_by_children": [{"label": "supp:sec-children", "kind": "section", "display": "第 S2 节", "para": "s-c-head"}]
+}
+```
 
 ## 遥控页面 {#ui}
 

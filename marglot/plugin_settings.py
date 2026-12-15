@@ -9,7 +9,18 @@ import os
 import tempfile
 from pathlib import Path
 
-from .plugins import ENTRY_GROUP, NAME_RE, PluginError, entry_point_plugins, resolve_order
+from .plugins import (
+    CATEGORIES,
+    DEFAULT_CATEGORY,
+    ENTRY_GROUP,
+    NAME_RE,
+    PluginError,
+    entry_point_plugins,
+    plugin_category,
+    plugin_source,
+    plugin_tier,
+    resolve_order,
+)
 
 
 def settings_path(cfg) -> Path:
@@ -54,17 +65,16 @@ def catalog(host) -> list[dict]:
     """未启用的第三方插件只读发行包元数据，打开设置不执行其 Python 代码。"""
     from importlib.metadata import entry_points
 
-    from .builtin import BUILTIN
-
-    builtin = {p.name for p in BUILTIN}
     fixed = {p.name for p in host.available if p.essential} | set(host.hook_owners("store.open"))
     rows = []
     for p in host.available:
-        group = "base" if p.default else "optional"
-        rows.append({"name": p.name, "display_name": p.display_name or p.name,
-                     "summary": p.summary, "requires": list(p.requires),
-                     "enabled": p.name in host.enabled, "fixed": p.name in fixed,
-                     "group": group if p.name in builtin else "external"})
+        source = plugin_source(p)
+        rows.append({
+            "name": p.name, "display_name": p.display_name or p.name,
+            "summary": p.summary, "requires": list(p.requires),
+            "enabled": p.name in host.enabled, "fixed": p.name in fixed,
+            "source": source, "tier": plugin_tier(p, source), "category": plugin_category(p),
+        })
     known = {p.name for p in host.available}
     for ep in sorted(entry_points(group=ENTRY_GROUP), key=lambda e: e.name):
         if ep.name in known or not NAME_RE.fullmatch(ep.name):
@@ -72,10 +82,124 @@ def catalog(host) -> list[dict]:
         known.add(ep.name)
         dist = getattr(ep, "dist", None)
         summary = dist.metadata.get("Summary") if dist else None
-        rows.append({"name": ep.name, "display_name": ep.name,
-                     "summary": summary or "本机已安装的第三方插件，开启前会检查依赖和权限。",
-                     "requires": [], "enabled": False, "fixed": False, "group": "external"})
+        rows.append({
+            "name": ep.name, "display_name": ep.name,
+            "summary": summary or "本机已安装的第三方插件，开启前会检查依赖和权限。",
+            "requires": [], "enabled": False, "fixed": False,
+            "source": "third-party", "tier": "extension", "category": DEFAULT_CATEGORY,
+        })
     return rows
+
+
+def sort_key(item: dict) -> tuple[int, int, int, str]:
+    """按 来源（官方 → 第三方）→ 层级（基础 → 扩展）→ 分类（CATEGORIES 顺序，其他在末）排序。"""
+    source_rank = 0 if item.get("source") == "official" else 1
+    tier_rank = 0 if item.get("tier") == "base" else 1
+    cat = item.get("category") or DEFAULT_CATEGORY
+    if cat in CATEGORIES:
+        cat_rank = (0, CATEGORIES.index(cat), "")
+    elif cat == DEFAULT_CATEGORY:
+        cat_rank = (2, 0, cat)
+    else:
+        cat_rank = (1, 0, cat)
+    return (source_rank, tier_rank, cat_rank[0], cat_rank[1], cat_rank[2], item.get("name", ""))
+
+
+def _transitive_requires(available: dict, name: str) -> set[str]:
+    seen: set[str] = set()
+    stack = list(available[name].requires)
+    while stack:
+        dep = stack.pop()
+        if dep not in seen and dep in available:
+            seen.add(dep)
+            stack.extend(available[dep].requires)
+    return seen
+
+
+def plan_batch(host, requested: dict[str, bool]) -> dict:
+    """批量预检插件开关：按操作顺序计算传递依赖与联动项，不调用 setup 也不写文件。
+
+    安全语义：官方插件一律无需确认；仅当新开启第三方插件且它声明了写目录或执行外部命令的权限时，
+    汇总列出所有这类插件和权限并要求服务端 confirmation 校验。
+    """
+    if not isinstance(requested, dict):
+        raise PluginError("changes 必须是插件名到布尔值的映射")
+    available = {p.name: p for p in host.available}
+    active = set(host.enabled)
+    state = {name: (name in active) for name in available}
+    fixed = {p.name for p in host.available if p.essential} | set(host.hook_owners("store.open"))
+
+    for name, enabled in requested.items():
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name) or type(enabled) is not bool:
+            raise PluginError("请指定插件名和布尔开关")
+        if enabled:
+            def include(key: str) -> None:
+                if key not in available:
+                    available[key] = entry_point_plugins([key])[0]
+                    state[key] = False
+                if state.get(key):
+                    return
+                state[key] = True
+                for dep in available[key].requires:
+                    include(dep)
+
+            include(name)
+        else:
+            if name not in available:
+                raise PluginError(f"没有已加载的插件 {name}")
+            if not state.get(name):
+                continue
+            off = {name}
+            # 反复传播关闭所有依赖已关闭插件的项，直至收敛。
+            changed = True
+            while changed:
+                changed = False
+                for key, plugin in available.items():
+                    if state.get(key) and key not in off and any(dep in off for dep in plugin.requires):
+                        off.add(key)
+                        changed = True
+            for key in off:
+                state[key] = False
+
+    changes = {name: on for name, on in state.items() if on != (name in active)}
+    for key, on in changes.items():
+        if not on and key in fixed:
+            raise PluginError(f"{key} 是服务必需插件，不能关闭")
+    final_enabled = [name for name, on in state.items() if on]
+    resolve_order(tuple(available.values()), final_enabled)
+
+    # 计算联动项：不在用户显式意图中的变化，找出引发它的直接/传递触发者。
+    explicit_on = [k for k, on in changes.items() if on and requested.get(k) is True]
+    explicit_off = [k for k, on in changes.items() if not on and requested.get(k) is False]
+    linked: dict[str, dict] = {}
+    for key, on in changes.items():
+        if requested.get(key) is on:
+            continue
+        if on:
+            by = [src for src in explicit_on if key in _transitive_requires(available, src)]
+        else:
+            reqs = _transitive_requires(available, key)
+            by = [src for src in explicit_off if src in reqs]
+        if by:
+            linked[key] = {"enabled": on, "by": by}
+
+    # 汇总确认：仅针对新开启且声明了写目录或执行外部命令的第三方插件。
+    confirm_lines: list[str] = []
+    for key, on in changes.items():
+        if not on:
+            continue
+        p = available[key]
+        if plugin_source(p) == "official":
+            continue
+        privileged = [cap for cap in p.capabilities if not cap.startswith("read:")]
+        if not privileged:
+            continue
+        label = p.display_name or p.name
+        confirm_lines.append(f"- {label}（{key}，第三方插件）：{p.summary}")
+        for cap in privileged:
+            confirm_lines.append("  · " + cap.replace("exec:", "执行命令 ").replace("write:", "写入 "))
+    message = ("即将开启以下带写入或执行权限的第三方插件（将在服务进程中运行本机代码）：\n" + "\n".join(confirm_lines)) if confirm_lines else ""
+    return {"changes": changes, "linked": linked, "message": message, "confirm": bool(confirm_lines)}
 
 
 def plan(host, name: str, enabled: bool) -> dict:

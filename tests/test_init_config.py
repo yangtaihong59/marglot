@@ -32,7 +32,7 @@ def test_preset_contents_and_enabled_plugins(preset, tmp_path, capsys, monkeypat
 
     assert cli.main(["init-config", "--preset", preset, "--write"]) == 0
     capsys.readouterr()
-    assert cli.main(["plugins"]) == 0
+    assert cli.main(["plugins", "--json"]) == 0
     enabled = set(json.loads(capsys.readouterr().out)["enabled"])
     assert enabled == {p.name for p in BUILTIN if p.default} | set(PRESETS[preset])
 

@@ -132,7 +132,7 @@ class Bindings:
 
     def bind(self, spec, lang, cid=None, old_hash=None):
         """一条主张对应一个数字或同一格的几个分量。"""
-        existing = self.graph.store.claims()[0]
+        existing = [c for c in self.graph.store.claims()[0] if not c.get("retracted")]
         taken = {u["id"] for c in existing if c["id"] != cid for item in data_items(c) for u in item["uses"]}
         if cid:
             prev = self.graph.store.claim(cid)

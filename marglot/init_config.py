@@ -2,7 +2,7 @@
 
 """``marglot init-config``：在论文仓库根生成 ``marglot.toml``，按预设写好插件开关。
 
-预设名单在组合根 ``marglot.builtin.PRESETS``（default 启用八个可选插件，minimal 仅保留基础插件）。生成的文件列出
+预设名单在组合根 ``marglot.builtin.PRESETS``（default 启用九个可选插件，minimal 仅保留基础插件）。生成的文件列出
 全部可选插件及其说明与外部能力（写哪些文件、执行哪些命令），开或关只需改 ``enable`` 一行。
 网页和 CLI 的逐项覆盖优先于主配置，生成主配置不会清除这些选择。配置文件的查找顺序见 ``config.load``。"""
 
@@ -24,7 +24,7 @@ def add_init_config(sub, add_common) -> None:
     init = sub.add_parser("init-config", help=f"在论文仓库根生成 {LOCAL_CONFIG}：按预设写好插件开关（不加 --write 只打印）")
     add_common(init)
     init.add_argument("--preset", default="default", type=_preset_name, choices=tuple(PRESETS),
-                      help="default：启用八个可选插件（默认），minimal：仅保留基础插件")
+                      help="default：启用九个可选插件（默认），minimal：仅保留基础插件")
     init.add_argument("--write", action="store_true", help=f"写入仓库根的 {LOCAL_CONFIG}（已存在时拒绝）")
 
 

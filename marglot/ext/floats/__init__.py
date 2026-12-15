@@ -38,6 +38,6 @@ def _setup(ctx: PluginContext) -> None:
 
 
 FLOATS = Plugin(
-    name="floats", display_name="图表位置", version="1", summary="图表浮动体按段落逻辑位置显示（可在设置里切回 LaTeX 源码位置）",
+    name="floats", display_name="图表位置", category="稿件解析与渲染", version="1", summary="图表浮动体按段落逻辑位置显示（可在设置里切回 LaTeX 源码位置）",
     setup=_setup, requires=("source-latex",),
 )

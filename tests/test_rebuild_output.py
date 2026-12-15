@@ -93,10 +93,11 @@ def test_failures_and_single_emit(project, capsys, monkeypatch):
 def test_plugin_catalog(project, capsys):
     cfg, state, _ = project
     box = mcp.Toolbox(cfg, state_dir=state)
-    assert cli.main(["plugins", "--config", str(cfg)]) == 0
+    assert cli.main(["plugins", "--json", "--config", str(cfg)]) == 0
     catalog = json.loads(capsys.readouterr().out)
     assert catalog["enabled"] == box.host.enabled
-    assert all(set(p) == {"name", "enabled", "commands"} for p in catalog["plugins"])
+    assert all(set(p) == {"name", "display_name", "enabled", "source", "tier", "category", "commands"} for p in catalog["plugins"])
     item = json.loads(box.call(**catalog["nextSteps"][0])["content"][0]["text"])
-    assert item == {**box.host.describe()[0], "tools": tools.declared().get(item["name"], [])}
+    expected = next(p for p in box.host.describe() if p["name"] == item["name"])
+    assert item == {**expected, "tools": tools.declared().get(item["name"], [])}
     assert cli.main(["plugins", "--config", str(cfg), "--id", "missing"]) == 2

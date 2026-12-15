@@ -23,6 +23,17 @@ from typing import Any, Callable, Iterable, Sequence
 
 ENTRY_GROUP = "marglot.plugins"  # 第三方插件的 entry points 组；只加载 [plugins] enable 里点名的
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+# 官方插件功能分类（按显示顺序）；第三方插件 category 可选，省略或空白归“其他”。
+CATEGORIES = (
+    "稿件解析与渲染",
+    "阅读与导航",
+    "批注与协作轮次",
+    "中英同步",
+    "写作质量",
+    "编译与导出",
+    "存储与访问",
+)
+DEFAULT_CATEGORY = "其他"
 # 资产路径：只允许 static/ 下的相对路径（由 StaticFiles 提供，受 CSP script-src 'self' 约束）。
 ASSET_RE = re.compile(r"^static/[A-Za-z0-9_./-]+\.(?:js|css)$")
 # 核心发出的事件（原型只接了 round.submitted；其余见 DESIGN-plugins.md 的事件表）；
@@ -71,6 +82,7 @@ class Plugin:
     #                                    只对宿主的内置清单生效：entry points 加载的第三方插件不能声明 essential。
 
     display_name: str = ""            # 设置中的中文短名，省略时显示插件标识。
+    category: str = ""                # 功能分类；官方插件必填（见 CATEGORIES），第三方可选，省略归“其他”。
 
     def __post_init__(self):
         if not NAME_RE.match(self.name):
@@ -78,6 +90,25 @@ class Plugin:
         for dep in self.requires:
             if not NAME_RE.match(dep):
                 raise PluginError(f"插件 {self.name} 的依赖名不合法：{dep!r}")
+        if not isinstance(self.category, str):
+            raise PluginError(f"插件 {self.name} 的分类必须是字符串：{self.category!r}")
+
+
+def plugin_source(plugin: Plugin) -> str:
+    """来源决定是否官方：仅 marglot.builtin.BUILTIN 中的实例为 official，第三方不能自称官方。"""
+    from .builtin import BUILTIN
+
+    return "official" if any(p is plugin for p in BUILTIN) else "third-party"
+
+
+def plugin_tier(plugin: Plugin, source: str | None = None) -> str:
+    """官方插件按 default / essential 分为基础（base）和扩展（extension）；第三方统一为 extension。"""
+    src = plugin_source(plugin) if source is None else source
+    return "base" if src == "official" and (plugin.default or plugin.essential) else "extension"
+
+
+def plugin_category(plugin: Plugin) -> str:
+    return plugin.category.strip() or DEFAULT_CATEGORY
 
 
 @dataclass(frozen=True)
@@ -395,9 +426,17 @@ class PluginHost:
     def describe(self) -> list[dict]:
         on = set(self.enabled)
         defaults = set(enabled_names(self.available, None))
-        return [{"name": p.name, "version": p.version, "summary": p.summary, "enabled": p.name in on,
-                 "default": p.name in defaults, "requires": list(p.requires), "capabilities": list(p.capabilities),
-                 "hooks": sorted(h for h, fns in self._hooks.items() if any(o == p.name for o, _ in fns)),
-                 "commands": [c.name for c in self._commands.values() if c.plugin == p.name],
-                 "extra_tools": self.extra_tools.get(p.name, [])}
-                for p in self.available]
+        out = []
+        for p in self.available:
+            source = plugin_source(p)
+            out.append({
+                "name": p.name, "display_name": p.display_name or p.name,
+                "version": p.version, "summary": p.summary, "enabled": p.name in on,
+                "default": p.name in defaults, "source": source, "tier": plugin_tier(p, source),
+                "category": plugin_category(p),
+                "requires": list(p.requires), "capabilities": list(p.capabilities),
+                "hooks": sorted(h for h, fns in self._hooks.items() if any(o == p.name for o, _ in fns)),
+                "commands": [c.name for c in self._commands.values() if c.plugin == p.name],
+                "extra_tools": self.extra_tools.get(p.name, []),
+            })
+        return out

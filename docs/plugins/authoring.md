@@ -1,6 +1,12 @@
 # 插件作者指南
 
-这一页讲怎么给 Marglot 写插件：后端插件挂路由、命令、钩子和事件，前端插件往页面里加筛选、快捷键和界面。内置插件与第三方插件用的是同一套接口，读内置插件的源码（`marglot/ext/<插件>/`）是最好的参考；完整可运行的示例在 `examples/marglot-hello/`。
+这一页讲怎么给 Marglot 写第三方插件：后端插件挂路由、命令、钩子和事件，前端插件往页面里加筛选、快捷键和界面。
+
+**官方插件即示范。** Marglot 的 27 个官方插件（`marglot/ext/`）与第三方插件使用完全同一套 `Plugin` 接口、钩子、事件、服务与前端注册方式，没有私有特权。写新插件时，建议按形态先看这三个结构清晰的官方范例（完整可运行的独立打包示例另见 `examples/marglot-hello/`）：
+
+- **纯前端文档扩展** — `word-count`（后端声明见 `marglot/ext/ui.py`，前端见 `static/shell/ext/word-count.js`）：最小的前端扩展写法，通过 `Tiling.docExt` 接入阅读窗口，无需后端路由。
+- **纯后端事件插件** — `round-events`（`marglot/ext/round_events.py`）：不到 45 行，演示如何订阅核心事件 `round.submitted` 并声明 `write:` 目录权限。
+- **全栈功能插件** — `style-memory`（`marglot/ext/style_memory/` 与 `static/shell/apps/style-memory.js`）：完整示范 HTTP 路由、CLI / MCP 子命令、`mcp.instructions` 与 `cli.receipt` 钩子、以及独立平铺窗口应用 `Tiling.app`。
 
 ## 最小插件
 
@@ -24,11 +30,14 @@ PLUGIN = Plugin(name="hello", version="0.1", summary="示例", setup=setup, defa
 | `name` | 须匹配 `^[a-z][a-z0-9-]{0,39}$`。它同时是配置命名空间（`[plugins.hello]`）和前端插件名 |
 | `version`、`summary` | 版本与一句话说明，显示在 `/api/plugins` |
 | `display_name` | 可选的中文短名，显示在设置列表中。省略时使用 `name`。未加载的第三方插件先显示入口标识 |
+| `category` | 可选的功能分类字符串，用于在设置页“第三方”分区与 `marglot plugins` 中归组。第三方插件可省略（缺省归“其他”），也可填入自定义分类名或复用官方分类（如“写作质量”“阅读与导航”） |
 | `requires` | 依赖的插件名。被启用插件的依赖没有启用时，服务启动即报错，不会隐式拉起 |
-| `default` | 是否属于基础插件。可选插件由预设或 `enable` 决定。**第三方插件一律写 `False`** |
-| `capabilities` | 声明会写哪里、执行哪些外部命令；`exec:` 开头的项会被强制执行，见[外部命令](#run-tool) |
-| `essential` | 必须启用：在 `disable` 里关掉它时启动报错，访问守卫链的第一个守卫也只能来自这类插件。只有内置插件可以声明，经 entry points 加载的插件声明了会被拒绝 |
+| `default` | 是否属于官方基础插件。**第三方插件一律写 `False`**（第三方插件的层级统一为 `extension`） |
+| `capabilities` | 声明会写哪里、执行哪些外部命令；`exec:` 开头的项会被强制执行，见[外部命令](#run-tool)。声明了 `write:` 或 `exec:` 的第三方插件在网页应用前会触发汇总确认 |
+| `essential` | 必须启用：在 `disable` 里关掉它时启动报错，访问守卫链的第一个守卫也只能来自这类插件。只有官方插件可以声明，经 entry points 加载的插件声明了会被拒绝 |
 | `setup(ctx)` | 只做登记，不做 I/O |
+
+> “官方（`official`）”与“第三方（`third-party`）”**不由字段声明，而由来源决定**：只有登记在 `marglot.builtin.BUILTIN` 中的内置实例是官方插件，经 entry points 加载的插件一律为 `third-party`，不能自称官方。
 
 核心不按名字认插件：后端核心模块与前端壳的公共脚本只经钩子、事件与服务调用插件，唯一按名字列出内置插件的地方是组合根 `marglot/builtin.py`。`tests/test_boundaries.py` 检查核心不导入 `marglot.ext`、插件之间不互相导入、插件不导入核心的私有符号。
 

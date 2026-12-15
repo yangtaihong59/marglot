@@ -35,6 +35,6 @@ for _plugin in BUILTIN:
 
 # enable 未指定时采用 default。显式列表（包括 minimal 的空列表）只在基础插件之上添加所列插件。
 PRESETS = {
-    "default": ("builds", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory"),
+    "default": ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory"),
     "minimal": (),
 }

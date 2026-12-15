@@ -12,7 +12,7 @@ from marglot.plugins import Plugin
 from scripts.mcp_initial_cost import breakdown, measure
 
 
-@pytest.mark.parametrize("preset,groups,cap", [("minimal", 8, 11264), ("default", 10, 13312)])
+@pytest.mark.parametrize("preset,groups,cap", [("minimal", 7, 11264), ("default", 10, 13312)])
 def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     path = demo_cfg.repo / "marglot.toml"
@@ -23,7 +23,7 @@ def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     rows = breakdown(box)
     assert set(rows) == {"core", "personal", *box.host.enabled}
     assert tuple(map(sum, zip(*rows.values()))) == (i, size, total)
-    assert sum(map(len, box.groups.values())) == (75 if groups == 10 else 49)
+    assert sum(map(len, box.groups.values())) == (77 if groups == 10 else 39)
     monkeypatch.setattr(mcp.tools, "run", lambda *a, **k: pytest.fail("help 启动了子进程"))
     parser = cli.build_parser(box.cfg.extra["plugins"])
     for spec in box.specs:

@@ -95,9 +95,9 @@ pipx install "git+https://github.com/yangtaihong59/marglot.git"
 
 </details>
 
-在论文仓库根运行 `marglot init-config` 可预览 `default` 预设，加 `--write` 生成 `marglot.toml`。未指定 `enable` 时，默认开启[八个可选插件](docs/plugins/index.md)，包括编译、按块编辑和证据核验。双语稿自动用随包脚本检查同步。只需基础功能时，用 `marglot init-config --preset minimal --write` 新建配置，或把已有配置的 `[plugins]` 下的 `enable` 改为 `[]`。也可以让 AI 按 [marglot-tutor](skills/marglot-tutor/SKILL.md) 带你练习。
+在论文仓库根运行 `marglot init-config` 可预览 `default` 预设，加 `--write` 生成 `marglot.toml`。未指定 `enable` 时，默认开启[九个官方扩展插件](docs/plugins/index.md)，包括论证骨架、编译、按块编辑和证据核验。双语稿自动用随包脚本检查同步。只需基础功能时，用 `marglot init-config --preset minimal --write` 新建配置，或把已有配置的 `[plugins]` 下的 `enable` 改为 `[]`。也可以让 AI 按 [marglot-tutor](skills/marglot-tutor/SKILL.md) 带你练习。
 
-在「设置 → 插件」中切换开关，或用 `marglot plugins list` 查看，再用 `marglot plugins enable` 或 `disable` 加插件名调整。开关即时生效，按仓库和配置文件分别保存在用户配置目录，优先于主配置。用 `marglot doctor` 查看覆盖文件的位置。
+在「设置 → 插件」中按「官方 · 基础」「官方 · 扩展」「第三方」三个分区与 7 个功能分类浏览、搜索和切换插件，或用 `marglot plugins` 查看，再用 `marglot plugins enable` 或 `disable` 加插件名调整。网页端开关先写入草稿并即时标注依赖联动，离开插件页或关闭设置时自动一次性应用并刷新（保留工作区与阅读位置）；逐项覆盖按仓库和配置文件分别保存在用户配置目录，优先于主配置。用 `marglot doctor` 查看覆盖文件的位置。
 
 **请先核对稿件和编译命令。** 保存源码会直接写回原 `.tex` 文件。如果 `paper-review.toml` 声明了 `build`，保存后默认会执行相应命令重编 PDF。
 
@@ -189,7 +189,7 @@ pipx install --force .
 
 桌面平铺窗右上角有两个分栏按钮，可在右侧或下方新开窗口。点 ⋯ 打开菜单，上半部管理窗口，下半部调整本窗配置。正文的「显示」和「筛选」也在这里。点 × 关闭本窗。源码或主旨有未保存的修改时，关窗前会请你确认。
 
-阅读窗口底栏显示全文和选区的字数统计，可在「设置 → 常规 → 文档显示」中关闭。点击正文或表格中已绑定的数字，可用[证据插件](docs/guide/mcp.md#data)查看来源和复算结果。
+阅读窗口底栏显示全文和选区的字数统计，可在「设置 → 常规 → 文档显示」中关闭。点击正文或表格中已绑定的数字，可用[证据插件](docs/guide/mcp.md#data)查看来源和复算结果；也支持将主张绑定到同论文其他文档或本稿件的 `\label`/段落（[`kind="xref"` 内部引用](docs/guide/mcp.md#xref)），卡片点击直接跳转，并用 `marglot evidence xref-orphans` 反查未被指向的带标签节、表、图。
 
 用键盘操作时，焦点移到 ⋯ 后按 Enter 或空格打开菜单，按 ↑ 或 ↓ 选择，按 Esc 关闭菜单并回到 ⋯。
 

@@ -125,7 +125,7 @@ def _setup(ctx: PluginContext) -> None:
 
 
 PDF_VIEW = Plugin(
-    name="pdf-view", display_name="PDF 阅读器", version="2",
+    name="pdf-view", display_name="PDF 阅读器", category="阅读与导航", version="2",
     summary="PDF 阅读器（本地 pdf.js：可选中、搜索、缩放、目录与链接）与段落视图同步滚动、按句互相定位（SyncTeX）",
     setup=_setup, requires=("pages",),
 )

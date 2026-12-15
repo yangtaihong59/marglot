@@ -59,10 +59,12 @@ def _setup_store(ctx: PluginContext) -> None:
 
 
 ACCESS_LOOPBACK = Plugin(
-    name="access-loopback", display_name="访问控制", version="1", summary="访问控制：只接受回环/白名单 Host，写操作要求 X-Paper-Review 头（必须启用）",
+    name="access-loopback", display_name="访问控制", category="存储与访问", version="1",
+    summary="访问控制：只接受回环/白名单 Host，写操作要求 X-Paper-Review 头（必须启用）",
     setup=_setup_access, essential=True,
 )
 STORE_SQLITE = Plugin(
-    name="store-sqlite", display_name="批注存储", version="1", summary="批注库：SQLite（paper-session/review/annotations.sqlite，schema paper_review.annotations.v3）",
+    name="store-sqlite", display_name="批注存储", category="存储与访问", version="1",
+    summary="批注库：SQLite（paper-session/review/annotations.sqlite，schema paper_review.annotations.v3）",
     setup=_setup_store, capabilities=("write:<论文>/paper-session/review/annotations.sqlite",),
 )

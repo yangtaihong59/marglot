@@ -51,8 +51,8 @@ def demo_config(demo_cfg, tmp_path) -> Path:
 def test_tools_follow_command_registry(demo_config, tmp_path):
     box = mcp.Toolbox(demo_config, None, tmp_path / "state")
     names = [t["name"] for t in box.list()]
-    base = {"note", "round", "ui", "reads", "paper", "system", "skeleton", "brief"}
-    assert set(names) == base | {"evidence", "style"}
+    base = {"note", "round", "ui", "reads", "paper", "system", "brief"}
+    assert set(names) == base | {"skeleton", "evidence", "style"}
     demo_config.write_text(demo_config.read_text() + '\n[plugins]\nenable = []\n')
     assert {t["name"] for t in mcp.Toolbox(demo_config).list()} == base
     evidence = {t["name"]: t for t in box.list()}["evidence"]
@@ -190,7 +190,7 @@ def test_note_edit_delete_cli(demo_cfg, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["annotations"] == []
     assert cli.main(["round", "list", *common]) == 0
     assert json.loads(capsys.readouterr().out)["current"]["round"] == 1
-    assert cli.main(["plugins", "--config", str(tmp_path / "config.toml")]) == 0
+    assert cli.main(["plugins", "--json", "--config", str(tmp_path / "config.toml")]) == 0
     plugins = json.loads(capsys.readouterr().out)
     assert "export-md" in plugins["enabled"] and "evidence" in plugins["enabled"]
     assert cli.main(["list", "--json", "--config", str(tmp_path / "config.toml")]) == 0

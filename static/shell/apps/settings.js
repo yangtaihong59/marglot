@@ -83,18 +83,32 @@
     });
   }
 
-  // 插件设置按服务保存。服务端计算联动项，确认后再送回同一份变更说明。
+  // 插件设置按服务保存。开关只写入本地草稿并经服务端预检联动项；离开插件页或点击“立即应用”时一次性提交并刷新。
   function pluginRow(p, names) {
     const esc = env.esc;
     const id = p.display_name === p.name ? '' : p.name;
     const info = p.fixed ? '服务必需' : p.requires.length ? '依赖 ' + p.requires.map((key) => names.get(key) || key).join('、') : '';
     const detail = [id, info].filter(Boolean).join(' · ');
     const label = id ? `${p.display_name}（${id}）` : p.display_name;
-    return `<label class="set-row plugin-row"><span><strong>${esc(p.display_name)}</strong>` +
+    return `<label class="set-row plugin-row" data-row-id="${esc(p.name)}"><span class="plugin-meta">` +
+      `<span class="plugin-head-line"><strong>${esc(p.display_name)}</strong>` +
       (detail ? `<small>${esc(detail)}</small>` : '') +
+      '<span class="plugin-pending" hidden></span></span>' +
       `<span class="plugin-summary">${esc(p.summary)}</span></span>` +
       `<input type="checkbox" role="switch" aria-label="${esc(label)}" data-plugin-id="${esc(p.name)}"` +
       `${p.enabled ? ' checked' : ''}${p.fixed ? ' disabled' : ''}></label>`;
+  }
+
+  function orderCategories(items, officialOrder) {
+    const seen = [...new Set(items.map((p) => p.category || '其他'))];
+    return seen.sort((a, b) => {
+      const ia = officialOrder.indexOf(a);
+      const ib = officialOrder.indexOf(b);
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      if (a === '其他') return 1;
+      if (b === '其他') return -1;
+      return a.localeCompare(b, 'zh-CN');
+    });
   }
 
   function pluginSettings(host) {
@@ -105,85 +119,318 @@
     host.tools.innerHTML = '<div class="seg settings-tabs" role="group" aria-label="设置分组">' +
       '<button type="button" data-section="general">常规</button><button type="button" data-section="plugins">插件</button></div>';
     const send = (body) => env.api('plugins/settings', { method: 'POST', body });
-    let revision, busy = false;
-    function error(err) {
-      const note = pane.querySelector('[role=status]');
-      note.innerHTML = `<span class="warn">${env.esc(err.message)}</span> <button type="button" class="link">重新加载</button>`;
-      note.querySelector('button').onclick = () => load();
-      note.scrollIntoView({ block: 'nearest' });
+
+    let revision = '';
+    let categories = [];
+    let plugins = [];
+    let names = new Map();
+    let byName = new Map();
+    let loaded = false;
+    let query = '';
+    let explicit = new Map();
+    let pendingChanges = {};
+    let linked = {};
+    let pendingConfirmation = '';
+    let previewSeq = 0;
+    let pendingPreview = Promise.resolve();
+    let applying = false;
+    let confirmDeferred = false;
+    let lastError = '';
+
+    const hasPending = () => Object.keys(pendingChanges).length > 0 || explicit.size > 0;
+
+    function buildShell() {
+      pane.innerHTML = '<div class="plugin-top">' +
+        '<div class="plugin-search"><input type="search" class="plugin-search-input" placeholder="搜索插件名称或简介…" aria-label="搜索插件"></div>' +
+        '<div class="plugin-bar" role="status" aria-live="polite"></div></div>' +
+        '<div class="plugin-list"></div>';
+      const search = pane.querySelector('.plugin-search-input');
+      search.value = query;
+      search.addEventListener('input', () => {
+        query = search.value.trim();
+        renderList();
+      });
+      pane.querySelector('.plugin-bar').addEventListener('click', (ev) => {
+        if (ev.target.closest('.plugin-undo')) undo();
+        else if (ev.target.closest('.plugin-apply')) applyChanges({ manual: true });
+        else if (ev.target.closest('.plugin-reload')) load(host.body.scrollTop);
+      });
     }
+
+    function renderBar() {
+      const bar = pane.querySelector('.plugin-bar');
+      if (!bar) return;
+      const count = Object.keys(pendingChanges).length;
+      bar.classList.toggle('has-pending', count > 0);
+      bar.classList.toggle('has-error', !!lastError);
+      if (lastError) {
+        bar.innerHTML = `<span class="warn">${env.esc(lastError)}</span>` +
+          '<span class="plugin-bar-actions"><button type="button" class="btn ghost plugin-reload">重新加载</button></span>';
+        return;
+      }
+      if (count > 0) {
+        bar.innerHTML = `<span class="plugin-bar-text">${applying ? '正在应用更改…' : `${count} 项改动，离开设置时自动应用`}</span>` +
+          '<span class="plugin-bar-actions">' +
+          `<button type="button" class="btn ghost plugin-undo"${applying ? ' disabled' : ''}>撤销</button>` +
+          `<button type="button" class="btn primary plugin-apply"${applying ? ' disabled' : ''}>立即应用</button></span>`;
+        return;
+      }
+      bar.innerHTML = '<span class="set-note">开关适用于此服务的所有论文，离开设置时自动应用并刷新。</span>';
+    }
+
+    function syncRows() {
+      for (const row of pane.querySelectorAll('.plugin-row')) {
+        const name = row.dataset.rowId;
+        const orig = byName.get(name);
+        if (!orig) continue;
+        const changed = Object.prototype.hasOwnProperty.call(pendingChanges, name);
+        const on = changed ? pendingChanges[name] : orig.enabled;
+        const input = row.querySelector('input[data-plugin-id]');
+        if (input) {
+          input.checked = on;
+          input.disabled = orig.fixed || applying;
+        }
+        row.classList.toggle('is-changed', changed);
+        const badge = row.querySelector('.plugin-pending');
+        if (!badge) continue;
+        const link = linked[name];
+        if (link && link.by && link.by.length) {
+          const who = link.by.map((k) => names.get(k) || k).join('、');
+          badge.textContent = `将随 ${who} 一起${link.enabled ? '开启' : '关闭'}`;
+          badge.className = 'plugin-pending is-linked';
+          badge.hidden = false;
+        } else if (changed) {
+          badge.textContent = on ? '待开启' : '待关闭';
+          badge.className = 'plugin-pending';
+          badge.hidden = false;
+        } else {
+          badge.textContent = '';
+          badge.hidden = true;
+        }
+      }
+    }
+
+    function matches(p, q) {
+      if (!q) return true;
+      const needle = q.toLowerCase();
+      return `${p.display_name} ${p.name} ${p.summary} ${p.category || ''}`.toLowerCase().includes(needle);
+    }
+
+    function renderSection(sec, items, filtering) {
+      const third = sec.source === 'third-party';
+      if (!items.length && (!third || filtering)) return '';
+      const cats = orderCategories(items, categories);
+      const body = items.length
+        ? cats.map((cat) => {
+          const rows = items.filter((p) => (p.category || '其他') === cat);
+          return `<div class="plugin-cat" data-category="${env.esc(cat)}"><h4>${env.esc(cat)}</h4>` +
+            `<div class="group">${rows.map((p) => pluginRow(p, names)).join('')}</div></div>`;
+        }).join('')
+        : '<p class="set-note plugin-empty">暂未检测到已安装的第三方插件。</p>';
+      const badge = third ? ' <span class="plugin-badge">非官方</span>' : '';
+      const meta = sec.desc ? `<span class="plugin-tier-meta">${env.esc(sec.desc)}</span>` : '';
+      const trust = third ? '<p class="set-note plugin-trust-note">点选开启会导入本机模块以读取权限，请只选择可信插件。</p>' : '';
+      return `<section class="plugin-tier${third ? ' is-third-party' : ''}" data-source="${sec.source}"` +
+        `${sec.tier ? ` data-tier="${sec.tier}"` : ''}>` +
+        `<header class="plugin-tier-head"><h3>${env.esc(sec.title)}${badge}</h3>${meta}</header>${trust}${body}</section>`;
+    }
+
+    function renderList() {
+      const list = pane.querySelector('.plugin-list');
+      if (!list) return;
+      const filtering = query.length > 0;
+      const shown = plugins.filter((p) => matches(p, query));
+      const sections = [
+        { title: '官方 · 基础', desc: '框架基础功能，默认启用', source: 'official', tier: 'base',
+          items: shown.filter((p) => p.source === 'official' && p.tier === 'base') },
+        { title: '官方 · 扩展', desc: '按需开启的官方能力', source: 'official', tier: 'extension',
+          items: shown.filter((p) => p.source === 'official' && p.tier === 'extension') },
+        { title: '第三方', desc: '', source: 'third-party', tier: '',
+          items: shown.filter((p) => p.source === 'third-party') },
+      ];
+      const html = sections.map((s) => renderSection(s, s.items, filtering)).join('');
+      list.innerHTML = html || `<p class="set-note plugin-empty">没有找到与「${env.esc(query)}」匹配的插件。</p>`;
+      syncRows();
+    }
+
+    function resetDraft() {
+      explicit = new Map();
+      pendingChanges = {};
+      linked = {};
+      pendingConfirmation = '';
+      confirmDeferred = false;
+      lastError = '';
+      previewSeq += 1;
+    }
+
+    function undo() {
+      if (applying) return;
+      resetDraft();
+      renderBar();
+      syncRows();
+    }
+
     async function load(top = 0) {
       pane.innerHTML = '<p role="status" class="set-note">正在读取插件…</p>';
       try {
         const data = await send({});
         revision = data.revision;
-        const names = new Map(data.plugins.map((p) => [p.name, p.display_name]));
-        const groups = [['可选插件', 'optional'], ['第三方插件', 'external'], ['基础插件', 'base']];
-        pane.innerHTML = '<p role="status" class="set-note">开关适用于此服务的所有论文，保存后页面会自动刷新。</p>' +
-          groups.map(([title, group]) => {
-            const rows = data.plugins.filter((p) => p.group === group);
-            if (!rows.length) return '';
-            const hint = group === 'external' ? '<p class="set-note">点选开启会导入本机模块以读取权限，请只选择可信插件。</p>' : '';
-            return `<h4>${title}</h4>${hint}<div class="group">${rows.map((p) => pluginRow(p, names)).join('')}</div>`;
-          }).join('');
+        categories = data.categories || [];
+        plugins = data.plugins || [];
+        names = new Map(plugins.map((p) => [p.name, p.display_name]));
+        byName = new Map(plugins.map((p) => [p.name, p]));
+        loaded = true;
+        resetDraft();
+        buildShell();
+        renderBar();
+        renderList();
         host.body.scrollTop = top;
-      } catch (err) { error(err); }
+      } catch (err) {
+        loaded = false;
+        pane.innerHTML = `<p role="status" class="set-note"><span class="warn">${env.esc(err.message)}</span> ` +
+          '<button type="button" class="link plugin-reload">重新加载</button></p>';
+        pane.querySelector('.plugin-reload').onclick = () => load(top);
+      }
     }
-    pane.addEventListener('change', async (ev) => {
+
+    pane.addEventListener('change', (ev) => {
       const input = ev.target;
       const name = input.dataset.pluginId;
       if (!name) return;
-      const enabled = input.checked;
-      input.checked = !enabled;
-      if (busy) return;
-      if (hasDraft()) { env.toast('请先保存或取消未完成的编辑，再切换插件。', true); return; }
-      busy = true;
-      pane.setAttribute('aria-busy', 'true');
-      try {
-        const body = { name, enabled, revision };
-        let result = await send(body);
-        if (result.confirmation) {
-          if (!confirm(result.confirmation + '\n\n确认更改并刷新页面？')) return;
-          result = await send({ ...body, confirmation: result.confirmation });
-          if (result.confirmation) throw new Error('权限发生变化，请重新核对。');
-        }
-        refresh(result.enabled);
-      } catch (err) { error(err); }
-      finally {
-        busy = false;
-        pane.removeAttribute('aria-busy');
+      const nextVal = input.checked;
+      if (applying) { syncRows(); return; }
+      const orig = byName.get(name);
+      const nextExplicit = new Map(explicit);
+      nextExplicit.delete(name);
+      nextExplicit.set(name, nextVal);
+      if (nextExplicit.size === 1 && orig && nextVal === orig.enabled) {
+        resetDraft();
+        renderBar();
+        syncRows();
+        return;
       }
+      const seq = ++previewSeq;
+      const task = send({ changes: Object.fromEntries(nextExplicit), revision, preview: true }).then((result) => {
+        if (seq !== previewSeq) return;
+        pendingChanges = result.changes || {};
+        linked = result.linked || {};
+        pendingConfirmation = result.confirmation || '';
+        confirmDeferred = false;
+        lastError = '';
+        explicit = new Map([...nextExplicit].filter(([k, v]) => pendingChanges[k] === v));
+        renderBar();
+        syncRows();
+      }).catch((err) => {
+        if (seq !== previewSeq) return;
+        lastError = err.message;
+        renderBar();
+        syncRows();
+      });
+      pendingPreview = task;
     });
-    function select(plugins, top = 0) {
-      general.hidden = plugins;
-      pane.hidden = !plugins;
+
+    async function applyChanges({ manual = false, background = false } = {}) {
+      await pendingPreview;
+      const keys = Object.keys(pendingChanges);
+      if (!keys.length || applying || refreshing) return true;
+      if (!manual && confirmDeferred) return false;
+      if (hasDraft()) {
+        env.toast('请先保存或取消未完成的编辑，再应用插件更改。', true);
+        return false;
+      }
+      if (background && pendingConfirmation) return false;
+      const changesToApply = { ...pendingChanges };
+      applying = true;
+      if (pane.isConnected) {
+        pane.setAttribute('aria-busy', 'true');
+        renderBar();
+        syncRows();
+      }
+      try {
+        let result = await send({ changes: changesToApply, revision });
+        if (result.confirmation) {
+          if (background) return false;
+          if (!confirm(result.confirmation + '\n\n确认应用这些更改并刷新页面？')) {
+            confirmDeferred = true;
+            env.toast('已取消应用，待应用改动仍保留。');
+            return false;
+          }
+          result = await send({ changes: changesToApply, revision, confirmation: result.confirmation });
+          if (result.confirmation) throw new Error('插件权限发生变化，请重新核对。');
+        }
+        resetDraft();
+        refresh(result.enabled);
+        return true;
+      } catch (err) {
+        lastError = err.message;
+        if (pane.isConnected) renderBar();
+        else env.toast('插件设置未更新：' + err.message, true);
+        return false;
+      } finally {
+        applying = false;
+        if (pane.isConnected) {
+          pane.removeAttribute('aria-busy');
+          renderBar();
+          syncRows();
+        }
+      }
+    }
+
+    function select(showPlugins, top = 0) {
+      const leaving = !pane.hidden && !showPlugins;
+      general.hidden = showPlugins;
+      pane.hidden = !showPlugins;
       host.body.scrollTop = 0;
       for (const b of host.tools.querySelectorAll('[data-section]')) {
-        b.setAttribute('aria-pressed', String((b.dataset.section === 'plugins') === plugins));
+        b.setAttribute('aria-pressed', String((b.dataset.section === 'plugins') === showPlugins));
       }
-      if (plugins && !pane.childNodes.length) load(top);
+      if (showPlugins && !loaded) load(top);
       host.save();
+      if (leaving && hasPending()) applyChanges();
     }
+
     host.tools.addEventListener('click', (ev) => {
       if (ev.target.dataset.section) select(ev.target.dataset.section === 'plugins');
     });
+
+    // 设置窗口失焦（焦点移到别的窗口或切换工作区）、页面隐藏、关闭设置窗口时自动应用。
+    const offFocus = env.on('focus', (id) => {
+      if (id !== host.id && !pane.hidden && hasPending()) applyChanges();
+    });
+    const onVisibility = () => {
+      if (document.hidden && !pane.hidden && hasPending()) applyChanges({ background: true });
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     select(!!host.state.plugins, host.state.top);
-    return { serialize: () => pane.hidden ? {} : { plugins: true, top: host.body.scrollTop } };
+    return {
+      serialize: () => pane.hidden ? {} : { plugins: true, top: host.body.scrollTop },
+      destroy() {
+        offFocus();
+        document.removeEventListener('visibilitychange', onVisibility);
+        if (hasPending()) applyChanges();
+      },
+    };
   }
 
   // 其他标签页或 CLI 也能改插件。编辑中保留原页面，待用户保存或取消后再刷新。
+  // 刷新前同步 persist，复用一键升级重启后的接回机制，保留工作区、窗口与阅读位置。
   function hasDraft() {
     return env.windows().some(({ inst }) => inst.dirty?.()) ||
       [...document.querySelectorAll('textarea:not([readonly])')].some((el) => el.value !== el.defaultValue);
   }
   let refreshing = false;
+  function reloadKeepingState() {
+    if (env.persist) env.persist();
+    location.reload();
+  }
   function refresh(enabled) {
     if (refreshing || enabled.join(' ') === [...env.plugins].join(' ')) return;
     refreshing = true;
-    if (!hasDraft()) { location.reload(); return; }
+    if (!hasDraft()) { reloadKeepingState(); return; }
     env.toast('插件已变更。请先保存或取消编辑，完成后页面将自动刷新。', true);
     const timer = setInterval(() => {
-      if (!hasDraft()) { clearInterval(timer); location.reload(); }
+      if (!hasDraft()) { clearInterval(timer); reloadKeepingState(); }
     }, 1000);
   }
   env.on('plugins', refresh);
@@ -233,7 +480,13 @@
         }
       });
       const base = pluginSettings(host);
-      return { ...base, destroy: () => offUpdate() };
+      return {
+        ...base,
+        destroy() {
+          offUpdate();
+          base.destroy();
+        },
+      };
     },
   });
 })();

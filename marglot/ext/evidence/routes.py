@@ -23,6 +23,16 @@ def register(app: FastAPI, registry, evidence_repo: Path | None, get_built) -> N
     def store_for(pid: str) -> EvidenceStore:
         store = evidence_store(registry.paper(pid), evidence_repo)
         store.read_rows = lambda doc: get_built(registry.state(pid, doc), None, False, True).doc["rows"]
+
+        def read_doc(doc: str) -> dict | None:
+            try:
+                return get_built(registry.state(pid, doc), None, False, False).doc
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    return None
+                raise
+
+        store.read_doc = read_doc
         return store
 
     def claim_or_404(store: EvidenceStore, cid: str) -> dict:

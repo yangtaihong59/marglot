@@ -272,14 +272,31 @@ class LiveApp:
     def update(self, body):
         host = self.state.plugins
         if not body:
-            return {"revision": self.revision, "plugins": plugin_settings.catalog(host)}
+            from .plugins import CATEGORIES
+
+            return {"revision": self.revision, "categories": list(CATEGORIES), "plugins": plugin_settings.catalog(host)}
         if body.get("revision") != self.revision:
             raise HTTPException(409, "插件设置已变化，请重新加载后再试")
-        if body.keys() - {"revision", "name", "enabled", "confirmation"}:
+        if body.keys() - {"revision", "changes", "name", "enabled", "preview", "confirmation"}:
             raise PluginError("只支持切换已安装的插件")
-        change = plugin_settings.plan(host, body.get("name"), body.get("enabled"))
+        if "changes" in body:
+            if "name" in body or "enabled" in body:
+                raise PluginError("changes 不能与 name/enabled 同时提供")
+            requested = body["changes"]
+        elif "name" in body or "enabled" in body:
+            requested = {body.get("name"): body.get("enabled")}
+        else:
+            raise PluginError("请指定要更改的插件")
+        change = plugin_settings.plan_batch(host, requested)
+        if body.get("preview"):
+            return {
+                "revision": self.revision,
+                "changes": change["changes"],
+                "linked": change["linked"],
+                "confirmation": change["message"] if change["confirm"] else "",
+            }
         if change["confirm"] and body.get("confirmation") != change["message"]:
-            return {"confirmation": change["message"]}
+            return {"confirmation": change["message"], "changes": change["changes"], "linked": change["linked"]}
         if change["changes"]:
             candidate = self.build({**self.values, **change["changes"]})
             values = plugin_settings.save(self.path, self.values, change["changes"])

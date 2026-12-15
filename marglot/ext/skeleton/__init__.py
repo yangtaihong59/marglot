@@ -338,5 +338,5 @@ def setup(ctx: PluginContext) -> None:
     ctx.add_style("static/skeleton.css")
 
 
-SKELETON = Plugin(name="skeleton", display_name="论证骨架", version="1", summary="论证骨架：全文 → 节 → 段 → 句的主张与关系（命令行、接口、应用“骨架”与段头徽标）",
+SKELETON = Plugin(name="skeleton", display_name="论证骨架", category="写作质量", version="1", default=False, summary="论证骨架：全文 → 节 → 段 → 句的主张与关系（命令行、接口、应用“骨架”与段头徽标）",
                   setup=setup, capabilities=("write:<稿件目录>/story.md", "write:骨架中的目标段或 story_zh（仅命令行）"))
