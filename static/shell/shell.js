@@ -163,7 +163,7 @@
       whenDoc(pid, doc, (inst) => inst.win.part('notes').show(id));
     },
     openBriefLink: (link) => openBriefLink(link),
-    openMorning: (opts) => openMorning(opts),
+    openBriefs: (opts) => openBriefs(opts),
     windows: () => windows(),
     papersInUse: () => [...new Set(WS_NUMBERS.map((n) => wsPaper(n)).filter(Boolean))],
     mode: () => W.mode,
@@ -173,7 +173,8 @@
       get: () => W.keymap,
       set(id, chords) {
         const next = { ...W.keymap };
-        if (chords == null) delete next[id]; else next[id] = [...chords];
+        if (chords == null || K.sameBindings(chords, K.defaults(id, W.mainMod))) delete next[id];
+        else next[id] = [...chords];
         setKeymap(next);
       },
       reset: () => setKeymap({}),
@@ -369,7 +370,7 @@
   function openPaper(pid, doc, target) {
     const n = wsPaper() === pid ? W.state.active : WS_NUMBERS.find((k) => wsPaper(k) === pid);
     if (!n) {
-      // 当前工作区未绑定论文但已有窗口（如早晨工作区）时，优先占空工作区，不打乱原工作区。
+      // 当前工作区未绑定论文但已有窗口（如简报工作区）时，优先占空工作区，不打乱原工作区。
       if (!wsPaper() && windowCount(W.state.active)) {
         const free = WS_NUMBERS.find((k) => !windowCount(k) && !wsPaper(k));
         if (free) commit(C.switchWorkspace(W.state, free), { animate: false });
@@ -418,26 +419,47 @@
       showDoc('_briefs', link.brief, link.para ? `p-${link.para}` : undefined);
     }
   }
-  // “早晨”工作区：左简报列表，右第一条 waiting 简报（没有则不开阅读窗口）。
-  async function openMorning({ workspace } = {}) {
-    const data = await api('briefs');
-    const firstWaiting = (data.briefs || []).find((b) => b.state === 'waiting') || null;
-    let targetWs = workspace || null;
-    if (targetWs) {
-      if (wsPaper(targetWs) && windowCount(targetWs)) {
-        throw new Error(`工作区 ${targetWs} 放的是 ${paperName(wsPaper(targetWs))}`);
+  // 打开简报：左简报列表，右首条 waiting 简报（没有则只开列表）；已开着简报列表时只聚焦，不重复开窗。
+  async function openBriefs({ workspace } = {}) {
+    const pickWs = () => {
+      if (workspace) {
+        if (wsPaper(workspace) && windowCount(workspace)) {
+          throw new Error(`工作区 ${workspace} 放的是 ${paperName(wsPaper(workspace))}`);
+        }
+        return workspace;
       }
-    } else {
-      targetWs = WS_NUMBERS.find((k) => !wsPaper(k) && C.allIds(W.state.workspaces[k] || C.emptyWorkspace())
-        .some((id) => W.state.windows[id]?.app === 'briefs'))
+      const hasBriefs = (k) => C.allIds(W.state.workspaces[k] || C.emptyWorkspace())
+        .some((id) => W.state.windows[id]?.app === 'briefs');
+      return WS_NUMBERS.find((k) => !wsPaper(k) && hasBriefs(k))
+        || WS_NUMBERS.find(hasBriefs)
         || (!windowCount(W.state.active) && !wsPaper() ? W.state.active : null)
         || WS_NUMBERS.find((k) => !windowCount(k) && !wsPaper(k))
         || W.state.active;
+    };
+    const existingIn = (n) => {
+      const ids = C.allIds(W.state.workspaces[n] || C.emptyWorkspace());
+      const briefsId = ids.find((id) => W.state.windows[id]?.app === 'briefs') || null;
+      const docId = ids.find((id) => W.state.windows[id]?.app === 'doc' && W.state.windows[id]?.state?.pid === '_briefs') || null;
+      return { ids, briefsId, docId };
+    };
+    const focusExisting = (briefsId, docId) => {
+      focusId(briefsId);
+      env.instance(briefsId)?.open?.();
+      const brief = docId ? (env.instance(docId)?.info?.()?.doc || W.state.windows[docId]?.state?.doc || null) : null;
+      return { workspace: W.state.active, briefs: briefsId, doc: docId || null, brief };
+    };
+    let targetWs = pickWs();
+    let { ids, briefsId, docId } = existingIn(targetWs);
+    if (briefsId) {
+      if (targetWs !== W.state.active) commit(C.switchWorkspace(W.state, targetWs), { animate: false });
+      return focusExisting(briefsId, docId);
     }
+    const data = await api('briefs');
+    const firstWaiting = (data.briefs || []).find((b) => b.state === 'waiting') || null;
+    targetWs = pickWs();
     if (targetWs !== W.state.active) commit(C.switchWorkspace(W.state, targetWs), { animate: false });
-    const ids = C.allIds(curWs());
-    let briefsId = ids.find((id) => W.state.windows[id]?.app === 'briefs') || null;
-    let docId = ids.find((id) => W.state.windows[id]?.app === 'doc' && W.state.windows[id]?.state?.pid === '_briefs') || null;
+    ({ ids, briefsId, docId } = existingIn(W.state.active));
+    if (briefsId) return focusExisting(briefsId, docId);
     if (!ids.length) {
       const area = W.view.area();
       const gap = W.view.gap;
@@ -452,7 +474,7 @@
         commit(res1.state, { animate: false });
       }
     } else {
-      if (!briefsId) briefsId = openWindow({ app: 'briefs', state: {} });
+      briefsId = openWindow({ app: 'briefs', state: {} });
       if (firstWaiting) {
         if (docId) {
           const inst = env.instance(docId);
@@ -643,7 +665,7 @@
       case 'select': focusId(arg); return;          // 手机窗口列表：切到这个窗口
       case 'promote': promoteSheet(); return;       // 底部面板 → 正式窗口
       case 'sheet-close': dismissSheet(); return;
-      case 'morning': openMorning().catch((err) => toast(err.message, true)); return;
+      case 'briefs': openBriefs().catch((err) => toast(err.message, true)); return;
     }
     if (action === 'split-h' || action === 'split-v') { openLauncher({ from: id, dir: action === 'split-h' ? 'h' : 'v' }); return; }
     if (!id) return;
@@ -669,12 +691,13 @@
   }
 
   // ---------------------------------------------------------------- 快捷键
+  const POPUP_SEL = 'dialog[open], .zoom, .unk-menu, [role="menu"]:not([hidden]), #launcher:not([hidden]), #win-menu:not([hidden]), #update-pop:not([hidden]), #m-sheet:not([hidden]), #restart-overlay:not([hidden])';
   function onKey(ev) {
     if (ev.defaultPrevented) return;
     if (opener && ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); return; }
     const editable = K.isEditable(ev.target);
-    // 带 Ctrl / Alt 的全局组合在输入框、启动器、弹层里也生效；其余按键遇到这些都让路
-    const blocked = editable || !!document.querySelector('dialog[open], .zoom') || !$('#launcher').hidden;
+    // 带 Ctrl / Alt 的全局组合在输入框、启动器、菜单、弹层里也生效；其余按键遇到这些都让路
+    const blocked = editable || !!document.querySelector(POPUP_SEL);
     const hit = K.match(ev, W.mainMod, W.keymap, { editable: blocked });
     if (hit) {
       ev.preventDefault();
@@ -688,9 +711,11 @@
     if (ev.target.closest('.win-ctl') && (ev.key === ' ' || ev.key === 'Enter')) return;
     if (ev.key === 'Escape') { closeLauncher(); closeMenu(); tooltip.hide(); return; }
     if (blocked) return;
-    // 应用命令只发给焦点窗口：按用户的快捷键找到应用 keys 表里的键名（默认组合，如 'KeyJ'、'Shift+KeyE'）。
-    const name = K.matchApp(ev, W.mainMod, W.keymap);
-    const inst = name && env.instance(focused());
+    // 应用命令只发给对应应用的焦点窗口：按用户的快捷键找到应用 keys 表里的键名（默认组合，如 'KeyJ'、'Shift+KeyE'）。
+    const fid = focused();
+    const app = fid && W.state.windows[fid]?.app;
+    const name = K.matchApp(ev, W.mainMod, W.keymap, { app });
+    const inst = name && env.instance(fid);
     const fn = inst && inst.keys && inst.keys[name];
     if (fn) { ev.preventDefault(); fn(); }
   }
@@ -782,7 +807,7 @@
     const floating = C.isFloating(ws, id);
     const bChip = $('#briefs-chip');
     const briefEntry = bChip && !bChip.hidden && getComputedStyle(bChip).display === 'none' && W.state.windows[id]?.app !== 'briefs'
-      ? menuButton('morning', `${bChip.textContent} · 早晨版面`)
+      ? menuButton('briefs', bChip.textContent)
       : '';
     return (desk ? menuButton('float', floating ? '取消浮动' : '浮动') : '') +
       (W.mode === 'phone' ? '' : menuButton('fullscreen', ws.fullscreen === id ? '还原' : '全屏')) +

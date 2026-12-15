@@ -43,18 +43,29 @@
   }
   add({ id: 'help', action: 'help', arg: null, group: '其他', label: '打开帮助（本窗口）', keys: () => ['Shift+Slash'] });
   const BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
-  // 应用与插件登记自己 keys 表里的键（键名即默认组合），帮助窗口据此列出并允许改；plugin 为所需插件（未启用时不列）。
-  function registerApp(code, label, { plugin = null, group = '阅读窗口（只作用于焦点窗口）' } = {}) {
+  // 应用与插件登记自己 keys 表里的键（code 为应用 keys 表里的键名，keys 缺省为 [code]，app 默认仅作用于阅读窗口）；
+  // 帮助窗口据此列出并允许改；plugin 为所需插件（未启用时不列）。
+  function registerApp(code, label, { plugin = null, group = '阅读窗口（只作用于焦点窗口）', keys = null, app = 'doc' } = {}) {
     const id = `app:${code}`;
     if (BY_ID.has(id)) return;
-    const c = { scope: 'app', id, code, plugin, group, label, keys: () => [code] };
+    const def = Array.isArray(keys) ? [...keys] : [code];
+    const c = { scope: 'app', app, id, code, plugin, group, label, keys: () => [...def] };
     COMMANDS.push(c);
     BY_ID.set(id, c);
   }
 
+  function sameBindings(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    const sa = new Set(a);
+    const sb = new Set(b);
+    return sa.size === sb.size && [...sa].every((k) => sb.has(k));
+  }
   const defaults = (id, mainMod = 'alt') => { const c = BY_ID.get(id); return c ? c.keys(mainMod) : []; };
-  const bindings = (id, mainMod = 'alt', overrides = {}) =>
-    (overrides && Array.isArray(overrides[id]) ? overrides[id] : defaults(id, mainMod));
+  function bindings(id, mainMod = 'alt', overrides = {}) {
+    const def = defaults(id, mainMod);
+    if (!overrides || !Array.isArray(overrides[id])) return def;
+    return sameBindings(overrides[id], def) ? def : overrides[id];
+  }
 
   // ---------------------------------------------------------------- 匹配
   const MOD_CODES = /^(?:Shift|Control|Alt|Meta|OS)(?:Left|Right)?$/;
@@ -83,13 +94,20 @@
     return c && c.scope === 'global' ? { action: c.action, arg: c.arg } : null;
   }
   // 应用命令：按键 → 应用 keys 表里的键名（如 'KeyJ'、'Shift+KeyE'）或 null；输入框里不调用。
-  // 没登记的应用键（如 PDF 窗口自己的 g、空格）按原样（无修饰或只带 Shift）发给应用，只要这个键名没被登记占用。
-  function matchApp(ev, mainMod = 'alt', overrides = {}) {
+  // 登记时带 app（默认 'doc'）的命令只匹配对应应用；没登记或属于别的应用的键（如 PDF 窗口自己的 ↑/↓、g、空格）
+  // 按原样（无修饰或只带 Shift）发给当前应用，只要这个键名没被当前应用登记占用。
+  function matchApp(ev, mainMod = 'alt', overrides = {}, { app = null } = {}) {
     const chord = chordOf(ev);
     if (!chord) return null;
     const c = table(mainMod, overrides).get(chord);
-    if (c) return c.scope === 'app' ? c.code : null;
-    return !strong(chord) && !BY_ID.has(`app:${chord}`) ? chord : null;
+    if (c) {
+      if (c.scope === 'global') return null;
+      if (!app || !c.app || c.app === app) return c.code;
+    }
+    if (strong(chord)) return null;
+    const owned = BY_ID.get(`app:${chord}`);
+    if (owned && (!app || !owned.app || owned.app === app)) return null;
+    return chord;
   }
 
   // 鼠标手势的修饰键：只看 mainMod 层（不带额外 Shift）。
@@ -99,10 +117,10 @@
     return !!ev.ctrlKey === base.includes('Ctrl') && !!ev.altKey === base.includes('Alt') && !!ev.shiftKey === base.includes('Shift');
   }
 
-  // 焦点在可输入元素里：无 mainMod 的按键一律不拦截。
+  // 焦点在可输入元素里（含 CodeMirror 源码编辑器）：无 mainMod 的按键一律不拦截。
   function isEditable(target) {
     if (!target || !target.closest) return false;
-    return !!(target.isContentEditable || target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+    return !!(target.isContentEditable || target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor'));
   }
 
   const isMac = (platform) => /Mac|iPhone|iPad/.test(platform || '');
@@ -139,7 +157,7 @@
   }
 
   root.WmKeys = Object.freeze({
-    match, matchApp, chordOf, strong, table, defaults, bindings, keycaps, isMainMod, isEditable, isMac, label, registerApp,
+    match, matchApp, chordOf, strong, table, defaults, bindings, sameBindings, keycaps, isMainMod, isEditable, isMac, label, registerApp,
     commands: () => COMMANDS.slice(), MODS: Object.keys(MODS),
   });
 })(typeof window !== 'undefined' ? window : globalThis);

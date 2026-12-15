@@ -22,7 +22,7 @@
     return `<span class="badge chg" title="相对对比基准 ${esc(view.data.header.base.ref)}">${label} · ${which}</span>`;
   }
 
-  window.WmKeys.registerApp('KeyD', '当前段的对比：打开 / 关闭', { plugin: 'diff-view' });
+  window.WmKeys.registerApp('KeyD', '当前段的对比：打开 / 关闭', { plugin: 'diff-view', keys: ['KeyD', 'ArrowLeft'] });
   window.WmKeys.registerApp('Shift+KeyD', '关闭本窗口全部对比', { plugin: 'diff-view' });
   window.Tiling.docExt('diff-view', { attach: (win) => diffPart(win) });
 
@@ -89,7 +89,7 @@
       setDiff(el, on);
     }
 
-    // 窗口键 d：当前段开着对比就关，否则打开（本轮改过的段看本轮对比，只是读后有改动的段看读后对比）；Shift+D 全部关掉。
+    // 窗口键 d / ←：当前段开着对比就关，否则打开（本轮改过的段看本轮对比，只是读后有改动的段看读后对比）；Shift+D 全部关掉。
     function closeRow(el) {
       el.dataset.manualDiff = '';
       el.dataset.manualReadDiff = '';

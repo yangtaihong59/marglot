@@ -279,6 +279,9 @@ def test_action_scope(demo_config, tmp_path):
     assert box.argv("system", {"action": "doctor"}) == [
         "doctor", "--config", str(demo_config), "--state-dir", str(tmp_path / "state")]
     assert box.argv("ui", {"action": "close-workspace", "n": 2})[:3] == ["ui", "close-workspace", "2"]
+    assert box.argv("ui", {"action": "briefs", "workspace": 3}, defaults=False) == ["ui", "briefs", "--workspace", "3"]
+    with pytest.raises(ValueError):
+        box.argv("ui", {"action": "morning"})
     argv = box.argv("skeleton", {"action": "blind-compare", "paper": "demo", "reader": ["a", "b"]})
     assert argv.count("blind-compare") == 1 and argv.count("--reader") == 2
     with pytest.raises(ValueError, match="没有参数"):

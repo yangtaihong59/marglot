@@ -1,15 +1,15 @@
 // 文档扩展 reading-progress（已读数据在批注库的 /reads 接口）：逐段已读（按段落指纹，读后有改动按未读计）、
 // “标为已读”、未读标记、“读后有改动”徽标（有改动对比扩展时可点，原位显示标为已读时 → 现在的差异）、
-// 窗口键 u / p 跳到下一段 / 上一段未读、读完自动跳下一段（设置项）、筛选“未读”，并把阅读进度（含读后有改动段数）交给顶栏；
-// 窗口键 r 切换当前段已读 / 未读（读后有改动的段按未读，即重新标为已读）；标为已读时开着的本轮对比一并收起。
-// 窗口键 i 逐段过“读后有改动”的段：跳过去并原位展开读时 → 现在的差异，看完点段落右上角的“重新标为已读”或按 r。
+// 窗口键 u / ↓ 与 p / ↑ 跳到下一段 / 上一段未读、读完自动跳下一段（设置项）、筛选“未读”，并把阅读进度（含读后有改动段数）交给顶栏；
+// 窗口键 r / → 切换当前段已读 / 未读（读后有改动的段按未读，即重新标为已读）；标为已读时开着的本轮对比一并收起。
+// 窗口键 i 逐段过“读后有改动”的段：跳过去并原位展开读时 → 现在的差异，看完点段落右上角的“重新标为已读”或按 r / →。
 // 每个阅读窗口一份；已读记录由同一论文的窗口共用（review.js），一个窗口标了已读，同一文档的其他窗口一起更新。
 // 进度与跳转的纯函数在 static/readscope.js。
 'use strict';
 (function () {
-  window.WmKeys.registerApp('KeyU', '下一段未读', { plugin: 'reading-progress' });
-  window.WmKeys.registerApp('KeyP', '上一段未读', { plugin: 'reading-progress' });
-  window.WmKeys.registerApp('KeyR', '当前段已读 / 未读切换（标为已读时开着的对比一并收起）', { plugin: 'reading-progress' });
+  window.WmKeys.registerApp('KeyU', '下一段未读', { plugin: 'reading-progress', keys: ['KeyU', 'ArrowDown'] });
+  window.WmKeys.registerApp('KeyP', '上一段未读', { plugin: 'reading-progress', keys: ['KeyP', 'ArrowUp'] });
+  window.WmKeys.registerApp('KeyR', '当前段已读 / 未读切换（标为已读时开着的对比一并收起）', { plugin: 'reading-progress', keys: ['KeyR', 'ArrowRight'] });
   window.WmKeys.registerApp('KeyI', '下一段读后有改动（展开标为已读时 → 现在的差异）', { plugin: 'reading-progress' });
   const READ_MARK = '<span class="badge read read-mark" hidden>已读</span>';
   const READ_MARK_BTN = '<button type="button" class="badge read read-mark act-readdiff" aria-expanded="false" hidden>已读</button>';
@@ -146,7 +146,7 @@
       const n = progress().stale;
       if (!el) { env.toast(n ? '没有可跳转的读后有改动段落（可能被筛选隐藏）' : '没有读后有改动的段落'); return null; }
       if (paraDiff()) setReadDiff(el, true, { manual: true });
-      const hint = env.mode() === 'desk' ? '点段落右上角的“重新标为已读”或按 r' : '轻点段落，在操作条点“已读”';
+      const hint = env.mode() === 'desk' ? '点段落右上角的“重新标为已读”或按 r / →' : '轻点段落，在操作条点“已读”';
       env.toast(`读后有改动 ${n} 段。看完差异后，${hint}`);
       return el;
     }

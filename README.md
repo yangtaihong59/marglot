@@ -71,7 +71,7 @@ marglot reply --config marglot/config.toml --paper example --id 1 --status repli
 
 Marglot 按段落编号对齐中文主稿和英文译稿。例如，在[中文稿](examples/demo-paper/manuscript/zh/sections/introduction.tex)和[英文稿](examples/demo-paper/manuscript/sections/introduction.tex)的对应段落前，各写一行 `%%¶ intro-02`。移动段落时保留编号，批注会跟着段落走。改过的段落会重新标为未读。
 
-点击「读后有改动」可对照上次阅读时的段落。看完按 `r` 或点段落右上角的「重新标为已读」。要一次标记当前语言视图的所有未读段落，点「⋯ → 全部标为已读」并确认。筛选隐藏的段落也会计入，点提示中的「撤销」可恢复原记录。
+点击「读后有改动」可对照上次阅读时的段落。看完按 `r` / `→` 或点段落右上角的「重新标为已读」。焦点在阅读窗口时（不在输入框、菜单或弹窗里），也可用 `↓` / `u` 与 `↑` / `p` 跳到下 / 上一段未读、`←` / `d` 开关当前段对比、`→` / `r` 切换已读。要一次标记当前语言视图的所有未读段落，点「⋯ → 全部标为已读」并确认。筛选隐藏的段落也会计入，点提示中的「撤销」可恢复原记录。
 
 如果删掉了带批注的段落或标题，可以从「批注列表」或顶栏「待确认」跳到文末的「原段落已删除的批注」，继续接受回复或追问。
 
@@ -142,7 +142,7 @@ marglot serve --config config.local.toml --paper my-paper --next-free
 
 不同 AI 会话可以把实验结果、夜间进度和待决定事项写入全局简报库（默认 `$XDG_DATA_HOME/marglot/briefs/`，可在主配置 `[briefs] dir` 修改）。网页端打开「简报」应用按状态分组查看（`waiting` 置顶、`done` 默认折叠），点开正文划句批注；AI 会话运行 `marglot brief inbox --session exp-agent` 查待处理批注，再用 `note show` / `reply --paper _briefs` 回复。
 
-有待决简报或待确认回复时，顶栏会显示待决提示（窄屏收进 ⋯ 菜单），点一下或运行 `marglot ui morning` 即可进入「早晨」版面（左简报列表、右首条待决简报）。简报正文支持 `marglot:` 站内链接（可用 `marglot brief link` 生成并校验论文段落、批注、轮次或简报链接）；已有看板目录也可用 `marglot brief import-board ~/board --dry-run` 预览并只读导入。详情见[简报指南](docs/guide/briefs.md)。
+有待决简报或待确认回复时，顶栏会显示待决提示（窄屏收进 ⋯ 菜单）。无论从启动器打开「简报」、点击顶栏提示，还是运行 `marglot ui briefs`（MCP `ui(action="briefs")`），都会排布为左侧简报列表、右侧首条待决简报（无待决时只开列表）。简报正文支持 `marglot:` 站内链接（可用 `marglot brief link` 生成并校验论文段落、批注、轮次或简报链接）；已有看板目录也可用 `marglot brief import-board ~/board --dry-run` 预览并只读导入。详情见[简报指南](docs/guide/briefs.md)。
 
 ## 升级
 

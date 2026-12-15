@@ -15,13 +15,12 @@
   window.Tiling.app('briefs', {
     label: '简报',
     launchItems: (env) => [
-      { hint: '各 AI 会话的简报与待决事项', state: {}, single: true },
-      { label: '简报 · 早晨版面', hint: '左简报列表，右首条待决简报', run: () => env.openMorning() },
+      { hint: '各 AI 会话的简报与待决事项', run: () => env.openBriefs() },
     ],
     create: (host) => briefsWindow(host),
   });
 
-  // 顶栏简报提示：有“等用户决定”的简报或简报上有待确认 AI 回复时显示，点击进入早晨版面。
+  // 顶栏简报提示：有“等用户决定”的简报或简报上有待确认 AI 回复时显示，点击打开简报。
   (function initBriefsChip() {
     const env = window.Tiling.env;
     let seq = 0;
@@ -46,7 +45,7 @@
         if (waiting) parts.push(`待决 ${waiting}`);
         if (replied) parts.push(`待确认 ${replied}`);
         chip.textContent = `简报 ${parts.join(' · ')}`;
-        chip.title = `${chip.textContent}；点击进入早晨版面`;
+        chip.title = `${chip.textContent}；点击打开简报`;
         chip.classList.toggle('has-waiting', waiting > 0);
         chip.classList.toggle('has-replied', waiting === 0 && replied > 0);
         chip.hidden = false;
@@ -55,7 +54,7 @@
 
     document.addEventListener('DOMContentLoaded', () => {
       const chip = document.getElementById('briefs-chip');
-      if (chip) chip.addEventListener('click', () => env.openMorning().catch((err) => env.toast(err.message, true)));
+      if (chip) chip.addEventListener('click', () => env.openBriefs().catch((err) => env.toast(err.message, true)));
     });
     env.on('ready', refreshChip);
     env.on('briefs', refreshChip);
@@ -224,10 +223,17 @@
       load();
     });
 
+    function syncActive() {
+      const activeId = activeBriefId();
+      list.querySelectorAll('.br-card[data-id]').forEach((el) => {
+        el.classList.toggle('active', el.dataset.id === activeId);
+      });
+    }
+
     const offs = [
       env.on('briefs', () => load()),
       env.on('review', (e) => { if (e.pid === '_briefs') load(); }),
-      env.on('focus', () => { if (data.briefs.length) render(); }),
+      env.on('focus', syncActive),
     ];
 
     load();
@@ -240,14 +246,9 @@
         load();
       },
       serialize: () => ({ session: st.session, doneOpen: st.doneOpen }),
-      menuItems: () => {
-        const chip = document.getElementById('briefs-chip');
-        const narrow = chip && !chip.hidden && getComputedStyle(chip).display === 'none';
-        return [
-          { label: narrow ? `早晨版面（${chip.textContent.replace(/^简报\s*/, '')}）` : '早晨版面', run: () => env.openMorning() },
-          { label: '刷新简报', run: () => load() },
-        ];
-      },
+      menuItems: () => [
+        { label: '刷新简报', run: () => load() },
+      ],
       destroy() { resize.disconnect(); offs.forEach((off) => off()); },
     };
   }

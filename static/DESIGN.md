@@ -171,18 +171,28 @@ Node = { win: 'w3' }                                   // 叶：一个窗口
 | `?`（无修饰） | 打开“帮助”查看或修改快捷键 |
 | `Esc` | 关闭启动器 / 浮层 |
 
-- **输入框例外**：焦点在 `input / textarea / select / [contenteditable]` 里时，不拦截任何无 mainMod 的按键（`?`、
-  应用单键等照常输入）；mainMod 组合仍归窗口管理器（与 Hyprland 一致，在批注框里也能切窗）。
-- 应用的单键（阅读窗口的 j / k / u / p / n / f / e……）发给焦点窗口的应用（`instance.keys[code]`），不是全局的；
-  同一个键在不同应用里可以有不同含义。
+- **输入框与浮层例外**：焦点在 `input / textarea / select / [contenteditable]`（含源码编辑器 `.cm-editor`）里，或存在打开的菜单（`#win-menu`、`.unk-menu`、`[role="menu"]`）、弹窗（`dialog[open]`、`#update-pop`、`.zoom`、`#m-sheet`）或启动器（`#launcher`）时，不拦截任何无 mainMod 的按键（`?`、应用单键与方向键照常输入或归控件自身处理）；mainMod 组合仍归窗口管理器（与 Hyprland 一致，在批注框里也能切窗）。
+- 应用的单键（只作用于对应应用的焦点窗口 `instance.keys[code]`，不是全局的；同一个键在不同应用里可以有不同含义）。阅读窗口的默认快捷键：
+
+| 键 | 动作 |
+|---|---|
+| `u` / `↓` | 下一段未读 |
+| `p` / `↑` | 上一段未读 |
+| `d` / `←` | 当前段的对比：打开 / 关闭（`Shift+D` 关闭本窗口全部对比） |
+| `r` / `→` | 当前段已读 / 未读切换（标为已读时开着的对比一并收起） |
+| `i` | 下一段读后有改动（展开标为已读时 → 现在的差异） |
+| `j` / `k` | 下一条 / 上一条已提交的待处理批注 |
+| `n` / `c` / `s` / `f` / `e` / `Shift+E` | 收起 / 展开全部批注、写批注、编辑源码、打开 PDF 窗口、下一条 / 上一条待确认证据 |
+
+  阅读窗口里 `↑` / `↓` 原有的逐行滚动被上 / 下一段未读取代，滚动正文仍可用 `PageUp` / `PageDown` / 空格；方向键命令按 `app: 'doc'` 限定在阅读窗口，PDF（`↑`/`↓` 仍逐行滚动）、批注列表、目录、简报列表、设置等其他应用窗口里的方向键保持原有行为。
 - 已知浏览器保留键：Ctrl+Shift 模式下 Ctrl+Shift+Q（Linux / Windows Chrome 退出浏览器，需长按才生效）与
   Ctrl+Shift+J（开发者工具）无法被页面拦下；设置说明里写明，默认 Alt 模式不受影响。
-- **可自定义**：上表是默认绑定。命令表在 `wm-keys.js`（全局命令）与各应用 / 插件里的 `WmKeys.registerApp(键名, 说明, { plugin })`
-  （应用命令，键名即 `keys` 表里的键与默认组合）。用户在“帮助”窗口里改、加、删组合，单条或全部恢复默认；
-  改动整条记在浏览器偏好 `keymap`（命令 id → 组合数组，空数组为不绑定），mainMod 改了时未自定义的命令随之变化。
+- **可自定义**：上表是默认绑定。命令表在 `wm-keys.js`（全局命令）与各应用 / 插件里的 `WmKeys.registerApp(键名, 说明, { plugin, keys, app })`
+  （应用命令，`键名` 即 `keys` 表里的处理键，`keys` 可声明多个默认组合，缺省为 `[键名]`，`app` 默认 `'doc'`）。用户在“帮助”窗口里改、加、删组合，单条或全部恢复默认；
+  改动整条记在浏览器偏好 `keymap`（命令 id → 组合数组，空数组为不绑定），若覆盖集合与当前默认完全相同则视为默认（不显示为已修改），mainMod 改了时未自定义的命令随之变化。
   同一组合只对应一条命令（录入时从原命令移走）。带 Ctrl / Alt 的组合在输入框里也生效，其余不拦截；
-  未登记的应用键（PDF 窗口的 g、空格等）照旧按 `event.code` 发给应用。
-- `WmKeys.match(ev, mainMod, overrides)` 返回 `{ action, arg }` 或 `null`；`WmKeys.isEditable(target)`；
+  未登记或属于其他应用的键（如 PDF 窗口的 `↑`/`↓`、g、空格等）照旧按 `event.code` 发给对应应用。
+- `WmKeys.match(ev, mainMod, overrides)` 返回 `{ action, arg }` 或 `null`；`WmKeys.matchApp(ev, mainMod, overrides, { app })`；`WmKeys.sameBindings(a, b)`；`WmKeys.isEditable(target)`；
   `WmKeys.defaultMod(platform)`（`navigator.platform` 含 Mac → `'alt'` 也是 ⌥，名称显示为 ⌥）。
 
 ## 4. 应用接口与文档扩展
@@ -638,7 +648,7 @@ marglot ui goto …  ──POST /api/ui/command {client?, action, args, timeout}
 | `close { window }` | 关窗 | `closed` |
 | `close-workspace { n }` | `Tiling.closeWorkspace(n)`：关整个工作区（窗口与论文绑定），页面上同样给撤销提示；有未保存的源码修改时页面先确认，取消则 `closed` 为 0 | `workspace`、`closed`（关掉的窗口数） |
 | `view { window, view }` | 阅读窗口的视图 `zh` / `both` / `en`（同标题栏“中 / 双 / 英”，保持阅读位置；单语文档不换） | `window`、`view` |
-| `morning { workspace? }` | 打开早晨版面：复用早晨工作区或占空工作区，左简报列表、右首条“等用户决定”的简报（没有则不开阅读窗） | `workspace`、`briefs`、`doc`、`brief` |
+| `briefs { workspace? }` | 打开简报：复用已有简报工作区或占空工作区，左简报列表、右首条“等用户决定”的简报（没有则只开列表；已开着简报列表时只聚焦，不重复开窗） | `workspace`、`briefs`、`doc`、`brief` |
 
 只做这几种：窗口的停靠、浮动、调比例等留给键盘和鼠标。壳为遥控只加了很少的接口：`Tiling.showWorkspace(n, pid, layout)`、`Tiling.closeWorkspace(n)`、`env.showApp` 返回窗口编号、
 阅读窗口实例的 `setView`；阅读窗口里的句子高亮由 `sentence.js` 提供，PDF 阅读器与遥控共用。

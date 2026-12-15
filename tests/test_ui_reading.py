@@ -373,6 +373,82 @@ def test_keys_toggle_diff_and_confirm_read(demo, browser):
     ctx.close()
 
 
+def test_arrow_keys_reading_scope_and_guards(demo, browser):
+    """阅读窗口里 ↓/↑ 跳未读、← 开关对比、→ 切换已读；在批注编辑框、菜单和批注列表窗口里按方向键不触发。"""
+    cfg, url = demo
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW).replace("稳定的编号", "稳定的段落编号"), encoding="utf-8")
+    ctx, page, errors = open_demo(browser, url)
+    set_view(page, "zh")
+    pids = readable_rows(page, "zh")
+    row1 = f'{ROWS}[data-pid="intro-01"]'
+    page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
+
+    # ↓ / ↑ 在阅读窗口里跳下一段 / 上一段未读
+    assert press(page, "ArrowDown") == pids[0]
+    assert press(page, "ArrowDown") == pids[1]
+    assert press(page, "ArrowUp") == pids[0]
+
+    # ← 开关当前段对比；→ 切换已读（标已读时收起对比）
+    page.hover(row1 + " .cell")
+    page.keyboard.press("ArrowLeft")
+    opened(page, row1)
+    page.keyboard.press("ArrowLeft")
+    assert "view-diff" not in page.get_attribute(row1, "class")
+    page.keyboard.press("ArrowLeft")
+    opened(page, row1)
+    page.keyboard.press("ArrowRight")
+    wait_until(page, f"document.querySelector('{row1}').classList.contains('is-read')")
+    assert "view-diff" not in page.get_attribute(row1, "class")
+    page.keyboard.press("ArrowRight")
+    wait_until(page, f"!document.querySelector('{row1}').classList.contains('is-read')")
+
+    # 批注编辑框里按方向键不触发任何阅读命令
+    page.keyboard.press("c")
+    ta = page.locator(f"{row1} .composer textarea")
+    ta.wait_for(state="visible")
+    ta.type("test")
+    page.evaluate("document.querySelectorAll('.row.flash').forEach((e) => e.classList.remove('flash'))")
+    for key in ("ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"):
+        page.keyboard.press(key)
+    page.wait_for_timeout(100)
+    assert page.locator(f"{ROWS}.flash").count() == 0
+    assert "is-read" not in page.get_attribute(row1, "class")
+    assert "view-diff" not in page.get_attribute(row1, "class")
+    page.keyboard.press("Escape")
+    ta.wait_for(state="detached")
+
+    # 打开窗口菜单时按方向键不触发阅读命令（无论焦点在菜单项还是菜单标题）
+    page.click(f"{W1} .win-more")
+    page.wait_for_selector("#win-menu:not([hidden])")
+    page.evaluate("document.querySelectorAll('.row.flash').forEach((e) => e.classList.remove('flash'))")
+    for key in ("ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"):
+        page.keyboard.press(key)
+    page.evaluate("document.activeElement?.blur?.()")
+    for key in ("ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"):
+        page.keyboard.press(key)
+    page.wait_for_timeout(100)
+    assert page.locator(f"{ROWS}.flash").count() == 0
+    assert "is-read" not in page.get_attribute(row1, "class")
+    assert "view-diff" not in page.get_attribute(row1, "class")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#win-menu", state="hidden")
+
+    # 焦点在批注列表窗口时按方向键不触发阅读窗口命令
+    launch(page, "批注列表")
+    page.wait_for_selector(".win .nl-list")
+    assert page.evaluate("Tiling.state.windows[Tiling.state.workspaces[Tiling.state.active].focus].app") == "notes"
+    page.evaluate("document.querySelectorAll('.row.flash').forEach((e) => e.classList.remove('flash'))")
+    for key in ("ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"):
+        page.keyboard.press(key)
+    page.wait_for_timeout(100)
+    assert page.locator(f"{ROWS}.flash").count() == 0
+    assert "is-read" not in page.get_attribute(row1, "class")
+    assert "view-diff" not in page.get_attribute(row1, "class")
+    assert not errors, errors
+    ctx.close()
+
+
 def test_earlier_round_read_diff_base_switch_and_show_diff(demo, browser):
     """对比基准在窗口的面板里切换（“其他 ref…”输入提交号）；B 类（之前轮次改过）与 A 类（本轮改过）的徽标与对比；
     “展开改动对比”展开 / 收起，手动点开的不收。"""

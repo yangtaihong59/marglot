@@ -283,7 +283,7 @@ def test_brief_in_app_links_and_broken_link_ui(demo_cfg, tmp_path, browser):
         page.goto(url)
         page.wait_for_selector(".win[data-id=w1] .doc-root > .row")
 
-        # 点顶栏提示进入早晨版面（左简报列表、右 b-main）
+        # 点顶栏提示打开简报（左简报列表、右 b-main）
         chip = page.locator("#briefs-chip")
         expect(chip).to_be_visible()
         expect(chip).to_have_text("简报 待决 1")
@@ -314,14 +314,14 @@ def test_brief_in_app_links_and_broken_link_ui(demo_cfg, tmp_path, browser):
         expect(page.locator('.win .doc-root > .row[data-pid="intro-01"]')).to_be_visible()
         assert len(ctx.pages) == 1
 
-        # 回到早晨工作区，点击批注链接 → 跳到 demo 的批注卡片并高亮
+        # 回到简报工作区，点击批注链接 → 跳到 demo 的批注卡片并高亮
         chip.click()
         main_brief_win.locator('a.brief-link[data-marglot-kind="note"]').click()
         expect(page.locator('.ws-dot.current')).to_have_attribute("data-ws", "1")
         expect(page.locator(f'.win .doc-root .note[data-id="{note["id"]}"]')).to_be_visible()
         assert len(ctx.pages) == 1
 
-        # 回到早晨工作区，点击轮次链接 → 打开批注列表并筛到第 1 轮
+        # 回到简报工作区，点击轮次链接 → 打开批注列表并筛到第 1 轮
         chip.click()
         main_brief_win.locator('a.brief-link[data-marglot-kind="round"]').click()
         expect(page.locator('.ws-dot.current')).to_have_attribute("data-ws", "1")
@@ -337,8 +337,8 @@ def test_brief_in_app_links_and_broken_link_ui(demo_cfg, tmp_path, browser):
         thread.join(timeout=10)
 
 
-def test_morning_workspace_topbar_chip_narrow_overflow_and_remote(demo_cfg, tmp_path, browser):
-    """顶栏待决/待确认提示显隐、启动器与 ⋯ 入口、早晨版面（有/无 waiting）、窄屏收进 ⋯、遥控 ui morning。"""
+def test_briefs_workspace_topbar_chip_narrow_overflow_and_remote(demo_cfg, tmp_path, browser):
+    """顶栏待决/待确认提示显隐、启动器与 ⋯ 入口、打开简报（有/无 waiting 及重复打开只聚焦）、窄屏收进 ⋯、遥控 ui briefs。"""
     root = briefs_dir()
     bstore = BriefsStore(root)
     app = create_app(demo_cfg, "demo", tmp_path / "state")
@@ -361,11 +361,15 @@ def test_morning_workspace_topbar_chip_narrow_overflow_and_remote(demo_cfg, tmp_
         bstore.set("b-r1", {"title": "运行中任务", "state": "running", "detail": "运行中正文。"}, session="s1")
         expect(chip).to_be_visible(timeout=6000)
         expect(chip).to_have_text("简报 待决 2")
+        assert "早晨" not in (chip.get_attribute("title") or "")
 
-        # 启动器包含“简报 · 早晨版面”入口，点击打开早晨版面（左简报列表，右首条 waiting 简报）
+        # 启动器只有“简报”入口（无“早晨”项），点击打开左简报列表 + 右首条 waiting 简报
         page.click("#launch-btn")
         page.wait_for_selector("#launcher:not([hidden]) li")
-        page.click('#launcher-list li:has(.li-label:text-is("简报 · 早晨版面"))')
+        labels = page.locator("#launcher-list .li-label").all_text_contents()
+        assert "简报" in labels
+        assert not any("早晨" in t for t in labels)
+        page.click('#launcher-list li:has(.li-label:text-is("简报"))')
         expect(page.locator(".briefs-pane")).to_be_visible()
         brief_doc = page.locator('.win:has(.doc-root.is-brief)')
         expect(brief_doc.locator(".bh-title")).to_have_text("待决一：门控阈值")
@@ -375,44 +379,58 @@ def test_morning_workspace_topbar_chip_narrow_overflow_and_remote(demo_cfg, tmp_
         right_box = brief_doc.bounding_box()
         assert left_box and right_box and left_box["x"] < right_box["x"]
 
-        # 简报窗口 ⋯ 菜单有“早晨版面”入口
+        # 已开着简报列表时再次从启动器打开“简报”：只聚焦简报列表，不重复开窗
+        page.click("#launch-btn")
+        page.wait_for_selector("#launcher:not([hidden]) li")
+        page.click('#launcher-list li:has(.li-label:text-is("简报"))')
+        expect(page.locator(".win:has(.briefs-pane)")).to_have_count(1)
+        expect(page.locator(".win:has(.doc-root.is-brief)")).to_have_count(1)
+        expect(page.locator(".win.focused:has(.briefs-pane)")).to_have_count(1)
+
+        # 简报窗口 ⋯ 菜单不再出现“早晨”入口
         page.locator('.win:has(.briefs-pane) .win-more').click()
-        expect(page.locator('#win-menu button:text-is("早晨版面")')).to_be_visible()
+        expect(page.locator('#win-menu button:text-is("刷新简报")')).to_be_visible()
+        assert page.locator("#win-menu button", has_text="早晨").count() == 0
         page.keyboard.press("Escape")
 
-        # 3. 遥控协议 ui morning：关掉早晨工作区后经遥控重建
-        morning_ws = int(page.locator(".ws-dot.current").get_attribute("data-ws"))
+        # 3. 遥控协议 ui briefs：关掉简报工作区后经遥控重建；旧指令 morning 被拒绝
+        briefs_ws = int(page.locator(".ws-dot.current").get_attribute("data-ws"))
         wait_until(page, "true")
-        res = call(url, "ui/command", {"action": "close-workspace", "args": {"n": morning_ws}})
+        res = call(url, "ui/command", {"action": "close-workspace", "args": {"n": briefs_ws}})
         assert res["result"]["closed"] == 2
-        res_m = call(url, "ui/command", {"action": "morning", "args": {}})
-        assert res_m["result"]["brief"] == "b-w1"
-        assert res_m["result"]["doc"] is not None
+        with pytest.raises(ValueError, match="不支持的指令 morning"):
+            call(url, "ui/command", {"action": "morning", "args": {}})
+        res_b = call(url, "ui/command", {"action": "briefs", "args": {}})
+        assert res_b["result"]["brief"] == "b-w1"
+        assert res_b["result"]["doc"] is not None
         expect(page.locator('.win:has(.doc-root.is-brief) .bh-title')).to_have_text("待决一：门控阈值")
 
-        # 4. 全部改为非 waiting，给 running 简报加一条批注并 AI 回复 → 顶栏提示“简报 待确认 1”
-        bstore.update("b-w1", {"state": "done"}, session="s1", if_version=1)
-        bstore.update("b-w2", {"state": "done"}, session="s2", if_version=1)
+        # 4. 给 running 简报加一条批注并 AI 回复 → 同时存在待决与待确认，显示“简报 待决 2 · 待确认 1”
         note_store = open_briefs_store(root)
         n1 = note_store.create(doc="b-r1", para_id="p-test", text="进度如何？")
         note_store.reply(n1["id"], "replied", "已跑完 80%", reply_by="s1")
+        expect(chip).to_have_text("简报 待决 2 · 待确认 1", timeout=6000)
+
+        # 全部改为非 waiting → 顶栏提示“简报 待确认 1”
+        bstore.update("b-w1", {"state": "done"}, session="s1", if_version=1)
+        bstore.update("b-w2", {"state": "done"}, session="s2", if_version=1)
         expect(chip).to_have_text("简报 待确认 1", timeout=6000)
 
-        # 关闭早晨工作区，再次触发 ui morning：没有 waiting 简报时右侧不打开阅读窗口
-        morning_ws = int(page.locator(".ws-dot.current").get_attribute("data-ws"))
-        call(url, "ui/command", {"action": "close-workspace", "args": {"n": morning_ws}})
-        res_empty = call(url, "ui/command", {"action": "morning", "args": {}})
+        # 关闭简报工作区，再次触发 ui briefs：没有 waiting 简报时右侧不打开阅读窗口
+        briefs_ws = int(page.locator(".ws-dot.current").get_attribute("data-ws"))
+        call(url, "ui/command", {"action": "close-workspace", "args": {"n": briefs_ws}})
+        res_empty = call(url, "ui/command", {"action": "briefs", "args": {}})
         assert res_empty["result"]["brief"] is None
         assert res_empty["result"]["doc"] is None
         expect(page.locator(".briefs-pane")).to_be_visible()
         expect(page.locator('.win:has(.doc-root.is-brief)')).to_have_count(0)
 
-        # 5. 窄屏（手机视口 430×840）：顶栏 #briefs-chip 隐藏，切回论文工作区点 ⋯ 菜单可见收纳项
+        # 5. 窄屏（手机视口 430×840）：顶栏 #briefs-chip 隐藏，切回论文工作区点 ⋯ 菜单可见收纳项（无“早晨”）
         page.set_viewport_size({"width": 430, "height": 840})
         expect(chip).to_be_hidden()
         call(url, "ui/command", {"action": "workspace", "args": {"n": 1}})
         page.locator('.win[data-id=w1] .win-more').click()
-        overflow_btn = page.locator('#win-menu button', has_text="简报 待确认 1")
+        overflow_btn = page.locator('#win-menu button:text-is("简报 待确认 1")')
         expect(overflow_btn).to_be_visible()
         overflow_btn.click()
         expect(page.locator(".briefs-pane")).to_be_visible()

@@ -34,9 +34,13 @@
   }
 
   // 开窗：与启动器相同（在焦点窗口处 dwindle 切分）。阅读窗口可以开多个；别的应用每个工作区一个（已开着就聚焦）。
-  function open({ app, paper, doc, lang, workspace, round, status }) {
+  async function open({ app, paper, doc, lang, workspace, round, status }) {
     const spec = T.apps().find((a) => a.name === app);
     if (!spec) throw new Error(`没有应用 ${app}（可用：${T.apps().map((a) => a.name).join('、')}）`);
+    if (app === 'briefs') {
+      const res = await env.openBriefs({ workspace });
+      return { window: res.briefs, workspace: res.workspace };
+    }
     if (workspace || (paper && paper !== env.paper())) T.showWorkspace(workspace, paper);
     const pid = paper || env.paper();
     let id;
@@ -116,11 +120,11 @@
     return { window: id, view: inst.serialize().view };
   }
 
-  function morning({ workspace }) {
-    return env.openMorning({ workspace });
+  function briefs({ workspace }) {
+    return env.openBriefs({ workspace });
   }
 
-  const ACTIONS = { layout, open, goto, workspace, focus, close, 'close-workspace': closeWorkspace, view, morning };
+  const ACTIONS = { layout, open, goto, workspace, focus, close, 'close-workspace': closeWorkspace, view, briefs };
 
   async function execute(cmd) {
     let reply;

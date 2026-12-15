@@ -10,7 +10,7 @@
   python -m marglot ui close    --window w3
   python -m marglot ui close-workspace N
   python -m marglot ui view     --window w3 zh|both|en
-  python -m marglot ui morning  [--workspace N]
+  python -m marglot ui briefs   [--workspace N]
   python -m marglot reads list   --paper P [--doc D] [--para ID …]
   python -m marglot reads mark   --paper P [--doc D] (--all | --para ID [--para ID …])
   python -m marglot reads unmark --paper P [--doc D] --para ID [--para ID …]
@@ -76,8 +76,8 @@ def add_ui(sub, add_common) -> None:
     p = _leaf(actions, "view", "阅读窗口的视图：中文、中英双栏、英文", add_common)
     p.add_argument("--window", required=True, help="窗口编号")
     p.add_argument("view", choices=("zh", "both", "en"))
-    p = _leaf(actions, "morning", "打开早晨版面（左简报列表，右首条等用户决定的简报）", add_common)
-    p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="指定工作区 1–9（默认复用早晨工作区或空工作区）")
+    p = _leaf(actions, "briefs", "打开简报（左简报列表，右首条等用户决定的简报）", add_common)
+    p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="指定工作区 1–9（默认复用已有简报工作区或空工作区）")
 
 
 def server_url(cfg, state_dir: Path | None) -> str:
@@ -115,7 +115,7 @@ def ui_args(cfg, args) -> dict:
     keys = {"open": ("app", "paper", "doc", "lang", "workspace", "round", "status"),
             "goto": ("paper", "doc", "para", "sentence", "quote", "lang", "pdf"),
             "workspace": ("n", "paper"), "focus": ("window",), "close": ("window",), "close-workspace": ("n",),
-            "view": ("window", "view"), "morning": ("workspace",)}
+            "view": ("window", "view"), "briefs": ("workspace",)}
     out = {k: getattr(args, k) for k in keys.get(args.action, ()) if getattr(args, k) not in (None, False)}
     if "paper" in out:
         out["paper"] = cfg.paper(out["paper"]).id

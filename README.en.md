@@ -71,7 +71,7 @@ This reply leaves the equation unchanged. If you edit the `.tex` files, run `mar
 
 Marglot pairs paragraphs in the Chinese original and the English translation by ID. For example, put `%%¶ intro-02` on its own line above the corresponding paragraph in [Chinese](examples/demo-paper/manuscript/zh/sections/introduction.tex) and [English](examples/demo-paper/manuscript/sections/introduction.tex). Keep the ID when moving a paragraph so its comments follow it. Edited paragraphs return to unread.
 
-Click **读后有改动** to compare a paragraph with the version you last read. Press `r` or click **重新标为已读** at the top right of the paragraph to mark it as read again. To mark all unread paragraphs in the current language view, choose **⋯ → 全部标为已读** and confirm. This includes paragraphs hidden by filters. Click **撤销** in the notification to undo.
+Click **读后有改动** to compare a paragraph with the version you last read. Press `r` or `→`, or click **重新标为已读** at the top right of the paragraph to mark it as read again. When focus is in a reader window (outside editable fields, menus, and dialogs), you can also use `↓` / `u` and `↑` / `p` for next/previous unread paragraph, `←` / `d` to toggle the current paragraph’s diff, and `→` / `r` to toggle read status. To mark all unread paragraphs in the current language view, choose **⋯ → 全部标为已读** and confirm. This includes paragraphs hidden by filters. Click **撤销** in the notification to undo.
 
 If you delete a paragraph or heading with comments, open **批注列表** or click **待确认** in the top bar to jump to **原段落已删除的批注** at the end of the document. You can still accept replies or ask follow-up questions there.
 
@@ -142,7 +142,7 @@ With `default_base` unset, Marglot chooses a sync point or falls back to Git HEA
 
 AI sessions can write experiment results, overnight progress, and items awaiting decisions to the global briefs store (`$XDG_DATA_HOME/marglot/briefs/` by default, or `[briefs] dir` in your main config). Open **简报** (Briefs) in the web UI to review items grouped by state (`waiting` pinned at the top, `done` collapsed) and leave inline comments. Sessions check pending comments with `marglot brief inbox --session exp-agent` and reply with `note show` / `reply --paper _briefs`.
 
-When briefs are waiting for a decision or have pending replies, a compact pill appears in the top bar (or in the ⋯ menu on narrow screens) to open the **morning** layout (briefs list on the left, first waiting brief on the right; also available via `marglot ui morning`). Briefs support internal `marglot:` links (generated and verified with `marglot brief link`) and read-only migration from an existing board directory via `marglot brief import-board ~/board --dry-run` and `marglot brief import-board ~/board`. See the [briefs guide](docs/guide/briefs.md).
+When briefs are waiting for a decision or have pending replies, a compact pill appears in the top bar (or in the ⋯ menu on narrow screens). Opening **简报** from the launcher, clicking the top-bar pill, or running `marglot ui briefs` (MCP `ui(action="briefs")`) opens the briefs list on the left and the first waiting brief on the right (or just the list if none are waiting). Briefs support internal `marglot:` links (generated and verified with `marglot brief link`) and read-only migration from an existing board directory via `marglot brief import-board ~/board --dry-run` and `marglot brief import-board ~/board`. See the [briefs guide](docs/guide/briefs.md).
 
 ## Upgrade
 

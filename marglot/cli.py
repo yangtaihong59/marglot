@@ -12,7 +12,7 @@
   python -m marglot note <list|show|add|edit|delete|accept|followup> --paper …  # 批注（JSON 输出）
   python -m marglot round <list|submit> --paper …             # 轮次（submit 与网页“提交”相同）
   python -m marglot reads <list|mark|unmark> --paper …        # 已读（与网页“标为已读”同一份记录）
-  python -m marglot ui <clients|layout|open|goto|workspace|focus|close|close-workspace|view> …  # 遥控已打开的页面（JSON 输出）
+  python -m marglot ui <clients|layout|open|goto|workspace|focus|close|close-workspace|view|briefs> …  # 遥控已打开的页面（JSON 输出）
   python -m marglot plugins                                   # 插件与启用状态（JSON）
   python -m marglot doctor [--json]                           # 环境自检（Python、依赖、git、TeX、poppler）
   python -m marglot init-config [--preset default|minimal] [--write]  # 在论文仓库根生成 marglot.toml（插件预设）
@@ -137,7 +137,7 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                      "close-workspace": McpAction("close-workspace*(n) 关闭全部窗口并解绑"),
                      "focus": McpAction("focus*(window)"), "close": McpAction("close*(window)"),
                      "view": McpAction("view*(window,view)"),
-                     "morning": McpAction("morning*() 打开早晨版面")}),
+                     "briefs": McpAction("briefs*() 打开简报")}),
                  CliCommand("brief", add_brief, None, "", 89, group="brief", actions={
                      "list": McpAction("简报 list([session,state])"),
                      "get": McpAction("get(id) 读全文与版本号"),

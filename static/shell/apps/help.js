@@ -37,6 +37,7 @@
       ]],
       ['阅读', [
         ['阅读 · 当前文档 ▾', '点文档名切换正文、补充材料或审稿回复。窄窗只显示文档名和 ▾'],
+        [`${k('PageUp')} / ${k('PageDown')} / ${k('空格')}`, '滚动正文（阅读窗口里 ↑ / ↓ 默认跳上 / 下一段未读，取代逐行滚动；← / → 开关对比与切换已读；输入框、菜单、弹窗与非阅读窗口里方向键保持原有行为）'],
         ['点节 / 表 / 图 / 式引用', '在旁边新开窗口显示目标；Shift+点击以浮动窗打开'],
         ['悬停文献编号', '显示文献条目'],
         [k('Esc'), '关闭启动器与提示'],
@@ -47,7 +48,7 @@
   // ---------------------------------------------------------------- 可自定义的快捷键
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const caps = (chord, platform) => K.keycaps(chord, platform).map((c) => `<kbd>${esc(c)}</kbd>`).join('+');
-  const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const isChanged = (over, id, mainMod) => Array.isArray(over[id]) && !K.sameBindings(over[id], K.defaults(id, mainMod));
 
   function editorHtml(env, platform, recording) {
     const over = env.keymap.get();
@@ -55,7 +56,7 @@
     const groups = [...new Set(cmds.map((c) => c.group))];
     const row = (c) => {
       const keys = K.bindings(c.id, env.mainMod, over);
-      const changed = Array.isArray(over[c.id]) && !sameList(over[c.id], K.defaults(c.id, env.mainMod));
+      const changed = isChanged(over, c.id, env.mainMod);
       const chips = keys.map((k) => {
         const name = K.keycaps(k, platform).join('+');
         return `<span class="kchip" data-chord="${esc(k)}">${caps(k, platform)}` +
@@ -72,7 +73,7 @@
       const body = `<dl class="keys kedit">${list.map(row).join('')}</dl>`;
       // 工作区 18 条较长：折叠，有改动或正在录入时展开
       if (g !== '工作区') return `<h4>${esc(g)}</h4>${body}`;
-      const open = list.some((c) => over[c.id] || recording === c.id);
+      const open = list.some((c) => isChanged(over, c.id, env.mainMod) || recording === c.id);
       return `<details class="kgroup"${open ? ' open' : ''}><summary><h4>工作区（1–9 逐个可改）</h4></summary>${body}</details>`;
     };
     return '<div class="khead"><p class="muted small">点 ＋ 后按下新的组合键录入，点键帽上的 × 删除；只按 Shift 或不带修饰键的组合在输入框里不生效。' +
@@ -146,7 +147,8 @@
         serialize: () => ({}),
         focused: render,
         menuItems() {
-          const count = Object.entries(env.keymap.get()).filter(([id, keys]) => !sameList(keys, K.defaults(id, env.mainMod))).length;
+          const over = env.keymap.get();
+          const count = Object.keys(over).filter((id) => isChanged(over, id, env.mainMod)).length;
           return count ? [{ label: '全部恢复默认…', run() {
             if (!confirm(`将本浏览器中自定义的 ${count} 个命令的快捷键全部恢复默认？`)) return;
             env.keymap.reset();

@@ -159,6 +159,30 @@ def test_keymap_overrides(core):
     assert out["caps"] == [["⌥", "Shift", "H"], ["?"], ["Alt", "3"]]
 
 
+def test_register_app_multi_defaults_and_app_scope(core):
+    out = js(core, """
+      const ev = (o) => Object.assign({altKey: false, ctrlKey: false, shiftKey: false, metaKey: false}, o);
+      K.registerApp('KeyU', '下一段未读', {keys: ['KeyU', 'ArrowDown']});
+      K.registerApp('KeyD', '当前段的对比', {keys: ['KeyD', 'ArrowLeft']});
+      document.body.innerHTML = '<div class="cm-editor"><div class="cm-scroller"></div></div>';
+      return {
+        defs: K.defaults('app:KeyU'),
+        docU: K.matchApp(ev({code: 'KeyU'}), 'alt', {}, {app: 'doc'}),
+        docDown: K.matchApp(ev({code: 'ArrowDown'}), 'alt', {}, {app: 'doc'}),
+        pdfDown: K.matchApp(ev({code: 'ArrowDown'}), 'alt', {}, {app: 'pdf'}),
+        notesLeft: K.matchApp(ev({code: 'ArrowLeft'}), 'alt', {}, {app: 'notes'}),
+        sameOrder: K.sameBindings(['ArrowDown', 'KeyU'], ['KeyU', 'ArrowDown']),
+        canonical: K.bindings('app:KeyU', 'alt', {'app:KeyU': ['ArrowDown', 'KeyU']}),
+        unbindU: K.matchApp(ev({code: 'KeyU'}), 'alt', {'app:KeyU': ['ArrowDown']}, {app: 'doc'}),
+        cmEditable: K.isEditable(document.querySelector('.cm-scroller')),
+      };""")
+    assert out["defs"] == ["KeyU", "ArrowDown"]
+    assert out["docU"] == "KeyU" and out["docDown"] == "KeyU"
+    assert out["pdfDown"] == "ArrowDown" and out["notesLeft"] == "ArrowLeft"
+    assert out["sameOrder"] is True and out["canonical"] == ["KeyU", "ArrowDown"]
+    assert out["unbindU"] is None and out["cmEditable"] is True
+
+
 
 def test_close_workspace_removes_everything(core):
     out = js(core, THREE + """
@@ -505,6 +529,46 @@ def test_customize_keys_and_restore_defaults(browser, live_url):
     ctx.close()
 
 
+def test_arrow_defaults_restore_and_identical_override(browser, live_url):
+    """阅读窗口四个命令默认带字母与方向键；与新默认相同的已保存覆盖不标已修改；恢复默认后两个键都在。"""
+    ctx, page, errors = open_shell(browser, live_url)
+    page.evaluate("""localStorage.setItem('paper-review:keymap', JSON.stringify({
+      'app:KeyU': ['KeyU', 'ArrowDown'],
+      'app:KeyP': ['ArrowUp', 'KeyP'],
+      'app:KeyD': ['KeyD', 'ArrowLeft'],
+      'app:KeyR': ['KeyR', 'ArrowRight'],
+    }))""")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(".win .doc-root > .row")
+    page.keyboard.press("Shift+Slash")
+    page.wait_for_selector(".win .help-pane .kedit")
+    expected = {
+        "app:KeyU": ["KeyU", "ArrowDown"],
+        "app:KeyP": ["KeyP", "ArrowUp"],
+        "app:KeyD": ["KeyD", "ArrowLeft"],
+        "app:KeyR": ["KeyR", "ArrowRight"],
+        "app:Shift+KeyD": ["Shift+KeyD"],
+    }
+    for cid, chords in expected.items():
+        dt = page.locator(f'.help-pane dt[data-id="{cid}"]')
+        assert dt.locator(".kchip").evaluate_all("els => els.map(e => e.dataset.chord)") == chords
+        assert "changed" not in (dt.get_attribute("class") or "")
+        assert page.locator(f'.help-pane .k-reset[data-id="{cid}"]').count() == 0
+    # 没有任何实际修改时，菜单里不出现“全部恢复默认”
+    page.locator(".win:has(.help-pane) .win-more").click()
+    assert page.locator("#win-menu button", has_text="全部恢复默认").count() == 0
+    page.keyboard.press("Escape")
+    # 删掉一个方向键后显示已修改，点“恢复默认”两个键一起回来
+    page.click('.help-pane .k-del[data-id="app:KeyU"][data-chord="ArrowDown"]')
+    wait_until(page, "document.querySelector('.help-pane dt[data-id=\"app:KeyU\"]').classList.contains('changed')")
+    assert page.locator('.help-pane dt[data-id="app:KeyU"] .kchip').evaluate_all("els => els.map(e => e.dataset.chord)") == ["KeyU"]
+    page.click('.help-pane .k-reset[data-id="app:KeyU"]')
+    wait_until(page, "!document.querySelector('.help-pane dt[data-id=\"app:KeyU\"]').classList.contains('changed')")
+    assert page.locator('.help-pane dt[data-id="app:KeyU"] .kchip').evaluate_all("els => els.map(e => e.dataset.chord)") == ["KeyU", "ArrowDown"]
+    assert errors == []
+    ctx.close()
+
+
 def test_settings_button_floats_launcher_tiles(browser, live_url):
     ctx, page, errors = open_shell(browser, live_url)
     page.click("#settings-btn")
@@ -692,7 +756,7 @@ def test_launcher_and_reader_title(browser, rich_url):
     page.click("#launch-btn")
     page.wait_for_selector("#launcher-list li")
     labels = page.locator("#launcher-list .li-label").all_text_contents()
-    assert set(labels) == (set(APP_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果", "简报 · 早晨版面"}
+    assert set(labels) == (set(APP_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果"}
     page.keyboard.press("Escape")
     pane = page.locator(".win[data-id=w1]")
     picker = pane.locator(".doc-picker")

@@ -128,7 +128,7 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'reading-progress', group: 'ui', default: 'on',
-    summary: '逐段已读、顶栏阅读进度、未读跳转 `u`/`p`、“标为已读”、读后有改动的对比与汇总（顶栏“N 段读后有改动”、逐段跳转 `i`、重新标为已读）。',
+    summary: '逐段已读、顶栏阅读进度、未读跳转 `u`/`↓` 与 `p`/`↑`、“标为已读”（`r`/`→`）、读后有改动的对比与汇总（顶栏“N 段读后有改动”、逐段跳转 `i`、重新标为已读）。',
     hooks: ['前端'],
   },
   {

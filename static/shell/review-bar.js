@@ -54,7 +54,7 @@
     const stale = $('#stale-next');
     stale.hidden = !p.stale;
     stale.innerHTML = `<span class="lbl-long">${p.stale} 段读后有改动</span><span class="lbl-short">读后改 ${p.stale}</span>`;
-    stale.title = `${p.stale} 段在标为已读之后被改过（按未读计）。点击或按 i 逐段跳过去并展开“标为已读时 → 现在”的差异。看完点段落右上角的“重新标为已读”或按 r`;
+    stale.title = `${p.stale} 段在标为已读之后被改过（按未读计）。点击或按 i 逐段跳过去并展开“标为已读时 → 现在”的差异。看完点段落右上角的“重新标为已读”或按 r / →`;
   }
 
   function updateCounts(c) {
