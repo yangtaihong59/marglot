@@ -1,13 +1,16 @@
 <h1 align="center"><img src="docs/public/seal.svg" width="38" align="top" alt="朱批"> Marglot · 朱批</h1>
 
 <p align="center">
-  <img src="docs/public/readme/latex.svg" width="76" alt="LaTeX">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-a83226" height="20" alt="License MPL-2.0"></a>
+  <img src="https://img.shields.io/badge/Python-%E2%89%A53.11-385c7d" height="20" alt="Python ≥3.11">
+  <a href="https://yangtaihong59.github.io/marglot/"><img src="https://img.shields.io/badge/Docs-Guide-146fba" height="20" alt="Docs"></a>
+  <img src="docs/public/readme/latex.svg" height="20" alt="LaTeX">
 </p>
 
 <p align="center"><strong>与 AI 一起审阅双语 LaTeX 论文，逐段对照中英文，在原句旁批注、回复、核对修改。</strong></p>
 
 <p align="center">
-  <a href="https://yangtaihong59.github.io/marglot/demo/"><strong>在线演示</strong></a> ·
+  <a href="https://yangtaihong59.github.io/marglot/demo/"><strong>观看演示</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="https://yangtaihong59.github.io/marglot/">使用文档</a> ·
   <a href="README.en.md">English</a>
