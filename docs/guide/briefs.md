@@ -45,7 +45,8 @@ dir = "~/work/marglot-briefs"
 | `summary` | 否 | 一两句现状摘要 |
 | `next` | 否 | 下一步计划 |
 | `eta` | 否 | 预计完成时间 |
-| `paths` | 否 | 相关文件路径数组（字符串列表） |
+| `paths` | 否 | 相关文件路径数组（字符串列表）；阅读窗口渲染为字段行，可划句批注 |
+| `decisions` | 否 | 决策卡数组（每题含 `id`、`question`、`type`、`options`、`recommend`，见下节） |
 | `updated` | 自动 | UTC ISO 时间；写入未给时自动填当前时间 |
 | `order` | 否 | 同状态组内排序权重（越小越靠前） |
 | `version` | 程序维护 | 正整数，新建为 1，每次修改自动 +1 |
@@ -56,6 +57,38 @@ dir = "~/work/marglot-briefs"
 
 - **防并发覆盖**：新建条目不得传 `--if-version`；修改或删除已有条目必须传当前版本号 `--if-version N`，不符时拒绝并报告当前版本。
 - **会话隔离**：写入/删除时传入的 `--session` 必须与原条目的 `session` 一致，否则拒绝。
+- **待决提示**：`state` 为 `waiting` 时，若既未提供 `decisions`、`detail` 也不含“要你定”，`set` / `update` 会给出非阻塞警告（stderr 与输出 JSON 的 `warnings` 字段），仍正常写入。
+
+### 决策卡（`decisions`）格式与作答流程
+
+每条 `decisions` 元素是一个对象：
+
+```json
+{
+  "id": "voice",
+  "question": "实验分析节采用哪种语态？",
+  "type": "single",
+  "options": [
+    {"label": "第一人称 we", "detail": "与 IEEE 顶刊近期写法一致，读起来更直接"},
+    {"label": "客观被动语态", "detail": "更保守，与方法节保持统一"}
+  ],
+  "recommend": "第一人称 we"
+}
+```
+
+- `id`：必填，同一简报内唯一，仅允许 `[a-z0-9_-]`（1–80 字符）。
+- `question`：必填，非空字符串。
+- `type`：可选，`single`（单选，默认）/ `multi`（多选）/ `text`（自由填写）。
+- `options`：`single` / `multi` 至少 2 项（每项含非空且不重复的 `label` 与可选小字说明 `detail`）；`text` 类型可省略。
+- `recommend`：可选，单个 `label` 字符串或 `label` 数组（`single` 最多 1 项），均须存在于 `options` 中；网页对应选项带「推荐」标记。
+
+作答流程：
+
+1. 阅读窗口按顺序展示：**页头（状态/会话/模块/时间与版本/标题）→ 字段行（现状/下一步/预计/路径）→ 决策卡 → Markdown 正文**。
+2. 用户在决策卡选择选项（`text` 类型直接填写意见）、可选填补充说明并点**提交**，后端写入一条 `kind="decision"` 的批注到 `_briefs` 批注库（锚定到 `dec-<id>`，不自动修改简报 `state`），卡片显示「你选了 X（时间）· 等会话处理」。
+3. 用户可点击**改选**（或**修改答复**）重新提交：新提交生成新答复并自动将旧答复标为被取代（`status="closed"`、`meta.superseded_by` 指向新 ID），保留历史且不重复进入 `inbox`。
+4. AI 会话运行 `brief inbox --session S [--json]` 会将未处理的决策答复与普通批注、追问区分列出（含题目与所选选项）；用 `note show --paper _briefs --id N` 读全文，用 `reply --paper _briefs --id N` 回复后，卡片实时展示会话回复并支持点击**接受**完结。
+5. 若会话修改了某题的 `question` 或 `options`（`id` 不变），已有答复保留并提示「题目已改」，用户可按需重新作答。
 
 ## 3. CLI 用法（AI 会话）
 
@@ -80,6 +113,18 @@ cat <<'EOF' | python -m marglot brief set exp-gate-01 --file - --session exp-age
   "summary": "新阈值下 RMSE 降 11%，耗时增 8%，待确认是否采用。",
   "next": "拍板后更新主表与正文第三节",
   "paths": ["experiments/gate_ablation.csv"],
+  "decisions": [
+    {
+      "id": "adopt-gate",
+      "question": "是否采用新门控阈值方案？",
+      "type": "single",
+      "options": [
+        {"label": "采用新门控", "detail": "RMSE 降 11%，耗时增 8%"},
+        {"label": "保持基线", "detail": "不引入额外开销"}
+      ],
+      "recommend": "采用新门控"
+    }
+  ],
   "detail": "## 指标对比\n\n新门控方案在三个种子上均取得更低误差。\n\n| 方案 | RMSE | 耗时 |\n|---|---:|---:|\n| 基线 | 0.42 | 1.0x |\n| 新门控 | 0.37 | 1.08x |\n\n![loss](assets/loss-a1b2c3d4e5.png)"
 }
 EOF
@@ -101,6 +146,12 @@ python -m marglot brief get exp-gate-01
 # 删除本会话简报
 python -m marglot brief delete exp-gate-01 --session exp-agent --if-version 2
 ```
+
+### 通用链接目录
+
+写简报的 Agent 可先用 `python -m marglot links list --json` 和 `links describe TYPE --json` 发现当前启用插件的目标，再用 `links make TYPE --data '{…}' --json` 生成短链接、网页地址和可复制 Markdown，或用 `links check 'marglot:…' --json` 只读校验。字段来自真实插件目录，新类型不需要修改 CLI。短链接与网页地址指向同一对象；完整网页地址需用 `--base` 指定本站基址，省略时返回 `?to=…`。完整例子、当前支持类型和迁移范围见 [通用链接指南](links.md)。
+
+旧 `brief link` 保留以下选择器及输出文字，由统一目录完成检查和规范生成；`--json` 保留 `kind/url/label/markdown`，并补充 `ok/link/short/web`。可用 `--base` 生成完整网页地址。新插件类型请使用 `links make`。
 
 ### 生成站内链接（论文 / 段落 / 批注 / 轮次 / 另一条简报）
 
@@ -198,6 +249,6 @@ python -m marglot reply --paper _briefs --id 1 --status replied \
 - **打开简报与列表分组**：从启动器打开**简报**、点击顶栏提示或执行遥控 `marglot ui briefs`（MCP `ui(action="briefs")`），会自动排布为左侧简报列表、右侧阅读窗口打开第一条 `waiting`（等用户决定）简报（没有待决简报时只开列表；已开着简报列表时再次打开只聚焦，不重复开窗）。列表按状态分组：`waiting` 置顶，其次 `running`、`blocked`、`paused`，`done` 默认折叠；顶部可按会话筛选。
 - **顶栏提示**：页面存在 `waiting`（等用户决定）简报或简报上有待确认的 AI 回复时，顶栏会显示小胶囊提示（「简报 待决 N · 待确认 N」，按实际非零项显示；手机及窄屏平板自动收进非简报窗口的 ⋯ 菜单），点击直接打开简报。
 - **站内链接**：简报正文中的 `marglot:` 链接在应用内直接切换工作区并定位到论文段落、批注、轮次批注列表或另一条简报；目标不存在时显示为失效样式并提示原因。
-- **阅读与批注**：点击条目在阅读窗口中展示页头字段与 Markdown 正文。每块（标题、段落、列表、表格、代码块、图片）按内容摘要生成稳定编号（重名加序号），改写其中一段时其余段落编号不变；已删除段落上的旧批注落入文末**原段落已删除的批注**区块，仍可查看、接受或追问。
+- **阅读与批注**：点击条目在阅读窗口中展示精简页头（状态、会话、模块、时间/版本与标题），随后依次渲染可划句批注的字段行（现状、下一步、预计、路径，内容改动后旧批注按现有机制标「段落已改」）、交互式决策卡（`decisions`）以及 Markdown 正文。正文每块（标题、段落、列表、表格、代码块、图片）按内容摘要生成稳定编号（重名加序号），改写其中一段时其余段落编号不变；已删除段落上的旧批注落入文末**原段落已删除的批注**区块，仍可查看、接受或追问。
 - **自动刷新**：简报正文更新或 AI 回复批注后，打开着的简报列表、阅读窗口与顶栏提示会通过现有 SSE 事件自动刷新，阅读窗口保留当前滚动位置。
 - **渲染安全**：简报内容仅作为数据渲染，原始 HTML 标签一律按文本转义显示，链接仅允许 `http(s)` 与上述 `marglot:` 站内格式，图片仅允许引用简报库 `assets/` 目录。

@@ -9,6 +9,12 @@ description: 使用 Marglot（朱批，人与 AI 共同写作 LaTeX 论文的工
 
 先查目录，锁定一份，按 ID 取全文。已知目标可直达，查到即停。MCP 优先复用 `nextSteps` 的 name 和 arguments，陌生动作先用 `action="help",topic="动作名"`。摘要和首屏不能证明缺失。写前核对，写后只读复查。超过 32 KiB 时缩小范围或直接重定向到普通文件，已写入的结果按回执路径读。
 
+## 对话派活与看板
+
+用户直接在对话里交代工作。需要向用户同步进度或请用户决策时，优先用同一份简报。按会话查找已有关联简报，首次用 `brief set`，以后用 `brief update --if-version` 更新现状、下一步、结果和可定位的链接。需要用户选择时用 waiting 与 decisions，收到决定后继续更新同一份。具体参数见 `docs/guide/briefs.md`。不要要求用户为日常工作另外创建或领取任务，也不要把简报内容复制成任务。
+
+若对话明确指向已有正式任务，先按论文和任务 ID 取详情，按原 revision 更新。任务交付后保留用户确认或退改，不自行确认。只查看当前论文正式任务可用 GET /api/papers/{pid}/tasks?formal=true。仅在 ref.kind 为 brief 且 identity.brief 明确匹配时关联简报。接口错误应如实报告。
+
 ## 遇到什么事，读哪份
 
 | 事 | 读 |

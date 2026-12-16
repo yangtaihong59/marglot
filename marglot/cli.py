@@ -7,7 +7,8 @@
   python -m marglot reply   --paper my-paper --batch replies.json
   python -m marglot rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
   python -m marglot rebuild --all-papers                     # 全部论文的全部文档
-  python -m marglot init-docs --paper my-paper [--write] # 生成 paper-review.toml（文档清单）
+  python -m marglot init-docs --paper example [--write] # 生成 paper-review.toml（文档清单）
+  python -m marglot links <list|describe|make|check> [--json]  # 只读通用链接目录
   python -m marglot list [--json]                             # 论文与各自的文档
   python -m marglot note <list|show|add|edit|delete|accept|followup> --paper …  # 批注（JSON 输出）
   python -m marglot round <list|submit> --paper …             # 轮次（submit 与网页“提交”相同）
@@ -33,12 +34,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import branding, plugin_settings, update_check, upgrade
+from . import branding, plugin_settings, tasks, update_check, upgrade
 from . import briefs as briefsmod
 from . import config as configmod
 from . import store as storemod
 from . import tools
 from .briefs_cli import add_brief, run_brief
+from .links_cli import add_links, run_links
 from .doctor import add_doctor, run_doctor
 from .init_config import add_init_config, run_init_config
 from .output import compact, emit, navigated, read_step
@@ -154,8 +156,17 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                      "link": McpAction("link(paper|brief[,doc,para|note|round]) 生成站内 Markdown 链接",
                                        "生成可直接粘贴进简报 detail 的 marglot: 站内 Markdown 链接。",
                                        {"paper": "demo", "para": "intro-01"})}),
+                 CliCommand("links", add_links, None, "", 89, group="links", actions={
+                     "list": McpAction("list() 目录", "发现当前启用插件的链接目录。"),
+                     "describe": McpAction("describe([kind]) 参数", "查看目标路径、查询参数和片段。"),
+                     "make": McpAction("make(kind,data|file|field) 生成链接", "只读生成短链接、网页地址与 Markdown。"),
+                     "check": McpAction("check(raw[,base]) 校验链接", "只读校验并规范化已有链接。")}),
                  CliCommand("list", add_list, None, "", 90, group="paper", actions={"list": McpAction("选论文与文档 list()")}),
-                 CliCommand("doctor", add_doctor, None, "", 91, group="system", actions={"doctor": McpAction("环境诊断 doctor()")}),
+                 CliCommand("tasks", tasks.parser, None, "", 90, group="system", actions={
+                     "tasks": McpAction("tasks*(paper,data)", "省略 data 列任务。JSON 字符串内 action 为 show/claim/progress/block/pause/resume/submit。"
+                                        "写入需 id、revision、assignee，提交用 text 或 artifacts，用户在界面验收。",
+                                        fields=("paper", "data"))}),
+                 CliCommand("doctor", add_doctor, None, "", 91, group="system", actions={"doctor": McpAction("doctor()")}),
                  CliCommand("init-config", add_init_config, None, "", 91, group="system", actions={
                      "init-config": McpAction("init-config() write* 新建配置，已有拒写")}),
                  CliCommand("plugins", add_plugins, None, "", 92, group="system", actions={"plugins": McpAction("plugins() 插件", fields=("id",))}),
@@ -305,8 +316,12 @@ def _run_command(args, parse_host: PluginHost, *, raw_argv: list[str] | None = N
             raise PluginError(f"--compile 需要插件 {owner}（钩子 doc.compile），它在 config.toml 的 [plugins] 中未启用")
         if args.command == "ui":
             return run_ui(cfg, args)
+        if args.command == "tasks":
+            return tasks.run(cfg, args, host)
+        if args.command == "links":
+            return run_links(cfg, args, host)
         if args.command == "brief":
-            return run_brief(cfg, args)
+            return run_brief(cfg, args, host)
         if args.command == "rebuild" and args.all_papers:
             return rebuild_all(cfg, args, host)
         if args.command in ("serve",) and not args.paper:

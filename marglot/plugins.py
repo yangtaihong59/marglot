@@ -38,7 +38,7 @@ DEFAULT_CATEGORY = "其他"
 ASSET_RE = re.compile(r"^static/[A-Za-z0-9_./-]+\.(?:js|css)$")
 # 核心发出的事件（原型只接了 round.submitted；其余见 DESIGN-plugins.md 的事件表）；
 # 插件也可以发、订阅已启用插件命名空间下的事件（"<插件名>.<事件>"）。
-CORE_EVENTS = frozenset({"round.submitted"})
+CORE_EVENTS = frozenset({"round.submitted", "activity.changed"})
 # 核心钩子：核心在固定位置调用，插件按合同返回结果（与事件不同，钩子的返回值会被核心使用；异常照常外抛）。
 #   doc.status(paper, doc, state_dir, parsed) -> dict       文档清单每一项的附加字段（如构建状态 {"status": …}）
 #   doc.compile(paper, doc, state_dir, langs=None) -> dict  按声明编译一个文档（langs 限定语言）（至多一个插件提供）
@@ -59,10 +59,13 @@ CORE_EVENTS = frozenset({"round.submitted"})
 #                                                          第一个守卫必须来自 essential 插件（见 Plugin.essential）
 CORE_HOOKS = {"mcp.instructions": "many",  # (cfg, paper 或 None) -> str，仅返回该层原文
               "cli.receipt": "many",  # (command, paper, args, round_info) -> 回执附加字段
+              "doc.reference_excerpts": "many",  # (paper, bib_key) -> 标准化的原文摘录迭代器，见 PLUGINS.md
+              "doc.reference_keys": "many",  # (paper) -> 已登记本地文献键，原件仍须通过 doc.reference_pdf 解析
+              "doc.reference_pdf": "many",  # (paper, bib_key) -> 已登记原件的论文内相对路径迭代器
               "doc.status": "many", "doc.compile": "one", "document.payload": "many",
               "doc.source": "one", "doc.render": "one", "doc.assets": "one", "doc.sync": "one", "doc.base": "one",
               "doc.rows": "many", "doc.finish": "many", "doc.signature": "many", "doc.rebuilt": "many",
-              "round.sync_tag": "one", "store.open": "one", "http.guard": "many"}
+              "round.sync_tag": "one", "store.open": "one", "store.lookup": "one", "http.guard": "many"}
 
 
 class PluginError(ValueError):
@@ -147,6 +150,12 @@ class Contributions:
     early_styles: list[str] = field(default_factory=list)   # tokens.css 之前，使核心样式可以覆盖
 
 
+@dataclass(frozen=True)
+class SearchSource:
+    owner: str
+    scan: Callable
+
+
 class PluginContext:
     """传给 ``setup`` 的登记接口。``config`` 是 config.toml 的 ``[plugins.<名字>]`` 表（只读拷贝）。"""
 
@@ -159,6 +168,46 @@ class PluginContext:
         self.extra_tools: frozenset[str] = frozenset()
 
     # -- 后端扩展点 --
+    def add_note_source(self, name: str, *, actions: tuple[str, ...], scan: Callable, dispatch: Callable,
+                        decisions: Callable | None = None) -> None:
+        """登记统一批注查询及网页用户操作，来源名称必须唯一。"""
+        from .notes import NoteSource
+
+        if not NAME_RE.fullmatch(name) or name in self._host.note_sources:
+            raise PluginError(f"批注来源重名或名称不合法：{name}")
+        if (not callable(scan) or not callable(dispatch) or (decisions is not None and not callable(decisions))
+                or not all(isinstance(a, str) and a for a in actions)):
+            raise PluginError(f"批注来源接口不合法：{name}")
+        self._host.note_sources[name] = NoteSource(self.name, tuple(actions), scan, dispatch, decisions)
+
+    def add_history_source(self, name: str, *, scan: Callable) -> None:
+        """登记只读历史源，scan(registry, pid) 返回事件序列。"""
+        if not NAME_RE.fullmatch(name) or name in self._host.history_sources or not callable(scan):
+            raise PluginError(f"历史来源不合法或重名：{name}")
+        self._host.history_sources[name] = scan
+        self._host.history_owners[name] = self.name
+
+    def add_search_source(self, name: str, *, scan: Callable) -> None:
+        """为可选搜索服务提供只读对象流。"""
+
+        if not NAME_RE.fullmatch(name) or name in self._host.search_sources or not callable(scan):
+            raise PluginError(f"搜索来源不合法或重名：{name}")
+        self._host.search_sources[name] = SearchSource(self.name, scan)
+
+    def add_link(self, kind: str, *, title: str, path: tuple[str, ...], resolve: Callable,
+                 query: tuple[str, ...] = (), fragment: str | None = None,
+                 version_field: str | None = None, describe_object: Callable | None = None) -> None:
+        """注册只读内容目标。禁止覆盖其他插件或宿主的同名目标。"""
+        from .links import LinkTarget
+
+        if kind in self._host.links:
+            raise PluginError(f"链接类型重名：{kind}")
+        try:
+            self._host.links[kind] = LinkTarget(kind, title, tuple(path), resolve, tuple(query), fragment, self.name,
+                                                version_field, describe_object)
+        except ValueError as exc:
+            raise PluginError(str(exc)) from None
+
     def add_routes(self, register: Callable) -> None:
         self._host._contrib(self.name).routes.append(register)
 
@@ -176,6 +225,12 @@ class PluginContext:
     def add_hook(self, hook: str, fn: Callable) -> None:
         """登记核心钩子（见 CORE_HOOKS）。"""
         self._host._add_hook(self.name, hook, fn)
+
+    def providers(self, hook: str) -> tuple[tuple[str, Callable], ...]:
+        """运行期查询可选提供者，返回注册顺序的 (插件名, 实现) 快照。"""
+        if CORE_HOOKS.get(hook) != "many":
+            raise PluginError(f"仅可查询已声明的多提供者钩子：{hook}")
+        return tuple(zip(self._host.hook_owners(hook), self._host.hooks(hook)))
 
     def add_serve_args(self, add: Callable) -> None:
         self._host._contrib(self.name).serve_args.append(add)
@@ -320,6 +375,13 @@ def resolve_order(available: Sequence[Plugin], wanted: Iterable[str]) -> list[Pl
 
 class PluginHost:
     def __init__(self, available: Sequence[Plugin], table: dict | None = None, options: dict | None = None):
+        from .links import CORE_TARGETS
+
+        self.links = dict(CORE_TARGETS)
+        self.note_sources = {}
+        self.search_sources = {}
+        self.history_sources = {}
+        self.history_owners = {}
         self.available = tuple(available)
         for plugin in self.available:
             tools.declare(plugin.name, plugin.capabilities)
@@ -422,6 +484,25 @@ class PluginHost:
 
     def serve_args(self) -> list[Callable]:
         return [a for p in self.order for a in self._contribs[p.name].serve_args]
+
+    def sdk(self) -> dict:
+        """开发者目录仅含公开元数据，不导出运行参数、工具追加名单和回调。"""
+        plugins = self.describe()
+        for row in plugins:
+            owner = row["name"]
+            row.pop("extra_tools", None)
+            contribution = self._contribs.get(owner, Contributions())
+            row.update(
+                links=[key for key, spec in self.links.items() if spec.plugin == owner],
+                notes=[key for key, source in self.note_sources.items() if source.owner == owner],
+                search=[key for key, source in self.search_sources.items() if source.owner == owner],
+                history=[key for key, name in self.history_owners.items() if name == owner],
+                services=[key for name, key in self.services if name == owner],
+                events=[key for key, handlers in self._handlers.items() if any(name == owner for name, _ in handlers)],
+                scripts=contribution.early_scripts + contribution.scripts,
+                styles=contribution.early_styles + contribution.styles,
+            )
+        return dict(version=1, plugins=plugins, events=sorted(CORE_EVENTS), hooks=dict(CORE_HOOKS))
 
     def describe(self) -> list[dict]:
         on = set(self.enabled)

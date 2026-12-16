@@ -48,6 +48,8 @@
     // ---------------------------------------------------------------- 窗口上下文（给各部分用）
     const win = {
       id: host.id, env, host, root, scroller,
+      // 高亮会拆分并包裹文本。命中整个编号组（含括号、压缩横杠）或交叉引用。
+      referenceAt: (t) => t.closest('.citegroup') || t.closest('.cite[data-cite], .xref'),
       get pid() { return st.pid; },
       get doc() { return st.doc; },
       get view() { return st.view; },
@@ -105,12 +107,19 @@
     }
     // 当前段（窗口键 s / d / r 的对象）：最近跳到或悬停的段仍在窗口里就用它，否则取窗口顶部那一段。
     let lastRow = null;
+    // 跳转或点击才选定分享位置。布局变化与移向菜单时的悬停只影响快捷键。
+    let shareRow = null;
+    let shareLabel = null;
+    root.addEventListener('pointerdown', (ev) => {
+      const row = ev.target.closest?.('.doc-root > .row');
+      if (row) { shareRow = row; shareLabel = null; }
+    });
     root.addEventListener('mouseover', (ev) => { const r = ev.target instanceof Element && ev.target.closest('.doc-root > .row'); if (r) lastRow = r; });
-    function currentRow() {
+    function currentRow(preferred = lastRow) {
       const box = scroller.getBoundingClientRect();
-      if (lastRow && lastRow.isConnected && lastRow.offsetParent !== null) {
-        const r = lastRow.getBoundingClientRect();
-        if (r.top < box.bottom && r.bottom > box.top) return lastRow;
+      if (preferred?.isConnected && preferred.offsetParent !== null) {
+        const r = preferred.getBoundingClientRect();
+        if (r.top < box.bottom && r.bottom > box.top) return preferred;
       }
       return win.rowEls().find((el) => el.offsetParent !== null && el.getBoundingClientRect().bottom > box.top + 24) || null;
     }
@@ -127,7 +136,7 @@
     const exts = isBrief ? [] : env.exts;
     const parts = [...exts.map((x) => (x.attach ? x.attach(win) : x)), notes, window.DocRail(win), notify];
     const filter = window.DocFilter(win, parts);
-    const provided = Object.assign({}, ...parts.map((p) => p.provides || {}));
+    const provided = env.capabilities(parts);
     const each = (hook, ...args) => { for (const p of parts) if (p[hook]) p[hook](...args); };
     if (isBrief) host.tools.querySelector('.seg')?.remove();
 
@@ -135,6 +144,7 @@
     // 在菜单内连续切换对比基准时，只显示最后一次选择的结果。
     let loadId = 0;
     async function load() {
+      if (root.contains(env.tooltip.anchor)) env.tooltip.hide();
       const request = ++loadId;
       // 原文档重载时保留旧正文。换成短占位会让浏览器滚到 0，异步 scroll 还会清掉阅读位置。
       if (!held) root.innerHTML = '<div class="loading">正在载入…</div>';
@@ -367,7 +377,7 @@
     }
     let scrollQueued = false;
     scroller.addEventListener('scroll', () => {
-      env.tooltip.hide();
+      env.tooltip.onScroll(scroller);
       if (scrollQueued) return;
       scrollQueued = true;
       requestAnimationFrame(() => {
@@ -383,9 +393,12 @@
       let want = id;
       if (st.view === 'en') want = want.replace(/^L-zh-/, 'L-en-');
       if (st.view === 'zh') want = want.replace(/^L-en-/, 'L-zh-');
-      const el = root.querySelector(`[id="${CSS.escape(want)}"]`) || root.querySelector(`[id="${CSS.escape(id)}"]`) || win.rowElOf(id);
+      const el = root.querySelector(`[id="${CSS.escape(want)}"]`) || root.querySelector(`[id="${CSS.escape(id)}"]`) || win.rowElOf(id) ||
+        (id.startsWith('p-') && win.rowElOf(id.slice(2)));
       if (!el) { env.toast(`没有找到 ${id}`, true); return; }
       const row = el.closest('.row');
+      shareRow = row;
+      shareLabel = /^L-(zh|en)-(.+)$/.exec(id);
       if (row) revealRow(row);
       // 目标所在段放得下时从段首显示（图表的锚点在图注末尾），否则对准锚点本身。
       const fits = row && row.offsetHeight < scroller.clientHeight - 32;
@@ -428,6 +441,26 @@
       const t = ev.target instanceof Element ? ev.target : null;
       if (!t) return;
       const rowEl = t.closest('.doc-root > .row');
+      const briefLink = t.closest('a.brief-link');
+      if (briefLink) { env.clickLink(ev, briefLink); return; }
+      // 显式引用先于扩展的通用高亮。选区结束时也不能落回批注或证据点击。
+      const ref = win.referenceAt(t);
+      if (ref) {
+        ev.preventDefault();
+        if (!window.getSelection().isCollapsed) return;
+        if (ref.matches('a.xref')) host.openBeside(refRequest(ref), { float: ev.shiftKey });
+        else if (ref.matches('.xref')) env.toast(ref.title || '未解析的交叉引用', true);
+        else {
+          const cite = citationAt(t, ref);
+          if (!cite) return;
+          const open = win.part('openReference');
+          if (open && !cite.dataset.cites && canHover() && ev.pointerType !== 'touch') {
+            env.tooltip.hide();
+            open(cite.dataset.cite, rowEl);
+          } else showCite(cite, open);
+        }
+        return;
+      }
       const fold = t.closest('.fold-toggle');
       if (fold) { toggleRun(fold.closest('.fold-bar').dataset.run, fold.getAttribute('aria-expanded') !== 'true'); return; }
       const mark = t.closest('.unk-mark');
@@ -436,20 +469,6 @@
         for (const [sel, fn] of Object.entries(p.clicks || {})) if (rowEl && t.closest(sel)) { fn(rowEl, t, ev); return; }
       }
       for (const p of parts) if (p.onClick && p.onClick(ev, t, rowEl)) return;
-      const briefLink = t.closest('a.brief-link');
-      if (briefLink) {
-        ev.preventDefault();
-        if (briefLink.classList.contains('is-broken')) {
-          env.toast(`链接失效：${briefLink.dataset.brokenReason || '目标不存在'}`, true);
-        } else {
-          env.openBriefLink(briefLink.dataset);
-        }
-        return;
-      }
-      const xref = t.closest('a.xref');
-      if (xref) { ev.preventDefault(); host.openBeside(refRequest(xref), { float: ev.shiftKey }); return; }
-      const cite = !canHover() && t.closest('.cite[data-cite]');
-      if (cite) { showCite(cite); return; }
       const self = t.closest('a.pid');
       if (self) { ev.preventDefault(); jump(self.getAttribute('href').slice(1)); return; }
       const img = t.closest('img[data-zoom], img.fig-img');
@@ -465,27 +484,35 @@
     // 文献引用：悬停出提示（补充材料的段落用补充材料的文献表）。
     // 触屏上没有悬停：轻点引用编号弹出（轻点产生的模拟 mouseover 不处理，否则提示一出就被 mouseout 收掉）。
     const canHover = () => matchMedia('(hover: hover)').matches;
+    function citationAt(t, ref) {
+      return t.closest('.cite[data-cite]') || ref?.querySelector('.cite[data-cite]');
+    }
     root.addEventListener('mouseover', (ev) => {
-      const c = ev.target instanceof Element ? ev.target.closest('.cite[data-cite]') : null;
+      const c = ev.target instanceof Element ? citationAt(ev.target, win.referenceAt(ev.target)) : null;
       if (c && canHover()) showCite(c);
     });
     root.addEventListener('mouseout', (ev) => {
-      if (ev.target instanceof Element && ev.target.closest('.cite[data-cite]')) env.tooltip.hide();
+      const ref = ev.target instanceof Element && win.referenceAt(ev.target);
+      if (ref && !ref.contains(ev.relatedTarget)) env.tooltip.hide(true);
     });
-    function showCite(el) {
+    function showCite(el, open = null) {
       const holder = el.closest('[data-lang]');
       const lang = holder ? holder.dataset.lang : 'en';
       const rowEl = el.closest('.row');
       const row = rowEl ? data.rows[+rowEl.dataset.index] : null;
       const keys = el.dataset.cites ? el.dataset.cites.split(',') : [el.dataset.cite];
       const table = (row && row.part === 'supp' && data.bib[lang + '-supp']) || data.bib[lang] || {};
-      env.tooltip.show(el, keys.map((key) => {
+      env.tooltip.show(el, keys.map((key, index) => {
         const info = table[key];
         return '<div class="tt-item">' +
           `<div class="tt-key">[${env.esc(info && info.n ? info.n : '?')}] ${env.esc(key)}</div>` +
-          (info && info.title ? `<div class="tt-title">${env.esc(info.title)}</div>` : '') +
-          `<div class="tt-text">${env.esc(info && info.text ? info.text : '（.bbl 中没有这条文献）')}</div></div>`;
-      }).join(''));
+          (info && info.title && info.title !== info.text ? `<div class="tt-title">${env.esc(info.title)}</div>` : '') +
+          `<div class="tt-text">${env.esc(info && info.text ? info.text : '（.bbl 中没有这条文献）')}</div>` +
+          (open ? `<button type="button" class="tt-pdf" data-index="${index}">打开 PDF</button>` : '') + '</div>';
+      }).join(''), open && ((ev) => {
+        const button = ev.target.closest('.tt-pdf');
+        if (button) open(keys[+button.dataset.index], rowEl);
+      }));
     }
 
     // 图全屏：桌面点任意处关闭；触屏可双指缩放（zoom.js）。
@@ -553,7 +580,17 @@
       },
       resized: () => { each('resized'); restoreAnchor(); },
       dirty,
-      menuItems: () => parts.flatMap((p) => p.menuItems?.() || []),
+      menuItems: () => {
+        const row = currentRow(shareRow || lastRow);
+        if (!isBrief && row && row === shareRow && shareLabel) {
+          const [, lang, label] = shareLabel;
+          return [...parts.flatMap((p) => p.menuItems?.() || []),
+            ...env.linkMenu({ kind: 'label', paper: st.pid, doc: st.doc, lang, label }, label)];
+        }
+        const para = row?.dataset.pid?.startsWith('~') ? undefined : row?.dataset.pid;
+        const link = isBrief ? { kind: 'brief', brief: st.doc, para } : { kind: 'paper', paper: st.pid, doc: st.doc, para };
+        return [...parts.flatMap((p) => p.menuItems?.() || []), ...env.linkMenu(link, para || st.doc)];
+      },
       menuSettings: filter.menuSettings,
       setView,
       switchDoc,
@@ -564,7 +601,14 @@
       info: () => ({ pid: st.pid, doc: st.doc, name: host.tools.querySelector('.picker-label').textContent, base: st.base, data, rows: data ? data.rows : [],
         progress: provided.reading && data ? provided.reading.progress() : null,
         counts: provided.counts && data ? provided.counts.summary() : null }),
-      destroy() { releasePosition(); closeUnkMenu(); if (mathIo) mathIo.disconnect(); offs.forEach((off) => off()); each('destroy'); },
+      destroy() {
+        if (root.contains(env.tooltip.anchor)) env.tooltip.hide();
+        releasePosition();
+        closeUnkMenu();
+        if (mathIo) mathIo.disconnect();
+        offs.forEach((off) => off());
+        each('destroy');
+      },
     };
   }
 })();

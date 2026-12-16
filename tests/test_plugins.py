@@ -75,7 +75,7 @@ def test_builtin_default_set_and_listing(cfg, tmp_path):
     data = client.get("/api/plugins").json()
     assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "figures", "floats", "zh-en-sync", "diff-rounds",
                                "builds", "pages", "pdf-view", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
-                               "diff-view", "sync-badges", "reading-progress", "word-count", "toc", "rail", "drafts", "skeleton", "block-edit", "style-memory"]
+                               "diff-view", "sync-badges", "reading-progress", "word-count", "toc", "rail", "drafts", "skeleton", "block-edit", "style-memory", "search"]
     html = client.get("/").text
     # 插件样式在正文样式之后、壳样式之前，插件清单写进 meta；占位符不残留
     assert html.index("static/content.css") < html.index('href="static/evidence.css"') < html.index("static/shell.css")
@@ -169,7 +169,7 @@ def test_fresh_paper_without_plugins_section(tmp_path, monkeypatch, bilingual):
     if bilingual:
         (repo / "marglot.toml").write_text('repo = "."\n')
     cfg = config.load(repo=repo)
-    expected = ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory")
+    expected = ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search")
     assert PRESETS["default"] == expected
     original = tools.run
 
@@ -218,3 +218,37 @@ def test_declared_sync_default_and_opt_out(demo_cfg):
     assert not paper.doc("main").sync
     declaration.write_text(docs.replace('zh = "zh/main.tex"\n', '') + "sync = true\n")
     assert not paper.doc("main").sync
+
+
+def test_bundled_default_preset_does_not_drift():
+    """随包默认清单必须同步组合根，minimal与显式禁用仍优先。"""
+    import tomllib
+    from pathlib import Path
+    from marglot.builtin import PRESETS
+    from marglot.init_config import render
+
+    bundled = tomllib.loads((Path(__file__).resolve().parents[1]/'config.toml').read_text())['plugins']
+    assert bundled['enable'] == list(PRESETS['default'])
+    assert 'search' in PluginHost(BUILTIN, bundled).enabled
+    minimal = tomllib.loads(render('minimal'))['plugins']
+    assert minimal['enable'] == [] and 'search' not in PluginHost(BUILTIN, minimal).enabled
+    from marglot.plugin_settings import overlay
+    assert 'search' not in PluginHost(BUILTIN, overlay(bundled, {'search':False})).enabled
+
+
+def test_search_personal_override_is_preserved(demo_cfg, tmp_path):
+    """真实设置读取及HTTP加载不重写个人覆盖，显式停用search生效。"""
+    from marglot import plugin_settings
+    from marglot.builtin import PRESETS
+
+    demo_cfg.extra['plugins'] = {'enable':list(PRESETS['default'])}
+    path = plugin_settings.settings_path(demo_cfg)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    original = b'{"drafts":true,"search":false}\n'
+    path.write_bytes(original)
+    with TestClient(create_app(demo_cfg,'demo',tmp_path/'state'),base_url='http://127.0.0.1') as c:
+        enabled = c.get('/api/plugins').json()['enabled']
+        assert 'drafts' in enabled and 'search' not in enabled
+        assert c.get('/api/papers/demo/search').status_code == 404
+    assert path.read_bytes() == original
+    assert plugin_settings.read(path) == {'drafts':True,'search':False}

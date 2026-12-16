@@ -120,6 +120,12 @@
   });
 
   // ---------------------------------------------------------------- 应用“骨架”
+  if (window.Tiling.env.plugins.has('skeleton')) {
+    window.Tiling.registerLink('skeleton', ({ env, link }) => {
+      if (env.showDoc(link.paper, link.doc) === false) return false;
+      return env.showApp('skeleton', {}, { para: link.para }, env.focusedDoc()?.id);
+    });
+  }
   window.Tiling.app('skeleton', {
     label: '骨架',
     plugin: 'skeleton',
@@ -401,7 +407,8 @@
 
     function menuItems() {
       if (!data?.skeleton || tab === 'story') return [];
-      const items = [];
+      const para = tree.querySelector('.skel-flash[data-para]')?.dataset.para;
+      const items = src ? env.linkMenu({ kind: 'skeleton', paper: src.pid, doc: src.doc, para }, '论证骨架') : [];
       const toggle = (label, checked, run) => items.push({ label, checked, run });
       const filter = host.tools.querySelector('.skel-filter');
       if (!filter.offsetWidth) toggle('只看有问题的', onlyIssues, () => host.tools.querySelector('.skel-filter').click());
@@ -838,7 +845,10 @@
     follow();
     return {
       dirty, menuItems, serialize: () => ({}),
-      open: (target) => { if (target && target.para) reveal(target); },
+      open: (target) => {
+        if (dirty()) { env.toast('请先保存或取消骨架草稿', true); return false; }
+        if (target?.para) reveal(target);
+      },
       resized: () => { if (tree.querySelector('.skel-mind-svg')) mindFit(); },
       destroy: () => { loadId += 1; src = null; offs.forEach((off) => off()); },
     };

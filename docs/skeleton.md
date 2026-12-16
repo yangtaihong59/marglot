@@ -81,6 +81,8 @@ sections:
 | `questions` | 问题编号与问题文字，可写成 `{q: 问题, a: 全文答案}`，其中 `a` 选填 |
 | `parts` / `supports` | 全文 `parts` 只用已定义的 F / Q 编号。所有节（含 `summary: true`）的 `parts` 与 `supports` 可用局部分点文字或全局编号 |
 | `sentences_zh` | 句级计划所依据的中文段指纹，算法同 `zh`。只在需要细排句间逻辑时生成句级计划 |
+| `objects` | 顶层可选对象清单，见下方“对象清单” |
+| `kind` | 节级可选章节类型，见下方“章节类型” |
 
 全文分点编号在 `show`、`zoom` 和网页中显示为“Q2 沿用室温测宽步骤”。问题未填答案时显示编号和问题。
 
@@ -109,6 +111,57 @@ sections:
 **图表块与元信息**：以 `figure` / `table` 环境开头的编号块不是论证段落：`extract` 不写出，`check` 不报它未覆盖；若写进骨架，段 role 可用“图表”。标题、作者、关键词等段用“元信息”。这两种 role 不要求 claim。只有直接含论证段的节要求 question，只含子节的父节不要求。
 
 **段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。段级 `zh` 与正文不一致时，`check` 仍报 `stale`。有句级计划且 `sentences_zh` 缺失或与正文不同时，`check` 报 `sentences_stale`，跳过该计划的 warn / info，词表和引用等 error 继续检查。网页文本给每条过期句子加“过期”小标，文本和导图都把句子变淡。
+
+## 对象清单
+
+在 `skeleton.yaml` 顶层写可选 `objects:` 列表，登记全文追踪的被测系统、数据集、对照或指标，以便 `check` 查出“只在表里或结果节出现、实验设置未交代”“设而未用”或“两个并列主对象结果层级不齐”等结构问题：
+
+```yaml
+objects:
+- id: four-state
+  kind: system            # system / dataset / baseline / metric / other
+  name: 四状态线性模型
+  aliases: [四状态线性模型, 四状态模型, 4-state]
+  rank: primary           # primary（默认，并列主体）或 secondary（附属）
+  default: true           # 可选（仅用于 system / dataset，同 kind 最多一个）：全文隐含主体
+  table: tab:data         # 可选：表格 \label，表示该对象应出现在此表中
+- id: l96
+  kind: system
+  name: Lorenz-96
+  aliases: [Lorenz-96, 40 维系统, 40 维非线性]
+  rank: primary
+  table: tab:data
+- id: diverge
+  kind: metric
+  name: 发散
+  rank: secondary
+  per: [four-state, l96]  # 可选（用于 metric / other）：该指标需对哪些系统在 setup/method 节分别定义
+```
+
+- 匹配时同时使用 `name` 与 `aliases`（中英均可），在非图表正文段中做子串匹配；匹配前先做轻量 TeX 规范化（去掉 `$`、`\(` `\)`、`{` `}`，`\,` 与 `~` 换作空白），再大小写不敏感并忽略空白。
+- `table:` 为可选字段：仅对显式写了 `table:` 的对象核对表格单元格并显示 `✓` / `✗`，未写 `table:` 的对象不做表格核对。
+- `default:` 为可选布尔值，仅用于 `system` 或 `dataset` 类对象，同一 `kind` 最多声明一个（类型不符报 `object_default_invalid`，重复报 `object_default_duplicate`，均为 `error`）。表示全文隐含主体：在非总结性的 `setup` 或 `method` 节中，未点名任何同类对象的段落均计为该默认对象的交代，用于 `object_scope_undefined`、`object_coverage_imbalance` 与 `object_method_missing` 判定。
+- `per:` 为可选列表（用于 `metric` 或 `other`），填目标对象 `id`；`check` 核查每个目标对象是否在非总结性的 `setup` 或 `method` 节中与该指标至少同段出现一次（目标为 `default: true` 时，未点名任何同类对象的同段亦算），缺则报 `object_scope_undefined`。
+- 可先用 `skeleton inventory --paper P --suggest` 从表格首列和带 `\label` 的节标题列出候选对象（只打印、不写文件），挑选后写入 `objects:`；再运行 `skeleton inventory --paper P [--json]` 查看每个对象在各类节里的首次出现位置和出现次数表。
+
+## 章节类型
+
+节新增可选 `kind:`，取值：`intro` / `related` / `setup` / `method` / `results` / `analysis` / `discussion` / `conclusion` / `front`：
+
+```yaml
+sections:
+- ref: sec:setup
+  title: 实验设置
+  level: section
+  kind: setup
+- ref: sec:results
+  title: 实验结果
+  level: section
+  kind: results
+```
+
+- 子节未写 `kind:` 时，优先继承最近显式声明 `kind:` 的祖先节；仍未声明时按启发式推断：取本节段落 `role` 的多数票（`设定`→`setup`、`方法`→`method`、`结果`→`results`、`分析`→`analysis`、`引入`或`动机`→`intro`），并在相关 issue 消息中注明“推断”。
+- 总结性节（`summary: true` 及其子节）不参与对象清单检查与角色—章节匹配检查；在 `inventory` 表里不再归到 `unknown`——写了 `kind:` 按 `kind:` 显示，未写时按标题推断 `front` / `intro` / `conclusion`（摘要、前置、引言、结论、Abstract、Introduction、Conclusion），无法推断时归为 `summary`。
 
 ## 词表
 
@@ -169,7 +222,9 @@ python -m marglot skeleton show --paper my-paper --claims
 # 金字塔逐级审读：--level 0 列节块、1 一节、2 一段、3 一段原文；不给 --block 时列出该层全部块的编号与字数
 python -m marglot skeleton zoom --paper my-paper --level 1 [--block sec:q2]
 # 并排看段的现有句级计划和当前切句；--write 更新 zh 和 sentences_zh，句数变动时重建句级计划
-python -m marglot skeleton refresh --paper my-paper --para intro-01 [--write]
+python -m marglot skeleton refresh --paper example --para intro-01 [--write]
+# 对象清单：列每个对象在各类节里的首次出现位置与出现次数；--suggest 从表首列和带 label 的节标题列候选（只读）
+python -m marglot skeleton inventory --paper example [--doc main] [--suggest] [--json]
 # 盲读对照：导出只含正文的阅读包（节、段、句编号，纯文本，不含任何骨架内容，附作答说明与 JSON 模板）
 python -m marglot skeleton blind-pack --paper my-paper [--section sec:method] > pack.md
 # 分块导出（每节一块、超长按段拆，每块一个文件，便于每块单独派读者）；打印文件名与字数
@@ -184,10 +239,11 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 | 命令 | 说明 |
 |---|---|
-| `skeleton story --paper my-paper [--doc main] [--init \| --ack]` | 打印主旨全文。用 `--init` 新建模板，用 `--ack` 确认当前主旨指纹。MCP 对应 `skeleton` 工具的 `action: story` |
-| `skeleton trace --paper my-paper --para intro-01` | 按原文句序对照段与句的 `cites`、主场及正文的 `\ref` / `\eqref`。主场所在节的问题归属和该段所引各自列出。句级计划过期或句数不齐时显示现稿与段级映射 |
-| `skeleton zoom --paper my-paper --level 3 --block intro-01 --ends` | 保留原有句序、编号和骨架对照。纯文本不超过 28 字的句子完整显示，长句显示前 14 字…后 14 字 |
-| `skeleton refresh --paper my-paper --para intro-01 [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹；没有句级计划的段只更新段指纹，不新建句块。句数变动时，提示相同的旧句整条保留（含 `point`、`answers`），只换 `hint` |
+| `skeleton story --paper P [--doc main] [--init \| --ack]` | 打印主旨全文。用 `--init` 新建模板，用 `--ack` 确认当前主旨指纹。MCP 对应 `skeleton` 工具的 `action: story` |
+| `skeleton trace --paper P --para ID` | 按原文句序对照段与句的 `cites`、主场及正文的 `\ref` / `\eqref`。主场所在节的问题归属和该段所引各自列出。句级计划过期或句数不齐时显示现稿与段级映射 |
+| `skeleton zoom --paper P --level 3 --block ID --ends` | 保留原有句序、编号和骨架对照。纯文本不超过 28 字的句子完整显示，长句显示前 14 字…后 14 字 |
+| `skeleton refresh --paper P --para ID [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹；没有句级计划的段只更新段指纹，不新建句块。句数变动时，提示相同的旧句整条保留（含 `point`、`answers`），只换 `hint` |
+| `skeleton inventory --paper P [--doc main] [--suggest] [--json]` | 列出 `objects:` 中每个对象在各类节里的首次出现位置与出现次数表。带 `--suggest` 时从表格首列和带 `\label` 的节标题提取候选对象，只打印、不写文件（MCP 对应 `skeleton` 工具的 `action: inventory`） |
 
 `PYTHONPATH` 若带有无关路径，用 `env -u PYTHONPATH python -m marglot …`。
 
@@ -240,6 +296,19 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | info | `en_sentence_drop` | 疑点：文档有英文稿时，同编号段英文比中文少 ≥2 句，或中文 ≥3 句且英文句数 ≤ 中文的 80%：英文可能合并或删去了句子、丢了衔接（同步或压页时）。该段有效的句级骨架有句标了 `link` / `point` 时一并列出，最该核对它们在英文里是否还在。列表段（含 `\item`）不比：条目标题在中文自成一句，英文常写成“Prediction:” |
 | info | `takes_gives` | 疑点：节写了 `takes`，而来源（`takes_from`；不写时为同一父节下的上一个非旁支节）没写 `gives`，或两者文字互不包含——请对照两者；旁支节不比对 |
 | info | `question_lead` | 疑点：节的 `takes_from` 写了它所回答的问题编号（“这一问”的入口节，接的是引言提出的问题；总结性节除外；依赖链上的方法、设置小节不报），而第一个子节之前没有自己的段，或首段既没标 `answers`、role 也不是路标 / 引入、首句也不是框架句：这一节可能缺一句点明它回答哪个问题的开头 |
+| error | `object_default_duplicate` | 同一 `kind`（`system` 或 `dataset`）声明了多个 `default: true` 对象 |
+| error | `object_default_invalid` | 非 `system` / `dataset` 类型的对象声明了 `default: true` |
+| warn | `object_used_before_setup` | 对象在 `results` 或 `analysis` 节首次出现，早于任何 `setup` 节的出现，或 `setup` 节正文里根本没有出现（`summary: true` 节不参与） |
+| warn | `object_table_only` | 对象声明了 `table` 且出现在该表的单元格里，但 `setup` 节正文没有交代 |
+| info | `object_setup_unused` | 对象在 `setup` 节交代了，但在 `results` 或 `analysis` 节未出现 |
+| info | `object_rank_mismatch` | 同一 `kind` 下两个 `primary` 对象的主结果所在节（在 `results` 节出现最多的那一节）不在同一层级（如一个是 `section`，另一个是 `subsection`） |
+| warn | `object_scope_undefined` | `metric` 或 `other` 对象声明了 `per: [对象 id…]`，但 `setup` 或 `method` 节中没有任何一段同时出现该指标与目标系统的名称/别名（目标为 `default: true` 时，未点名任何同类对象的同段亦算；“指标 X 在系统 Y 上没有交代定义”） |
+| info | `object_coverage_imbalance` | 同一 `kind` 下多个 `primary` 对象在 `setup` 与 `method` 节中出现的段数失衡：最多与最少之比 ≥ 4 且最少 ≤ 2（`default: true` 对象计入该节类型里未点名其他同类对象的段） |
+| warn | `object_method_missing` | 同一 `kind`（`system` 或 `dataset`）下某个 `primary` 对象在 `method` 节的交代段数为 0，而另一个同类 `primary` 对象在 `method` 节有段（`default: true` 对象计入未点名其他同类对象的段；“X 在方法节没有交代”） |
+| warn | `role_in_results` | `results` 节里段 `role` 为“设定”或“方法”（`summary: true` 节不参与） |
+| warn | `result_in_setup` | `setup` 或 `method` 节里段 `role` 为“结果”“分析”或“总结”（`summary: true` 节不参与） |
+| info | `mixed_setup_para` | 疑点：段 `role` 为“结果”，超过一半的句级 `gist`（无句级骨架时改按正文句子判断）含设定特征（启发式：数字组合如 `200 条×100 步`，以及数据/训练/样本/对照/配置/设定/参数/种子/生成/划分/上限/迭代/重复/批大小/学习率/轮与 dataset/train/baseline/seed(s)/setup/iterations/repeats/batch/learning rate/epochs） |
+| info | `setup_sentence_in_results` | 疑点：`results` 或 `analysis` 节的段落中，单句同时命中硬件模式（GPU/RTX/A100/H100/CPU 型号/MCU/STM32/H743/F411/微控制器/显卡）与规模数字模式（N 条/N 步/N 次/上限/×），即使整段设置句占比低于阈值也定位到段并按句号提示 |
 
 `list_only`、`unframed_parallel`、`takes_gives`、`question_lead` 等 info 提醒读者复核衔接。盲读的 warn 也只记录读者的阅读感受。是否改稿由读者结合上下文判断，觉得衔接自然即可保留原文。段的 `from` 由检查程序核对词表（词表外报 `unknown_rel`），实际承接由盲读核对。
 

@@ -187,3 +187,50 @@ ctx.add_mcp_instructions("用 hello.greet 测试问候。")
 
 用 `scripts/mcp_initial_cost.py` 测握手总量，
 `breakdown(box)` 按启用顺序计各插件净增量。
+
+## 通用链接目标
+
+插件在 `setup(ctx)` 声明类型，目录只收当前启用插件的声明。同名类型直接报错。`path` 是按顺序必需的路径字段，`query` 是可选查询字段，`fragment` 是可选片段字段。解析器接收已通过语法检查的对象，核对实际资源与权限后返回规范对象，失败抛 `ValueError`；不得创建资源、改写缓存或执行外部命令。
+
+```python
+def setup(ctx):
+    def resolve_specimen(registry, link):
+        # 示例：由本插件的只读存储核验 token；不要在这里初始化库或变更状态。
+        item = read_allowed_specimen(registry, link["token"])
+        if item is None:
+            raise ValueError("标本不存在或不可访问")
+        return {**link, "token": item.id}
+
+    ctx.add_link("specimen", title="标本", path=("token",), query=("mode",),
+                 resolve=resolve_specimen)
+```
+
+`LinkCatalog(registry).describe()` 返回 `[{kind,title,path,query,fragment,plugin}]`。`make(link, base="")` 和 `check(raw, base="")` 共用同一份注册及权限核验，成功返回 `{ok,link,short,web}`，失败返回 `{ok:false,reason}`。路径和查询值按声明编码；短链接和 `?to=…` 网页形式指向同一规范对象。
+
+前端用 `window.Tiling.registerLink(kind, ({env,link,from}) => …)` 登记只读打开器；由插件自身决定如何用 `env.showApp` 定位资源。打开器可异步返回 `false` 取消跳转。复制入口用 `env.copyLink(link, "web"|"short"|"markdown", 可选标题)`；不要自行拼接 URL。关闭插件后不再注册对应类型和打开器，原链接文本保留。
+
+CLI `links list/describe/make/check` 和 MCP `links` 直接读取这个目录，不按类型名分支。插件字段通过 JSON `--data`、`--file` 或 `--field KEY=VALUE` 传入；文档及终端示例见 [通用链接指南](docs/guide/links.md)。当前只迁移了基础旧链接和文献 PDF 等已注册类型，计划中的其它窗口必须各自实现声明和打开器后才可宣传支持。
+
+## 文献摘录与插件协作
+
+需要另一插件必备服务时在 `requires` 声明依赖，通过 `ctx.service(plugin, key)` 取得。可选数据由 `many` 钩子汇集，运行期用 `ctx.providers(name)` 取得按依赖顺序排列的 `(owner, callable)` 快照。事后通知用事件，例如 `round.submitted`。可分享目标通过 `ctx.add_link` 注册。链接解析和悬停不派发任务。前端扩展见 [阅读器插件协作](docs/guide/plugin-architecture.md)。
+
+`doc.reference_excerpts(paper, bib)` 是可选只读钩子。提供者只返回给定文献的摘录，不依赖 PDF 窗口，也不写回数据。示例可在插件 setup 中登记。
+
+```python
+def excerpts(paper, bib):
+    if bib == "sample":
+        yield {"id": "source-42", "original": "Our method compares multiple samples.",
+               "source": {"bib": bib, "page": 2}, "doc": "main", "para": "intro-01",
+               "claim": "c0001", "statement": "本文表述", "translation": "本方法比较多个样本。"}
+
+ctx.add_hook("doc.reference_excerpts", excerpts)
+```
+
+`id` 和 `original` 必填。ID 在提供者和文献内稳定唯一，不能按显示顺序编号。可选 `prefix/suffix` 表示原句上下文，`notes` 为备注，`anchor` 为本文引句，`overall` 为整体核实对象（status_name、ai、author），不用于单条评价。页码从 1 开始。无提供者时独立旁注和摘要仍可用。不同插件的 ID 按 owner 分隔。单个提供者冲突、来源不符或异常时跳过该插件的本次结果，返回通用 warnings，不显示内部异常。禁用 PDF 阅读器不影响证据库。
+
+`pages` 提供 `pdf_text(data: bytes)` 和 `pdf_locate(pages, quote, page=None, prefix="", suffix="")`。前者经审核的 pdftotext 提取各页词、行号和相对坐标，后者只接受唯一匹配，返回 location、page、rects。插件自己的小型状态可用 `marglot.sidecar.VersionedRecords`，路径由插件固定在声明的状态目录下。读写按对象与版本隔离，事务失败回滚。使用说明见 [文献阅读](docs/pdf-evidence.md)。
+
+### 批注来源
+
+用 `ctx.add_note_source` 注册只读查询和网页动作。参考 [共用批注接口](docs/common-notes.md) 的来源、任务和版本规则。

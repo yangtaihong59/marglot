@@ -16,11 +16,15 @@ from ...plugins import Plugin, PluginContext
 def _setup(ctx: PluginContext) -> None:
     ctx.add_hook("document.payload", lambda paper, doc, store, payload: {"pages": pagesmod.payload_pages(paper, doc, store)})
     ctx.on("round.submitted", lambda paper, submitted, store, **_: pagesmod.record_pages(paper, submitted, store))
+    from .text import document, locate
+
+    ctx.provide("pdf_text", lambda data: document(data, ctx.run_tool))
+    ctx.provide("pdf_locate", locate)
     ctx.provide("pdf_pages", pagesmod.pdf_pages)  # 某个 PDF 的页数（按修改时间缓存；读不出时为 None）
 
 
 PAGES = Plugin(
     name="pages", display_name="页数统计", category="阅读与导航", version="1", summary="PDF 页数、页数上限余量与较上一轮的页数差（顶栏胶囊与文档管理）",
     setup=_setup,
-    capabilities=("exec:pdfinfo（读构建产物 PDF 的页数）", "write:批注库 meta pages_r<n>[:doc]（提交一轮时）"),
+    capabilities=("exec:pdfinfo、pdftotext（读取 PDF 页数及原文坐标）", "write:批注库 meta pages_r<n>[:doc]（提交一轮时）"),
 )

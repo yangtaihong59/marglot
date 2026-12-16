@@ -12,7 +12,7 @@ from marglot.plugins import Plugin
 from scripts.mcp_initial_cost import breakdown, measure
 
 
-@pytest.mark.parametrize("preset,groups,cap", [("minimal", 7, 11264), ("default", 10, 13312)])
+@pytest.mark.parametrize("preset,groups,cap", [("minimal", 8, 11264), ("default", 11, 13312)])
 def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     path = demo_cfg.repo / "marglot.toml"
@@ -20,10 +20,16 @@ def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     box = mcp.Toolbox(path)
     n, i, size, total = measure("--config", str(path))
     assert n == groups and i <= 1536 and i + size == total <= cap
+    print(f"{preset}: groups={n} instructions={i} tools={size} total={total} cap={cap}")
+    legacy = {"paper", "note", "round", "reads", "ui", "brief", "system"}
+    if preset == "default":
+        legacy |= {"evidence", "style", "skeleton"}
+    assert set(box.groups) == legacy | {"links"}
+    assert set(box.groups["links"]) == {"list", "describe", "make", "check"}
     rows = breakdown(box)
     assert set(rows) == {"core", "personal", *box.host.enabled}
     assert tuple(map(sum, zip(*rows.values()))) == (i, size, total)
-    assert sum(map(len, box.groups.values())) == (77 if groups == 10 else 39)
+    assert sum(map(len, box.groups.values())) == (83 if preset == "default" else 44)
     monkeypatch.setattr(mcp.tools, "run", lambda *a, **k: pytest.fail("help 启动了子进程"))
     parser = cli.build_parser(box.cfg.extra["plugins"])
     for spec in box.specs:
@@ -111,4 +117,34 @@ def test_style_sample(char, demo_cfg, tmp_path, monkeypatch):
     assert rows["personal"][2] <= 2400
     assert box.instructions().count(char * 58) == 8
     n, i, size, total = measure("--config", str(cfg), "--paper", "demo", "--state-dir", str(root))
-    assert n == 10 and i + size == total == sum(row[2] for row in rows.values()) <= 16384
+    assert n == 11 and i + size == total == sum(row[2] for row in rows.values()) <= 16384
+
+
+def test_links_help_and_original_calls(demo_cfg, tmp_path):
+    """按需帮助保留完整说明；真实子进程回放新旧只读入口。"""
+    box = mcp.Toolbox(demo_cfg.path, state_dir=tmp_path / "state")
+    phrases = {"list": "发现当前启用插件的链接目录", "describe": "查看目标路径、查询参数和片段",
+               "make": "只读生成短链接、网页地址与 Markdown", "check": "只读校验并规范化已有链接"}
+    for action, phrase in phrases.items():
+        reply = box.call("links", {"action": "help", "topic": action})
+        assert not reply["isError"]
+        assert phrase in json.loads(reply["content"][0]["text"])["help"]
+    calls = [
+        ("links", {"action": "list"}),
+        ("links", {"action": "describe", "kind": "paper"}),
+        ("links", {"action": "make", "kind": "paper", "data": '{"paper":"demo","doc":"main"}'}),
+        ("links", {"action": "check", "raw": "marglot:paper/demo/main"}),
+        ("brief", {"action": "link", "paper": "demo", "doc": "main"}),
+        ("paper", {"action": "list"}),
+    ]
+    for name, arguments in calls:
+        reply = box.call(name, arguments)
+        assert not reply["isError"], reply
+        if name == "paper":
+            assert "demo\t2026-demo-paper\t" in reply["content"][0]["text"]
+            continue
+        result = json.loads(reply["content"][0]["text"])
+        if name == "links" and arguments["action"] in {"make", "check"}:
+            assert result["short"] == "marglot:paper/demo/main"
+        if name == "brief":
+            assert result["url"] == "marglot:paper/demo/main"

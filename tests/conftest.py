@@ -280,7 +280,17 @@ def sentence_quotes(url: str, need: int, exclude: set[str]) -> tuple[str, list[s
 
 @pytest.fixture(scope="module")
 def live(cfg, tmp_path_factory):
-    """演示稿件：一条上一轮待确认并提交的批注（旧轮）+ 一条本轮批注，同一段内两句引文。"""
+    yield from _review_session(cfg, tmp_path_factory)
+
+
+@pytest.fixture
+def fresh_review(cfg, tmp_path_factory):
+    """筛选用例需要一条仍然待确认的批注，不复用其他用例已接受的对话串。"""
+    yield from _review_session(cfg, tmp_path_factory)
+
+
+def _review_session(cfg, tmp_path_factory):
+    """example：一条上一轮待确认并提交的批注（旧轮）+ 一条本轮批注，同一段内两句引文。"""
     from marglot import gitinfo
     from marglot.ext import diff_rounds
     from marglot.server import create_app

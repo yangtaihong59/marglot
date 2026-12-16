@@ -744,6 +744,7 @@ def test_window_menu_keyboard(browser, live_url):
 
 
 APP_NAMES = {
+    "history": "操作历史", "image": "图片审阅", "search": "全局搜索", "video": "视频审阅",
     "doc": "阅读", "toc": "目录", "pdf": "PDF", "notes": "批注列表", "briefs": "简报", "skeleton": "骨架",
     "settings": "设置", "evidence": "证据", "style": "写作倾向", "docs": "文档管理", "help": "帮助",
 }

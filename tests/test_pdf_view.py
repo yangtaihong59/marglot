@@ -119,7 +119,7 @@ def test_only_declared_documents_no_paths(demo):
 
 def test_missing_build_lists_nothing(demo_cfg, tmp_path):
     client = TestClient(create_app(demo_cfg, "demo", tmp_path, plugin_table=tbl()), base_url="http://127.0.0.1")
-    assert client.get("/api/papers/demo/pdf").json() == {"files": []}
+    assert client.get("/api/papers/demo/pdf").json() == {"files": [], "annotations": True}
     assert client.get("/api/papers/demo/pdf/en.pdf").status_code == 404
     assert client.get("/api/papers/demo/pdf/en/sync").status_code == 404
 

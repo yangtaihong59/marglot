@@ -4,8 +4,16 @@
 'use strict';
 (function () {
   const stores = new Map();
-  const statusNames = Object.freeze({ open: '待处理', replied: '待确认', closed: '已完结' });
+  const { statusNames } = window.NoteCards;
   const displayStatus = (note) => note.awaiting_human ? 'replied' : note.status;
+
+  const isSuperseded = (n) => n.kind === 'decision' && Boolean(n.meta?.superseded_by);
+  function reopenButton(note, extra = '') {
+    if (note.status !== 'closed' || isSuperseded(note)) return '';
+    return window.Tiling.env.ui.noteCards.get('doc').button('reopen', {
+      style: `btn small act-reopen ${extra}`, data: { id: note.id }, title: '撤回整串批注的完结，保留原回复与追问',
+    });
+  }
 
   // 阅读与批注列表共用正文顺序。跨段优先原锚点，其次用仍在的段落，全部删除的排在文末。
   function orderedRoots(notes, rows) {
@@ -45,6 +53,23 @@
       notesLoad = null;
       await store.loadNotes();
       env.emit('review', { pid, kind: 'notes' });
+    };
+    // 同一批注提交期间，其他阅读窗口和列表也不重复发送请求。
+    const changing = new Set();
+    store.setThreadClosed = async (id, closed, button) => {
+      if (changing.has(id)) return;
+      changing.add(id);
+      button.disabled = true;
+      try {
+        const result = await window.Tiling.env.ui.noteCards.get('doc').transition(env, pid, id, closed ? 'close' : 'reopen');
+        await store.refreshNotes();
+        env.activity.notify(pid, result, closed ? '批注已完结' : '已撤回完结');
+      } catch (err) {
+        env.toast(err.message, true);
+      } finally {
+        changing.delete(id);
+        button.disabled = false;
+      }
     };
     store.notesOf = (doc) => store.notes.filter((n) => (n.doc || 'main') === doc);
     store.roundOf = (number) => store.rounds.find((r) => r.round === number);
@@ -88,5 +113,5 @@
     return store;
   }
 
-  window.Review = Object.freeze({ of, statusNames, displayStatus, orderedRoots });
+  window.Review = Object.freeze({ of, statusNames, displayStatus, orderedRoots, isSuperseded, reopenButton });
 })();

@@ -3,7 +3,7 @@
 // 在这个工作区里打开着该文档的窗口里跳到这条批注（没有则在旁边新开），临时显示被窗口筛选隐藏的卡片并闪一下引文。
 'use strict';
 (function () {
-  const { statusNames: STATUS_NAME, displayStatus } = window.Review;
+  const { statusNames: STATUS_NAME, displayStatus, reopenButton } = window.Review;
   const ROUNDS = [['focus', '本轮 + 待处理'], ['cur', '仅本轮'], ['prev', '上一轮'], ['all', '全部轮次']];
   const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
 
@@ -102,7 +102,7 @@
     function itemHtml(n, replies) {
       const status = displayStatus(n);
       const author = n.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(n.author)}</span>`;
-      return `<button type="button" class="nl-item st-${status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
+      const jump = `<button type="button" class="nl-item st-${status}" data-id="${n.id}" data-doc="${esc(n.doc || 'main')}">` +
         `<span class="nl-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>${author}` +
         (n.anchor ? '' : '<span class="muted">原段落已删除</span>') +
         `<span class="nl-para">${esc(n.anchor || n.para_id)}</span><span class="muted">#${n.id} · 第 ${n.round} 轮${replies ? ` · 追问 ${replies}` : ''}</span></span>` +
@@ -110,11 +110,19 @@
         `<span class="nl-text">${esc(clip(n.text, 120))}</span>` +
         (n.declined ? `<span class="nl-quote"><span class="tagchip">未采纳</span> ${esc(clip(n.reply, 120))}</span>` : '') +
         '</button>';
+      // 跳转和撤回是两个独立按钮，键盘操作撤回时不会同时跳转到正文。
+      const reopen = reopenButton(n, 'nl-reopen');
+      return reopen ? `<div class="nl-row">${jump}${reopen}</div>` : jump;
     }
 
     // ---------------------------------------------------------------- 点条目：到阅读窗口里显示这条批注
     list.addEventListener('click', (ev) => {
       if (ev.target.matches('[data-act="retry"]')) { render(); return; }
+      const reopen = ev.target.closest('.nl-reopen');
+      if (reopen) {
+        env.review(shownPid).setThreadClosed(+reopen.dataset.id, false, reopen);
+        return;
+      }
       const b = ev.target.closest('.nl-item');
       if (!b) return;
       env.showNote(env.paper(), b.dataset.doc, +b.dataset.id);
@@ -141,6 +149,14 @@
         syncTools();
         host.save();
         render();
+      },
+      menuItems: () => {
+        if (!shownPid) return [];
+        const store = env.review(shownPid);
+        const round = view.round === 'cur' ? store.currentRound()?.round
+          : view.round === 'prev' ? Math.max(0, ...store.rounds.filter((r) => r.submitted_at).map((r) => r.round))
+            : Number(view.round);
+        return round ? env.linkMenu({ kind: 'round', paper: shownPid, round }, `第 ${round} 轮批注`) : [];
       },
       serialize: () => ({ round: view.round, status: view.status }),
       destroy() { resize.disconnect(); offs.forEach((off) => off()); },

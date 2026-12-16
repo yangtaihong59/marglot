@@ -13,28 +13,31 @@ from .ext.evidence import EVIDENCE, EVIDENCE_UI
 from .ext.export_md import EXPORT_MD
 from .ext.figures import FIGURES
 from .ext.floats import FLOATS
+from .ext.image_review import IMAGE_REVIEW
 from .ext.init_docs import INIT_DOCS
 from .ext.katex import KATEX
 from .ext.latex import RENDER_LATEX, SOURCE_LATEX
 from .ext.pages import PAGES
 from .ext.pdf_view import PDF_VIEW
 from .ext.round_events import ROUND_EVENTS
+from .ext.search import SEARCH
 from .ext.skeleton import SKELETON
 from .ext.style_memory import STYLE_MEMORY
 from .ext.ui import DIFF_VIEW, DRAFTS, RAIL, READING_PROGRESS, SYNC_BADGES, TOC, WORD_COUNT
+from .ext.video import VIDEO
 from .ext.zh_en_sync import ZH_EN_SYNC
 from .tools import declare
 
 # 前端插件的顺序也是段头徽标、操作按钮等按插件顺序排列时的顺序（改动对比、同步状态、已读）。
-BUILTIN = (ACCESS_LOOPBACK, STORE_SQLITE, SOURCE_LATEX, RENDER_LATEX, KATEX, FIGURES, FLOATS, ZH_EN_SYNC, DIFF_ROUNDS,
+BUILTIN = (ACCESS_LOOPBACK, STORE_SQLITE, SOURCE_LATEX, RENDER_LATEX, KATEX, FIGURES, FLOATS, IMAGE_REVIEW, ZH_EN_SYNC, DIFF_ROUNDS,
            BUILDS, PAGES, PDF_VIEW, EXPORT_MD, INIT_DOCS, EVIDENCE, EVIDENCE_UI, ROUND_EVENTS, DIFF_VIEW, SYNC_BADGES,
-           READING_PROGRESS, WORD_COUNT, TOC, RAIL, DRAFTS, SKELETON, BLOCK_EDIT, STYLE_MEMORY)
+           READING_PROGRESS, WORD_COUNT, TOC, RAIL, DRAFTS, SKELETON, BLOCK_EDIT, STYLE_MEMORY, VIDEO, SEARCH)
 # 内置插件的外部命令声明在 import 时登记，插件的实现模块（不经宿主直接调用时）也受同一白名单约束。
 for _plugin in BUILTIN:
     declare(_plugin.name, _plugin.capabilities)
 
 # enable 未指定时采用 default。显式列表（包括 minimal 的空列表）只在基础插件之上添加所列插件。
 PRESETS = {
-    "default": ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory"),
+    "default": ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search"),
     "minimal": (),
 }

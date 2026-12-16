@@ -9,7 +9,7 @@ from marglot.server import create_app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-DEFAULT_OPTIONAL = {'builds', 'skeleton', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory'}
+DEFAULT_OPTIONAL = {'builds', 'skeleton', 'zh-en-sync', 'sync-badges', 'evidence', 'evidence-ui', 'round-events', 'block-edit', 'style-memory', 'search'}
 
 
 def test_demo_config_and_review(tmp_path):
@@ -29,9 +29,9 @@ def test_demo_config_and_review(tmp_path):
         assert response.status_code == 200
         plugins = client.get('/api/plugins').json()
         names = {p['name'] for p in plugins['plugins']}
-        assert len(names) == 27 and DEFAULT_OPTIONAL <= names
+        assert len(names) == 30 and DEFAULT_OPTIONAL <= names
         assert 'word-count' in plugins['enabled']
-        assert set(plugins['enabled']) == names and not plugins['errors']
+        assert set(plugins['enabled']) == names - {'video-review','image-review'} and not plugins['errors']
 
 
 def test_non_loopback_config_rejected(tmp_path):

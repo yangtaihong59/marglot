@@ -99,7 +99,8 @@ def test_config_decides_plugin_commands(tmp_path, installed, capsys):
 
 def test_default_preset_only_applies_to_builtins(installed):
     plugins = available_plugins(BUILTIN, {})
-    assert set(enabled_names(plugins, {})) == {p.name for p in BUILTIN}
+    # 视频审阅按需启用。其余内置插件继续全部启用，未点名的第三方插件不得出现。
+    assert set(enabled_names(plugins, {})) == {p.name for p in BUILTIN} - {"video-review", "image-review"}
     assert set(enabled_names(plugins, {"enable": []})) == {p.name for p in BUILTIN if p.default}
     assert not installed  # 默认预设不触发第三方插件发现
 

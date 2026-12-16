@@ -1,0 +1,198 @@
+"""用浏览器生成临时测试片，不读论文视频。"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+from pathlib import Path
+
+from conftest import serve, wait_until
+from marglot import cli
+from marglot.server import create_app
+
+
+def sample(page):
+    encoded = page.evaluate("""async () => {
+        const c = document.createElement('canvas');
+        c.width = 640; c.height = 360;
+        const g = c.getContext('2d');
+        const stream = c.captureStream(15);
+        const recorder = new MediaRecorder(stream, {mimeType: 'video/mp4;codecs=avc1.42001f'});
+        const data = new Promise(resolve => recorder.ondataavailable = e => resolve(e.data));
+        recorder.start();
+        for (let i = 0; i < 30; ++i) {
+          g.fillStyle = '#172936'; g.fillRect(0,0,640,360);
+          g.fillStyle = '#a8e8da'; g.font = 'bold 26px sans-serif'; g.fillText('A   /   Motion demo', 38, 58);
+          g.fillStyle = '#ecf4f9'; g.font = '20px sans-serif'; g.fillText('Frame  ' + i, 38, 308);
+          for (let j = 0; j < 4; ++j) {
+            g.fillStyle = ['#5789ad','#e0b8ff','#f4a261','#86d7c7'][j];
+            g.beginPath(); g.arc(100 + i * 6 + j * 73, 178 + Math.sin(j + i/5)*44, 23, 0, 2*Math.PI); g.fill();
+          }
+          await new Promise(resolve => setTimeout(resolve, 70));
+        }
+        recorder.stop();
+        const blob = await data;
+        return new Promise(resolve => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result.split(',')[1]);
+          reader.readAsDataURL(blob);
+        });
+    }""")
+    return base64.b64decode(encoded)
+
+
+def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
+    page = browser.new_page(viewport={"width": 1280, "height": 940})
+    page.set_default_timeout(4500)
+    folder = demo_cfg.paper("demo").dir / "video/out"
+    folder.mkdir(parents=True)
+    film = folder / "motion.mp4"
+    film.write_bytes(sample(page))
+    app = create_app(demo_cfg, "demo", tmp_path, plugin_table={"enable": ["video-review"]})
+    server, thread, url = serve(app)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    layout = {"version": 2, "active": 1, "nextId": 2,
+              "windows": {"w1": {"app": "video", "state": {"pid": "demo"}}},
+              "workspaces": {"1": {"tree": {"win": "w1"}, "floats": [], "focus": "w1",
+                                    "fullscreen": None, "paper": "demo"}}}
+    page.add_init_script(f"localStorage.setItem('paper-review:tiling', {json.dumps(json.dumps(layout))})")
+    try:
+        page.goto(url)
+        pane = page.locator(".vr-pane")
+        pane.locator(".vr-play").click()
+        wait_until(page, "document.querySelector('video').currentTime > .2")
+        pane.locator(".vr-start").click()
+        assert pane.locator('form.review-card[data-source=video][data-mode=new] .composer textarea.vr-text').count() == 1
+        pane.locator(".vr-end").fill("1.8")
+        pane.locator(".vr-text").fill("第二个圆和后面的橙色圆太近了，能拉开一点吗？")
+        for kind, offset in (("rect", .25), ("arrow", .62)):
+            pane.locator(f'[data-tool={kind}]').click()
+            box = pane.locator(".vr-stage canvas").bounding_box()
+            page.mouse.move(box["x"] + box["width"] * offset, box["y"] + box["height"] * .35)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"] * .43, box["y"] + box["height"] * .63, steps=4)
+            page.mouse.up()
+        page.once("dialog", lambda d: d.dismiss())
+        pane.locator("[data-do=reload]").click()
+        assert pane.locator(".vr-text").input_value()
+        pane.locator(".vr-save").click()
+        pane.locator(".vr-track button").click()
+        pane.locator(".vr-notes summary").click()
+        wait_until(page, "document.querySelector('.vr-notes img').naturalWidth === 640")
+        data = page.request.get(url + "api/papers/demo/video").json()
+        uid = data["versions"][0]["id"]
+        notes = page.request.get(url + "api/papers/demo/video/" + uid + "/notes").json()["notes"]
+        note = notes[0]
+        assert len(note["marks"]) == 2 and abs(note["marks"][0]["x"] - .25) < .01
+        assert note["end"] == 1.8 and note["frame"]
+        has_marks = """() => {
+            const c = document.querySelector('.vr-shot canvas');
+            return c && c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x => x);
+        }"""
+        wait_until(page, '(' + has_marks + ')()')
+        pane.locator('[data-do=original]').click()
+        assert not pane.locator('.vr-shot canvas').is_visible()
+        pane.locator('[data-do=original]').click()
+        assert pane.locator('.vr-shot canvas').is_visible()
+        if dest := os.environ.get("MARGLOT_VIDEO_TEST_SCREENSHOTS"):
+            page.screenshot(path=Path(dest) / "review.png")
+        # 宽且矮的窗口有左右黑边，覆盖层仍只占有效画幅。
+        page.set_viewport_size({"width": 1350, "height": 640})
+        wait_until(page, """(() => {
+          const v = document.querySelector(".vr-stage video").getBoundingClientRect();
+          const c = document.querySelector(".vr-stage canvas").getBoundingClientRect();
+          return v.width > c.width + 50 && Math.abs(c.width/c.height - 16/9) < .01 &&
+            Math.abs(v.x + v.width/2 - c.x - c.width/2) < 1;
+        })()""")
+        # 直接使用窗口 open，验证按秒、按批注两种定位。
+        page.evaluate("""async uid => {
+          await Tiling.env.instance('w1').open({pid:'demo', version:uid, time:1.4});
+        }""", uid)
+        wait_until(page, "Math.abs(document.querySelector('video').currentTime - 1.4) < .02")
+        page.evaluate("""async data => {
+          await Tiling.env.instance('w1').open(data);
+        }""", {"pid": "demo", "version": uid, "note": note["id"]})
+        wait_until(page, f"Math.abs(document.querySelector('video').currentTime - {note['start']}) < .02")
+        assert pane.locator('article.active').count() == 1
+        pane.locator(".vr-notes summary").click()
+        page.set_viewport_size({"width": 550, "height": 910})
+        pane.locator(".vr-play").click()
+        wait_until(page, "document.querySelector('video').currentTime > .75")
+        pane.locator("article [data-jump]").click()
+        assert abs(pane.locator("video").evaluate("v => v.currentTime") - note["start"]) < .05
+        if dest:
+            page.screenshot(path=Path(dest) / "narrow.png")
+        assert pane.locator('article.review-card[data-source=video][data-mode=read] .review-actions').count() == 1
+        reply = pane.locator('form.review-card[data-mode=reply] .composer textarea.vr-reply')
+        reply.fill("补充")
+        reply.press("Shift+Enter")
+        page.keyboard.insert_text("保持其他圆的位置。")
+        reply.dispatch_event("keydown", {"key": "Enter", "code": "Enter", "isComposing": True})
+        assert reply.input_value() == "补充\n保持其他圆的位置。"
+        pane.locator('[data-do=notes]').click()
+        page.wait_for_load_state("networkidle")
+        assert reply.input_value() == "补充\n保持其他圆的位置。"
+        pane.locator("[data-action=accept]").click()
+        assert reply.input_value() == "补充\n保持其他圆的位置。"
+        assert not pane.locator("[data-action=reopen]").count()
+        pane.locator("[data-action=reply]").click()
+        pane.locator(".vr-log").wait_for()
+        assert "保持其他圆的位置" in pane.locator(".review-entry.vr-log").inner_text()
+        with page.expect_request("**/papers/demo/notes") as request:
+            pane.locator("[data-action=accept]").click()
+        assert request.value.post_data_json == {
+            "source": "video", "id": note["id"], "target": {"version": uid}, "action": "close",
+        }
+        pane.locator("[data-action=reopen]").click()
+        pane.locator("[data-action=reply]").wait_for()
+        film.write_bytes(film.read_bytes() + b"new")
+        pane.locator("[data-do=reload]").click()
+        pane.locator(".vr-version option", has_text="旧版").wait_for(state="attached")
+        assert pane.locator(".vr-notes article").count() == 0
+        pane.locator(".vr-version").select_option(uid)
+        wait_until(page, '(' + has_marks + ')()')
+        assert pane.locator("video").is_hidden()
+        if dest:
+            page.screenshot(path=Path(dest) / "archived.png")
+        with demo_cfg.path.open("a") as config:
+            config.write('\n[plugins]\nenable=["video-review"]\n')
+        capsysbinary.readouterr()
+        assert cli.main(["video", "frame", "--config", str(demo_cfg.path), "--state-dir", str(tmp_path),
+                         "--paper", "demo", "--version", uid, "--note", note["id"]]) == 0
+        jpeg = capsysbinary.readouterr().out
+        assert jpeg.startswith(b"\xff\xd8") and jpeg == page.request.get(
+            url + f"api/papers/demo/video/{uid}/notes/{note['id']}/frame").body()
+        assert not errors
+    finally:
+        page.close()
+        server.should_exit = True
+        thread.join(5)
+
+
+def test_video_settings(browser, demo_cfg, tmp_path):
+    app = create_app(demo_cfg, "demo", tmp_path)
+    server, thread, url = serve(app)
+    page = browser.new_page()
+    page.set_default_timeout(5000)
+    try:
+        page.goto(url)
+        page.click("#settings-btn")
+        page.click("[data-section=plugins]")
+        page.fill(".plugin-search-input", "视频审阅")
+        switch = page.locator('input[data-plugin-id="video-review"]')
+        assert not switch.is_checked()
+        if dest := os.environ.get("MARGLOT_VIDEO_TEST_SCREENSHOTS"):
+            page.screenshot(path=Path(dest) / "enable.png")
+        switch.click()
+        page.locator(".plugin-bar.has-pending").wait_for()
+        with page.expect_navigation():
+            page.click("[data-section=general]")
+        assert "video-review" in page.locator('meta[name="marglot-plugins"]').get_attribute("content")
+        page.click("#launch-btn")
+        page.click('#launcher-list li:has-text("视频审阅")')
+        page.locator(".vr-msg", has_text="video/out").wait_for()
+    finally:
+        page.close()
+        server.should_exit = True
+        thread.join(5)

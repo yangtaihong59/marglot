@@ -57,6 +57,7 @@ class Section:
     title: str
     level: int
     paras: list[Para] = field(default_factory=list)
+    has_label: bool = False
 
 
 # ---------------------------------------------------------------------------- 文本工具
@@ -303,6 +304,7 @@ def parse(main: Path, extra_dirs: Sequence[Path] = (), lang: str = "zh", *,
             sec = Section("", re.sub(r"\s+", " ", title).strip(), LEVELS.index(h[1]) + 1)
             label = LABEL.search(line[after:])
             sec.ref = label[1] if label else sec.title
+            sec.has_label = bool(label)
             sections.append(sec)
             pending_label = None if label else sec
             continue
@@ -310,6 +312,7 @@ def parse(main: Path, extra_dirs: Sequence[Path] = (), lang: str = "zh", *,
             label, sec, pending_label = LABEL.match(line.strip()), pending_label, None
             if label:  # 不是 \label 的行照常归入段
                 sec.ref = label[1]
+                sec.has_label = True
                 continue
         if STOP.match(line):
             close()

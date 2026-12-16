@@ -19,7 +19,7 @@ from fastapi import Body, HTTPException
 from ...output import emit, navigated, read_step
 from ...plugins import McpAction, Plugin, PluginContext
 from ...store import Store
-from . import blind, reading, story, zoom
+from . import blind, inventory, reading, story, zoom
 from . import skeleton as sk
 from .churn import churn
 from .queries import check, comparison, help_step, step
@@ -63,9 +63,11 @@ def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str, section
 def add_parser(sub, add_common) -> None:
     p = sub.add_parser("skeleton", help="论证骨架：extract 生成空骨架、check 检查、show 打印大纲 / 按问题 / 主张索引、"
                                         "zoom 按层级逐块看、trace 从段与句追到主场、refresh 刷新句级骨架、"
-                                        "blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架、dismiss 标记盲读误报、story 查看主旨")
+                                        "blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架、dismiss 标记盲读误报、"
+                                        "story 查看主旨、inventory 对象清单与候选建议")
     add_common(p)
-    p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh", "blind-pack", "blind-compare", "dismiss", "story"))
+    p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh",
+                                      "blind-pack", "blind-compare", "dismiss", "story", "inventory"))
     p.add_argument("--paper", required=True)
     p.add_argument("--doc", default="main")
     p.add_argument("--section", default=None,
@@ -85,7 +87,8 @@ def add_parser(sub, add_common) -> None:
     p.add_argument("--para", help="段编号，show 按段读句级计划；dismiss：读着散用段编号，断裂用段编号/后一句编号")
     p.add_argument("--reason", help="dismiss：判定为误报的理由")
     p.add_argument("--write", action="store_true", help="refresh：更新该段指纹，句数变动时重建句级骨架")
-    p.add_argument("--json", action="store_true", help="check：输出 JSON")
+    p.add_argument("--suggest", action="store_true", help="inventory：从表格首列和带 label 的节标题列候选对象（只打印、不写文件）")
+    p.add_argument("--json", action="store_true", help="check / inventory：输出 JSON")
     story_opts = p.add_mutually_exclusive_group()
     story_opts.add_argument("--init", action="store_true", help="story：新建 story.md 模板")
     story_opts.add_argument("--ack", action="store_true", help="story：记录已对齐的主旨指纹")
@@ -120,6 +123,7 @@ def mcp_actions():
                                 "section 查接交，para 查单段原句、误报理由和指纹。英文始终用 lang=en。"),
         "dismiss": action("dismiss*(paper,para,reason)", "para reason lang", "只标中文盲读误报。para 为段号或段号/后一句序号。",
                           {"reason": "前句已给条件"}, ("para", "reason")),
+        "inventory": action("inventory(paper)", "suggest json", "对象清单出现位置与次数；suggest 从表首列和带 label 节标题列候选。"),
     }
 
 
@@ -235,6 +239,8 @@ def setup(ctx: PluginContext) -> None:
             return run_extract(doc, args)
         if args.action == "blind-pack":
             return run_blind_pack(doc, cfg, paper, args)
+        if args.action == "inventory" and args.suggest:
+            return emit(inventory.format_suggest(sk.parse_doc(doc), as_json=args.json))
         state = paper.state_dir(args.state_dir)
         if args.action == "blind-compare":
             saved = blind_file(state, doc.id, args.lang)
@@ -296,6 +302,9 @@ def setup(ctx: PluginContext) -> None:
             return emit(sk.trace(sk.load(path), sk.parse_doc(doc), args.para, merged=merges(doc)))
         if args.action == "show":
             return run_show(sk.load(path), args)
+        if args.action == "inventory":
+            return emit(inventory.format_inventory(sk.load(path), sk.parse_doc(doc), as_json=args.json,
+                                                   chains_fn=sk.chains, depth_fn=sk.depth))
         sections = sk.parse_doc(doc)
         res = payload(doc, filename, state, cfg.repo, paper.name, sections)
         code = int(any(i["level"] == "error" for i in res["issues"]))
@@ -332,6 +341,45 @@ def setup(ctx: PluginContext) -> None:
             path.with_name("story.md").write_bytes(text.encode("utf-8"))
             return story.payload(text, sk.load(path))
 
+    def resolve(registry, link):
+        paper = registry.paper(link["paper"])
+        doc = registry.doc(paper.id, link["doc"])
+        path = sk.skeleton_path(doc, filename)
+        if not path.resolve().is_relative_to(paper.dir.resolve()):
+            raise ValueError("骨架文件超出稿件目录")
+        tree = sk.load(path)
+        if not tree:
+            raise ValueError("文档没有骨架")
+        if link.get("para"):
+            hits = [p for p in sk.places(tree) if not p["sentence"] and p["para"] == link["para"]]
+            if len(hits) != 1:
+                raise ValueError("骨架段落有歧义" if hits else "骨架段落不存在")
+        return dict(link, paper=paper.id)
+
+    def search(registry, pid):
+        from ...objects import reference
+
+        paper = registry.paper(pid)
+        if getattr(paper, "is_briefs", False):
+            return
+        for doc in paper.docs()[0]:
+            path = sk.skeleton_path(doc, filename)
+            if not path.resolve().is_relative_to(paper.dir.resolve()):
+                raise ValueError("骨架文件超出稿件目录")
+            tree = sk.load(path)
+            if not tree:
+                continue
+            identity = dict(paper=paper.id, doc=doc.id)
+            if tree.get("thesis"):
+                yield dict(key=doc.id, type="skeleton", title=doc.name, text=tree["thesis"],
+                           ref=reference("skeleton", identity))
+            for row in sk.places(tree):
+                if row["text"]:
+                    yield dict(key=[doc.id, row["para"], row["sentence"]], type="skeleton", title=row["title"],
+                               text=row["text"], ref=reference("skeleton", identity, dict(para=row["para"])))
+
+    ctx.add_search_source("skeleton", scan=search)
+    ctx.add_link("skeleton", title="论证骨架", path=("paper", "doc"), fragment="para", resolve=resolve)
     ctx.add_command("skeleton", add_parser, run, group="skeleton", actions=mcp_actions())
     ctx.add_routes(routes)
     ctx.add_script("static/shell/apps/skeleton.js")

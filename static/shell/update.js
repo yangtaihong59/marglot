@@ -35,22 +35,6 @@
   const dialog = () => document.getElementById('upgrade-dialog');
   const overlay = () => document.getElementById('restart-overlay');
 
-  async function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try { await navigator.clipboard.writeText(text); return true; } catch { /* 退回 execCommand */ }
-    }
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
-    document.body.append(ta);
-    ta.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
-    ta.remove();
-    return ok;
-  }
-
   // 与设置页一致：复用各窗口实例的 dirty()（含源码按块编辑）以及页面上未保存的输入框。
   function hasUnsavedEdits() {
     return env.windows().some(({ inst }) => inst.dirty?.()) ||
@@ -173,7 +157,7 @@
 
     const copyBtn = p.querySelector('.up-copy');
     copyBtn.addEventListener('click', async () => {
-      const ok = await copyText(cmd);
+      const ok = await env.copyText(cmd);
       if (!ok) { env.toast('复制失败，请手动复制命令', true); return; }
       copyBtn.textContent = '已复制';
       env.toast(`已复制：${cmd}`);

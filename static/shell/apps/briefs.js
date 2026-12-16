@@ -15,7 +15,7 @@
   window.Tiling.app('briefs', {
     label: '简报',
     launchItems: (env) => [
-      { hint: '各 AI 会话的简报与待决事项', run: () => env.openBriefs() },
+      { hint: '各 AI 会话的进展与待决事项，含当前论文已提交的结果', run: () => env.openBriefs() },
     ],
     create: (host) => briefsWindow(host),
   });
@@ -66,21 +66,30 @@
     const esc = env.esc;
     const st = {
       session: host.state.session || '',
+      sourcePaper: host.state.sourcePaper || null,
       doneOpen: Boolean(host.state.doneOpen),
     };
     let data = { briefs: [], sessions: [] };
+    const { ui } = env;
+    const paper = () => host.paper() || st.sourcePaper;
+    let taskSeq = 0, loadedPaper, formal = [], dialog, dead = false;
+    const actionNames = { confirm: '确认完成', revise: '退回修改' };
     let seq = 0;
 
-    host.body.innerHTML = '<div class="app-pane briefs-pane"><div class="br-panel" hidden></div><div class="br-list"><p class="muted" role="status">正在载入简报…</p></div></div>';
-    host.tools.innerHTML = '<button class="btn small br-toggle" aria-expanded="false" type="button">筛选</button>' +
-      '<span class="br-tools"><select class="br-session" aria-label="按会话筛选"><option value="">全部会话</option></select></span>' +
-      '<span class="br-count muted"></span>';
-    const toggle = host.tools.querySelector('.br-toggle');
-    const tools = host.tools.querySelector('.br-tools');
-    const sel = host.tools.querySelector('.br-session');
-    const count = host.tools.querySelector('.br-count');
+    host.body.innerHTML = '<div class="app-pane briefs-pane"><div class="br-panel" hidden></div><div class="br-list"></div></div>';
+    const toggle = env.ui.button({ label: '筛选', className: 'small br-toggle' });
+    toggle.setAttribute('aria-expanded', 'false');
+    const tools = document.createElement('span');
+    tools.className = 'br-tools';
+    const sel = env.ui.select({ label: '按会话筛选', options: [{ value: '', label: '全部会话' }] });
+    sel.classList.add('br-session');
+    tools.append(sel);
+    const count = document.createElement('span');
+    count.className = 'br-count muted';
+    host.tools.replaceChildren(toggle, tools, count);
     const panel = host.body.querySelector('.br-panel');
     const list = host.body.querySelector('.br-list');
+    list.append(env.ui.loading({ message: '正在载入简报…' }));
 
     // 窄窗时将筛选下拉收进内容区折叠栏，放宽恢复到标题栏。
     const resize = new ResizeObserver(() => {
@@ -121,16 +130,123 @@
       const openBadge = b.open_notes > 0 ? `<span class="chip st-open" title="待 AI 处理批注">待处理 ${b.open_notes}</span>` : '';
       const repliedBadge = b.replied_notes > 0 ? `<span class="chip st-replied" title="AI 已回复待确认">待确认 ${b.replied_notes}</span>` : '';
       const area = b.area ? `<span class="br-area">${esc(b.area)}</span>` : '';
-      const summary = b.summary ? `<div class="br-summary">${esc(b.summary)}</div>` : '';
+      const summary = b.summary ? `<div class="br-summary">${b.summary_html || esc(b.summary)}</div>` : '';
       const next = b.next
-        ? `<div class="br-next"><span class="br-next-lbl">下一步</span><span class="br-next-txt">${esc(b.next)}</span>` +
-          (b.eta ? `<span class="br-eta">预计 ${esc(b.eta)}</span>` : '') + '</div>'
-        : (b.eta ? `<div class="br-next"><span class="br-eta">预计 ${esc(b.eta)}</span></div>` : '');
-      return `<button type="button" class="br-card st-${esc(state)}${activeId === b.id ? ' active' : ''}" data-id="${esc(b.id)}">` +
+        ? `<div class="br-next"><span class="br-next-lbl">下一步</span><span class="br-next-txt">${b.next_html || esc(b.next)}</span>` +
+          (b.eta ? `<span class="br-eta">预计 ${b.eta_html || esc(b.eta)}</span>` : '') + '</div>'
+        : (b.eta ? `<div class="br-next"><span class="br-eta">预计 ${b.eta_html || esc(b.eta)}</span></div>` : '');
+      return `<article class="br-card st-${esc(state)}${activeId === b.id ? ' active' : ''}" data-id="${esc(b.id)}">` +
         `<div class="br-card-meta"><span class="br-st st-${esc(state)}"><span class="br-dot st-${esc(state)}"></span>${esc(STATE_LABEL[state] || state)}</span>` +
         `<span class="br-sess">${esc(b.session)}</span>${area}<span class="grow"></span>` +
         `${openBadge}${repliedBadge}<span class="br-time" title="${esc(b.updated || '')}">${esc(env.fmtTime(b.updated))}</span></div>` +
-        `<div class="br-title">${esc(b.title || b.id)}</div>${summary}${next}</button>`;
+        `<button type="button" class="br-title">${esc(b.title || b.id)}</button>${summary}${next}</article>`;
+    }
+
+    function decide(task, action) {
+      const pid = loadedPaper;
+      if (!pid || pid !== paper() || dialog) return;
+      const text = ui.textarea({ label: '说明', name: 'text', placeholder: '补充说明（可选）', rows: 3, maxLength: 8000 });
+      const form = document.createElement('form');
+      form.className = 'ui-stack';
+      const cancel = ui.button({ label: '取消', onClick: () => dialog.close() });
+      const save = ui.button({ label: actionNames[action], kind: 'primary', type: 'submit' });
+      const error = ui.stack();
+      form.append(task.title, text, error, ui.actionBar({ children: [cancel, save] }));
+      dialog = ui.dialog({ title: actionNames[action], children: [form], initialFocus: text,
+        dismiss: false, onClose() { dialog = null; } });
+      dialog.oncancel = e => { if (save.disabled) e.preventDefault(); };
+      form.onsubmit = async e => {
+        e.preventDefault();
+        if (save.disabled || dead) return;
+        if (pid !== paper()) return error.replaceChildren(ui.error({ message: '来源论文已切换，未提交。' }));
+        save.disabled = cancel.disabled = true;
+        try {
+          const result = await env.api('papers/' + encodeURIComponent(pid) + '/tasks', { method: 'POST',
+            body: { action, id: task.id, revision: task.revision, text: text.value.trim() } });
+          if (dead) return;
+          dialog.close();
+          env.emit('tasks', { pid, task: result });
+          ui.toast(action === 'confirm' ? '已确认结果' : '已退回修改');
+        } catch (err) {
+          error.replaceChildren(ui.error({ message: err.message }));
+          if (err.status === 409) loadTasks();
+        } finally { save.disabled = cancel.disabled = false; }
+      };
+    }
+
+    function taskCard(task) {
+      const steps = { ...actionNames, create: '登记', claim: '开始处理', progress: '更新进度', submit: '提交结果',
+        pause: '暂停', block: '受阻', resume: '恢复', assign: '分配', reopen: '重开', cancel: '取消' };
+      const history = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = '进展记录（' + task.history.length + '）';
+      history.append(title, ui.list({ items: task.history, render: h =>
+        [h.created && env.fmtTime(h.created), h.author, steps[h.action] || h.action, h.text].filter(Boolean).join(' · ') }));
+      const row = ui.card({ title: task.title, children: [
+        ui.row({ children: [ui.badge({ label: task.label }), env.paperName(loadedPaper),
+          ui.progress({ label: '进度', value: task.progress }), task.progress + '%'] }),
+        task.text && ui.stack({ children: [task.text] }), history, ui.actionBar({ children: [
+          ...Object.keys(actionNames).filter(a => task.status === 'review' && task.actions.includes(a))
+            .map(a => ui.button({ label: actionNames[a], kind: a === 'confirm' ? 'primary' : '',
+              data: { taskAction: a }, onClick: () => decide(task, a) })),
+          ...task.artifacts.map((ref, i) => ui.button({ label: '打开产物 ' + (i + 1), onClick: () => env.objects.open(ref) })),
+          task.ref && ui.button({ label: '定位来源', onClick: () => env.objects.open(task.ref) }),
+        ] }),
+      ] });
+      row.classList.add('br-task');
+      row.dataset.taskId = task.id;
+      row.dataset.status = task.status;
+      return row;
+    }
+
+    // 只合并明确引用简报的记录。其余按来源论文展示，筛选会话时不混入无关项。
+    function renderTasks() {
+      const expanded = new Set([...list.querySelectorAll('.br-earlier[open]')].map(el => el.dataset.group));
+      list.querySelectorAll('.br-task,.br-earlier').forEach(el => el.remove());
+      const groups = new Map();
+      for (const task of formal) {
+        const brief = task.ref?.kind === 'brief' && task.ref.identity.brief;
+        const owner = brief && list.querySelector('.br-card[data-id="' + CSS.escape(brief) + '"]');
+        if (!owner && st.session) continue;
+        const root = owner || list;
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root).push(task);
+      }
+      for (const [root, rows] of groups) {
+        const main = rows.filter(t => ['review', 'blocked'].includes(t.status));
+        const rest = rows.filter(t => !main.includes(t));
+        if (root === list) list.prepend(...main.map(taskCard));
+        else {
+          root.append(...main.map(taskCard));
+          if (main.length && root.closest('.br-done')) root.closest('.br-done').open = true;
+        }
+        if (!rest.length) continue;
+        const fold = document.createElement('details');
+        fold.className = 'br-earlier';
+        fold.dataset.group = root.dataset.id || '';
+        fold.open = expanded.has(fold.dataset.group);
+        const summary = document.createElement('summary');
+        summary.textContent = env.paperName(loadedPaper) + ' · 其他进展（' + rest.length + '）';
+        fold.append(summary, ...rest.map(taskCard));
+        root.append(fold);
+      }
+    }
+
+    async function loadTasks() {
+      const req = ++taskSeq;
+      const pid = paper();
+      if (loadedPaper !== pid) {
+        loadedPaper = pid;
+        formal = [];
+        renderTasks();
+      }
+      if (!pid || pid === '_briefs') return;
+      try {
+        const res = await env.api('papers/' + encodeURIComponent(pid) + '/tasks?formal=true');
+        if (dead || req !== taskSeq || pid !== paper()) return;
+        formal = res.tasks;
+        renderTasks();
+      } catch (e) { if (!dead && req === taskSeq) env.toast('未能刷新论文进展 · ' + e.message, true); }
     }
 
     function render() {
@@ -166,6 +282,7 @@
     }
 
     async function load() {
+      loadTasks();
       const cur = ++seq;
       const q = new URLSearchParams();
       if (st.session) q.set('session', st.session);
@@ -174,8 +291,9 @@
         if (cur !== seq) return;
         data = fresh;
         render();
+        renderTasks();
       } catch (err) {
-        if (cur === seq) list.innerHTML = `<p class="doc-error" role="alert">简报载入失败：${esc(err.message)} <button class="btn small" data-act="retry" type="button">重试</button></p>`;
+        if (cur === seq) list.replaceChildren(env.ui.error({ message: '简报载入失败：' + err.message, retry: load }));
       }
     }
 
@@ -205,7 +323,12 @@
     }
 
     list.addEventListener('click', (ev) => {
-      if (ev.target.closest('[data-act="retry"]')) { load(); return; }
+      if (ev.target.closest('.br-task,.br-earlier')) return;
+      const anchor = ev.target.closest('a');
+      if (anchor) {
+        if (anchor.classList.contains('brief-link')) env.clickLink(ev, anchor);
+        return;
+      }
       const card = ev.target.closest('.br-card[data-id]');
       if (!card) return;
       openBrief(card.dataset.id, ev.shiftKey);
@@ -234,22 +357,28 @@
       env.on('briefs', () => load()),
       env.on('review', (e) => { if (e.pid === '_briefs') load(); }),
       env.on('focus', syncActive),
+      env.on('wm', () => { if (!dead && loadedPaper !== paper()) loadTasks(); }),
+      env.on('tasks', e => { if (e.pid === paper()) loadTasks(); }),
     ];
 
     load();
     return {
       open: (arg) => {
+        if (arg && Object.hasOwn(arg, 'sourcePaper')) {
+          st.sourcePaper = arg.sourcePaper || null;
+          host.save();
+        }
         if (arg && typeof arg === 'object' && arg.session !== undefined) {
           st.session = arg.session || '';
           host.save();
         }
         load();
       },
-      serialize: () => ({ session: st.session, doneOpen: st.doneOpen }),
+      serialize: () => ({ ...st }),
       menuItems: () => [
         { label: '刷新简报', run: () => load() },
       ],
-      destroy() { resize.disconnect(); offs.forEach((off) => off()); },
+      destroy() { dead = true; seq++; dialog?.close(); resize.disconnect(); offs.forEach((off) => off()); },
     };
   }
 })();

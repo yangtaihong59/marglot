@@ -1,0 +1,64 @@
+/* env.ui v1。不重置宿主或第三方插件的元素样式。 */
+:root {
+  --ui-gap: var(--s-2);
+  --ui-radius: var(--r-md);
+  --ui-control: var(--s-8);
+  --ui-border: 1px solid var(--sep-strong);
+  --ui-panel: var(--surface);
+}
+.wm-touch { --ui-control: var(--tap, 44px); }
+:is(.ui-panel,.ui-section,.ui-card,.ui-dialog,.ui-popover,.ui-stack,.ui-list,.ui-tree) {
+  min-width: 0; box-sizing: border-box; color: var(--text); font: var(--t-14)/1.55 var(--ui); overflow-wrap: anywhere;
+}
+.ui-heading { margin: 0; font: 600 var(--t-15)/1.4 var(--ui); }
+.ui-panel,.ui-section,.ui-stack,.ui-card,.ui-list,.ui-tree,.ui-popover { display: flex; flex-direction: column; gap: var(--ui-gap); }
+.ui-panel,.ui-card,.ui-section { padding: var(--s-3); }
+.ui-card,.ui-popover { border: var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-panel); }
+.ui-card { box-shadow: var(--shadow-1); }
+.ui-row,.ui-filterBar,.ui-actionBar,.ui-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-gap); min-width: 0; }
+.ui-actionBar { justify-content: flex-end; }
+.ui-filterBar .ui-field { flex: 1 1 9em; }
+.ui-field { box-sizing: border-box; max-width: 100%; min-width: 0; min-height: var(--ui-control); border: var(--ui-border);
+  padding: var(--s-1) var(--s-2); background: var(--ui-panel); border-radius: var(--r-sm); font: inherit; color: var(--text); }
+textarea.ui-field { width: 100%; resize: vertical; }
+.ui-button:focus-visible,.ui-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ui-button[aria-busy=true] { cursor: progress; }
+.ui-button:is([aria-selected=true],[aria-pressed=true]) { background: var(--accent-soft); color: var(--link); }
+:is(.ui-panel,.ui-popover,.ui-dialog,.ui-row,.ui-actionBar,.ui-filterBar) .ui-button.btn {
+  white-space: normal; height: auto; max-width: 100%; min-height: var(--ui-control); overflow-wrap: anywhere;
+}
+.ui-tag,.ui-badge { display: inline-block; font: 500 var(--t-12)/1.6 var(--ui); padding: 0 var(--s-2); border-radius: var(--r-sm); background: var(--fill-2); }
+.ui-badge { border-radius: var(--r-pill); background: var(--accent-soft); color: var(--link); }
+.ui-code { border-radius: var(--ui-radius); background: var(--fill-1); max-width: 100%; white-space: pre-wrap; overflow: auto; padding: var(--s-3); font: var(--t-13)/1.6 var(--mono); }
+.ui-tabpanel { margin-top: var(--ui-gap); }
+.ui-list,.ui-tree { list-style: none; margin: 0; padding: 0; }
+.ui-tree .ui-tree { padding-left: var(--s-4); }
+.ui-tree summary { cursor: pointer; }
+.ui-feedback { color: var(--muted); padding: var(--s-2); }
+.ui-error { color: var(--red); }
+.ui-progress { max-width: 100%; accent-color: var(--accent); }
+.ui-dialog { width: min(36rem, calc(100vw - 24px)); max-height: calc(var(--vvh, 100dvh) - 24px); overflow: auto; }
+.ui-dialog > .ui-dismiss { float: right; }
+.ui-dialog > .ui-heading {
+  display: flex; align-items: center; min-height: var(--ui-control);
+  margin-bottom: var(--s-3); padding-right: var(--s-3);
+}
+.ui-dialog > .ui-heading + * { clear: both; }
+.ui-popover { position: fixed; z-index: 15000; padding: var(--s-2); box-shadow: var(--shadow-3); min-width: min(12rem, 85vw);
+  max-width: calc(100vw - 16px); max-height: calc(var(--vvh, 100dvh) - 16px); overflow: auto; }
+.ui-popover [role=menuitem] { text-align: start; justify-content: flex-start; }
+:is(.ui-panel,.ui-section,.ui-stack,.ui-card,.ui-list,.ui-tree,.ui-row,.ui-filterBar,.ui-actionBar,.ui-feedback)[hidden] { display: none; }
+#inbox-btn { position: relative; flex: none; }
+#inbox-btn span { position: absolute; inset: 0 -3px auto auto; background: var(--accent); color: white; border-radius: 10px; font: 600 10px/14px var(--ui); min-width: 14px; }
+.inbox-panel summary { cursor: pointer; }
+.inbox-panel [aria-pressed=false] { opacity: .7; text-decoration: line-through; }
+.inbox-panel .ui-card { overflow-wrap: anywhere; }
+.search-dialog { width: min(54rem, calc(100vw - 24px)); }
+.search-results { align-items: start; }
+.search-results > * { flex: 1 1 17rem; max-height: 46dvh; overflow: auto; }
+.search-results [role=option] { text-align: left; white-space: normal; height: auto; justify-content: flex-start; }
+.search-results [aria-selected=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 660px) {
+  .search-results > * { flex-basis: 100%; max-height: 30dvh; }
+  .search-dialog .ui-filterBar .ui-field { flex-basis: 40%; }
+}

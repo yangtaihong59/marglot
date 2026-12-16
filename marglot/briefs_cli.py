@@ -28,10 +28,8 @@ import sys
 from pathlib import Path
 
 from . import briefs as briefsmod
-from . import store as storemod
 from .briefs import BRIEF_STATES, BRIEFS_PAPER_ID, STATE_LABELS, BriefError, BriefsStore
-from .briefs_md import format_marglot_link, parse_markdown_rows
-from .document import build_doc
+from .links_cli import make_catalog, markdown_link
 from .output import compact, emit, next_step, read_step
 
 
@@ -95,6 +93,7 @@ def add_brief(sub, add_common) -> None:
     target.add_argument("--note", type=int, default=None, help="批注编号")
     target.add_argument("--round", type=int, default=None, help="批注轮次号")
     p.add_argument("--label", default=None, help="自定义 Markdown 链接显示文字")
+    p.add_argument("--base", default="", help="部署 HTTP(S) 基址；JSON 同时返回网页地址")
     p.add_argument("--json", action="store_true", help="以 JSON 输出")
 
     p = actions.add_parser("import-board", help="只读导入旧看板目录（tasks/*.json 与 assets/）到简报库")
@@ -137,69 +136,48 @@ def _want_json(flag: bool) -> bool:
     return bool(flag) or os.environ.get("MARGLOT_CALLER") == "mcp"
 
 
-def _run_link(cfg, store: BriefsStore, root: Path, args) -> int:
+def _run_link(cfg, args, host) -> int:
     if bool(args.paper) == bool(args.brief):
         raise BriefError("请指定 --paper 或 --brief（二选一）")
     if args.brief:
         if args.note is not None or args.round is not None:
             raise BriefError("--brief 不能与 --note 或 --round 同时使用")
-        brief = store.get(args.brief)
-        matched_para = None
-        if args.para:
-            paras = {r["id"] for r in parse_markdown_rows(brief.get("detail") or "") if r.get("id")}
-            wanted = args.para[2:] if args.para.startswith("p-") and args.para not in paras else args.para
-            if wanted not in paras:
-                raise BriefError(f"简报 {brief['id']} 中没有段落 {args.para}", 404)
-            matched_para = wanted
-        url = format_marglot_link(brief=brief["id"], para=matched_para)
-        title = brief.get("title") or brief["id"]
-        label = args.label or (f"{title} · {matched_para}" if matched_para else title)
-        kind = "brief"
+        link = {"kind": "brief", "brief": args.brief, "para": args.para}
     else:
         paper = briefsmod.briefs_paper(cfg) if args.paper == BRIEFS_PAPER_ID else cfg.paper(args.paper)
         if args.note is not None:
-            if args.note <= 0:
-                raise BriefError("--note 必须是正整数")
-            note_store = briefsmod.open_briefs_store(root) if paper.id == BRIEFS_PAPER_ID else storemod.open_store(paper, args.state_dir)
-            note = note_store.get(args.note)
-            nid = note.get("parent_id") or note["id"]
-            url = format_marglot_link(paper=paper.id, note=nid)
-            label = args.label or f"批注 #{nid}"
-            kind = "note"
+            link = {"kind": "note", "paper": paper.id, "note": args.note}
         elif args.round is not None:
             if paper.id == BRIEFS_PAPER_ID:
                 raise BriefError("简报不支持按轮次生成链接")
-            if args.round <= 0:
-                raise BriefError("--round 必须是正整数")
-            note_store = storemod.open_store(paper, args.state_dir)
-            if args.round not in {r["round"] for r in note_store.rounds()}:
-                raise BriefError(f"论文 {paper.id} 中没有第 {args.round} 轮批注", 404)
-            url = format_marglot_link(paper=paper.id, round_num=args.round)
-            label = args.label or f"第 {args.round} 轮批注"
-            kind = "round"
+            link = {"kind": "round", "paper": paper.id, "round": args.round}
         else:
             if paper.id == BRIEFS_PAPER_ID:
                 raise BriefError("简报链接请使用 --brief <id>")
-            did = paper.doc(args.doc).id
-            matched_para = None
-            if args.para:
-                _, built = build_doc(cfg, paper, args.state_dir, doc=did)
-                paras = {pid_val for r in built.doc["rows"] if not r.get("deleted")
-                         for pid_val in (r.get("id"), r.get("key")) if pid_val}
-                wanted = args.para[2:] if args.para.startswith("p-") and args.para not in paras else args.para
-                if wanted not in paras:
-                    raise BriefError(f"{paper.id}/{did} 中没有段落 {args.para}", 404)
-                matched_para = wanted
-            url = format_marglot_link(paper=paper.id, doc=did, para=matched_para)
-            default_label = (f"{did}#{matched_para}" if did != "main" else matched_para) if matched_para else (
-                f"{paper.id}/{did}" if did != "main" else paper.id)
-            label = args.label or default_label
-            kind = "paper"
-
-    safe_label = label.replace("[", "\\[").replace("]", "\\]")
-    markdown = f"[{safe_label}]({url})"
+            link = {"kind": "paper", "paper": paper.id, "doc": args.doc, "para": args.para}
+    catalog = make_catalog(cfg, args, host)
+    result = catalog.make(link, args.base)
+    if not result.get("ok"):
+        raise BriefError(result.get("reason") or "链接目标不可用")
+    resolved = result["link"]
+    kind = resolved["kind"]
+    if kind == "brief":
+        brief = catalog.registry.briefs.get(resolved["brief"])
+        title = brief.get("title") or brief["id"]
+        label = f"{title} · {resolved['para']}" if resolved.get("para") else title
+    elif kind == "note":
+        label = f"批注 #{resolved['note']}"
+    elif kind == "round":
+        label = f"第 {resolved['round']} 轮批注"
+    else:
+        did, para = resolved["doc"], resolved.get("para")
+        label = (f"{did}#{para}" if did != "main" else para) if para else (
+            f"{resolved['paper']}/{did}" if did != "main" else resolved["paper"])
+    label = args.label or label
+    markdown = markdown_link(label, result["short"])
     if _want_json(args.json):
-        print(json.dumps({"kind": kind, "url": url, "label": label, "markdown": markdown}, ensure_ascii=False, indent=2))
+        print(json.dumps({**result, "kind": kind, "url": result["short"], "label": label,
+                          "markdown": markdown}, ensure_ascii=False, indent=2))
     else:
         print(markdown)
     return 0
@@ -228,12 +206,12 @@ def _run_import_board(store: BriefsStore, args) -> int:
     return 0
 
 
-def run_brief(cfg, args) -> int:
+def run_brief(cfg, args, host) -> int:
+    if args.action == "link":
+        return _run_link(cfg, args, host)
+
     root = briefsmod.briefs_dir(cfg)
     store = BriefsStore(root)
-
-    if args.action == "link":
-        return _run_link(cfg, store, root, args)
     if args.action == "import-board":
         return _run_import_board(store, args)
 
@@ -267,13 +245,21 @@ def run_brief(cfg, args) -> int:
     if args.action == "set":
         payload = _load_json_input(args.file, args.data)
         record = store.set(args.id, payload, session=args.session, if_version=args.if_version)
-        print(json.dumps(record, ensure_ascii=False, indent=2))
+        warnings = briefsmod.record_warnings(record)
+        for w in warnings:
+            print(f"警告：{w}", file=sys.stderr)
+        out = {**record, "warnings": warnings} if warnings else record
+        print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
     if args.action == "update":
         patch = _load_json_input(args.file, args.data)
         record = store.update(args.id, patch, session=args.session, if_version=args.if_version)
-        print(json.dumps(record, ensure_ascii=False, indent=2))
+        warnings = briefsmod.record_warnings(record)
+        for w in warnings:
+            print(f"警告：{w}", file=sys.stderr)
+        out = {**record, "warnings": warnings} if warnings else record
+        print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
     if args.action == "delete":
@@ -309,8 +295,15 @@ def run_brief(cfg, args) -> int:
     for entry in result["briefs"]:
         print(f"  {entry['id']} · {entry['title']}（{entry['count']} 条）")
         for n in entry["notes"]:
-            kind = "追问" if n["kind"] == "followup" else "批注"
-            print(f"    #{n['id']} [{kind}] {n['para_id']}  {n['preview']}")
+            if n["kind"] == "decision":
+                q = n.get("question") or n.get("decision_id") or n["para_id"]
+                choices = "、".join(n.get("choices") or [])
+                extra = f"（{n['comment']}）" if n.get("comment") else ""
+                ans = f"选了 {choices}{extra}" if choices else (n.get("comment") or n["preview"])
+                print(f"    #{n['id']} [决策] {q} → {ans}")
+            else:
+                kind = "追问" if n["kind"] == "followup" else "批注"
+                print(f"    #{n['id']} [{kind}] {n['para_id']}  {n['preview']}")
     first_id = result["briefs"][0]["notes"][0]["id"]
     print(f"查看全文：python -m marglot note show --paper {BRIEFS_PAPER_ID} --id {first_id}")
     print(f"回复批注：python -m marglot reply --paper {BRIEFS_PAPER_ID} --id {first_id} --status replied --reply \"…\"")

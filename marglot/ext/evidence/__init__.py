@@ -15,9 +15,46 @@ from ...plugins import Plugin, PluginContext
 def _setup_backend(ctx: PluginContext) -> None:
     from . import cli as evidence_cli, routes as evidence_routes
 
+    repo = ctx.options.get("evidence_repo")
+    evidence_repo = Path(repo).resolve() if repo else None
+
     def routes(app, services) -> None:
-        repo = ctx.options.get("evidence_repo")  # serve --evidence-repo（宿主运行参数）
-        evidence_routes.register(app, services["registry"], Path(repo).resolve() if repo else None, services["get_built"])
+        evidence_routes.register(app, services["registry"], evidence_repo, services["get_built"])
+
+    def reference_sources(paper):
+        store = evidence_routes.evidence_store(paper, evidence_repo)
+        claims, _ = store.claims()
+        for claim in claims:
+            for source in claim.get("sources") or []:
+                if isinstance(source, dict) and source.get("bib") and source.get("pdf"):
+                    yield source
+            for entry in claim.get("evidence") or []:
+                source = entry.get("source") or {}
+                if (entry.get("kind") == "excerpt" and isinstance(source, dict)
+                        and source.get("bib") and source.get("pdf")):
+                    yield source
+
+    def reference_files(paper, key):
+        return (source["pdf"] for source in reference_sources(paper) if source["bib"] == key)
+
+    def excerpts(paper, key):
+        from .projection import project
+
+        return project(evidence_routes.evidence_store(paper, evidence_repo), key)
+
+    def resolve(registry, link):
+        paper = registry.paper(link["paper"])
+        doc = registry.doc(paper.id, link["doc"])
+        store = evidence_routes.evidence_store(paper, evidence_repo)
+        claim = store.claim(link["claim"])
+        if claim.get("doc", "main") != doc.id or claim["id"] != link["claim"]:
+            raise ValueError("主张不属于这份文档")
+        return dict(link, paper=paper.id)
+
+    ctx.add_link("evidence", path=("paper", "doc", "claim"), title="证据主张", resolve=resolve)
+    ctx.add_hook("doc.reference_keys", lambda paper: (s["bib"] for s in reference_sources(paper)))
+    ctx.add_hook("doc.reference_pdf", reference_files)
+    ctx.add_hook("doc.reference_excerpts", excerpts)
 
     def serve_args(parser) -> None:
         parser.add_argument("--evidence-repo", type=Path, default=None,

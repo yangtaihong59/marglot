@@ -235,3 +235,7 @@ ruff check .
 Marglot 采用 [Mozilla Public License 2.0](LICENSE)。随包分发的 [KaTeX](static/vendor/katex/LICENSE) 和 [CodeMirror 6](static/vendor/codemirror/LICENSE) 使用 MIT 许可证。[PDF.js](static/vendor/pdfjs/LICENSE) 使用 Apache-2.0。
 
 </details>
+
+## 共用审阅与本地搜索
+
+正文、PDF、视频及可选图片审阅复用批注卡片、历史和动作，登记对象使用统一链接。本地搜索默认启用，需在搜索窗显式建立派生索引；旧版升级后可手动更新一次。正式任务并入简报，SDK及任务API保留，不再提供独立开发工具页和任务窗口。参见[搜索](docs/search.md)、[任务](docs/tasks.md)和[插件SDK](docs/plugins/sdk.md)。

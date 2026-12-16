@@ -637,3 +637,240 @@ def test_render_brief_document_header_and_empty_detail():
     assert doc["document"]["monolingual"] == "zh"
     assert doc["header"]["brief"]["title"] == "空正文"
     assert doc["rows"] == []
+
+
+def test_decisions_validation_and_waiting_warnings(demo_cfg, tmp_path, capsys):
+    """校验 decisions 字段合法性、CLI/MCP 写入，以及 waiting 缺少 decisions/“要你定”时的非阻塞警告。"""
+    store = BriefsStore(tmp_path / "briefs-root")
+    valid_decisions = [
+        {
+            "id": "voice",
+            "question": "实验节语态选哪种？",
+            "options": [
+                {"label": "第一人称 we", "detail": "更直接"},
+                {"label": "被动语态", "detail": "更保守"},
+            ],
+            "recommend": "第一人称 we",
+        },
+        {
+            "id": "ablations_1",
+            "question": "需要保留哪些消融？",
+            "type": "multi",
+            "options": [
+                {"label": "去门控"},
+                {"label": "去多尺度"},
+                {"label": "改学习率"},
+            ],
+            "recommend": ["去门控", "去多尺度"],
+        },
+        {
+            "id": "extra-note",
+            "question": "还有哪些投稿限制需要留意？",
+            "type": "text",
+        },
+    ]
+    rec = store.set("dec-ok", {"title": "决策测试", "state": "waiting", "decisions": valid_decisions}, session="s1")
+    assert len(rec["decisions"]) == 3
+    assert rec["decisions"][0]["type"] == "single"  # 默认 single
+
+    # 各类非法 decisions 均拒绝
+    bad_cases = [
+        ("不是数组", "not-a-list", "必须是数组"),
+        ("非法 id", [{"id": "Bad ID", "question": "q", "type": "text"}], "id 不合法"),
+        ("重复 id", [{"id": "a", "question": "q1", "type": "text"}, {"id": "a", "question": "q2", "type": "text"}], "重复的 id"),
+        ("空题目", [{"id": "a", "question": "  ", "type": "text"}], "question 必须是非空字符串"),
+        ("非法 type", [{"id": "a", "question": "q", "type": "radio"}], "type 必须是"),
+        ("单选少于2项", [{"id": "a", "question": "q", "type": "single", "options": [{"label": "A"}]}], "至少需要 2 个选项"),
+        ("多选缺 options", [{"id": "a", "question": "q", "type": "multi"}], "至少需要 2 个选项"),
+        ("重复选项 label", [{"id": "a", "question": "q", "options": [{"label": "A"}, {"label": "A"}]}], "重复的 label"),
+        ("recommend 不在 options", [{"id": "a", "question": "q", "options": [{"label": "A"}, {"label": "B"}], "recommend": "C"}], "不在 options 中"),
+        ("single 多个 recommend", [{"id": "a", "question": "q", "options": [{"label": "A"}, {"label": "B"}], "recommend": ["A", "B"]}], "最多 1 项"),
+        ("text 带 recommend", [{"id": "a", "question": "q", "type": "text", "recommend": "A"}], "不在 options 中"),
+        ("未知字段", [{"id": "a", "question": "q", "type": "text", "extra": 1}], "不支持的字段"),
+    ]
+    for _name, bad_dec, match in bad_cases:
+        with pytest.raises(BriefError, match=match):
+            store.set("dec-bad", {"title": "坏", "state": "waiting", "decisions": bad_dec}, session="s1")
+
+    # waiting 警告：CLI set/update 不拒绝，但 stderr 与输出 JSON 带警告；有 decisions 或 detail 含“要你定”时不警告
+    cfg_path = tmp_path / "config.toml"
+    code, out, err = run_cli(capsys, [
+        "brief", "set", "w-empty", "--data", json.dumps({"title": "无决策项", "state": "waiting", "detail": "普通说明"}),
+        "--session", "s1", "--config", str(cfg_path),
+    ])
+    assert code == 0
+    assert "警告：" in err and "要你定" in err
+    out_obj = json.loads(out)
+    assert out_obj["version"] == 1 and out_obj["warnings"]
+    # 磁盘文件不存 warnings
+    assert "warnings" not in BriefsStore(briefs_dir()).get("w-empty")
+
+    # update 补上“要你定”后不再警告
+    code, out, err = run_cli(capsys, [
+        "brief", "update", "w-empty", "--data", json.dumps({"detail": "此处要你定方案"}),
+        "--session", "s1", "--if-version", "1", "--config", str(cfg_path),
+    ])
+    assert code == 0 and err == ""
+    assert "warnings" not in json.loads(out)
+
+    # MCP 写入含 decisions 的 waiting 简报：成功且无警告
+    box = mcp.Toolbox(cfg_path, None, tmp_path / "state")
+    res = box.call("brief", {
+        "action": "set", "id": "w-mcp", "session": "s1",
+        "data": json.dumps({"title": "MCP 决策", "state": "waiting", "decisions": valid_decisions}),
+    })
+    assert not res["isError"], res
+    assert len(res["content"]) == 1  # 无 stderr 警告
+    mcp_rec = json.loads(res["content"][0]["text"])
+    assert len(mcp_rec["decisions"]) == 3
+
+
+def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
+    """字段行与决策卡位于 detail 之前、内容指纹变化、作答/改选取代旧答复、inbox 区分决策与普通批注、note show 读全文。"""
+    cfg_path = tmp_path / "config.toml"
+    bstore = BriefsStore(briefs_dir())
+    bstore.set("b-dec", {
+        "title": "字段与决策完整测试",
+        "state": "waiting",
+        "summary": "现状一：初版摘要",
+        "next": "下一步一：更新主表",
+        "eta": "今晚 22:00",
+        "paths": ["runs/a.csv", "scripts/eval.py"],
+        "decisions": [
+            {
+                "id": "gate",
+                "question": "采用哪种门控方案？",
+                "type": "single",
+                "options": [
+                    {"label": "方案 A", "detail": "稳定"},
+                    {"label": "方案 B", "detail": "更快"},
+                ],
+                "recommend": "方案 A",
+            },
+            {
+                "id": "note",
+                "question": "补充意见",
+                "type": "text",
+            },
+        ],
+        "detail": "## 详情\n\n正文第一段。",
+    }, session="sess-dec")
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    client = TestClient(app, base_url="http://127.0.0.1:8790")
+    doc = client.get("/api/papers/_briefs/document", params={"doc": "b-dec"}).json()
+    rows = doc["rows"]
+
+    # 顺序：4 个字段行 → 2 个决策卡 → 标题 → 正文段
+    assert [r["id"] for r in rows[:6]] == [
+        "field-summary", "field-next", "field-eta", "field-paths", "dec-gate", "dec-note",
+    ]
+    assert [r["kind"] for r in rows[:4]] == ["field"] * 4
+    assert [r["field_label"] for r in rows[:4]] == ["现状", "下一步", "预计", "路径"]
+    assert [r["kind"] for r in rows[4:6]] == ["decision", "decision"]
+    assert rows[6]["type"] == "heading" and rows[7]["kind"] == "para"
+
+    # 字段行与决策卡支持站内链接校验
+    code, out, err = run_cli(capsys, ["brief", "link", "--brief", "b-dec", "--para", "field-summary", "--config", str(cfg_path)])
+    assert code == 0, err
+    assert "marglot:brief/b-dec#field-summary" in out
+    code, out, err = run_cli(capsys, ["brief", "link", "--brief", "b-dec", "--para", "dec-gate", "--config", str(cfg_path)])
+    assert code == 0, err
+    assert "marglot:brief/b-dec#dec-gate" in out
+
+    # 提交 1 条字段批注 + 1 条决策答复（方案 A）
+    hdr = {"X-Paper-Review": "1"}
+    r_field = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
+        "doc": "b-dec", "para_id": "field-summary", "quote": "初版摘要",
+        "text": "请写明样本量", "zh_sha": rows[0]["zh"]["sha"],
+    })
+    assert r_field.status_code == 200
+    field_nid = r_field.json()["id"]
+
+    r_dec1 = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
+        "doc": "b-dec", "para_id": "dec-gate", "kind": "decision",
+        "meta": {"decision_id": "gate", "question": "采用哪种门控方案？", "choices": ["方案 A"], "comment": "先求稳"},
+        "text": "选择：方案 A\n补充：先求稳", "zh_sha": rows[4]["zh"]["sha"],
+    })
+    assert r_dec1.status_code == 200
+    dec1_id = r_dec1.json()["id"]
+
+    # 改选为方案 B：新答复取代旧答复，旧答复 closed 且带 superseded_by
+    r_dec2 = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
+        "doc": "b-dec", "para_id": "dec-gate", "kind": "decision",
+        "meta": {"decision_id": "gate", "question": "采用哪种门控方案？", "choices": ["方案 B"], "comment": "改选更快"},
+        "text": "选择：方案 B\n补充：改选更快", "zh_sha": rows[4]["zh"]["sha"],
+    })
+    assert r_dec2.status_code == 200
+    dec2_id = r_dec2.json()["id"]
+    assert dec2_id != dec1_id
+
+    note_store = open_briefs_store(briefs_dir())
+    old_dec = note_store.get(dec1_id)
+    assert old_dec["status"] == "closed"
+    assert old_dec["meta"]["superseded_by"] == dec2_id
+
+    # 短时间内再改回方案 A，不应误去重回到已关闭的 dec1
+    r_dec3 = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
+        "doc": "b-dec", "para_id": "dec-gate", "kind": "decision",
+        "meta": {"decision_id": "gate", "question": "采用哪种门控方案？", "choices": ["方案 A"], "comment": "先求稳"},
+        "text": "选择：方案 A\n补充：先求稳", "zh_sha": rows[4]["zh"]["sha"],
+    })
+    assert r_dec3.status_code == 200
+    dec3_id = r_dec3.json()["id"]
+    assert dec3_id > dec2_id
+    assert note_store.get(dec2_id)["meta"]["superseded_by"] == dec3_id
+
+    # inbox --json 列出 2 条（1 条字段普通批注 + 1 条最新决策答复），区分 kind 且含题目与选项
+    code, out, err = run_cli(capsys, ["brief", "inbox", "--session", "sess-dec", "--json", "--config", str(cfg_path)])
+    assert code == 0, err
+    inbox = json.loads(out)
+    assert inbox["total"] == 2
+    by_id = {n["id"]: n for n in inbox["briefs"][0]["notes"]}
+    assert by_id[field_nid]["kind"] == "note"
+    assert by_id[dec3_id]["kind"] == "decision"
+    assert by_id[dec3_id]["decision_id"] == "gate"
+    assert by_id[dec3_id]["question"] == "采用哪种门控方案？"
+    assert by_id[dec3_id]["choices"] == ["方案 A"]
+    assert by_id[dec3_id]["comment"] == "先求稳"
+
+    # inbox 文本输出包含 [决策]、题目与选项
+    code, out, err = run_cli(capsys, ["brief", "inbox", "--session", "sess-dec", "--config", str(cfg_path)])
+    assert code == 0, err
+    assert "[决策]" in out and "采用哪种门控方案？" in out and "方案 A" in out
+
+    # note show 能看决策答复全文
+    code, out, err = run_cli(capsys, ["note", "show", "--paper", "_briefs", "--id", str(dec3_id), "--config", str(cfg_path)])
+    assert code == 0, err
+    thread = json.loads(out)["thread"]
+    assert thread[0]["kind"] == "decision"
+    assert thread[0]["meta"]["choices"] == ["方案 A"]
+
+    # 回复决策答复后移出 inbox，且不自动改简报 state
+    code, _out, err = run_cli(capsys, [
+        "reply", "--paper", "_briefs", "--id", str(dec3_id), "--status", "replied",
+        "--reply", "收到，已按方案 A 推进。", "--by", "sess-dec", "--config", str(cfg_path),
+    ])
+    assert code == 0, err
+    assert bstore.get("b-dec")["state"] == "waiting"
+    assert inbox_for_session(bstore, note_store, "sess-dec")["total"] == 1
+
+    # 改 summary 与题目后，行 id 不变而 sha 变化（旧批注与旧答复据此触发“段落已改 / 题目已改”）
+    old_sum_sha = rows[0]["zh"]["sha"]
+    old_dec_sha = rows[4]["zh"]["sha"]
+    bstore.update("b-dec", {
+        "summary": "现状二：补充了样本量 N=120",
+        "decisions": [
+            {
+                "id": "gate",
+                "question": "采用哪种门控方案（含新基线）？",
+                "type": "single",
+                "options": [{"label": "方案 A"}, {"label": "方案 B"}, {"label": "方案 C"}],
+            },
+        ],
+    }, session="sess-dec", if_version=1)
+    doc2 = client.get("/api/papers/_briefs/document", params={"doc": "b-dec"}).json()
+    sum_row2 = next(r for r in doc2["rows"] if r["id"] == "field-summary")
+    dec_row2 = next(r for r in doc2["rows"] if r["id"] == "dec-gate")
+    assert sum_row2["zh"]["sha"] != old_sum_sha
+    assert dec_row2["zh"]["sha"] != old_dec_sha

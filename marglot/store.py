@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from . import activity
+
 import json
 import re
 import sqlite3
@@ -22,6 +24,7 @@ LANGS = ("zh", "en", "both", "auto")
 DEFAULT_LANG = "auto"
 DEFAULT_CATEGORY = "其他"
 STATUSES = ("open", "replied", "closed")  # closed：用户接受统筹的处理
+NOTE_KINDS = ("note", "decision")
 TAGS = ("措辞", "逻辑", "数据核对", "删减", "引用")
 MAX_PARAS = 60
 MAX_TEXT = 20000
@@ -56,11 +59,13 @@ CREATE TABLE IF NOT EXISTS annotations (
     parent_id INTEGER,
     tags TEXT,
     para_ids TEXT,
-    reply_by TEXT
+    reply_by TEXT,
+    kind TEXT,
+    meta TEXT
 );
 """
 COPY_COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, reply, round, created_at, updated_at, author, "
-           "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids, reply_by")
+           "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids, reply_by, kind, meta")
 
 SELECT_NOTES = """
 SELECT note.*, CASE WHEN note.parent_id IS NULL THEN
@@ -129,6 +134,16 @@ def note_from_row(row) -> dict:
         note[key] = value if isinstance(value, list) else []
     if note["para_id"] not in note["para_ids"]:
         note["para_ids"] = [note["para_id"], *note["para_ids"]]
+    note["kind"] = note.get("kind") or "note"
+    raw_meta = note.get("meta")
+    if isinstance(raw_meta, str) and raw_meta:
+        try:
+            parsed_meta = json.loads(raw_meta)
+        except ValueError:
+            parsed_meta = None
+        note["meta"] = parsed_meta if isinstance(parsed_meta, dict) else None
+    elif not isinstance(raw_meta, dict):
+        note["meta"] = None
     return note
 
 
@@ -190,10 +205,13 @@ class Store:
         def outdated() -> bool:
             return annotations_outdated() or reads_outdated()
 
-        # annotations 补 reply_by 列（回复署名，如模型名）：只加列、不重建，旧回复留空。
+        # annotations 补 reply_by / kind / meta 列：只加列、不重建，旧记录留空。
         ann_sql = table_sql("annotations")
-        if ann_sql and not annotations_outdated() and "reply_by" not in {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}:
-            conn.execute("ALTER TABLE annotations ADD COLUMN reply_by TEXT")
+        if ann_sql and not annotations_outdated():
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
+            for col in ("reply_by", "kind", "meta"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE annotations ADD COLUMN {col} TEXT")
         # reads 补 commit_sha 列（标为已读时稿件所在的提交或工作区快照，“读后有改动”据此复原读时版本）：只加列，旧记录留空。
         reads_sql = table_sql("reads")
         if reads_sql and "doc TEXT" in reads_sql and "commit_sha" not in {r[1] for r in conn.execute("PRAGMA table_info(reads)")}:
@@ -265,6 +283,85 @@ class Store:
             return [dict(row) for row in rows]
 
     @staticmethod
+    def waiting_notes(registry, pid):
+        """只投影等待作者确认的根批注，每串取最新一条。条件与 SELECT_NOTES 一致。"""
+        from .objects import reference
+
+        path = registry.state_dir(pid) / "annotations.sqlite"
+        if not path.is_file():
+            return
+        options = "?mode=ro" if path.with_name(path.name + "-wal").exists() else "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(path.resolve().as_uri() + options, uri=True)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(annotations)")}
+            if not {"author", "parent_id", "created_at"} <= columns:
+                return
+            sql = """SELECT n.id, n.text, h.id, h.text, h.created_at
+                     FROM annotations n JOIN annotations h ON h.id = COALESCE(
+                        (SELECT MAX(c.id) FROM annotations c WHERE c.paper=n.paper AND c.parent_id=n.id), n.id)
+                     WHERE n.paper=? AND n.parent_id IS NULL AND n.status='open' AND n.author!='user'
+                       AND NOT EXISTS (SELECT 1 FROM annotations c WHERE c.paper=n.paper AND c.parent_id=n.id
+                                       AND c.author='user')"""
+            for root, title, latest, text, created in db.execute(sql, (registry.paper(pid).name,)):
+                ref = reference("note", dict(paper=pid, note=root), {"reply": latest} if latest != root else {})
+                yield dict(ref=ref, title=title[:120], text=text, created=created)
+
+    @staticmethod
+    def scan_notes(registry, pid):
+        """每条对话只列一次。避免 Store 构造、当前轮次创建和旧库迁移。"""
+        path = registry.state_dir(pid) / "annotations.sqlite"
+        if not path.is_file():
+            return
+        name = registry.paper(pid).name
+        options = "?mode=ro" if path.with_name(path.name + "-wal").exists() else "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(path.resolve().as_uri() + options, uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            submitted = set()
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rounds'").fetchone():
+                submitted = {r[0] for r in db.execute(
+                    "SELECT round FROM rounds WHERE paper=? AND submitted_at IS NOT NULL", (name,))}
+            # 早期库没有 parent_id、doc、declined；查询时仅在内存里补齐这些字段。
+            threads = {}
+            for row in db.execute("SELECT * FROM annotations WHERE paper=? ORDER BY id", (name,)):
+                raw = {"parent_id": None, "doc": "main", "declined": row["status"] == "declined", **dict(row)}
+                if raw["status"] in ("declined", "addressed"):
+                    raw["status"] = "replied"
+                note = note_from_row(raw)
+                threads.setdefault(note["parent_id"] or note["id"], []).append(note)
+        for key, history in threads.items():
+            root = history[0]
+            if root["id"] != key:
+                continue
+            closed = root["status"] == "closed"
+            root["awaiting_human"] = root["status"] == "open" and not any(
+                n.get("author", "user") == "user" for n in history)
+            superseded = root["kind"] == "decision" and (root["meta"] or {}).get("superseded_by")
+            actions = ([] if superseded else ["reopen"]) if closed else ["followup", "close"]
+            if not closed and root["round"] not in submitted:
+                actions.append("edit")
+            pending = root["status"] == "open" and root["round"] in submitted and not root.get("awaiting_human")
+            location = {k: root[k] for k in ("para_id", "para_ids", "lang", "quote")}
+            tasks = [dict(item=key, text=history[-1]["text"], kind="reply", status="pending")] if pending else []
+            from .objects import reference
+            ref = reference("note", dict(paper=pid, note=key))
+            yield dict(id=key, ref=ref, target={"doc": root["doc"]}, location=location, text=root["text"], history=history,
+                       status=root["status"], closed=closed, pending=pending, actions=actions, tasks=tasks)
+
+    @staticmethod
+    def lookup(paper, path: Path, kind: str, number: int) -> dict | None:
+        """仅解析链接所需的标识，不建库、不运行迁移或创建当前轮次。"""
+        if not path.is_file():
+            return None
+        # 已关闭的 WAL 库以不可变方式读取，避免打开时创建 -wal/-shm。仍有活跃写入时必须读取其 WAL。
+        options = "?mode=ro" if path.with_name(path.name + "-wal").exists() else "?mode=ro&immutable=1"
+        sql = ("SELECT id, parent_id, doc FROM annotations WHERE paper = ? AND id = ?" if kind == "note"
+               else "SELECT round FROM rounds WHERE paper = ? AND round = ?")
+        with closing(sqlite3.connect(path.resolve().as_uri() + options, uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(sql, (paper.name, number)).fetchone()
+            return dict(row) if row else None
+
+    @staticmethod
     def submitted_rounds(path: Path, paper: str) -> list[dict]:
         """只读检查用：从现有批注库读取已提交轮次。"""
         try:
@@ -302,10 +399,14 @@ class Store:
             row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             return row[0] if row else None
 
+    @staticmethod
+    def _set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                     (key, value))
+
     def set_meta(self, key: str, value: str) -> None:
         with self.transaction() as conn:
-            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                         (key, value))
+            self._set_meta(conn, key, value)
 
     def round_submitted(self, conn: sqlite3.Connection, number: int) -> bool:
         row = conn.execute("SELECT submitted_at FROM rounds WHERE paper = ? AND round = ?", (self.paper, number)).fetchone()
@@ -369,6 +470,46 @@ class Store:
             if key in fields:
                 value = fields.get(key)
                 clean[key] = str(value)[:16] if value else None
+        if "kind" in fields:
+            kind = fields.get("kind") or "note"
+            if kind not in NOTE_KINDS:
+                raise StoreError(f"kind 必须是 {'/'.join(NOTE_KINDS)}")
+            clean["kind"] = kind
+        elif not partial:
+            clean["kind"] = "note"
+        if "meta" in fields:
+            meta = fields.get("meta")
+            if meta is not None:
+                if not isinstance(meta, dict):
+                    raise StoreError("meta 必须是 JSON 对象")
+                if clean.get("kind") == "decision":
+                    did = str(meta.get("decision_id") or "").strip()
+                    if not did or len(did) > 80:
+                        raise StoreError("决策答复缺少合法的 decision_id")
+                    choices = meta.get("choices")
+                    if choices is None:
+                        choices = []
+                    if not isinstance(choices, list) or not all(isinstance(c, str) for c in choices):
+                        raise StoreError("决策答复的 choices 必须是字符串数组")
+                    comment = meta.get("comment")
+                    if comment is not None and not isinstance(comment, str):
+                        raise StoreError("决策答复的 comment 必须是字符串")
+                    question = meta.get("question")
+                    if question is not None and not isinstance(question, str):
+                        raise StoreError("决策答复的 question 必须是字符串")
+                    norm_meta: dict = {"decision_id": did, "choices": list(choices)}
+                    if question:
+                        norm_meta["question"] = question
+                    if comment:
+                        norm_meta["comment"] = comment
+                    meta = norm_meta
+                clean["meta"] = json.dumps(meta, ensure_ascii=False)
+            else:
+                clean["meta"] = None
+        elif not partial:
+            if clean.get("kind") == "decision":
+                raise StoreError("决策答复缺少 meta")
+            clean["meta"] = None
         return clean
 
     def create(self, **fields) -> dict:
@@ -404,6 +545,8 @@ class Store:
                 "AND COALESCE(quote, '') = ? AND author = ? AND parent_id IS ? ORDER BY id DESC",
                 (self.paper, clean["doc"], current["round"], clean["para_id"], clean["text"], quote or "", author, parent_id),
             ).fetchall():
+                if clean["kind"] == "decision" and row["status"] == "closed":
+                    continue
                 try:
                     age = (now_dt - datetime.fromisoformat(row["created_at"])).total_seconds()
                 except ValueError:
@@ -414,13 +557,34 @@ class Store:
             cur = conn.execute(
                 """INSERT INTO annotations (paper, doc, para_id, lang, category, quote, text, status, round, created_at,
                                             updated_at, author, zh_sha, en_sha, client_request_id, parent_id,
-                                            tags, para_ids)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                            tags, para_ids, kind, meta)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (self.paper, clean["doc"], clean["para_id"], clean["lang"], clean["category"], quote, clean["text"],
                  current["round"], stamp, stamp, author, clean.get("zh_sha"),
-                 clean.get("en_sha"), rid, parent_id, clean.get("tags"), clean.get("para_ids")),
+                 clean.get("en_sha"), rid, parent_id, clean.get("tags"), clean.get("para_ids"),
+                 clean["kind"], clean.get("meta")),
             )
-            return self._get(conn, cur.lastrowid), True
+            new_id = cur.lastrowid
+            if clean["kind"] == "decision" and parent_id is None:
+                for prev in conn.execute(
+                    "SELECT id, meta FROM annotations WHERE paper = ? AND doc = ? AND para_id = ? "
+                    "AND kind = 'decision' AND parent_id IS NULL AND id != ?",
+                    (self.paper, clean["doc"], clean["para_id"], new_id),
+                ).fetchall():
+                    try:
+                        prev_meta = json.loads(prev["meta"]) if prev["meta"] else {}
+                    except ValueError:
+                        prev_meta = {}
+                    if not isinstance(prev_meta, dict):
+                        prev_meta = {}
+                    if prev_meta.get("superseded_by"):
+                        continue
+                    prev_meta["superseded_by"] = new_id
+                    conn.execute(
+                        "UPDATE annotations SET status = 'closed', meta = ?, updated_at = ? WHERE paper = ? AND id = ?",
+                        (json.dumps(prev_meta, ensure_ascii=False), stamp, self.paper, prev["id"]),
+                    )
+            return self._get(conn, new_id), True
 
     def backup(self) -> Path:
         """在库同目录留一份 annotations.backup-<UTC>.sqlite。"""
@@ -491,6 +655,7 @@ class Store:
             raise StoreError("没有可修改的字段（lang/category/quote/text/tags）")
         clean = self._validate(allowed, partial=True)
         with self.transaction() as conn:
+            activity.guard(self._thread(conn, annotation_id))
             current = self._get(conn, annotation_id)
             if self.round_submitted(conn, current["round"]):
                 raise StoreError(f"第 {current['round']} 轮已提交，批注 #{annotation_id} 不能再修改；可另加新批注", 409)
@@ -503,32 +668,96 @@ class Store:
 
     def delete(self, annotation_id: int) -> None:
         with self.transaction() as conn:
+            activity.guard(self._thread(conn, annotation_id))
             current = self._get(conn, annotation_id)
             if self.round_submitted(conn, current["round"]):
                 raise StoreError(f"第 {current['round']} 轮已提交，批注 #{annotation_id} 不能删除", 409)
+            if conn.execute("SELECT 1 FROM annotations WHERE paper=? AND parent_id=?", (self.paper, annotation_id)).fetchone():
+                raise StoreError("请先处理该批注下的追问", 409)
             conn.execute("DELETE FROM annotations WHERE paper = ? AND id = ?", (self.paper, annotation_id))
+
+    def restore_deleted(self, note):
+        """只接收服务端保管的删除前快照，不能替换已占用的 ID 或改写已提交轮次。"""
+        with self.transaction() as conn:
+            if (note["paper"] != self.paper or self.round_submitted(conn, note["round"])
+                    or note["kind"] == "decision"):
+                raise StoreError("无法恢复此批注", 409)
+            if note["parent_id"]:
+                activity.guard(self._thread(conn, note["parent_id"]))
+            columns = COPY_COLUMNS + ", status, declined"
+            data = dict(note)
+            for key in ("meta", "tags", "para_ids"):
+                if data[key] is not None:
+                    data[key] = json.dumps(data[key], ensure_ascii=False)
+            values = [data[k] for k in columns.split(", ")]
+            try:
+                conn.execute(f"INSERT INTO annotations ({columns}) VALUES ({','.join('?' for _ in values)})", values)
+            except sqlite3.IntegrityError:
+                raise StoreError("原编号或请求已被占用", 409) from None
 
     def _root(self, conn: sqlite3.Connection, note: dict) -> dict:
         return self._get(conn, note["parent_id"]) if note.get("parent_id") else note
 
+    def _thread(self, conn: sqlite3.Connection, annotation_id: int) -> list[dict]:
+        root = self._root(conn, self._get(conn, annotation_id))
+        rows = conn.execute(SELECT_NOTES + " AND (note.id = ? OR note.parent_id = ?) ORDER BY note.parent_id, note.id",
+                            (self.paper, root["id"], root["id"])).fetchall()
+        return [note_from_row(r) for r in rows]
+
     def thread(self, annotation_id: int) -> list[dict]:
         """一条批注所在对话串：根批注在前，追问按编号升序。"""
         with self.connect() as conn:
-            root = self._root(conn, self._get(conn, annotation_id))
-            rows = conn.execute(SELECT_NOTES + " AND (note.id = ? OR note.parent_id = ?) ORDER BY note.parent_id, note.id",
-                                (self.paper, root["id"], root["id"])).fetchall()
-            return [note_from_row(r) for r in rows]
+            return self._thread(conn, annotation_id)
+
+    def _accept_key(self, root: dict) -> str:
+        # 使用库内 meta 表，不改批注自身的 meta、回复和已提交内容。
+        return f"before_accept:{self.paper}:{root['id']}"
 
     def accept(self, annotation_id: int) -> list[dict]:
-        """用户接受统筹的处理：整串批注（根与追问）标为 closed，回复与历史原样保留。"""
+        """完结整串。只保留本次接受前的逐条状态，重复点击不覆盖。"""
         with self.transaction() as conn:
-            root = self._root(conn, self._get(conn, annotation_id))
-            stamp = now()
+            activity.guard(self._thread(conn, annotation_id))
+            thread = self._thread(conn, annotation_id)
+            root = thread[0]
+            if all(n["status"] == "closed" for n in thread):
+                return thread
+            states = {n["id"]: n["status"] for n in thread}
+            self._set_meta(conn, self._accept_key(root), json.dumps(states))
             conn.execute("UPDATE annotations SET status = 'closed', updated_at = ? WHERE paper = ? "
-                         "AND (id = ? OR parent_id = ?)", (stamp, self.paper, root["id"], root["id"]))
-            rows = conn.execute("SELECT * FROM annotations WHERE paper = ? AND (id = ? OR parent_id = ?) ORDER BY id",
-                                (self.paper, root["id"], root["id"])).fetchall()
-            return [note_from_row(r) for r in rows]
+                         "AND (id = ? OR parent_id = ?)", (now(), self.paper, root["id"], root["id"]))
+            return self._thread(conn, root["id"])
+
+    @staticmethod
+    def _legacy_status(note: dict) -> str:
+        """早期完结没有快照，只能根据保留下来的回复痕迹推断。"""
+        return "replied" if note["reply"] or note["replied_at"] or note["declined"] else "open"
+
+    def reopen(self, annotation_id: int) -> list[dict]:
+        """撤回整串完结。已提交轮次仍然只读，决策改选产生的历史答复不可复活。"""
+        with self.transaction() as conn:
+            activity.guard(self._thread(conn, annotation_id))
+            thread = self._thread(conn, annotation_id)
+            root = thread[0]
+            if root["kind"] == "decision" and (root["meta"] or {}).get("superseded_by"):
+                raise StoreError("该答复已被新答复替代，不能撤回完结", 409)
+            if root["status"] != "closed":
+                return thread
+            key = self._accept_key(root)
+            saved = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            states = json.loads(saved[0]) if saved else {}
+            stamp = now()
+            for note in thread:
+                if note["status"] != "closed":
+                    continue
+                # 旧库根批注可能仍留着前一轮的回复。以最新追问判断本轮是否已答。
+                source = thread[-1] if note is root else note
+                status = states.get(str(note["id"]), self._legacy_status(source))
+                if status == "closed":
+                    continue  # 上次接受前已完结的历史追问
+                conn.execute("UPDATE annotations SET status = ?, updated_at = ? WHERE paper = ? AND id = ?",
+                             (status, stamp, self.paper, note["id"]))
+            conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+            return self._thread(conn, root["id"])
 
     def followup(self, annotation_id: int, text: str, client_request_id: str | None = None) -> dict:
         """“再改”：把追问作为原批注的子回复（挂在根批注下），根批注回到 open；返回新建的追问。"""
@@ -680,6 +909,7 @@ class AnnotationStore(Protocol):
     def delete(self, annotation_id: int) -> None: ...
     def thread(self, annotation_id: int) -> list[dict]: ...
     def accept(self, annotation_id: int) -> list[dict]: ...
+    def reopen(self, annotation_id: int) -> list[dict]: ...
     def followup(self, annotation_id: int, text: str, client_request_id=None) -> dict: ...
     def reply(self, annotation_id: int, status: str, reply, reply_by=None, *, declined: bool = False) -> dict: ...
     def reply_many(self, items: list[dict], default_by=None) -> list[dict]: ...

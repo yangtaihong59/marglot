@@ -4,12 +4,13 @@
 // 一个窗口改了批注，同一论文的其他窗口随事件 'review' 一起重画。
 'use strict';
 (function () {
+  const cards = window.Tiling.env.ui.noteCards.register('doc', { actions: ['edit', 'delete', 'followup', 'close', 'reopen'] });
   const K = window.WmKeys;
   K.registerApp('KeyJ', '下一条已提交的待处理批注');
   K.registerApp('KeyK', '上一条已提交的待处理批注');
   K.registerApp('KeyN', '收起 / 展开全部批注');
   K.registerApp('KeyC', '写批注：有选中文字就批注选区，否则批注当前段（最近跳到或悬停的段，否则窗口顶部那段）');
-  const { statusNames: STATUS_NAME, displayStatus } = window.Review;
+  const { statusNames: STATUS_NAME, displayStatus, isSuperseded, reopenButton } = window.Review;
   const NV_ROUNDS = { focus: '本轮 + 待处理', cur: '仅本轮', all: '全部轮次' };
   const LOCK_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7V5.3a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
   const Q = () => window.Quote;
@@ -43,6 +44,8 @@
     let roots = [];
     let sticky = null;          // 点选粘住的批注
     let hover = null;           // 悬停的批注
+    const decDrafts = new Map(); // 决策卡未提交草稿：decision_id → { selected: Set, comment, editing, rid, ridText }
+    const DEC_TYPE_LABEL = { single: '单选', multi: '多选', text: '意见' };
     // 批注显示：轮次 + 状态（默认“本轮 + 待处理”，偏好记在本浏览器）；被筛掉的在段落旁留一行“历史批注 n”。
     const NV = { round: 'focus', status: '', reveal: new Set(), hist: new Set() };
     const saved = env.prefs.get('noteFilter', null);
@@ -53,7 +56,7 @@
 
     // ---------------------------------------------------------------- 数据
     function index() {
-      const notes = store().notesOf(win.doc);
+      const notes = store().notesOf(win.doc).filter((n) => !isSuperseded(n));
       roots = window.Review.orderedRoots(notes, win.data.rows);
       byPara = new Map();
       childrenOf = new Map();
@@ -92,31 +95,35 @@
       const label = note.declined ? '<span class="tagchip">未采纳</span>' : '';
       const reply = note.reply || '';
       const long = reply.length > 140;
-      return `<div class="note-reply${long ? ' clamp' : ''}"><span class="who">${by}回复</span>${label}${esc(reply)}</div>` +
+      return `<div class="note-reply${long ? ' clamp' : ''}"><span class="reply-preview"><span class="who">${by}回复</span>${label}${esc(reply)}</span></div>` +
         (long ? '<button class="link reply-more" type="button">展开回复</button>' : '');
     }
     const aiAuthorHtml = (note) => note.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(note.author)}</span>`;
     const isBrief = () => win.pid === '_briefs';
     const roundLabel = (r) => (isBrief() ? '' : ` · 第 ${r} 轮`);
     function threadHtml(note) {
-      return (childrenOf.get(note.id) || []).map((k) =>
-        `<div class="note-child st-${k.status}${k.author !== 'user' ? ' ai-note' : ''}" data-cid="${k.id}"><div class="nc-meta"><span class="chip st-${k.status}">${STATUS_NAME[k.status] || k.status}</span>` +
-        aiAuthorHtml(k) +
-        `<span>#${k.id} · 追问${roundLabel(k.round)} · ${fmtTime(k.created_at)}</span><span class="grow"></span>` +
-        (editable(k) ? '<button class="link danger act-del-child" type="button">删除</button>' : '') + '</div>' +
-        `<div class="note-text">${esc(k.text)}</div>${replyHtml(k)}</div>`).join('');
+      return cards.history(childrenOf.get(note.id), (k) => ({
+        style: `note-child st-${k.status}${k.author !== 'user' ? ' ai-note' : ''}`,
+        meta: `<div class="nc-meta"><span class="chip st-${k.status}">${STATUS_NAME[k.status] || k.status}</span>` +
+          aiAuthorHtml(k) +
+          `<span>#${k.id} · 追问${roundLabel(k.round)} · ${fmtTime(k.created_at)}</span><span class="grow"></span>` +
+          '<button type="button" class="link act-copy-child">复制回复链接</button>' +
+          (editable(k) ? '<button class="link danger act-del-child" type="button">删除</button>' : '') + '</div>',
+        text: k.text, reply: replyHtml(k),
+      }));
     }
     // 卡片底行：左边是标签与提示，右边是接受 / 再改与其他部分的按钮（如“改前 / 改后”）。
     function threadActionsHtml(note, extras) {
       const judge = displayStatus(note) === 'replied'
-        ? '<button class="btn small act-accept" type="button" title="接受并完结整串批注">接受</button>' +
-          '<button class="btn small act-redo" type="button" title="追问或要求再改：作为这条批注的子回复，状态回到待处理">再改</button>' : '';
+        ? cards.button('close', { label: '接受', style: 'btn small act-accept', title: '接受并完结整串批注' }) +
+          cards.button('followup', { label: '再改', style: 'btn small act-redo', title: '追问或要求再改：作为这条批注的子回复，状态回到待处理' })
+        : reopenButton(note);
       const more = win.parts().map((p) => (p.noteActions ? p.noteActions(note) : '')).join('');
-      return `<div class="note-actions">${extras}<span class="grow"></span>${judge}${more}</div>`;
+      return `${extras}<span class="grow"></span>${judge}${more}`;
     }
     function noteHtml(note, row, hist = false) {
       const tools = editable(note)
-        ? '<span class="note-tools"><button class="link act-edit" type="button">编辑</button><button class="link danger act-delete" type="button">删除</button></span>'
+        ? `<span class="note-tools">${cards.button('edit', { style: 'link act-edit' })}${cards.button('delete', { style: 'link danger act-delete' })}</span>`
         : `<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">${LOCK_SVG}已提交</span>`;
       const multi = (note.para_ids || []).length > 1
         ? `<span class="chip span" title="${esc(note.para_ids.join('、'))}">跨 ${note.para_ids.length} 段</span>` : '';
@@ -125,14 +132,155 @@
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
       const status = displayStatus(note);
-      return `<article class="note st-${status}${hist ? ' hist' : ''}${note.author !== 'user' ? ' ai-note' : ''}" data-id="${note.id}">` +
-        `<div class="note-meta"><span class="chip st-${status}">${STATUS_NAME[status] || status}</span>` +
-        aiAuthorHtml(note) +
-        (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
-        `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}</div>` +
-        (row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`) +
-        (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
-        `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}${threadActionsHtml(note, extras)}</article>`;
+      return cards.frame({
+        id: note.id, style: `note note-frame st-${status}${hist ? ' hist' : ''}${note.author !== 'user' ? ' ai-note' : ''}`,
+        headClass: 'note-meta', bodyClass: 'note-body', footerClass: 'note-actions',
+        head: `<span class="chip st-${status}">${STATUS_NAME[status] || status}</span>` +
+          aiAuthorHtml(note) +
+          (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
+          `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}`,
+        body: (row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`) +
+          (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
+          `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}`,
+        footer: threadActionsHtml(note, extras),
+      });
+    }
+
+    // ---------------------------------------------------------------- 决策卡
+    function decSummaryText(ans) {
+      const choices = ans.meta && Array.isArray(ans.meta.choices) ? ans.meta.choices : [];
+      const comment = (ans.meta && ans.meta.comment) || (!choices.length ? ans.text : '');
+      return { choices, comment, main: choices.length ? `你选了 ${choices.join('、')}` : `你答复了：${comment}` };
+    }
+
+    function renderDecision(el, row, list) {
+      const d = row.decision;
+      const card = el.querySelector(':scope > .dec-card');
+      if (!d || !card) return;
+      const ans = list.filter((n) => n.kind === 'decision').at(-1) || null;
+      const stale = Boolean(ans && ans.zh_sha && row.zh && row.zh.sha && ans.zh_sha !== row.zh.sha);
+      const draft = decDrafts.get(d.id) || null;
+      const showForm = !ans || Boolean(draft && draft.editing);
+      const sig = JSON.stringify({
+        id: ans?.id || 0, st: ans?.status || '', rep: ans?.reply || '', repBy: ans?.reply_by || '',
+        dec: Boolean(ans?.declined), sha: row.zh?.sha || '', edit: showForm,
+      });
+      if (card.dataset.renderSig === sig && card.contains(document.activeElement)) return;
+      card.dataset.renderSig = sig;
+      card.dataset.noteId = ans ? String(ans.id) : '';
+      const status = ans ? displayStatus(ans) : '';
+      card.className = 'dec-card' + (ans ? ` is-answered st-${status}` : ' is-unanswered') +
+        (stale ? ' is-stale' : '') + (showForm ? ' is-editing' : '');
+
+      const type = d.type || 'single';
+      const statusChip = ans
+        ? `<span class="chip st-${status}">${ans.status === 'open' ? '等会话处理' : (STATUS_NAME[status] || status)}</span>`
+        : '';
+      const staleChip = stale
+        ? '<span class="chip stale dec-changed" title="会话修改了题目或选项，原答复保留，可重新作答">题目已改</span>' : '';
+      const headHtml = `<div class="dec-head"><span class="dec-type">${esc(DEC_TYPE_LABEL[type] || '单选')}</span>` +
+        `<h3 class="dec-question">${esc(d.question)}</h3><span class="dec-badges">${staleChip}${statusChip}</span></div>`;
+
+      let bodyHtml = '';
+      if (ans && !showForm) {
+        const { choices, comment, main } = decSummaryText(ans);
+        const tail = ans.status === 'open' ? ' · 等会话处理' : (ans.status === 'replied' ? ' · 会话已回复' : ' · 已完结');
+        const replyBlock = (ans.reply || ans.declined)
+          ? `<div class="dec-reply"><span class="who">${ans.reply_by ? esc(ans.reply_by) + ' ' : ''}回复</span>` +
+            `${ans.declined ? '<span class="tagchip">未采纳</span>' : ''}<span class="dec-reply-body">${esc(ans.reply || '')}</span></div>`
+          : '';
+        const threadBtn = status === 'replied'
+          ? '<button type="button" class="btn small primary dec-accept">接受</button>'
+          : reopenButton(ans, 'dec-reopen');
+        const reselectLabel = stale ? '重新作答' : (type === 'text' ? '修改答复' : '改选');
+        bodyHtml = `<div class="dec-answer"><div class="dec-answer-main"><span class="dec-check" aria-hidden="true">✓</span>` +
+          `<span class="dec-answer-text" title="${esc(fmtTime(ans.created_at))}">${esc(main)}（${esc(fmtShort(ans.created_at))}）${esc(tail)}</span></div>` +
+          (choices.length && comment ? `<div class="dec-answer-comment">补充：${esc(comment)}</div>` : '') +
+          (stale ? '<div class="dec-stale-note">题目或选项已更新，原答复已保留，可重新作答。</div>' : '') +
+          `</div>${replyBlock}` +
+          `<div class="dec-actions">${threadBtn}<button type="button" class="btn small ghost dec-reselect">${reselectLabel}</button></div>`;
+      } else {
+        const prevLine = ans && stale
+          ? `<div class="dec-prev">原答复（题目已改）：${esc(decSummaryText(ans).main)}</div>` : '';
+        const selected = draft ? draft.selected : new Set();
+        const commentVal = draft ? draft.comment : '';
+        let optsHtml = '';
+        if (type !== 'text' && Array.isArray(d.options)) {
+          const recs = new Set(Array.isArray(d.recommend) ? d.recommend : (d.recommend ? [d.recommend] : []));
+          optsHtml = `<div class="dec-options type-${esc(type)}" role="group" aria-label="${esc(d.question)}">` +
+            d.options.map((opt) => {
+              const on = selected.has(opt.label);
+              const rec = recs.has(opt.label);
+              return `<button type="button" class="dec-opt${on ? ' selected' : ''}${rec ? ' is-rec' : ''}" data-label="${esc(opt.label)}" aria-pressed="${on}">` +
+                '<span class="dec-ind" aria-hidden="true"></span><span class="dec-opt-body">' +
+                `<span class="dec-opt-top"><span class="dec-opt-label">${esc(opt.label)}</span>${rec ? '<span class="dec-rec">推荐</span>' : ''}</span>` +
+                (opt.detail ? `<span class="dec-opt-detail">${esc(opt.detail)}</span>` : '') +
+                '</span></button>';
+            }).join('') + '</div>';
+        }
+        const isText = type === 'text';
+        const canSubmit = isText ? Boolean(commentVal.trim()) : selected.size > 0;
+        const hint = isText ? 'Ctrl/⌘+Enter 提交' : (type === 'multi' ? '可多选 · Ctrl/⌘+Enter 提交' : '单选 · Ctrl/⌘+Enter 提交');
+        bodyHtml = prevLine + optsHtml +
+          `<div class="dec-form"><textarea class="dec-comment" rows="${isText ? 2 : 1}" ` +
+          `placeholder="${isText ? '写下你的决定或意见…' : '补充说明（可选）'}" ` +
+          `aria-label="${isText ? '决策意见' : '补充说明（可选）'}">${esc(commentVal)}</textarea>` +
+          `<div class="dec-form-bar"><span class="dec-hint muted">${hint}</span><span class="grow"></span>` +
+          (ans ? '<button type="button" class="btn small ghost dec-cancel">取消</button>' : '') +
+          `<button type="button" class="btn small primary dec-submit"${canSubmit ? '' : ' disabled'}>提交</button></div></div>`;
+      }
+      card.innerHTML = headHtml + bodyHtml;
+    }
+
+    function ensureDecDraft(d) {
+      let draft = decDrafts.get(d.id);
+      if (!draft) {
+        draft = { selected: new Set(), comment: '', editing: false, rid: '', ridText: '' };
+        decDrafts.set(d.id, draft);
+      }
+      return draft;
+    }
+
+    function syncDecSubmit(card, d, draft) {
+      const btn = card.querySelector('.dec-submit');
+      if (!btn || card.dataset.saving) return;
+      btn.disabled = d.type === 'text' ? !draft.comment.trim() : draft.selected.size === 0;
+    }
+
+    async function submitDecision(rowEl, card, row) {
+      if (card.dataset.saving) return;
+      const d = row.decision;
+      const draft = ensureDecDraft(d);
+      const isText = d.type === 'text';
+      const choices = isText ? [] : (d.options || []).map((o) => o.label).filter((lbl) => draft.selected.has(lbl));
+      const comment = draft.comment.trim();
+      if (isText ? !comment : choices.length === 0) return;
+      const text = isText ? comment : (`选择：${choices.join('、')}` + (comment ? `\n补充：${comment}` : ''));
+      if (!draft.rid || draft.ridText !== text) { draft.rid = newRequestId(); draft.ridText = text; }
+
+      card.dataset.saving = '1';
+      const controls = card.querySelectorAll('button, textarea');
+      controls.forEach((c) => { c.disabled = true; });
+      try {
+        await env.api(`papers/${win.pid}/annotations`, {
+          method: 'POST', retries: 2, timeoutMs: 15000,
+          body: {
+            doc: win.doc, para_id: pidOf(row), kind: 'decision',
+            meta: { decision_id: d.id, question: d.question, choices, comment },
+            text, zh_sha: row.zh && row.zh.sha, client_request_id: draft.rid,
+          },
+        });
+        decDrafts.delete(d.id);
+        delete card.dataset.saving;
+        delete card.dataset.renderSig;
+        await store().refreshNotes();
+        env.toast('已提交决定');
+      } catch (err) {
+        delete card.dataset.saving;
+        controls.forEach((c) => { c.disabled = false; });
+        syncDecSubmit(card, d, draft);
+        env.toast(err.message, true);
+      }
     }
 
     // 一段的批注区：可见的卡片 +（展开历史时）折叠的历史卡片；编辑框保留；计数徽标；引文高亮。
@@ -140,30 +288,46 @@
       const pid = el.dataset.pid;
       const row = pid ? win.rowOf(el) : null;
       const list = byPara.get(pid) || [];
+      if (row && row.kind === 'decision') {
+        renderDecision(el, row, list);
+        tell('notesChanged');
+        return;
+      }
       const box = el.querySelector(':scope > .notes');
       const editor = box.querySelector('.note-editor');
       const shown = list.filter(noteVisible);
       const hidden = list.filter((n) => !noteVisible(n));
       const histOpen = NV.hist.has(pid);
+      // 其他批注的多窗更新不得清空正在写的追问。
+      const focused = box.contains(document.activeElement) && document.activeElement.matches('textarea') ? document.activeElement : null;
+      const drafts = [...box.querySelectorAll('.followup-form')].map((form) => [form.closest('.note'), form]);
       box.innerHTML = shown.map((n) => noteHtml(n, row)).join('') + (histOpen ? hidden.map((n) => noteHtml(n, row, true)).join('') : '');
-      if (editor) {
-        box.appendChild(editor);
-        const art = editor.dataset.noteId && box.querySelector(`.note[data-id="${editor.dataset.noteId}"]`);
-        if (art) art.hidden = true;
+      for (const [old, form] of drafts) {
+        const fresh = box.querySelector(`.note[data-id="${old.dataset.id}"]`);
+        if (fresh) fresh.append(form);
+        else if (form.querySelector('textarea').value.trim()) box.append(old);
       }
+      if (editor) {
+        mountEditor(box, editor);
+      }
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
       el.classList.toggle('has-notes', list.length > 0);
       const hist = el.querySelector('.hist-count');
-      hist.hidden = hidden.length === 0;
-      if (hidden.length) {
-        const by = {};
-        hidden.forEach((n) => { const s = displayStatus(n); by[s] = (by[s] || 0) + 1; });
-        hist.textContent = `${histOpen ? '▾' : '▸'} 历史批注 ${hidden.length}`;
-        hist.title = '被当前筛选隐藏：' + Object.entries(by).map(([k, v]) => `${STATUS_NAME[k] || k} ${v}`).join('、') + '；点击展开或收起';
+      if (hist) {
+        hist.hidden = hidden.length === 0;
+        if (hidden.length) {
+          const by = {};
+          hidden.forEach((n) => { const s = displayStatus(n); by[s] = (by[s] || 0) + 1; });
+          hist.textContent = `${histOpen ? '▾' : '▸'} 历史批注 ${hidden.length}`;
+          hist.title = '被当前筛选隐藏：' + Object.entries(by).map(([k, v]) => `${STATUS_NAME[k] || k} ${v}`).join('、') + '；点击展开或收起';
+        }
       }
       const badge = el.querySelector('.note-count');
-      badge.hidden = shown.length === 0;
-      badge.textContent = `批注 ${shown.length}`;
-      badge.title = `${list.length} 条批注（待处理 ${list.filter((n) => displayStatus(n) === 'open').length}）；点击展开或收起本段批注`;
+      if (badge) {
+        badge.hidden = shown.length === 0;
+        badge.textContent = `批注 ${shown.length}`;
+        badge.title = `${list.length} 条批注（待处理 ${list.filter((n) => displayStatus(n) === 'open').length}）；点击展开或收起本段批注`;
+      }
       if (row) applyMarks(el, list);
       tell('notesChanged');
     }
@@ -261,8 +425,8 @@
         if (hit) { Q().wrap(hit, 'qmark live', 'live'); return; }
       }
     }
-    const marksFor = (id) => [...root.querySelectorAll(`mark.qmark[data-note="${id}"]`)].concat(
-      [...root.querySelectorAll('.math.qmark-math')].filter((m) => (m.dataset.notes || '').split(' ').includes(String(id))));
+    const marksFor = (id, scope = root) => [...scope.querySelectorAll(`mark.qmark[data-note="${id}"]`)].concat(
+      [...scope.querySelectorAll('.math.qmark-math')].filter((m) => (m.dataset.notes || '').split(' ').includes(String(id))));
     const quoteLen = (id) => ((findNote(id) || {}).quote || '').length;
     // 指针下的全部引文批注，从最内层（最短）到最外层。
     function notesAt(target) {
@@ -306,7 +470,8 @@
       const row = art.closest('.doc-root > .row');
       if (!row) { ensureVisible(art); win.flash(art); return; }
       const marks = marksFor(id);
-      ensureVisible(marks[0] || row);
+      const visibleMark = marks.find((m) => m.getClientRects().length);
+      ensureVisible(visibleMark || row);
       win.flash(row);
       marks.forEach((m) => win.flash(m, 'pulse'));
     }
@@ -327,20 +492,37 @@
       const art = noteEl(id);
       if (!art) return false;
       setActive(+id, { sticky: true });
-      ensureVisible(art);
+      // 全篇旁注已同步让位。只在卡片超出视口时移动文档，正在写的同段草稿保持原位。
+      if (!art.parentElement.querySelector('.composer')) {
+        if (root.classList.contains('notes-side')) art.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        else ensureVisible(art);
+      }
       win.flash(art);
       return true;
     }
 
-    function showNote(id) {
+    function showNote(id, reply) {
       const n = findNote(id);
       if (!n) return;
       const el = rowElOfNote(n);
-      if (el.hidden) { env.toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
+      if (!el || el.hidden) { env.toast('该批注所在段落被筛选隐藏，请先清除筛选'); return; }
       win.reveal(el);
+      if (n.kind === 'decision' && el.classList.contains('kind-decision')) {
+        ensureVisible(el);
+        win.flash(el.querySelector('.dec-card') || el);
+        return;
+      }
       revealNote(n.id, false);
       if (document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
-      focusNote(n.id);
+      if (!reply) { focusNote(n.id); return; }
+      setActive(n.id, { sticky: true });
+      const child = noteEl(n.id)?.querySelector(`.note-child[data-cid="${CSS.escape(String(reply))}"]`);
+      if (!child) { env.toast('未找到指定回复', true); return; }
+      requestAnimationFrame(() => {
+        if (!child.isConnected) return;
+        child.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        win.flash(child);
+      });
     }
 
     // 按正文顺序跳转：从粘住的批注（没有时从窗口顶部）出发，到头循环。
@@ -363,12 +545,19 @@
     }
 
     // ---------------------------------------------------------------- 编辑框
+    // 编辑在原卡位置替换，避免同段其余卡片因进入编辑态而交换次序。
+    function mountEditor(box, form) {
+      const art = form.dataset.noteId && box.querySelector(`.note[data-id="${form.dataset.noteId}"]`);
+      if (art) art.hidden = true;
+      box.insertBefore(form, art || null);
+    }
+
     function closeEditor(form) {
       const box = form.parentElement;
       const id = form.dataset.noteId;
       form.remove();
       const art = id && box.querySelector(`.note[data-id="${id}"]`);
-      if (art) art.hidden = false;
+      if (art) { art.hidden = false; win.part('rail')?.syncFrame(art); }
       const rowEl = box.parentElement;
       rowEl.classList.remove('has-editor');
       markLive(rowEl, null, '');
@@ -378,10 +567,21 @@
     function editorHtml(el, note, captured, paras) {
       const where = el.dataset.pid && !el.dataset.pid.startsWith('h:') ? el.dataset.pid : '';
       const spanHint = !note && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
+      const context = spanHint + (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '');
       return `<div class="ed-head sheet-grab">` +
         `<div class="ed-title">${note ? `编辑批注 #${note.id}` : '新批注'}${where ? `<span class="ed-sub">${esc(where)}</span>` : ''}</div>` +
-        '</div>' + spanHint +
-        (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '');
+        '</div>' + (context ? `<div class="note-body">${context}</div>` : '');
+    }
+
+    // 写入态与阅读态定位同一个外框，输入框只负责显示光标和滚动文字。
+    function focusComposer(input) {
+      const frame = input.closest('.note-frame');
+      input.focus({ preventScroll: true });
+      win.part('rail')?.syncFrame(frame);
+      if (env.mode() === 'desk') {
+        const target = root.classList.contains('notes-side') ? frame : input.closest('.composer');
+        target.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' });
+      }
     }
 
     // 只有一个文本框；引文取自选中的文字（编辑时沿用原引文）。本窗口里内容为空的其他编辑框先关掉。
@@ -389,30 +589,35 @@
       root.querySelectorAll('.note-editor').forEach((f) => { if (!f.querySelector('textarea').value.trim()) closeEditor(f); });
       const box = el.querySelector(':scope > .notes');
       const existing = box.querySelector('.note-editor');
-      if (existing) closeEditor(existing);
+      if (existing) {
+        const draft = existing.querySelector('textarea');
+        if (draft.value !== draft.defaultValue || existing.dataset.saving) {
+          focusComposer(draft);
+          env.toast('请先保存或取消本段正在编辑的批注');
+          return;
+        }
+        closeEditor(existing);
+      }
       const captured = note ? note.quote || '' : quote || '';
       const form = document.createElement('form');
-      form.className = 'note-editor';
+      form.className = 'note-editor note-frame';
       if (note) form.dataset.noteId = note.id;
       form.dataset.quote = captured;
       form.dataset.paras = JSON.stringify(note ? [] : paras);
       form.innerHTML = editorHtml(el, note, captured, paras);
-      if (note) { const art = box.querySelector(`.note[data-id="${note.id}"]`); if (art) art.hidden = true; }
       form.classList.toggle('q-en', (note ? note.lang : lang) === 'en');
-      box.appendChild(form);
+      mountEditor(box, form);
       el.classList.add('has-editor');
-      const text = window.Composer(form, {
+      const text = cards.compose(form, note ? 'edit' : 'new', {
         label: '批注内容', placeholder: '写批注…', action: '保存', value: note ? note.text : '',
         cancel: () => closeEditor(form),
       });
       form.addEventListener('submit', (ev) => { ev.preventDefault(); saveNote(el, form, note); });
       if (!note && captured) markLive(el, lang || 'auto', captured);
       tell('notesChanged');
-      // 触屏上编辑框是贴底的面板（shell.css），不滚动：滚动会把整页（顶栏）推出屏幕。
-      const touch = env.mode() !== 'desk';
-      text.focus({ preventScroll: touch });
-      if (!touch) form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       text.setSelectionRange(text.value.length, text.value.length);
+      focusComposer(text);
+      text.scrollTop = text.scrollHeight;
     }
 
     async function saveNote(el, form, note) {
@@ -423,8 +628,9 @@
       form.dataset.saving = '1';
       buttons.forEach((b) => { b.disabled = true; });
       try {
+        let result;
         if (note) {
-          await env.api(`papers/${win.pid}/annotations/${note.id}`, { method: 'PATCH', body: { text } });
+          result = await env.api(`papers/${win.pid}/annotations/${note.id}`, { method: 'PATCH', body: { text } });
         } else {
           // 同一内容的重试沿用同一个请求 ID；内容改了才换新 ID。
           if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
@@ -447,7 +653,7 @@
         closeEditor(form);
         if (document.body.classList.contains('notes-collapsed')) el.classList.add('notes-open');
         await store().refreshNotes();
-        env.toast(note ? '批注已更新' : '批注已保存');
+        env.activity.notify(win.pid, result, note ? '批注已更新' : '批注已保存');
       } catch (err) {
         env.toast(err.message, true);
         delete form.dataset.saving;
@@ -455,28 +661,33 @@
       }
     }
 
-    // 删除、接受：请求成功后刷新共用数据（所有窗口重画）。
+    // 删除：请求成功后刷新共用数据（所有窗口重画）。
     async function act(path, method, message) {
       try {
-        await env.api(`papers/${win.pid}/annotations/${path}`, { method });
+        const result = await env.api(`papers/${win.pid}/annotations/${path}`, { method });
         await store().refreshNotes();
-        env.toast(message);
+        env.activity.notify(win.pid, result, message);
       } catch (err) { env.toast(err.message, true); }
     }
     const deleteNote = (id) => { if (window.confirm(`删除批注 #${id}？`)) act(String(id), 'DELETE', '批注已删除'); };
-    const acceptThread = (id) => act(`${id}/accept`, 'POST', '批注已完结');
 
     // 再改：追问作为子回复挂在原批注下，原批注回到待处理。
     function openFollowup(art, note) {
       let form = art.querySelector('.followup-form');
-      if (form) { form.querySelector('textarea').focus(); return; }
+      if (form) { focusComposer(form.querySelector('textarea')); return; }
       form = document.createElement('form');
       form.className = 'followup-form';
       art.appendChild(form);
-      const ta = window.Composer(form, {
-        label: '追问内容', placeholder: '继续追问或说明还要怎么改…', action: '发送', cancel: () => form.remove(),
+      const ta = cards.compose(form, 'reply', {
+        label: '追问内容', placeholder: '继续追问或说明还要怎么改…', action: '发送',
+        cancel: () => {
+          const parent = form.closest('.note');
+          form.remove();
+          win.part('rail')?.syncFrame(parent);
+          tell('notesChanged');
+        },
       });
-      ta.focus();
+      focusComposer(ta);
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const text = ta.value.trim();
@@ -487,6 +698,7 @@
         try {
           await env.api(`papers/${win.pid}/annotations/${note.id}/followup`, { method: 'POST', retries: 2, timeoutMs: 15000,
             body: { text, client_request_id: form.dataset.rid } });
+          form.remove();
           await store().refreshNotes();
           env.toast(isBrief() ? '追问已保存，这条批注回到待处理' : '追问已保存（本轮提交后交给统筹），这条批注回到待处理');
         } catch (err) {
@@ -498,9 +710,68 @@
     }
 
     // ---------------------------------------------------------------- 点击与悬停
+    const dispatch = cards.bind({
+      close: (note, button) => store().setThreadClosed(note.id, true, button),
+      reopen: (note, button) => store().setThreadClosed(note.id, false, button),
+      followup: (note, button, art) => openFollowup(art, note),
+      edit: (note, button, art, row) => openEditor(row, { note }),
+      delete: (note) => deleteNote(note.id),
+    });
     function onClick(ev, t, rowEl) {
       rowEl ||= t.closest('.orphan-notes');
       if (!rowEl) return false;
+      const reopen = t.closest('.act-reopen');
+      if (reopen && !reopen.closest('.note')) {
+        store().setThreadClosed(+reopen.dataset.id, false, reopen);
+        return true;
+      }
+      const decCard = rowEl.classList.contains('kind-decision') && t.closest('.dec-card');
+      if (decCard) {
+        const row = win.rowOf(rowEl);
+        const d = row && row.decision;
+        if (!d) return false;
+        const opt = t.closest('.dec-opt');
+        if (opt && !decCard.dataset.saving) {
+          const draft = ensureDecDraft(d);
+          const lbl = opt.dataset.label;
+          if (d.type === 'multi') {
+            if (draft.selected.has(lbl)) draft.selected.delete(lbl); else draft.selected.add(lbl);
+          } else {
+            draft.selected = new Set([lbl]);
+          }
+          decCard.querySelectorAll('.dec-opt').forEach((b) => {
+            const on = draft.selected.has(b.dataset.label);
+            b.classList.toggle('selected', on);
+            b.setAttribute('aria-pressed', String(on));
+          });
+          syncDecSubmit(decCard, d, draft);
+          return true;
+        }
+        if (t.closest('.dec-submit')) { submitDecision(rowEl, decCard, row); return true; }
+        if (t.closest('.dec-reselect')) {
+          const list = byPara.get(rowEl.dataset.pid) || [];
+          const ans = list.filter((n) => n.kind === 'decision').at(-1) || null;
+          const valid = new Set((d.options || []).map((o) => o.label));
+          const prevChoices = (ans && ans.meta && Array.isArray(ans.meta.choices) ? ans.meta.choices : []).filter((c) => valid.has(c));
+          const prevComment = (ans && ans.meta && ans.meta.comment) || (d.type === 'text' ? (ans?.text || '') : '');
+          decDrafts.set(d.id, { selected: new Set(prevChoices), comment: prevComment, editing: true, rid: '', ridText: '' });
+          delete decCard.dataset.renderSig;
+          renderDecision(rowEl, row, list);
+          return true;
+        }
+        if (t.closest('.dec-cancel')) {
+          decDrafts.delete(d.id);
+          delete decCard.dataset.renderSig;
+          renderDecision(rowEl, row, byPara.get(rowEl.dataset.pid) || []);
+          return true;
+        }
+        if (t.closest('.dec-accept')) {
+          const nid = +decCard.dataset.noteId;
+          if (nid) store().setThreadClosed(nid, true, t.closest('.dec-accept'));
+          return true;
+        }
+        return true;
+      }
       if (t.closest('.act-note')) { openEditor(rowEl, selectionFor(rowEl)); return true; }
       if (t.closest('.note-count')) { rowEl.classList.toggle('notes-open'); tell('notesChanged'); return true; }
       if (t.closest('.hist-count')) {
@@ -512,19 +783,27 @@
         return true;
       }
       const more = t.closest('.reply-more');
-      if (more) { const open = more.previousElementSibling.classList.toggle('clamp'); more.textContent = open ? '展开回复' : '收起回复'; return true; }
+      if (more) {
+        const open = more.previousElementSibling.classList.toggle('clamp');
+        more.textContent = open ? '展开回复' : '收起回复';
+        win.part('rail')?.syncFrame(more.closest('.note-frame'));
+        return true;
+      }
       const art = t.closest('.note');
       const note = art && findNote(art.dataset.id);
       if (note) {
+        const copy = t.closest('.act-copy-child');
+        if (copy) {
+          const reply = +copy.closest('.note-child').dataset.cid;
+          env.objects.copyMenu(copy, { kind: 'note', paper: win.pid, note: note.id, reply }, '回复 #' + reply);
+          return true;
+        }
         const child = t.closest('.act-del-child');
         if (child) { deleteNote(+child.closest('.note-child').dataset.cid); return true; }
-        if (t.closest('.act-accept')) { acceptThread(note.id); return true; }
-        if (t.closest('.act-redo')) { openFollowup(art, note); return true; }
+        if (dispatch(t, note, rowEl)) return true;
         for (const p of win.parts()) {
           for (const [sel, fn] of Object.entries(p.noteClicks || {})) if (t.closest(sel)) { fn(art, note); return true; }
         }
-        if (t.closest('.act-edit')) { openEditor(rowEl, { note }); return true; }
-        if (t.closest('.act-delete')) { deleteNote(note.id); return true; }
         const sel = window.getSelection();
         if (!t.closest('button, a, form') && (!sel || sel.isCollapsed)) { focusNote(note.id); return true; }
       }
@@ -538,11 +817,39 @@
       return false;
     }
 
+    root.addEventListener('input', (ev) => {
+      const ta = ev.target instanceof Element ? ev.target.closest('.dec-comment') : null;
+      if (!ta) return;
+      const rowEl = ta.closest('.doc-root > .row.kind-decision');
+      const card = ta.closest('.dec-card');
+      const row = rowEl && win.rowOf(rowEl);
+      if (!row || !row.decision || !card) return;
+      const draft = ensureDecDraft(row.decision);
+      draft.comment = ta.value;
+      syncDecSubmit(card, row.decision, draft);
+    });
+    root.addEventListener('keydown', (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
+      const ta = ev.target instanceof Element ? ev.target.closest('.dec-comment') : null;
+      if (!ta) return;
+      const card = ta.closest('.dec-card');
+      const rowEl = ta.closest('.doc-root > .row.kind-decision');
+      if (!card || !rowEl) return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+        ev.preventDefault();
+        const btn = card.querySelector('.dec-submit');
+        if (btn && !btn.disabled) submitDecision(rowEl, card, win.rowOf(rowEl));
+      } else if (ev.key === 'Escape') {
+        const cancel = card.querySelector('.dec-cancel');
+        if (cancel) { ev.preventDefault(); cancel.click(); }
+      }
+    });
+
     root.addEventListener('mouseover', (ev) => {
       const t = ev.target instanceof Element ? ev.target : null;
       if (!t || sticky != null) return;
       const art = t.closest('.note[data-id]');
-      const ids = art ? [] : notesAt(t);
+      const ids = art || win.referenceAt(t) ? [] : notesAt(t);
       const id = art ? +art.dataset.id : ids.length ? +ids[0] : null;
       if (id !== hover) setActive(id);
     });
@@ -645,8 +952,16 @@
     const addHtml = '<button class="btn ghost act-note" type="button">+ 批注</button>';
     return {
       load: () => store().loadNotes(),
-      dirty: () => [...root.querySelectorAll('.note-editor textarea, .followup-form textarea')].some((t) => t.value !== t.defaultValue),
-      menuItems: () => env.mode() === 'tablet' && !nav.offsetWidth ? noteCommands() : [],
+      dirty: () => [...root.querySelectorAll('.note-editor textarea, .followup-form textarea')].some((t) => t.value !== t.defaultValue)
+        || [...decDrafts.values()].some((d) => Boolean(d.comment && d.comment.trim())),
+      menuItems: () => {
+        const commands = env.mode() === 'tablet' && !nav.offsetWidth ? noteCommands() : [];
+        if (sticky != null && findNote(sticky)) {
+          const title = '批注 #' + sticky;
+          commands.push(...env.linkMenu({ kind: 'note', paper: win.pid, note: sticky }, title, title));
+        }
+        return commands;
+      },
       // 给批注列表、目录用：本窗口的批注显示筛选与“跳到某条批注”。
       provides: {
         notes: {
@@ -672,7 +987,7 @@
             return;
           }
           const el = win.currentRow();
-          if (el) openEditor(el, {});
+          if (el && !el.classList.contains('kind-decision')) openEditor(el, {});
         },
         KeyJ: () => jumpNotes(1, 'open'),
         KeyK: () => jumpNotes(-1, 'open'),

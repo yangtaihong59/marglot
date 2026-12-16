@@ -10,6 +10,7 @@ from unicodedata import east_asian_width
 
 import yaml
 
+from . import inventory
 from .source import LEVELS as SECTION_LEVELS
 from .source import FRONT, Para, Section, parse, plain, ref_keys
 
@@ -443,6 +444,8 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
     _hint_sections(skel, issues, stale_sents)
     _check_parts(skel, issues)
     _check_summaries(skel, issues, stale_sents)
+    inventory.check_objects(skel, sections, issues, issue_fn=issue, chains_fn=chains, depth_fn=depth)
+    inventory.check_roles(skel, sections, issues, stale_sents, issue_fn=issue, chains_fn=chains)
     if en is not None:
         _check_en(skel, sections, en, issues, stale_sents)
 

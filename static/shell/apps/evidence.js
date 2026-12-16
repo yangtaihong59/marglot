@@ -128,7 +128,9 @@
           }
           if (!hit) continue;
           const nodes = wrap(hit, claim);
-          nodes[nodes.length - 1].after(badge(claim));
+          // 独立的证据按钮放在完整引用之后，避免嵌套链接或截断编号。
+          const last = nodes[nodes.length - 1];
+          (win.referenceAt(last) || last.closest('a') || last).after(badge(claim));
           placed = true;
         }
         if (!placed) head.appendChild(badge(claim));
@@ -159,7 +161,24 @@
     function openClaim(id) {
       win.root.querySelectorAll('.ev-mark.active, .ev-badge.active').forEach((m) => m.classList.remove('active'));
       win.root.querySelectorAll(`[data-claim="${CSS.escape(id)}"]`).forEach((m) => m.classList.add('active'));
-      env.showApp('evidence', {}, { doc: win.doc, claim: id }, win.id);
+      const detail = () => env.showApp('evidence', {}, { doc: win.doc, claim: id }, win.id);
+      const claim = E.byId.get(id);
+      const open = win.part('openReference');
+      if (!open || claim?.type !== 'literature') { detail(); return; }
+      const refs = [...new Set((claim.evidence || []).map((item) => item.source?.bib).filter(Boolean))];
+      if (!refs.length) refs.push(...new Set(claim.anchor.cite || []));
+      if (!refs.length) { detail(); return; }
+      const row = win.rowElOf(claim.anchor.para);
+      const choose = (bib) => open(bib, row, { claim: id, unavailable: detail });
+      if (refs.length === 1) { choose(refs[0]); return; }
+      const anchor = row?.querySelector(`.ev-badge[data-claim="${CSS.escape(id)}"]`);
+      if (!anchor) { detail(); return; }
+      env.tooltip.show(anchor, refs.map((bib, i) =>
+        `<div class="tt-item"><button type="button" class="link" data-ref="${i}">${esc(bib)}</button></div>`).join('') +
+        '<button type="button" class="link" data-detail>核实整条主张</button>', (ev) => {
+        if (ev.target.hasAttribute('data-ref')) choose(refs[+ev.target.dataset.ref]);
+        if (ev.target.hasAttribute('data-detail')) { env.tooltip.hide(); detail(); }
+      });
     }
     // 跳到一条主张：标记滚到窗口中部（找不到标记时滚到所在段），并打开它。
     function reveal(id) {
@@ -201,9 +220,8 @@
         win.rowEls().forEach(decorate);
         updateChip();
       },
-      // 返回 false：同处的批注高亮照常响应（点一下既打开证据也聚焦批注）；点交叉引用链接只跳目标，不顺带开证据窗。
+      // 返回 false：同处的批注高亮照常响应（点一下既打开证据也聚焦批注）。
       onClick(ev, t) {
-        if (t.closest('a.xref')) return false;
         const hit = t.closest('.ev-badge[data-claim], .ev-mark[data-claim], .ev-math[data-claim]');
         if (hit) {
           openClaim(hit.dataset.claim);
@@ -218,7 +236,7 @@
         chip: (value) => E.error ? '证据筛选暂停' : `证据 ${(FILTERS.find(([v]) => v === value) || [0, value])[1]}`,
       }],
       keys: { KeyE: () => jump(1), 'Shift+KeyE': () => jump(-1) },
-      provides: { evidence: { reveal } },
+      provides: { evidence: { reveal }, showClaim: (id) => env.showApp('evidence', {}, { doc: win.doc, claim: id }, win.id) },
       destroy: off,
     };
   }
@@ -234,6 +252,10 @@
   });
 
   // ================================================================ 应用“证据”
+  if (window.Tiling.env.plugins.has('evidence-ui')) {
+    window.Tiling.registerLink('evidence', ({ env, link, from }) =>
+      env.showApp('evidence', { doc: link.doc }, { doc: link.doc, claim: link.claim }, from));
+  }
   window.Tiling.app('evidence', {
     label: '证据',
     plugin: 'evidence-ui',
@@ -273,7 +295,7 @@
       if (E.error && !E.claims.length) { host.body.innerHTML = warning; return; }
       host.body.innerHTML = warning + (st.claim && E.byId.has(st.claim) ? claimHtml(E.byId.get(st.claim)) : overviewHtml());
       const form = host.body.querySelector('.ev-reject');
-      if (form) window.Composer(form, {
+      if (form) window.Tiling.env.ui.composer(form, {
         label: '问题说明', placeholder: '哪里有问题（可选）', action: '提交', required: false, cancel: () => rejectForm(false),
       });
       host.body.querySelectorAll('.ev-data-node').forEach((el) => loadNode(el));
@@ -535,10 +557,8 @@
 
     // 总览里点一行：本窗口显示这条主张，阅读窗口跳到它的标记。
     function pick(id) {
-      st.claim = id;
-      draw();
       env.showDoc(st.pid, st.doc, null);
-      env.whenDoc(st.pid, st.doc, (inst) => inst.win.part('evidence').reveal(id));
+      env.whenDoc(st.pid, st.doc, (inst) => inst.win.part('evidence')?.reveal(id));
     }
 
     function onClick(ev) {
@@ -588,8 +608,13 @@
     return {
       dirty: () => !!host.body.querySelector('.ev-reject:not([hidden]) textarea')?.value,
       serialize: () => ({ doc: st.doc, claim: st.claim }),
+      menuItems: () => st.claim ? env.linkMenu({ kind: 'evidence', paper: st.pid, doc: st.doc, claim: st.claim }, '证据主张') : [],
       // 目标 { doc, claim }：claim 为空时显示总览。
       open(target) {
+        if (host.body.querySelector('.ev-reject:not([hidden]) textarea')?.value) {
+          env.toast('请先提交或取消核查意见', true);
+          return false;
+        }
         const sameDoc = target.doc === st.doc && E && !E.error;
         st.doc = target.doc;
         st.claim = target.claim;

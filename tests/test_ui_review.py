@@ -239,6 +239,13 @@ def test_thread_followup_accept_and_note_diff(live, browser):
     page.wait_for_selector(f"{card}.st-closed")
     expect(page.locator(f"{card} .note-child .note-reply .tagchip")).to_have_text("未采纳")
     assert store.get(old)["status"] == "closed" and "已完结" in page.inner_text(card)
+    page.locator(card).get_by_role("button", name="撤回完结").click()
+    expect(page.locator(f"{card} .note-meta .st-replied")).to_have_text("待确认")
+    expect(page.locator(f"{card} .note-child .st-replied")).to_have_text("待确认")
+    expect(page.locator(f"{card} .note-child .note-reply .tagchip")).to_have_text("未采纳")
+    expect(page.locator(f"{card} .act-edit")).to_have_count(0)
+    page.click(f"{card} .act-accept")
+    expect(page.locator(f"{card} .act-reopen")).to_be_visible()
     assert errors == []
     ctx.close()
 
@@ -301,6 +308,14 @@ def test_ai_notes_badges_filters_and_awaiting_human_jump(demo_cfg, tmp_path, bro
         expect(awaiting).to_be_hidden()
         expect(page.locator("#nv-chip")).to_have_text("待处理 1")
         assert store.get(first["id"])["status"] == "closed"
+        page.select_option(".nl-status", "closed")
+        expect(page.locator(".nl-count")).to_have_text("2 条")
+        page.locator(f'.nl-reopen[data-id="{first["id"]}"]').click()
+        expect(page.locator(".nl-count")).to_have_text("1 条")
+        expect(awaiting).to_have_text("待确认 1")
+        expect(first_card.locator(".note-meta .st-replied")).to_have_text("待确认")
+        assert store.get(first["id"])["status"] == "open"
+        expect(first_card.locator(".act-edit")).to_have_count(0)
         assert errors == []
     finally:
         ctx.close()
@@ -591,8 +606,8 @@ def test_far_note_jump_lands_on_quote_after_lazy_render(live, browser):
         ctx.close()
 
 
-def test_doc_menu_keyboard_and_independent_filters(live, browser):
-    url, pid, *_ = live
+def test_doc_menu_keyboard_and_independent_filters(fresh_review, browser):
+    url, pid, *_ = fresh_review
     ctx, page, errors = open_shell(browser, url, reduced_motion="reduce")
     page.evaluate("Tiling.open({app:'doc',state:{pid:'example',doc:'main'}})")
     page.wait_for_selector(f"{W2} .doc-root > .row")
@@ -633,3 +648,54 @@ def test_doc_menu_keyboard_and_independent_filters(live, browser):
     assert menu.is_hidden() and page.locator(f"{W1} .win-more:focus").count() == 1
     assert not errors
     ctx.close()
+
+
+def test_reopen_busy_failure_and_retry(demo_cfg, tmp_path, browser):
+    """两窗重复点击只发一次请求。失败后保留原卡，重试后两窗和刷新结果一致。"""
+    from marglot.server import create_app
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    store = app.state.registry.store("demo")
+    nid = store.create(para_id="intro-01", quote="并排阅读", text="请解释如何对齐")["id"]
+    store.reply(nid, "replied", "按编号对应")
+    store.accept(nid)
+    server, thread, url = serve(app)
+    ctx = browser.new_context(viewport={"width": 1600, "height": 900})
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(url, wait_until="networkidle")
+        page.evaluate("Tiling.open({app:'doc',state:{pid:'demo',doc:'main'}})")
+        first = page.locator(f"{W1} .act-reopen")
+        second = page.locator(f"{W2} .act-reopen")
+        expect(second).to_be_visible()
+        requests = []
+        route = "**/papers/demo/notes"
+        page.route(route, lambda r: requests.append(r))
+        with page.expect_request(route):
+            first.click()
+        expect(first).to_be_disabled()
+        second.click()
+        assert len(requests) == 1
+        assert requests[0].request.post_data_json == {"action": "reopen", "id": nid, "source": "doc", "target": {}}
+        requests[0].fulfill(status=409, json={"detail": "暂时不能撤回"})
+        expect(page.locator("#toast")).to_contain_text("暂时不能撤回")
+        expect(first).to_be_enabled()
+        assert store.get(nid)["status"] == "closed"
+        with page.expect_request(route):
+            second.click()
+        assert len(requests) == 2
+        requests[1].continue_()
+        for window in (W1, W2):
+            expect(page.locator(f"{window} .act-accept")).to_be_visible()
+            expect(page.locator(f"{window} .note-reply")).to_contain_text("按编号对应")
+        page.reload(wait_until="networkidle")
+        expect(page.locator(f"{W1} .note-meta .st-replied")).to_have_text("待确认")
+        assert store.get(nid)["status"] == "replied"
+        assert not errors
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=10)

@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import branding, config, gitinfo, plugin_settings, remote, tools, update_check, upgrade
+from . import notes as notesmod, objects, tasks, history, notifications
 from . import rounds as roundsmod
 from .briefs import (
     BRIEF_STATES,
@@ -38,7 +39,8 @@ from .briefs import (
     brief_signature,
     briefs_dir,
 )
-from .briefs_md import parse_markdown_rows, render_brief_document
+from .briefs_md import render_brief_document, render_field
+from .links import LinkCatalog
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
 from .plugins import PluginError, PluginHost, available_plugins
@@ -452,7 +454,7 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
         }
 
     @app.get("/api/briefs")
-    def list_briefs(session: str | None = None, state: str | None = None) -> dict:
+    def list_briefs(request: Request, session: str | None = None, state: str | None = None) -> dict:
         try:
             all_items = registry.briefs.list()
             items = registry.briefs.list(session=session or None, state=state or None)
@@ -460,11 +462,15 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
             raise store_error(exc) from None
         counts = brief_note_counts(registry.store(BRIEFS_PAPER_ID))
         sessions = sorted({b["session"] for b in all_items if b.get("session")})
+        resolver = brief_link_resolver(request)
         rows = []
         for b in items:
             c = counts.get(b["id"], {})
             entry = {k: b[k] for k in ("id", "session", "area", "title", "state", "summary", "next", "eta",
                                        "paths", "updated", "order", "version") if k in b}
+            for field in ("summary", "next", "eta"):
+                if "](" in (entry.get(field) or ""):
+                    entry[field + "_html"] = render_field(entry[field], resolver)
             entry["open_notes"] = c.get("open", 0)
             entry["replied_notes"] = c.get("replied", 0)
             entry["total_notes"] = c.get("total", 0)
@@ -489,96 +495,36 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
                     "declared": True, "declaration": "", "errors": info["errors"], "orphans": {}}
         return doc_entries(registry.paper(pid))
 
-    def brief_link_resolver():
-        """构造单次简报渲染用的站内链接校验器（带文档行与简报块局部缓存，任何缺失只返回失效原因不报错）。"""
-        doc_paras: dict[tuple[str, str], set[str] | None] = {}
-        brief_paras: dict[str, set[str]] = {}
+    objects.routes(app, registry)
+    tasks.routes(app, registry)
+    history.routes(app, registry)
+    notifications.routes(app, registry)
 
-        def find_para(paras: set[str], wanted: str) -> str | None:
-            if wanted in paras:
-                return wanted
-            if wanted.startswith("p-") and wanted[2:] in paras:
-                return wanted[2:]
-            return None
+    @app.get("/api/sdk")
+    def sdk():
+        return registry.plugins.sdk()
 
-        def resolve(link: dict) -> dict:
-            kind = link["kind"]
-            if kind == "paper":
-                pid = link["paper"]
-                if pid == BRIEFS_PAPER_ID:
-                    return {"ok": False, "reason": "简报链接请使用 marglot:brief/<id>"}
-                try:
-                    paper = registry.paper(pid)
-                    d = registry.doc(paper.id, link["doc"])
-                except HTTPException as exc:
-                    return {"ok": False, "reason": str(exc.detail)}
-                para = link.get("para")
-                if para is not None:
-                    key = (paper.id, d.id)
-                    if key not in doc_paras:
-                        try:
-                            built = registry.state(paper.id, d.id).get()
-                            doc_paras[key] = {
-                                pid_val for r in built.doc["rows"] if not r.get("deleted")
-                                for pid_val in (r.get("id"), r.get("key")) if pid_val
-                            }
-                        except Exception:  # noqa: BLE001 - 文档解析失败时不让整份简报报错
-                            doc_paras[key] = None
-                    paras = doc_paras[key]
-                    if paras is None:
-                        return {"ok": False, "reason": f"文档 {paper.id}/{d.id} 暂时无法解析"}
-                    matched = find_para(paras, para)
-                    if matched is None:
-                        return {"ok": False, "reason": f"文档 {paper.id}/{d.id} 中没有段落 {para}"}
-                    para = matched
-                return {"ok": True, "paper": paper.id, "doc": d.id, "para": para}
 
-            if kind == "note":
-                try:
-                    paper = registry.paper(link["paper"])
-                except HTTPException as exc:
-                    return {"ok": False, "reason": str(exc.detail)}
-                try:
-                    note = registry.store(paper.id).get(link["note"])
-                except StoreError:
-                    return {"ok": False, "reason": f"{paper.id} 中没有批注 #{link['note']}"}
-                return {"ok": True, "paper": paper.id, "doc": note.get("doc") or "main",
-                        "note": note.get("parent_id") or note["id"]}
+    @app.get("/api/links")
+    def links() -> list[dict]:
+        return LinkCatalog(registry).describe()
 
-            if kind == "round":
-                if link["paper"] == BRIEFS_PAPER_ID:
-                    return {"ok": False, "reason": "简报不按轮次查看"}
-                try:
-                    paper = registry.paper(link["paper"])
-                except HTTPException as exc:
-                    return {"ok": False, "reason": str(exc.detail)}
-                rounds_set = {r["round"] for r in registry.store(paper.id).rounds()}
-                if link["round"] not in rounds_set:
-                    return {"ok": False, "reason": f"论文 {paper.id} 中没有第 {link['round']} 轮批注"}
-                return {"ok": True, "paper": paper.id, "round": link["round"]}
+    @app.get("/api/links/resolve")
+    def resolve_link(request: Request, url: str) -> dict:
+        return LinkCatalog(registry).check(url, str(request.base_url))
 
-            if kind == "brief":
-                bid = link["brief"]
-                try:
-                    target_brief = registry.briefs.get(bid)
-                except BriefError:
-                    return {"ok": False, "reason": f"简报不存在：{bid}"}
-                para = link.get("para")
-                if para is not None:
-                    if bid not in brief_paras:
-                        brief_paras[bid] = {r["id"] for r in parse_markdown_rows(target_brief.get("detail") or "") if r.get("id")}
-                    matched = find_para(brief_paras[bid], para)
-                    if matched is None:
-                        return {"ok": False, "reason": f"简报 {bid} 中没有段落 {para}"}
-                    para = matched
-                return {"ok": True, "brief": target_brief["id"], "para": para}
+    @app.post("/api/links/make")
+    def make_link(request: Request, link: dict) -> dict:
+        return LinkCatalog(registry).make(link, str(request.base_url))
 
-            return {"ok": False, "reason": "不支持的站内链接格式"}
+    def brief_link_resolver(request: Request):
+        catalog = LinkCatalog(registry)
+        base = str(request.base_url)
 
-        return resolve
+        return lambda raw: catalog.inline(raw, base)
 
     @app.get("/api/papers/{pid}/document")
-    def document(pid: str, base: str | None = None, supp: int = 0, refresh: int = 0, doc: str | None = None) -> Response:
+    def document(request: Request, pid: str, base: str | None = None, supp: int = 0, refresh: int = 0, doc: str | None = None) -> Response:
         if pid == BRIEFS_PAPER_ID:
             if not doc:
                 raise HTTPException(400, "缺少简报 id（doc 参数）")
@@ -587,7 +533,7 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
             except BriefError as exc:
                 raise store_error(exc) from None
             store = registry.store(pid)
-            payload = render_brief_document(brief, store.current_round(), resolver=brief_link_resolver())
+            payload = render_brief_document(brief, store.current_round(), resolver=brief_link_resolver(request))
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             return Response(body, media_type="application/json")
         state = registry.state(pid, doc)
@@ -667,6 +613,8 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
                 results.append(rebuild_one(paper.id, d.id, None, False, bool(compile)))
         return {"results": results, "ok": all(r["ok"] for r in results)}
 
+    notesmod.routes(app, registry, host.note_sources)
+
     # -- 批注 ----------------------------------------------------------------
     @app.get("/api/papers/{pid}/annotations")
     def list_annotations(pid: str, round: int | None = None, status: str | None = None, doc: str | None = None) -> dict:
@@ -679,40 +627,38 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
 
     @app.post("/api/papers/{pid}/annotations")
     async def create_annotation(pid: str, request: Request, doc: str | None = None) -> dict:
-        store = registry.store(pid)
         payload = await json_body(request)
-        if "doc" not in payload:
-            payload["doc"] = doc or "main"
-        registry.doc(pid, str(payload.get("doc") or "main"))  # 文档须存在
+        payload.setdefault("doc", doc or "main")
         try:
-            note, created = store.create_idempotent(
-                **{k: payload.get(k) for k in ("doc", "para_id", "lang", "category", "quote", "text", "zh_sha", "en_sha",
-                                               "client_request_id", "tags", "para_ids") if k in payload})
-            return {**note, "deduplicated": not created}
+            return notesmod.create_document_note(registry, pid, payload)
         except StoreError as exc:
             raise store_error(exc) from None
     @app.patch("/api/papers/{pid}/annotations/{aid}")
     async def update_annotation(pid: str, aid: int, request: Request) -> dict:
-        store = registry.store(pid)
         payload = await json_body(request)
         try:
-            return store.update(aid, **payload)
+            return history.invoke(registry, pid, "doc", "edit", aid, {}, payload)
         except StoreError as exc:
             raise store_error(exc) from None
 
     @app.delete("/api/papers/{pid}/annotations/{aid}")
     def delete_annotation(pid: str, aid: int) -> dict:
-        store = registry.store(pid)
         try:
-            store.delete(aid)
+            return history.invoke(registry, pid, "doc", "delete", aid, {}, {})
         except StoreError as exc:
             raise store_error(exc) from None
-        return {"deleted": aid}
 
     @app.post("/api/papers/{pid}/annotations/{aid}/accept")
     def accept_annotation(pid: str, aid: int) -> dict:
         try:
-            return {"thread": registry.store(pid).accept(aid)}
+            return history.invoke(registry, pid, "doc", "close", aid, {}, {})
+        except StoreError as exc:
+            raise store_error(exc) from None
+
+    @app.post("/api/papers/{pid}/annotations/{aid}/reopen")
+    def reopen_annotation(pid: str, aid: int) -> dict:
+        try:
+            return history.invoke(registry, pid, "doc", "reopen", aid, {}, {})
         except StoreError as exc:
             raise store_error(exc) from None
 

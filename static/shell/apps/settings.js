@@ -18,6 +18,12 @@
   const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, notesPlace: 'side', wordCount: true, synced: true, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true, autoCompile: true };
   for (const [key, fn] of Object.entries(APPLY)) fn(env.prefs.get(key, DEFAULTS[key]));
 
+  function change(key, value, set = v => setPref(key, v)) {
+    const read = () => env.prefs.get(key, DEFAULTS[key] ?? (key === 'mainMod' ? 'alt' : 'auto'));
+    const old = read();
+    set(value);
+    env.activity.setting(key, old, value, read, set);
+  }
   function setPref(key, value) {
     env.prefs.set(key, value);
     if (APPLY[key]) APPLY[key](value);
@@ -73,13 +79,13 @@
       mark(env.prefs.get(key, DEFAULTS[key]));
       group.addEventListener('click', (ev) => {
         const b = ev.target.closest('button[data-v]');
-        if (b) { setPref(key, b.dataset.v); mark(b.dataset.v); }
+        if (b) { change(key, b.dataset.v); mark(b.dataset.v); }
       });
     });
     root.querySelectorAll('input[data-pref]').forEach((box) => {
       const key = box.dataset.pref;
       box.checked = env.prefs.get(key, DEFAULTS[key]) === true;
-      box.addEventListener('change', () => setPref(key, box.checked));
+      box.addEventListener('change', () => change(key, box.checked));
     });
   }
 
@@ -442,15 +448,24 @@
       host.body.innerHTML = paneHtml(K.isMac(navigator.platform));
       const sel = host.body.querySelector('.s-mainmod');
       sel.value = env.mainMod;
-      sel.addEventListener('change', () => window.Tiling.setMainMod(sel.value));
+      sel.addEventListener('change', () => change('mainMod', sel.value, window.Tiling.setMainMod));
       const theme = host.body.querySelector('.s-theme');
       const mark = (t) => theme.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === t)));
       mark(env.prefs.get('theme', 'auto'));
       theme.addEventListener('click', (ev) => {
         const b = ev.target.closest('button[data-theme]');
-        if (b) { window.Tiling.setTheme(b.dataset.theme); mark(b.dataset.theme); }
+        if (b) { change('theme', b.dataset.theme, window.Tiling.setTheme); mark(b.dataset.theme); }
       });
       bindPrefs(host.body);
+      const offPref = env.on('preference', key => {
+        const v = env.prefs.get(key, DEFAULTS[key]);
+        if (key === 'theme') return mark(v);
+        if (key === 'mainMod') { sel.value = v; return; }
+        const field = host.body.querySelector('[data-pref="' + key + '"]');
+        if (!field) return;
+        if (field.matches('input')) field.checked = !!v;
+        else field.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+      });
       const autoBox = host.body.querySelector('.s-auto-update');
       const verEl = host.body.querySelector('.s-version');
       const noteEl = host.body.querySelector('.s-update-note');
@@ -483,6 +498,7 @@
       return {
         ...base,
         destroy() {
+          offPref();
           offUpdate();
           base.destroy();
         },

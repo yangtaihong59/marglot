@@ -25,14 +25,16 @@ from fastapi.responses import FileResponse
 
 from ...plugins import Plugin, PluginContext
 from . import synctex
+from .references import reference_pdf
 
 Lang = Literal["zh", "en"]
 _LOCK = threading.Lock()
 
 
 def version(path: Path) -> str:
+    """同名同长度且保留修改时间的原件替换也需要刷新浏览器。"""
     stat = path.stat()
-    return f"{stat.st_mtime_ns:x}-{stat.st_size:x}"
+    return f"{stat.st_mtime_ns:x}-{stat.st_size:x}-{stat.st_ctime_ns:x}-{stat.st_ino:x}"
 
 
 def pdf_path(doc, lang: str) -> Path | None:
@@ -94,6 +96,9 @@ def sync_map(state, lang: str) -> dict:
 
 
 def _setup(ctx: PluginContext) -> None:
+    from . import reader
+
+    reader.setup(ctx, version)
     pdf_pages = ctx.service("pages", "pdf_pages")
 
     def routes(app, services) -> None:
@@ -101,7 +106,21 @@ def _setup(ctx: PluginContext) -> None:
 
         @app.get("/api/papers/{pid}/pdf")
         def pdf_list(pid: str) -> dict:
-            return {"files": listing(registry.paper(pid), pdf_pages)}
+            return {"files": listing(registry.paper(pid), pdf_pages), "annotations": True}
+
+        @app.get("/api/papers/{pid}/pdf/reference")
+        def reference_info(pid: str, bib: str) -> dict:
+            path = reference_pdf(registry, pid, bib)
+            return {"bib": bib, "version": version(path) if path else None}
+
+        @app.get("/api/papers/{pid}/pdf/reference/file")
+        def reference_file(pid: str, bib: str, download: bool = False) -> FileResponse:
+            path = reference_pdf(registry, pid, bib)
+            if not path:
+                raise HTTPException(404, "没有本地文献 PDF")
+            return FileResponse(path, media_type="application/pdf", filename=f"{bib}.pdf",
+                                content_disposition_type="attachment" if download else "inline",
+                                headers={"Cache-Control": "no-store"})
 
         @app.get("/api/papers/{pid}/pdf/{lang}.pdf")
         def pdf_file(pid: str, lang: Lang, doc: str | None = None, download: bool = False) -> FileResponse:
@@ -126,6 +145,7 @@ def _setup(ctx: PluginContext) -> None:
 
 PDF_VIEW = Plugin(
     name="pdf-view", display_name="PDF 阅读器", category="阅读与导航", version="2",
-    summary="PDF 阅读器（本地 pdf.js：可选中、搜索、缩放、目录与链接）与段落视图同步滚动、按句互相定位（SyncTeX）",
-    setup=_setup, requires=("pages",),
+    summary="本地 PDF 阅读器与段落同步定位（SyncTeX）。论文及文献旁注、文献原文摘取和 Agent 待办使用 "
+            "marglot pdf-evidence tasks --paper ID，读取与回填见 marglot pdf-evidence --help。",
+    setup=_setup, requires=("pages",), capabilities=("write:<state>/pdf-evidence/（原文摘取、旁注和 Agent 任务）",),
 )

@@ -235,3 +235,7 @@ ruff check .
 Marglot uses the [Mozilla Public License 2.0](LICENSE). Bundled [KaTeX](static/vendor/katex/LICENSE) and [CodeMirror 6](static/vendor/codemirror/LICENSE) use the MIT License. [PDF.js](static/vendor/pdfjs/LICENSE) uses Apache-2.0.
 
 </details>
+
+## Shared review and local search
+
+Document, PDF, video and optional image review share note cards, history and actions. Registered objects use reusable links. Local search is enabled by default; explicitly build its derived index in the search window. Existing indexes may require one update after upgrading. Formal tasks are available in Briefs; the SDK and task APIs remain available without separate developer or task windows. See [search](docs/search.md), [tasks](docs/tasks.md), and [plugin SDK](docs/plugins/sdk.md).

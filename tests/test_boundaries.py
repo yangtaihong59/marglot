@@ -121,6 +121,7 @@ def test_boundary_checker_catches_violations():
     assert "marglot.builtin" in [t for t, _, _ in found]
     hits = name_hits_text("x = enabled('toc')\ny = 'tocs'\nz = ext('diff-rounds')\n")
     assert [h[1] for h in hits] == ["toc", "diff-rounds"]
+    assert [h[1] for h in name_hits_text("re.search(x); url.search = x; enabled('search')")] == ['search']
 
 
 # ---------------------------------------------------------------------------
@@ -133,9 +134,11 @@ FRONT_CORE = [TOOL / "static" / "shell" / f"{name}.js" for name in (
     "wm-core", "wm-keys", "wm-view", "shell", "review", "quote", "sentence", "doc-render", "zoom", "review-bar", "poll", "remote",
     "touch")]
 # 窗口管理器里 floats 是浮动窗口层的字段名（DESIGN.md §2），与插件 floats（浮动体位置）无关
-FRONT_WORDS = {"static/shell/wm-core.js": {"floats"}, "static/shell/wm-view.js": {"floats"}}
+FRONT_WORDS = {"static/shell/wm-core.js": {"floats"}, "static/shell/wm-view.js": {"floats"},
+               "marglot/search.py": {"search"}}  # 公共服务路由/存储名字，不判断插件身份
 # (文件, 行内必须包含的片段, 原因)。每一条都是插件名作为普通词或冻结的外部格式出现，而不是核心在识别插件。
 NAME_EXCEPTIONS = [
+    ("marglot/plugins.py", "search=[key for key, source", "开发者服务目录的公开能力字段，不判断插件身份"),
     ("marglot/cli.py", "init-docs", "模块文档字符串即 --help 的 epilog，验收要求帮助文本与 62aaa4a 逐字一致"),
     ("marglot/cli.py", "evidence <list|show", "同上（--help 的 epilog）"),
     ("marglot/cli.py", "--base zh-en-sync/6", "同上（--help 的 epilog；zh-en-sync/6 是 Git tag 示例）"),
@@ -160,6 +163,9 @@ def name_hits_text(text: str) -> list[tuple[int, str, str]]:
     pattern = re.compile(r"(?<![A-Za-z0-9_-])(" + "|".join(re.escape(n) for n in NAMES) + r")(?![A-Za-z0-9_-])")
     for no, line in enumerate(text.splitlines(), 1):
         for m in pattern.finditer(line):
+            # search 是标准正则方法和 URL 属性，同名不构成插件判断；字符串仍检查。
+            if m[1] == 'search' and m.start() and line[m.start()-1] == '.':
+                continue
             hits.append((no, m[1], line.strip()))
     return hits
 

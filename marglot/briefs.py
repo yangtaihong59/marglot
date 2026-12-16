@@ -34,9 +34,13 @@ MAX_IMAGE_BYTES = 20 * 1024 * 1024
 BRIEF_STATES = ("waiting", "running", "blocked", "paused", "done")
 STATE_RANK = {name: index for index, name in enumerate(BRIEF_STATES)}
 STATE_LABELS = {"waiting": "等用户决定", "running": "运行中", "blocked": "受阻", "paused": "已暂停", "done": "已完成"}
+DECISION_ID_RE = re.compile(r"[a-z0-9_-]{1,80}")
+DECISION_TYPES = ("single", "multi", "text")
+_DECISION_FIELDS = frozenset(("id", "question", "type", "options", "recommend"))
+_OPTION_FIELDS = frozenset(("label", "detail"))
 
 _STR_FIELDS = ("area", "title", "summary", "next", "eta", "updated", "detail")
-_CONTENT_FIELDS = ("id", "session", "state", "paths", "order", *_STR_FIELDS)
+_CONTENT_FIELDS = ("id", "session", "state", "paths", "order", "decisions", *_STR_FIELDS)
 BRIEF_FIELDS = frozenset((*_CONTENT_FIELDS, "version", "source"))
 REQUIRED_FIELDS = frozenset(("id", "session", "state"))
 _BOARD_ASSET_RE = re.compile(r'(!\[[^\]]*\]\()((?:\./)?assets/([^)\s"]+))((?:\s+"[^"]*")?\))')
@@ -74,6 +78,99 @@ def validate_session(session: str) -> str:
     return sess
 
 
+def _validate_decisions(raw) -> list[dict]:
+    """校验简报 decisions 数组（每题含 id/question/type/options/recommend）。"""
+    if not isinstance(raw, list):
+        raise BriefError("字段 decisions 必须是数组")
+    seen_ids: set[str] = set()
+    cleaned: list[dict] = []
+    for idx, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            raise BriefError(f"decisions[{idx}] 必须是对象")
+        unknown = sorted(set(item) - _DECISION_FIELDS)
+        if unknown:
+            raise BriefError(f"decisions[{idx}] 含不支持的字段：{', '.join(unknown)}")
+        did = str(item.get("id") or "").strip()
+        if not DECISION_ID_RE.fullmatch(did):
+            raise BriefError(f"decisions[{idx}].id 不合法（须为 1–80 位小写字母、数字、_ 或 -）")
+        if did in seen_ids:
+            raise BriefError(f"decisions 中存在重复的 id：{did}")
+        seen_ids.add(did)
+        question = item.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise BriefError(f"decisions[{idx}].question 必须是非空字符串")
+        dtype = str(item.get("type") or "single").strip()
+        if dtype not in DECISION_TYPES:
+            raise BriefError(f"decisions[{idx}].type 必须是 {'/'.join(DECISION_TYPES)}，收到：{dtype!r}")
+
+        entry: dict = {"id": did, "question": question.strip(), "type": dtype}
+        raw_opts = item.get("options")
+        labels: list[str] = []
+        if raw_opts is not None:
+            if not isinstance(raw_opts, list):
+                raise BriefError(f"decisions[{idx}].options 必须是数组")
+            opts: list[dict] = []
+            seen_labels: set[str] = set()
+            for oidx, opt in enumerate(raw_opts, 1):
+                if not isinstance(opt, dict):
+                    raise BriefError(f"decisions[{idx}].options[{oidx}] 必须是对象")
+                opt_unknown = sorted(set(opt) - _OPTION_FIELDS)
+                if opt_unknown:
+                    raise BriefError(f"decisions[{idx}].options[{oidx}] 含不支持的字段：{', '.join(opt_unknown)}")
+                label = opt.get("label")
+                if not isinstance(label, str) or not label.strip():
+                    raise BriefError(f"decisions[{idx}].options[{oidx}].label 必须是非空字符串")
+                label = label.strip()
+                if label in seen_labels:
+                    raise BriefError(f"decisions[{idx}].options 中存在重复的 label：{label}")
+                seen_labels.add(label)
+                labels.append(label)
+                clean_opt: dict = {"label": label}
+                if (detail := opt.get("detail")) is not None:
+                    if not isinstance(detail, str):
+                        raise BriefError(f"decisions[{idx}].options[{oidx}].detail 必须是字符串")
+                    if detail.strip():
+                        clean_opt["detail"] = detail.strip()
+                opts.append(clean_opt)
+            if opts:
+                entry["options"] = opts
+
+        if dtype in ("single", "multi") and len(labels) < 2:
+            raise BriefError(f"decisions[{idx}]（{dtype}）至少需要 2 个选项")
+
+        rec = item.get("recommend")
+        if rec is not None:
+            label_set = set(labels)
+            if isinstance(rec, str):
+                rec_s = rec.strip()
+                if rec_s not in label_set:
+                    raise BriefError(f"decisions[{idx}].recommend（{rec_s!r}）不在 options 中")
+                entry["recommend"] = rec_s
+            elif isinstance(rec, list) and rec and all(isinstance(r, str) for r in rec):
+                rec_list = [r.strip() for r in rec]
+                if dtype == "single" and len(rec_list) > 1:
+                    raise BriefError(f"decisions[{idx}]（single）的 recommend 最多 1 项")
+                missing = [r for r in rec_list if r not in label_set]
+                if missing:
+                    raise BriefError(f"decisions[{idx}].recommend 不在 options 中：{', '.join(missing)}")
+                entry["recommend"] = list(dict.fromkeys(rec_list))
+            else:
+                raise BriefError(f"decisions[{idx}].recommend 必须是选项 label 或非空 label 数组")
+        cleaned.append(entry)
+    return cleaned
+
+
+def record_warnings(record: dict) -> list[str]:
+    """对合法但缺少决策信息的简报给出非阻塞警告。"""
+    warnings: list[str] = []
+    if record.get("state") == "waiting":
+        has_decisions = bool(record.get("decisions"))
+        has_marker = "要你定" in (record.get("detail") or "")
+        if not has_decisions and not has_marker:
+            warnings.append("state 为 waiting，但既无 decisions、detail 也不含“要你定”；建议补充 decisions 决策卡")
+    return warnings
+
+
 def _validate_record(data: dict) -> dict:
     """校验并规整一条简报记录（调用方已保证 id/session/version 合法）。"""
     unknown = sorted(set(data) - BRIEF_FIELDS)
@@ -96,6 +193,8 @@ def _validate_record(data: dict) -> dict:
         if isinstance(order, bool) or not isinstance(order, (int, float)):
             raise BriefError("字段 order 必须是数字")
         clean["order"] = order
+    if (decisions := data.get("decisions")) is not None:
+        clean["decisions"] = _validate_decisions(decisions)
     if (source := data.get("source")) is not None:
         if not isinstance(source, dict):
             raise BriefError("字段 source 必须是对象")
@@ -389,6 +488,8 @@ class BriefsStore:
                     candidate["paths"] = raw["paths"]
                 if raw.get("order") is not None:
                     candidate["order"] = raw["order"]
+                if raw.get("decisions") is not None:
+                    candidate["decisions"] = raw["decisions"]
                 if not candidate.get("updated"):
                     mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
                     candidate["updated"] = mtime.isoformat(timespec="seconds")
@@ -507,14 +608,14 @@ def brief_note_counts(store: Store) -> dict[str, dict[str, int]]:
     """按简报 id 统计未处理（open）与待确认（replied）批注数。"""
     counts: dict[str, dict[str, int]] = {}
     for doc_id, notes in _notes_by_doc(store).items():
-        roots = [n for n in notes if not n.get("parent_id")]
+        roots = [n for n in notes if not n.get("parent_id") and not (n.get("meta") or {}).get("superseded_by")]
         replied = sum(1 for n in roots if n.get("awaiting_human") or n.get("status") == "replied")
         counts[doc_id] = {"open": len(actionable_open_notes(notes)), "replied": replied, "total": len(roots)}
     return counts
 
 
 def inbox_for_session(briefs: BriefsStore, store: Store, session: str) -> dict:
-    """查某会话名下所有简报上待 AI 处理的批注与追问（索引结构，含每条预览与总数）。"""
+    """查某会话名下所有简报上待 AI 处理的批注、决策答复与追问（索引结构，含每条预览与总数）。"""
     sess = validate_session(session)
     owned = briefs.list(session=sess)
     if not owned:
@@ -527,12 +628,26 @@ def inbox_for_session(briefs: BriefsStore, store: Store, session: str) -> dict:
         if not pending:
             continue
         total += len(pending)
-        items = [
-            {"id": n["id"], "parent_id": n.get("parent_id"), "kind": "followup" if n.get("parent_id") else "note",
-             "para_id": n["para_id"], "created_at": n["created_at"],
-             "preview": n["text"][:60] + ("…" if len(n["text"]) > 60 else "")}
-            for n in pending
-        ]
+        dec_map = {d["id"]: d for d in (b.get("decisions") or []) if isinstance(d, dict) and d.get("id")}
+        items = []
+        for n in pending:
+            is_dec = n.get("kind") == "decision" and not n.get("parent_id")
+            kind = "followup" if n.get("parent_id") else ("decision" if is_dec else "note")
+            item: dict = {
+                "id": n["id"], "parent_id": n.get("parent_id"), "kind": kind,
+                "para_id": n["para_id"], "created_at": n["created_at"],
+                "preview": n["text"][:60] + ("…" if len(n["text"]) > 60 else ""),
+            }
+            if is_dec:
+                meta = n.get("meta") or {}
+                did = meta.get("decision_id") or (n["para_id"][4:] if n["para_id"].startswith("dec-") else n["para_id"])
+                dec = dec_map.get(did) or {}
+                item["decision_id"] = did
+                item["question"] = meta.get("question") or dec.get("question") or ""
+                item["choices"] = list(meta.get("choices") or [])
+                if meta.get("comment"):
+                    item["comment"] = meta["comment"]
+            items.append(item)
         entries.append({"id": b["id"], "title": b.get("title") or b["id"], "state": b.get("state", "running"),
                         "count": len(items), "notes": items})
     return {"session": sess, "total": total, "briefs": entries}

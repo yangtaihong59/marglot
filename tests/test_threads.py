@@ -158,3 +158,105 @@ def test_submit_writes_event_and_pages(cfg, tmp_path):
     r = client.post(f"/api/papers/{pid}/annotations/{nid}/followup", json={"text": "追问"}, headers=h).json()
     assert r["followup"]["parent_id"] == nid
     assert client.post(f"/api/papers/{pid}/annotations/{nid}/accept", headers=h).json()["thread"][0]["status"] == "closed"
+
+
+def test_reopen_restores_each_status_across_rounds_and_restarts(store):
+    root = store.create(para_id="p1", quote="引文", text="说明数字", tags=["逻辑"])
+    store.reply(root["id"], "replied", "已说明", "AI")
+    store.submit_round()
+    child = store.followup(root["id"], "给出出处")
+    store.reply(child["id"], "replied", "未找到", "AI", declined=True)
+    store.submit_round()
+    latest = store.followup(child["id"], "再查一次")
+    original = store.thread(root["id"])
+    assert [n["status"] for n in original] == ["open", "replied", "open"]
+    closed = store.accept(latest["id"])
+    assert store.accept(root["id"]) == closed
+    db = Store(store.path, store.paper)
+    restored = db.reopen(child["id"])
+    assert db.reopen(root["id"]) == restored
+    assert [{**n, "updated_at": None} for n in restored] == [{**n, "updated_at": None} for n in original]
+    with pytest.raises(StoreError, match="已提交"):
+        db.update(root["id"], text="不可修改")
+    db.reply(latest["id"], "replied", "已找到")
+    db.accept(root["id"])
+    assert [n["status"] for n in db.reopen(root["id"])] == ["replied"] * 3
+
+
+def test_reopen_distinguishes_previous_closed_child_from_new_replies(store):
+    root = store.create(para_id="p1", text="第一问")
+    child = store.followup(root["id"], "第二问")
+    store.reply(child["id"], "replied", "第二答")
+    store.accept(root["id"])
+    next_child = store.followup(root["id"], "第三问")
+    store.reply(next_child["id"], "replied", "第三答")
+    store.accept(root["id"])
+    assert [n["status"] for n in store.reopen(root["id"])] == ["replied", "closed", "replied"]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_reopen_legacy_without_snapshot(store, answered):
+    root = store.create(para_id="p1", text="有旧回复")
+    store.reply(root["id"], "replied", "旧回复")
+    child = store.followup(root["id"], "最新追问")
+    if answered:
+        store.reply(child["id"], "replied", "新回复")
+    ai = store.create(para_id="p2", author="AI", text="等用户确认")
+    with store.transaction() as conn:
+        conn.execute("UPDATE annotations SET status='closed'")  # 旧版本没有保存完结前的状态
+    store.accept(root["id"])  # 重试不能把 closed 保存成原状态
+    result = store.reopen(root["id"])
+    assert [n["status"] for n in result] == ["replied" if answered else "open"] * 2
+    assert result[0]["reply"] == "旧回复"
+    assert store.reopen(ai["id"])[0]["awaiting_human"] is True
+
+
+def test_reopen_api_superseded_and_submitted(demo_cfg, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from marglot.server import create_app
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    store = app.state.registry.store("demo")
+    root = store.create(para_id="intro-01", text="第一问")
+    store.reply(root["id"], "replied", "第一答")
+    store.submit_round()
+    store.accept(root["id"])
+    decision = {"para_id": "p2", "kind": "decision", "meta": {"decision_id": "d"}}
+    old = store.create(**decision, text="方案甲")
+    store.reply(old["id"], "replied", "批准")
+    store.accept(old["id"])
+    new = store.create(**decision, text="方案乙")
+    h = {"X-Paper-Review": "1"}
+    url = "/api/papers/demo/annotations"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        restore = f"{url}/{root['id']}/reopen"
+        assert client.post(restore).status_code == 403
+        assert client.post(restore, headers=h).json()["thread"][0]["status"] == "replied"
+        assert client.patch(f"{url}/{root['id']}", headers=h, json={"text": "改写"}).status_code == 409
+        assert client.post(f"{url}/{old['id']}/reopen", headers=h).status_code == 409
+        assert store.get(old["id"])["status"] == "closed"
+        assert store.get(old["id"])["meta"]["superseded_by"] == new["id"]
+        assert store.get(new["id"]) == new
+        assert client.post(f"{url}/999/reopen", headers=h).status_code == 404
+
+
+def test_reopen_rolls_back_with_snapshot_on_write_failure(store):
+    root = store.create(para_id="p1", text="根")
+    first = store.followup(root["id"], "历史追问")
+    store.reply(first["id"], "replied", "答复")
+    store.accept(root["id"])
+    store.followup(root["id"], "新追问")
+    closed = store.accept(root["id"])
+    with store.transaction() as conn:
+        conn.execute("""
+            CREATE TRIGGER abort_child BEFORE UPDATE OF status ON annotations
+            WHEN OLD.parent_id IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, '模拟写入中断'); END
+        """)
+    with pytest.raises(sqlite3.IntegrityError, match="模拟写入中断"):
+        store.reopen(root["id"])
+    assert store.thread(root["id"]) == closed
+    with store.transaction() as conn:
+        conn.execute("DROP TRIGGER abort_child")
+    assert [n["status"] for n in store.reopen(root["id"])] == ["open", "closed", "open"]

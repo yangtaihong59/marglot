@@ -137,11 +137,19 @@
     }
     async function toggleNoteDiff(art, note) {
       let box = art.querySelector('.note-diff');
-      if (box) { box.hidden = !box.hidden; return; }
+      const body = art.querySelector('.note-body');
+      if (box) {
+        box.hidden = !box.hidden;
+        body.scrollTop = box.hidden ? 0 : body.scrollHeight;
+        win.part('rail')?.syncFrame(art);
+        return;
+      }
       box = document.createElement('div');
       box.className = 'note-diff';
       box.textContent = '载入中…';
-      art.appendChild(box);
+      body.appendChild(box);
+      win.part('rail')?.syncFrame(art);
+      body.scrollTop = body.scrollHeight;
       const base = noteBase(note);
       try {
         const d = await paraDiff(note.para_id, base);

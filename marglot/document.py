@@ -590,6 +590,7 @@ class PaperState:
         self.doc_id = doc_id
         self.ext: dict = {}  # 插件跨构建保留的文档级状态（按插件名分键，如图片登记表）
         self.cache: dict[tuple, Built] = {}
+        self._anchors = None
         self.lock = threading.Lock()
         self.last: dict = {}
 
@@ -602,6 +603,36 @@ class PaperState:
             return self.doc
         except KeyError:
             return None
+
+    def link_anchors(self) -> tuple[dict[str, str], dict[str, set[str]]]:
+        """从当前稿件读取段号和跨语言标签。仅缓存索引，不加载或写入对比基准。"""
+        with self.lock:
+            doc = self.doc
+            if self._anchors:
+                sig, deps, index = self._anchors
+                if sig == file_signature(self.paper, doc, deps):
+                    return index
+            pipe = Pipeline(self.paper, self.repo, doc, False, None, None, self.plugins)
+            _, rendered = pipe.render_current()
+            ids, labels = {}, {}
+            import html
+            import re
+            self.link_previews = {}
+            for lang, data in rendered.items():
+                for key, item in zip(item_keys(data.items), data.items):
+                    ids[key] = item.id or key
+                    preview = item.title or item.text or html.unescape(re.sub(r"<[^>]*>", "", item.html))
+                    for anchor in (item.id or key, *item.labels, item.anchor):
+                        if anchor:
+                            self.link_previews[lang, anchor] = " ".join(preview.split())[:320]
+                    if item.id:
+                        ids[item.id] = item.id
+                    for label in (*item.labels, item.anchor):
+                        if label:
+                            labels.setdefault(label, set()).add(lang)
+            index = ids, labels
+            self._anchors = (file_signature(self.paper, doc, pipe.deps), pipe.deps, index)
+            return index
 
     def get(self, base_ref: str | None = None, include_supp: bool = False, force: bool = False) -> Built:
         with self.lock:
@@ -629,6 +660,23 @@ class PaperState:
 
     def signature(self, key: tuple, doc: DocConfig | None, deps: list | None = None) -> str:
         return signature(self.paper, self.repo, f"{key}", self.state_dir, doc, self.plugins, self.ext, deps)
+
+    def content_signature(self) -> str:
+        """当前工作副本的只读内容指纹，不进行 Git 历史比较。
+
+        覆盖本地源依赖、工作区、配置和构建产物变化，且不依赖已渲染缓存。
+        """
+        # 包含任意深度的本地源依赖；不依赖进程内解析缓存，重启前后保持一致。
+        # 只读 stat，不扫描 PDF 文字层或 Git 历史。
+        deps = []
+        for root, dirs, names in os.walk(self.paper.dir):
+            dirs[:] = [name for name in dirs if not name.startswith(".")
+                       and name not in ("node_modules", "__pycache__")]
+            for name in names:
+                if name.endswith((".tex", ".bib", ".cls", ".sty", ".cfg")):
+                    deps.append(str(Path(root) / name))
+        parts = [file_signature(self.paper, self._doc_or_none(), deps), self.plugins.signature]
+        return hashlib.sha1(repr(parts).encode()).hexdigest()
 
     def current_signature(self, base_ref: str | None = None, include_supp: bool = False) -> str:
         commit = gitinfo.resolve(self.repo, base_ref) if base_ref else None

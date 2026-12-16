@@ -423,13 +423,92 @@ body.wm-touch .doc-foot { display: none; }
 /* 段下批注卡与段落共用内容边界（外扩 --bleed） */
 .doc-root { --bleed: 12px; }
 
-/* ============================================================ 阅读窗口：批注旁注（doc-rail.js）
-   正文让出右侧 --rail-gap + --rail-w，批注区挪到段落右侧，卡片按 --rail-y 纵向定位；连线层在卡片之下。 */
+/* 阅读窗口的连续旁注列。每段只提供水平定位，纵向由 doc-rail.js 在全文范围排布。 */
 .doc-root { --rail-w: 300px; --rail-gap: 36px; }
-.doc-root.notes-side { padding-right: calc(var(--rail-w) + var(--rail-gap) + clamp(12px, 4cqw, 32px)); }
-.doc-root.notes-side > .row > .notes { position: absolute; top: 0; left: calc(100% + var(--rail-gap)); width: var(--rail-w); margin: 0; display: block; }
-.doc-root.notes-side > .row > .notes > * { position: absolute; top: 0; left: 0; right: 0; z-index: 1; margin: 0; transform: translateY(var(--rail-y, 0)); }
+.doc-root.notes-side {
+  padding-right: calc(var(--rail-w) + var(--rail-gap) + clamp(12px, 4cqw, 32px));
+  padding-top: calc(var(--s-3) + var(--rail-before, 0px));
+  padding-bottom: max(50vh, var(--rail-after, 0px));
+  overflow-anchor: none;
+}
+.doc-root.notes-side > .row > .notes {
+  position: absolute;
+  top: var(--rail-top, 0);
+  left: calc(100% + var(--rail-gap) - 3px);
+  width: calc(var(--rail-w) + 12px);
+  margin: 0;
+  padding: 4px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  z-index: 1;
+}
+.doc-root.notes-side > .row > .notes:empty { display: none; }
+.doc-root.notes-side > .row > .notes > * { margin: var(--rail-gap-before, 0px) 0 0; flex: none; }
 .doc-root.notes-side > .row > .notes > .note { padding-inline: 14px; }
+/* 共用外框只按阅读窗口限高，头尾保留自然高度，中间的正文和输入区按可用空间收缩。 */
+.notes-side > .row > .notes > .note-frame {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--rail-frame-max);
+  padding-block: 8px;
+  gap: 0;
+  scroll-margin-block: 4px;
+}
+.notes-side .note-frame > :is(.note-meta, .ed-head, .note-actions),
+.notes-side .note-frame .composer-bar { flex: none; }
+.notes-side .note-frame > .note-body { overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere; }
+.notes-side .note-frame .note-diff, .notes-side .note-frame .ed-quote { max-height: none; overflow: visible; }
+.notes-side .note-frame:has(.composer) {
+  padding-inline: 10px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--sep-strong);
+}
+.notes-side .note-frame:has(.composer:focus-within) { box-shadow: 0 0 0 2px var(--accent); }
+.notes-side .note-frame .ed-head { display: block; font: 600 var(--t-12)/1.5 var(--ui); }
+.notes-side .note-frame .ed-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.notes-side .note-frame .ed-sub { margin-left: var(--s-2); color: var(--muted); }
+.notes-side .note-frame:has(.composer) > .note-body {
+  min-height: 32px;
+  max-height: calc(var(--rail-frame-max) / 3);
+  border-bottom: 1px solid var(--sep);
+  background: var(--fill-1);
+  border-radius: var(--r-xs);
+}
+/* 追问时即使输入区长到上限，仍留两行历史和 1px 分隔线。 */
+.notes-side .note-frame:has(.composer) > .note-body:has(.note-text) {
+  flex-basis: 67px;
+  min-height: 45px;
+}
+.notes-side .note-frame:has(.composer) .note-text,
+.notes-side .note-frame:has(.composer) .note-reply,
+.notes-side .note-frame:has(.composer) blockquote {
+  margin-block: 0;
+  padding-block: 0;
+  line-height: 22px;
+}
+.notes-side .note-frame:has(.composer) > .note-actions { display: none; }
+.notes-side .note-frame .followup-form { display: flex; flex-direction: column; min-height: 0; margin: 0; }
+.notes-side .note-frame .composer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.notes-side .note-frame .composer textarea {
+  min-height: 3lh;
+  padding: 4px 0;
+  border-radius: 0;
+  line-height: 1.3;
+}
+.notes-side .note-frame .composer-bar { padding: 4px 0 0; }
+.notes-side .note-body > blockquote { margin-top: 4px; }
+.notes-side .note-body > .note-reply { padding-block: 5px; margin-top: 5px; }
+.notes-side .note-reply.clamp > .reply-preview { -webkit-line-clamp: 2; }
 .rail-lines { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 0; }
 .rail-lines path { fill: none; stroke: color-mix(in srgb, var(--text) 24%, transparent); stroke-width: 1; }
 .rail-lines path.strong { stroke: var(--accent); stroke-width: 1.5; }
@@ -580,6 +659,9 @@ body.wm-touch .nl-toggle { height: 44px; }
 .nl-doc h4 { margin: var(--s-4) 0 var(--s-1); }
 .nl-item { display: grid; gap: 2px; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-md); background: none; color: var(--text);
   text-align: left; font: var(--t-13)/1.45 var(--ui); cursor: pointer; }
+.nl-row { display: flex; flex-wrap: wrap; align-items: center; }
+.nl-row .nl-item { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.nl-reopen { margin: 0 var(--s-3) var(--s-1) auto; }
 .nl-item:hover { background: var(--fill-2); }
 .nl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--t-12); }
 .nl-para { overflow-wrap: anywhere; font-family: var(--mono); color: var(--text-2); }

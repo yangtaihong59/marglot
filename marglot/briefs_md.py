@@ -4,7 +4,7 @@
 
 安全边界：
 - MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])，原始 HTML 按文本转义；
-- 链接仅允许 http(s) 与站内 marglot: 格式（paper/note/round/brief），拒绝 javascript:/data:/任意相对路径等；
+- 链接仅允许 http(s) 与站内 marglot: 格式（由启用的插件目录解析），拒绝 javascript:/data:/任意相对路径等；
 - 图片仅允许简报库 assets/ 位图并改写为 api/briefs/assets/<name>，外部或非法图片不显示。
 
 段落编号按“类型前缀（h/p/l/t/c/f/q）+ 归一化内容 SHA-256 前 8 位”生成，重复块追加 -2/-3。
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 from collections import Counter
 from typing import Callable
@@ -21,8 +22,8 @@ from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
 
-from .briefs import ALLOWED_IMAGE_EXTS, ASSET_NAME_RE, BRIEF_ID_RE, BRIEFS_PAPER_ID, brief_signature
-from .store import DOC_RE
+from .briefs import ALLOWED_IMAGE_EXTS, ASSET_NAME_RE, BRIEFS_PAPER_ID, brief_signature
+from .links import LinkCatalog
 
 _HEADING_LEVELS = {"h1": "section", "h2": "section", "h3": "subsection"}
 _BLOCK_META = {
@@ -31,55 +32,14 @@ _BLOCK_META = {
     "fence": ("code", "c"), "code_block": ("code", "c"),
 }
 _ASSET_PREFIXES = ("./assets/", "assets/", "/api/briefs/assets/", "api/briefs/assets/")
-_PAPER_SEG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,119}")
-_PARA_FRAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,119}")
 
 
 def parse_marglot_link(raw: str) -> dict | None:
-    """解析站内 marglot: 链接，仅放行 paper / note / round / brief 四种格式。
-
-    支持格式：
-    - marglot:paper/<paper>[/<doc>][#<para>]
-    - marglot:note/<paper>/<note_id>
-    - marglot:round/<paper>/<round>
-    - marglot:brief/<brief_id>[#<para>]
-    """
-    url = raw.strip()
-    if not url or any(ord(c) < 32 for c in url) or "\\" in url:
+    """兼容旧的无宿主短链接解析接口。"""
+    try:
+        return LinkCatalog().parse(raw.strip()) if raw.strip().lower().startswith("marglot:") else None
+    except ValueError:
         return None
-    parsed = urlsplit(url)
-    if parsed.scheme.lower() != "marglot" or parsed.netloc or parsed.query:
-        return None
-    parts = parsed.path.split("/")
-    if not parts or any(not seg or ".." in seg for seg in parts):
-        return None
-    frag = parsed.fragment or None
-    if frag is not None and not _PARA_FRAG_RE.fullmatch(frag):
-        return None
-
-    kind = parts[0]
-    if kind == "paper" and len(parts) in (2, 3):
-        paper = parts[1]
-        doc = parts[2] if len(parts) == 3 else "main"
-        if not _PAPER_SEG_RE.fullmatch(paper) or not DOC_RE.fullmatch(doc):
-            return None
-        return {"kind": "paper", "paper": paper, "doc": doc, "para": frag}
-    if kind == "note" and len(parts) == 3 and frag is None:
-        paper, nid = parts[1], parts[2]
-        if not _PAPER_SEG_RE.fullmatch(paper) or not nid.isdigit() or int(nid) <= 0:
-            return None
-        return {"kind": "note", "paper": paper, "note": int(nid)}
-    if kind == "round" and len(parts) == 3 and frag is None:
-        paper, rnd = parts[1], parts[2]
-        if not _PAPER_SEG_RE.fullmatch(paper) or not rnd.isdigit() or int(rnd) <= 0:
-            return None
-        return {"kind": "round", "paper": paper, "round": int(rnd)}
-    if kind == "brief" and len(parts) == 2:
-        bid = parts[1]
-        if not BRIEF_ID_RE.fullmatch(bid):
-            return None
-        return {"kind": "brief", "brief": bid, "para": frag}
-    return None
 
 
 def format_marglot_link(*, paper: str | None = None, doc: str = "main", para: str | None = None,
@@ -87,30 +47,30 @@ def format_marglot_link(*, paper: str | None = None, doc: str = "main", para: st
                         brief: str | None = None) -> str:
     """按统一站内格式构造 marglot: URL。"""
     if brief is not None:
-        return f"marglot:brief/{brief}#{para}" if para else f"marglot:brief/{brief}"
-    if not paper:
+        link = dict(kind="brief", brief=brief, para=para)
+    elif not paper:
         raise ValueError("缺少 paper 参数")
-    if note is not None:
-        return f"marglot:note/{paper}/{note}"
-    if round_num is not None:
-        return f"marglot:round/{paper}/{round_num}"
-    base = f"marglot:paper/{paper}/{doc or 'main'}"
-    return f"{base}#{para}" if para else base
+    elif note is not None:
+        link = dict(kind="note", paper=paper, note=note)
+    elif round_num is not None:
+        link = dict(kind="round", paper=paper, round=round_num)
+    else:
+        link = dict(kind="paper", paper=paper, doc=doc or "main", para=para)
+    return LinkCatalog().format(link)[0]
 
 
-def _safe_link_url(raw: str) -> tuple[str | None, dict | str | None]:
-    """校验链接：仅允许 http(s) 与合法 marglot: 站内格式，返回 (kind, payload)。"""
-    url = raw.strip()
+def _link_kind(url: str) -> str | None:
     if not url or any(ord(c) < 32 for c in url) or url.startswith("//") or "\\" in url:
-        return None, None
-    parsed = urlsplit(url)
-    scheme = parsed.scheme.lower()
-    if scheme in ("http", "https") and parsed.netloc:
-        return "external", url
-    if scheme == "marglot":
-        link = parse_marglot_link(url)
-        return ("marglot", link) if link else (None, None)
-    return None, None
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return "external"
+    if parsed.scheme == "marglot" or url.startswith(("?to=", "?paper=")):
+        return "marglot"
+    return None
 
 
 def _marglot_link_title(info: dict) -> str:
@@ -156,12 +116,20 @@ def _build_md() -> MarkdownIt:
     md = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
     # markdown-it 对链接与图片共用 validateLink：放行合法链接与 assets/ 图片候选，
     # 随后在 render_link_open 中剥离非合法链接的 <a>，在 render_image 中丢弃非法图片。
-    md.validateLink = lambda url: _safe_link_url(url)[0] is not None or _is_asset_candidate(url)
+    md.validateLink = lambda url: _link_kind(url) is not None or _is_asset_candidate(url)
 
     def render_link_open(tokens, idx, options, env) -> str:
         tok = tokens[idx]
         stack = env.setdefault("_link_strip", []) if isinstance(env, dict) else None
-        kind, payload = _safe_link_url(tok.attrGet("href") or "")
+        raw = tok.attrGet("href") or ""
+        kind = _link_kind(raw)
+        resolver = env.get("resolver")
+        resolved = resolver(raw) if kind and resolver else None
+        if resolved is not None:
+            kind = "marglot"
+        fallback = parse_marglot_link(raw) if kind == "marglot" and resolved is None else None
+        if kind == "marglot" and not resolved and not fallback:
+            kind = None
         if kind is None:
             if stack is not None:
                 stack.append(True)
@@ -172,11 +140,11 @@ def _build_md() -> MarkdownIt:
             tok.attrSet("target", "_blank")
             tok.attrSet("rel", "noopener noreferrer")
             return md.renderer.renderToken(tokens, idx, options, env)
-        if kind == "marglot" and isinstance(payload, dict):
-            resolver = env.get("resolver") if isinstance(env, dict) else None
-            resolved = resolver(payload) if callable(resolver) else {"ok": True, **payload}
+        if kind == "marglot":
+            resolved = resolved or {"ok": True, "link": fallback}
+            payload = resolved.get("link") or {}
             tok.attrJoin("class", "brief-link")
-            tok.attrSet("data-marglot-kind", payload["kind"])
+            tok.attrSet("data-marglot-kind", payload.get("kind", "unknown"))
             if not resolved.get("ok"):
                 reason = str(resolved.get("reason") or "链接目标不存在")
                 # 失效链接移除 href（HTML 占位链接），不可跳转但保留样式与提示
@@ -186,11 +154,14 @@ def _build_md() -> MarkdownIt:
                 tok.attrSet("data-broken-reason", reason)
                 tok.attrSet("title", f"链接失效：{reason}")
                 return md.renderer.renderToken(tokens, idx, options, env)
-            merged = {**payload, **{k: v for k, v in resolved.items() if k != "ok" and v is not None}}
+            merged = payload
+            if resolved.get("web"):
+                tok.attrSet("href", resolved["web"])
+                tok.attrSet("data-short", resolved["short"])
             for field in ("paper", "doc", "para", "note", "round", "brief"):
                 if merged.get(field) is not None:
                     tok.attrSet(f"data-{field}", str(merged[field]))
-            tok.attrSet("title", _marglot_link_title(merged))
+            tok.attrSet("title", _marglot_link_title(merged) or "打开" + resolved.get("title", merged["kind"]))
             return md.renderer.renderToken(tokens, idx, options, env)
         return md.renderer.renderToken(tokens, idx, options, env)
 
@@ -202,6 +173,8 @@ def _build_md() -> MarkdownIt:
 
     def render_image(tokens, idx, options, env) -> str:
         tok = tokens[idx]
+        if env.get("field"):
+            return html.escape(tok.content)
         name = _safe_asset_name(tok.attrGet("src") or "")
         if not name:
             return ""
@@ -250,7 +223,7 @@ def _iter_top_blocks(tokens):
 
 
 def parse_markdown_rows(detail: str, filename: str = "brief.json", *,
-                        resolver: Callable[[dict], dict] | None = None) -> list[dict]:
+                        resolver: Callable[[str], dict | None] | None = None) -> list[dict]:
     """将 Markdown 文本按顶层块解析为 Marglot 阅读窗口行数组，并分配稳定内容哈希编号。"""
     if not detail or not detail.strip():
         return []
@@ -309,17 +282,96 @@ def parse_markdown_rows(detail: str, filename: str = "brief.json", *,
     return rows
 
 
+_BRIEF_FIELD_LABELS = (
+    ("summary", "现状"),
+    ("next", "下一步"),
+    ("eta", "预计"),
+    ("paths", "路径"),
+)
+
+
+def decision_sha(decision: dict) -> str:
+    """决策题目与选项的确定性摘要（用于判断会话是否修改了题目或选项）。"""
+    payload = {
+        "question": decision.get("question") or "",
+        "type": decision.get("type") or "single",
+        "options": decision.get("options") or [],
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def render_field(text: str, resolver=None) -> str:
+    """含链接时渲染行内 Markdown。无链接的旧字段保留原样。"""
+    if "](" not in text:
+        return html.escape(text)
+    return _MD.renderInline(text, {"resolver": resolver, "field": True})
+
+
+def render_field_rows(brief: dict, filename: str = "brief.json", *, resolver=None) -> list[dict]:
+    """将 summary / next / eta / paths 生成为可批注的字段行（位于正文之前）。"""
+    rows: list[dict] = []
+    for key, label in _BRIEF_FIELD_LABELS:
+        if key == "paths":
+            vals = brief.get("paths")
+            if not isinstance(vals, list) or not vals:
+                continue
+            canonical = "\n".join(vals)
+            body_html = '<div class="bf-paths">' + "".join(f"<code>{html.escape(p)}</code>" for p in vals) + "</div>"
+        else:
+            val = brief.get(key)
+            if not isinstance(val, str) or not val.strip():
+                continue
+            canonical = val
+            body_html = f"<p>{render_field(val, resolver)}</p>"
+        pid = f"field-{key}"
+        sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+        zh = {"html": body_html, "file": filename, "line": 0, "sha": sha, "labels": [], "visible": True}
+        rows.append({
+            "key": f"b:{pid}", "id": pid, "type": "block", "kind": "field",
+            "field": key, "field_label": label, "zh": zh, "en": None, "changed": {},
+        })
+    return rows
+
+
+def render_decision_rows(brief: dict, filename: str = "brief.json") -> list[dict]:
+    """将 decisions 生成为决策卡行（位于字段行之后、正文之前）。"""
+    rows: list[dict] = []
+    for dec in brief.get("decisions") or []:
+        if not isinstance(dec, dict) or not dec.get("id"):
+            continue
+        pid = f"dec-{dec['id']}"
+        sha = decision_sha(dec)
+        zh = {"html": "", "file": filename, "line": 0, "sha": sha, "labels": [], "visible": True}
+        rows.append({
+            "key": f"b:{pid}", "id": pid, "type": "block", "kind": "decision",
+            "decision": dec, "zh": zh, "en": None, "changed": {},
+        })
+    return rows
+
+
+def render_brief_rows(brief: dict, *, filename: str | None = None,
+                      resolver: Callable[[str], dict | None] | None = None) -> list[dict]:
+    """按固定顺序生成简报全部阅读行：字段行 → 决策卡 → detail Markdown 行。"""
+    fname = filename or f"{brief['id']}.json"
+    return [
+        *render_field_rows(brief, fname, resolver=resolver),
+        *render_decision_rows(brief, fname),
+        *parse_markdown_rows(brief.get("detail") or "", filename=fname, resolver=resolver),
+    ]
+
+
 def render_brief_document(brief: dict, current_round: dict, *,
-                          resolver: Callable[[dict], dict] | None = None) -> dict:
+                          resolver: Callable[[str], dict | None] | None = None) -> dict:
     """组装与阅读窗口兼容的 /document 响应。"""
     bid = brief["id"]
-    rows = parse_markdown_rows(brief.get("detail") or "", filename=f"{bid}.json", resolver=resolver)
+    rows = render_brief_rows(brief, filename=f"{bid}.json", resolver=resolver)
     outline = [
         {"key": r["key"], "id": r["id"], "level": r["level"], "title": r["zh"]["text"], "number": "", "pair": None}
         for r in rows if r["type"] == "heading"
     ]
     meta = {k: brief[k] for k in ("id", "session", "area", "title", "state", "summary", "next", "eta",
-                                  "paths", "updated", "order", "version", "source") if k in brief}
+                                  "paths", "decisions", "updated", "order", "version", "source") if k in brief}
     return {
         "paper": {"id": BRIEFS_PAPER_ID, "dir": BRIEFS_PAPER_ID, "name": "简报"},
         "document": {"id": bid, "name": brief.get("title") or bid, "kind": "brief", "kind_name": "简报",

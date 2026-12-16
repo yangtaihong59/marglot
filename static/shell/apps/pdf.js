@@ -62,6 +62,61 @@
     create: (host) => pdfWindow(host),
   });
 
+  // 复用相同的阅读器，文献拥有独立窗口、页码和历史，不参与稿件定位。
+  window.Tiling.app('ref-pdf', {
+    label: '文献', plugin: 'pdf-view', internal: true, launchItems: () => [],
+    create: (host) => pdfWindow(host, true),
+  });
+
+  const resolveReference = (env, pid, bib) =>
+    env.api(`papers/${encodeURIComponent(pid)}/pdf/reference?` + new URLSearchParams({ bib }));
+  let requested = 0;
+  async function openReference(win, bib, row, context = {}) {
+    const { env, pid } = win;
+    const request = ++requested;
+    // 解析 PDF 期间用户可能已改点证据、交叉引用或其他窗口。后续操作优先。
+    const supersede = (ev) => {
+      if (ev.type === 'keydown' && !['Enter', ' ', 'Escape'].includes(ev.key)) return;
+      if (ev.type === 'click' && ev.detail > 1) return;
+      if (request === requested) requested++;
+    };
+    document.addEventListener('click', supersede, true);
+    document.addEventListener('keydown', supersede, true);
+    let item, failure;
+    try {
+      item = await resolveReference(env, pid, bib);
+    } catch (err) {
+      failure = err;
+    } finally {
+      document.removeEventListener('click', supersede, true);
+      document.removeEventListener('keydown', supersede, true);
+    }
+    // 缺文件和请求失败共用时序检查。只有证据入口提供详情回退，普通引用仍仅提示。
+    if (request !== requested || !env.isVisible(win.id) || !win.root.isConnected || (row && !win.root.contains(row))) return false;
+    env.tooltip.hide();
+    if (!item?.version) {
+      env.toast(failure ? `无法打开文献：${failure.message || failure}` : `${bib} 暂无本地 PDF`, !!failure);
+      context.unavailable?.();
+      return false;
+    }
+    win.keepPosition(row);
+    return env.showApp('ref-pdf', { pid, doc: win.doc }, { ...item, doc: win.doc, para: row?.dataset.pid, claim: context.claim, destination: context.destination }, win.id, { dir: 'h', keepFocus: true });
+  }
+
+  if (window.Tiling.env.plugins.has('pdf-view')) {
+    window.Tiling.registerLink('pdf', async ({ env, link, from }) => {
+      const id = env.ui.split({ app: 'pdf', state: { lang: link.lang, doc: link.doc }, from });
+      if (!id || !await env.instance(id).open({ destination: link })) return false;
+      return id;
+    });
+    window.Tiling.registerLink('ref', ({ env, link }) => {
+      if (env.showDoc(link.paper, link.doc) === false) return false;
+      const doc = env.focusedDoc();
+      if (!doc || doc.inst.info().pid !== link.paper || doc.inst.info().doc !== link.doc) return false;
+      return openReference(doc.inst.win, link.bib, null, { claim: link.claim, destination: link });
+    });
+  }
+
   // ---------------------------------------------------------------- 阅读窗口一侧：⌘ / Ctrl + 单击按句定位、f 键
   window.Tiling.docExt('pdf-view', {
     attach(win) {
@@ -70,7 +125,7 @@
       const locate = (target) => env.showApp('pdf', {}, { ...target, doc: win.doc }, win.id);
       // 捕获阶段处理：按句定位的单击不再交给批注、引用等其他点击处理；链接照常（⌘ / Ctrl + 单击链接是新标签页打开）。
       win.root.addEventListener('click', (ev) => {
-        if (!jumpClick(ev) || ev.target.closest('a')) return;
+        if (!jumpClick(ev) || ev.target.closest('a') || win.referenceAt(ev.target)) return;
         const cell = ev.target.closest('.cell[data-lang], .heading-cells > [data-lang]');
         const row = cell && cell.closest('.doc-root > .row');
         if (!row) return;
@@ -81,18 +136,18 @@
         flashDoc(win.root, row, pairMarks(row, cell.dataset.lang, s));
         locate({ para: row.dataset.pid, lang: cell.dataset.lang, text: s ? s.text : '' });
       }, true);
-      return { keys: { KeyF: () => env.showApp('pdf', {}, undefined, win.id) }, provides: { pdfLocate: locate } };
+      return { keys: { KeyF: () => env.showApp('pdf', {}, undefined, win.id) }, provides: { pdfLocate: locate, openReference: (key, row, opts) => openReference(win, key, row, opts) } };
     },
   });
 
   // ---------------------------------------------------------------- PDF 窗口
-  function pdfWindow(host) {
+  function pdfWindow(host, reference = false) {
     const { env } = host;
     const esc = env.esc;
     const prefs = env.prefs;
     const P = {
       pid: null, files: [], lang: host.state.lang || prefs.get('pdfLang', null), doc: host.state.doc || null,
-      zoom: host.state.zoom || prefs.get('pdfZoom', 'page-width'), page: host.state.page || 0, sync: prefs.get('pdfSync', true) !== false,
+      zoom: host.state.zoom || prefs.get('pdfZoom', 'page-width'), page: host.state.page || 0, sync: !reference && prefs.get('pdfSync', true) !== false,
       shown: '', map: null, mapKey: '', mid: Infinity, drive: { follower: '', target: 0, until: 0 }, outlineItems: [],
     };
     let buildTimer = 0;
@@ -114,8 +169,35 @@
     const $ = (sel) => host.tools.querySelector(sel) || host.body.querySelector(sel);
     const scroll = $('.pdf-scroll');
 
-    const current = () => P.files.find((f) => f.lang === P.lang && f.doc === P.doc) || null;
-    const rawUrl = (f) => `api/papers/${encodeURIComponent(P.pid)}/pdf/${f.lang}.pdf?` + new URLSearchParams({ doc: f.doc, v: f.version });
+    let reader;
+    reader = env.attachReader(reference ? ['pdf', 'reference'] : 'pdf', {
+      reference,
+      host, env, root: $('.pdf-app'), scroll, text: window.PdfText(scroll),
+      goToPage: (page) => {
+        if (V?.pdf && page >= 1 && page <= V.pdf.numPages) V.viewer.currentPageNumber = page;
+      },
+      // 只对本窗口内已挂载的阅读扩展开放服务。
+      part: (name) => reader?.part(name) || null,
+    });
+    const previous = [];
+    if (reference) {
+      $('.pdf-app').classList.add('pdf-reference');
+      $('.pdf-sync').hidden = true;
+      $('.pdf-file select').hidden = true;
+      $('.pdf-file').classList.remove('picker');
+      host.tools.insertAdjacentHTML('afterbegin', btn('pdf-back', '←', '返回上一篇文献'));
+      $('.pdf-back').disabled = true;
+      $('.pdf-back').onclick = () => {
+        const last = previous.at(-1);
+        if (last && showReference(last.file, last.page, false) !== false) previous.pop();
+        $('.pdf-back').disabled = !previous.length;
+      };
+    }
+    let referenceFile = null;
+    const current = () => referenceFile || P.files.find((f) => f.lang === P.lang && f.doc === P.doc) || null;
+    const rawUrl = (f) => f.bib
+      ? `api/papers/${encodeURIComponent(P.pid)}/pdf/reference/file?` + new URLSearchParams({ bib: f.bib, v: f.version })
+      : `api/papers/${encodeURIComponent(P.pid)}/pdf/${f.lang}.pdf?` + new URLSearchParams({ doc: f.doc, v: f.version });
     // 同步对象：本工作区的焦点阅读窗口（同一论文、已载入）。
     function followed() {
       const f = env.focusedDoc();
@@ -134,7 +216,7 @@
     // ---------------------------------------------------------------- 标题栏：文档、页码、缩放、同步
     // 文档下拉：中 / 英 × 已登记文档，只列构建出 PDF 的组合；只有一种语言时不写语言。
     const fileName = (f, multiLang) => multiLang ? `${f.doc_name}（${LANG_NAME[f.lang] || f.lang}）` : f.doc_name;
-    const fileInfo = (f) => `${f.file} · ${f.pages == null ? '页数未知' : `${f.pages} 页`} · 构建于 ${env.fmtTime(f.mtime)}` +
+    const fileInfo = (f) => f.bib || `${f.file} · ${f.pages == null ? '页数未知' : `${f.pages} 页`} · 构建于 ${env.fmtTime(f.mtime)}` +
       (f.synctex ? '' : ' · 无 SyncTeX');
     function fillFilePicker() {
       const multiLang = new Set(P.files.map((f) => f.lang)).size > 1;
@@ -148,6 +230,7 @@
       picker.title = f ? fileInfo(f) : '';
     }
     $('.pdf-file select').addEventListener('change', (ev) => {
+      if (reader.call('beforeOpen').includes(false)) { fillFilePicker(); return; }
       [P.lang, P.doc] = ev.target.value.split('|');
       prefs.set('pdfLang', P.lang);
       host.save();
@@ -288,11 +371,17 @@
         if (!b.offsetWidth) items.push({ label, disabled: b.disabled, run: () => b.click() });
       }
       collapsed('.pdf-outline-btn', '目录（PDF 书签）');
-      if (f && !$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select'), refresh: true });
+      if (!reference && f && !$('.pdf-file').offsetWidth) items.push({ label: '选择 PDF', select: $('.pdf-file select'), refresh: true });
       if (!zoomSel.offsetWidth) items.push({ label: '缩放', select: zoomSel });
       collapsed('.pdf-find-btn', '查找 PDF');
       const sync = $('.pdf-sync');
-      if (!sync.offsetWidth) items.push({ label: sync.disabled ? sync.title : '同步滚动', checked: P.sync, disabled: sync.disabled, run: () => sync.click() });
+      if (!reference && !sync.offsetWidth) items.push({ label: sync.disabled ? sync.title : '同步滚动', checked: P.sync, disabled: sync.disabled, run: () => sync.click() });
+      if (f?.bib) items.push(...env.linkMenu({ kind: 'ref', paper: P.pid, doc: f.doc || host.state.doc || 'main', bib: f.bib }, f.bib));
+      const page = V?.viewer?.currentPageNumber;
+      if (page && f) {
+        const link = reader.part('pdfLink')?.({ page });
+        if (link) items.push(...env.linkMenu(link, 'PDF 第 ' + page + ' 页', '当前页'));
+      }
       if (f) collapsed('.pdf-dl', '下载 PDF');
       items.push({ label: '重新读取 PDF', run: refresh });
       if (f) items.push({ label: '在新标签页打开原 PDF', href: rawUrl(f) });
@@ -309,7 +398,7 @@
     scroll.addEventListener('scroll', onPdfScroll, { passive: true });
     // 按句定位：⌘ / Ctrl（或 ⌥ / Alt）+ 单击；PDF 里的链接照常。触屏上长按（手指不动 HOLD_MS），长按的系统菜单与选字让给它。
     scroll.addEventListener('click', (ev) => {
-      if (!jumpClick(ev) || ev.target.closest('.annotationLayer a')) return;
+      if (reference || !jumpClick(ev) || ev.target.closest('.annotationLayer a')) return;
       ev.preventDefault();
       locateFromPdf(ev.target, ev.clientX, ev.clientY);
     });
@@ -320,6 +409,12 @@
       cancelHold();
       if (ev.pointerType !== 'touch' || !ev.isPrimary) return;
       const { target, clientX: x, clientY: y } = ev;
+      if (reader.part('selectPdfText')?.()) {
+        const span = target.closest('.textLayer span');
+        if (span && getSelection().isCollapsed) hold = { x, y, span, start: ev.timeStamp };
+        return;
+      }
+      if (reference) return;
       hold = { x, y, timer: setTimeout(() => { hold = null; heldAt = Date.now(); swallowClick(); locateFromPdf(target, x, y); }, HOLD_MS) };
     });
     // 长按松手时浏览器可能补发一次单击；手机上那时 PDF 面板已收起，这一下会点到露出来的文档（批注、证据徽标）：
@@ -330,9 +425,21 @@
       window.addEventListener('pointerdown', () => window.removeEventListener('click', swallow, true), { capture: true, once: true });
     }
     scroll.addEventListener('pointermove', (ev) => { if (hold && Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y) > 10) cancelHold(); });
-    scroll.addEventListener('pointerup', cancelHold);
+    scroll.addEventListener('pointerup', (ev) => {
+      // 部分浏览器长按仅放置光标。只在用户明确选字且没有原生选区时，补选触点下的文字片段。
+      const h = hold;
+      cancelHold();
+      if (h?.span && ev.timeStamp - h.start >= HOLD_MS && scroll.contains(h.span) &&
+          reader.part('selectPdfText')?.() && getSelection().isCollapsed) {
+        // 兼容鼠标事件可能把选区再次折叠。只阻止这次补选之后的模拟点击。
+        scroll.addEventListener('touchend', (end) => {
+          if (end.cancelable) end.preventDefault();
+        }, { once: true, passive: false });
+        getSelection().selectAllChildren(h.span);
+      }
+    });
     scroll.addEventListener('pointercancel', cancelHold);
-    scroll.addEventListener('contextmenu', (ev) => { if (hold || Date.now() - heldAt < 1000) ev.preventDefault(); });
+    scroll.addEventListener('contextmenu', (ev) => { if (hold?.timer || Date.now() - heldAt < 1000) ev.preventDefault(); });
     // 按宽度缩放（page-width 等）时窗口变宽窄要重排页面；拖窗间分隔条期间只把已排好的页面按宽度比例缩放显示
     // （以窗口顶部中点为原点，阅读处不跳），松手后壳通知 resized 时再按新宽度重排一次。
     let fitWidth = 0;
@@ -383,9 +490,14 @@
       eventBus.on('scalechanging', ({ scale, presetValue }) => {
         if (!presetValue) P.zoom = String(scale);
         showZoom(scale, presetValue || presetOf(P.zoom));
-        prefs.set('pdfZoom', P.zoom);
+        if (!reference) prefs.set('pdfZoom', P.zoom);
         host.save();
       });
+      if (reader) {
+        eventBus.on('pagesinit', () => reader.call('pages'));
+        eventBus.on('textlayerrendered', ({ pageNumber }) => reader.call('textLayer', pageNumber));
+        eventBus.on('scalechanging', () => reader.call('resize'));
+      }
       const counts = ({ matchesCount }) => {
         const n = matchesCount || { current: 0, total: 0 };
         $('.pdf-find-n').textContent = findInput.value ? `匹配 ${n.current || 0}/${n.total || 0}` : '';
@@ -400,13 +512,60 @@
         highlightAll: true, findPrevious: previous, matchDiacritics: false });
     }
 
+    // 元数据重查与 PDF.js 加载分别计数。重复点同一篇不应中断尚未完成的加载。
+    let lookup = 0;
+    let revision = 0;
+    function showReference(file, page = 1, push = true) {
+      if (reader.call('beforeOpen', file).includes(false)) return false;
+      lookup++;
+      const old = current();
+      referenceFile = file;
+      reader.call('open', file, { restore: !push && !!page, ready: !!V?.pdf && old?.bib === file.bib && old.version === file.version });
+      if (old && old.bib === file.bib && old.version === file.version && P.shown) {
+        if (V?.pdf) setStatus('');
+        host.save();
+        return;
+      }
+      if (old && push && old.bib !== file.bib) {
+        previous.push({ file: { ...old, destination: undefined }, page: P.page });
+        if (previous.length > 30) previous.shift();
+      }
+      $('.pdf-back').disabled = !previous.length;
+      P.pid = host.state.pid;
+      $('.pdf-file').hidden = false;
+      $('.pdf-file .picker-label').textContent = file.bib;
+      $('.pdf-file').title = file.bib;
+      P.page = page;
+      host.save();
+      return loadFile(file);
+    }
+
+    async function refreshReference() {
+      const request = ++lookup;
+      const key = current()?.bib || host.state.bib;
+      if (!key) return;
+      try {
+        const file = await resolveReference(env, host.state.pid, key);
+        if (request !== lookup) return;
+        if (!file.version) { setStatus('文献 PDF 已不可用。'); return; }
+        showReference({ ...file, doc: host.state.doc, para: host.state.para, claim: host.state.claim }, P.page, false);
+      } catch (err) {
+        if (request === lookup) setStatus(`读取文献失败：${err.message || err}`);
+      }
+    }
+
     // 本论文的 PDF 清单；换了论文（工作区换论文）时语言、文档重选。
     async function refresh() {
+      if (reference) return refreshReference();
       const pid = env.paper();
       if (!pid) { setStatus('先在这个工作区打开一篇论文。'); return; }
-      if (pid !== P.pid) { P.pid = pid; P.shown = ''; }
+      const request = ++lookup;
       try {
-        P.files = (await env.api(`papers/${encodeURIComponent(pid)}/pdf`)).files;
+        const result = await env.api(`papers/${encodeURIComponent(pid)}/pdf`);
+        if (request !== lookup || env.paper() !== pid || reader.call('beforeOpen').includes(false)) return;
+        if (pid !== P.pid) { P.pid = pid; P.shown = ''; }
+        P.files = result.files;
+        P.annotations = !!result.annotations;
       } catch (err) {
         env.toast(`读取 PDF 失败：${err.message || err}`, true);
         return;
@@ -425,36 +584,59 @@
       syncButton();
       const f = current();
       if (!f) {
+        revision++;
+        reader.call('close');
         setStatus('这个文档还没有构建出的 PDF。');
         P.shown = '';
         if (V && V.pdf) { V.viewer.setDocument(null); V.task.destroy(); V.pdf = null; }
         return;
       }
-      const key = `${P.pid}|${f.doc}|${f.lang}|${f.version}`;
+      return loadFile(f);
+    }
+
+    async function loadFile(f) {
+      const key = `${P.pid}|${f.bib || f.doc}|${f.lang || ''}|${f.version}`;
       if (key === P.shown) return;
       const sameFile = P.shown.split('|').slice(0, 3).join('|') === key.split('|').slice(0, 3).join('|');
-      const restorePage = !P.shown && P.page;   // 窗口恢复时回到记住的页
+      const restorePage = (reference || !P.shown) && !f.destination?.page && !f.destination?.note && P.page;   // 窗口恢复时回到记住的页
+      const request = ++revision;
       P.shown = key;
+      if (!reference) reader.call('close');
       try {
         await ensureViewer();
       } catch (err) {
+        if (revision !== request) return;
+        P.shown = '';
         setStatus(`阅读器初始化失败：${err.message || err}`);
         return;
       }
+      if (revision !== request) return;
       const keep = sameFile && V.pdf ? { top: scroll.scrollTop, left: scroll.scrollLeft } : null;
+      if (V.pdf && !keep) {
+        V.viewer.setDocument(null);
+        V.task.destroy();
+        V.pdf = V.task = null;
+        $('.pdf-outline').hidden = true;
+        $('.pdf-outline-btn').setAttribute('aria-pressed', 'false');
+        $('.pdf-outline').replaceChildren();
+        $('.pdf-npages').textContent = '/–';
+      }
       if (!V.pdf) setStatus('正在载入…');
       const task = V.lib.getDocument({ url: new URL(rawUrl(f), document.baseURI).href, isEvalSupported: false, enableXfa: false });
       let pdf;
       try {
         pdf = await task.promise;
       } catch (err) {
+        if (revision !== request || P.shown !== key) return;
+        P.shown = '';
         setStatus(`读取失败：${err.message || err}`);
         return;
       }
-      if (P.shown !== key) { task.destroy(); return; }
+      if (revision !== request || P.shown !== key) { task.destroy(); return; }
       if (V.task) V.task.destroy();
       V.task = task;
       V.pdf = pdf;
+      if (!reference) reader.call('open', { ...f, pid: P.pid }, { restore: true, ready: false, annotations: P.annotations });
       V.viewer.setDocument(pdf);
       V.link.setDocument(pdf, null);
       $('.pdf-npages').textContent = `/${pdf.numPages}`;
@@ -467,13 +649,18 @@
       P.map = null;
       P.mapKey = '';
       if (findInput.value) setTimeout(() => runFind(''), 300);
+      if (reference) return;
       await loadMap();
-      if (!keep && !restorePage) setTimeout(() => followDoc(true), 300);
+      if (!keep && !restorePage) {
+        const visit = visitNumber;
+        setTimeout(() => { if (visit === visitNumber && request === revision) followDoc(true); }, 300);
+      }
     }
 
     async function renderOutline(pdf) {
       let outline = null;
       try { outline = await pdf.getOutline(); } catch { outline = null; }
+      if (pdf !== V.pdf) return;
       P.outlineItems = [];
       const list = (items) => '<ul>' + items.map((it) => {
         const i = P.outlineItems.push(it) - 1;
@@ -660,6 +847,7 @@
     // 段落里的一句 → PDF：先换到该文档与语言的 PDF，在该段所在的页里比对句子的首尾文字片段，高亮其间的文字块；比对不上时高亮整段范围。
     async function locateInPdf({ para, doc, lang, text }) {
       if ((P.lang !== lang || P.doc !== doc) && P.files.some((f) => f.lang === lang && f.doc === doc)) {
+        if (reader.call('beforeOpen').includes(false)) return;
         P.lang = lang;
         P.doc = doc;
         prefs.set('pdfLang', lang);
@@ -778,7 +966,7 @@
     }
 
     // ---------------------------------------------------------------- 跟随焦点阅读窗口
-    const offs = [
+    const offs = reference ? [] : [
       env.on('doc', (e) => {
         const f = followed();
         if (!f || e.id !== env.focusedDoc().id) return;
@@ -801,14 +989,37 @@
       }),
       env.on('reload', (e) => { if (e.pid === P.pid) refresh(); }),   // 文档重新载入（重建、点了更新提示条）时也换上新版 PDF
     ];
+    let visitNumber = 0;
     const ready = refresh();
+    async function navigate(link) {
+      if (reader.call('beforeOpen').includes(false)) return false;
+      if (P.pid !== link.paper) await refresh();
+      if (P.pid !== link.paper || !P.files.some((f) => f.lang === link.lang && f.doc === link.doc)) {
+        env.toast('没有可用的稿件 PDF', true);
+        return false;
+      }
+      const request = ++visitNumber;
+      clearTimeout(docTimer);
+      P.doc = link.doc;
+      P.lang = link.lang;
+      await render();
+      if (request !== visitNumber || !V?.pdf) return false;
+      reader.call('navigate', link);
+      host.save();
+      return true;
+    }
     return {
-      serialize: () => ({ lang: P.lang, doc: P.doc, zoom: P.zoom, page: P.page }),
-      menuItems, resized: fit,
+      serialize: () => reference
+        ? { pid: host.state.pid, doc: current()?.doc || host.state.doc, bib: current()?.bib || host.state.bib, para: current()?.para, claim: current()?.claim, zoom: P.zoom, page: P.page }
+        : ({ lang: P.lang, doc: P.doc, zoom: P.zoom, page: P.page }),
+      menuItems, resized: fit, dirty: () => reader && reader.call('dirty').some(Boolean),
       // 阅读窗口里 ⌘ / Ctrl + 单击一句：{ para, doc, lang, text }
-      open: (target) => ready.then(() => locateInPdf(target)),
+      open: reference ? (item) => showReference(item) : (target) => ready.then(() => target?.destination ? navigate(target.destination) : locateInPdf(target)),
       keys,
       destroy() {
+        lookup++;
+        revision++;
+        if (reader) reader.destroy();
         offs.forEach((off) => off());
         clearTimeout(buildTimer);
         document.removeEventListener('keydown', onDocKey);

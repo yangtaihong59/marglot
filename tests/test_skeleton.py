@@ -1786,3 +1786,718 @@ def test_selected_blind_block_and_reread(paper, tmp_path, capsys, monkeypatch):
     assert run(capsys, *args, "--out", str(out))[0] == 0
     assert run(capsys, *mcp.Toolbox(config).argv(**target))[1] == (out / "01-1-1.md").read_text()
     assert run(capsys, *args, "--block", "1@2")[1] == (out / "02-1-2.md").read_text()
+
+
+# ---------------------------------------------------------------------------- 对象清单与角色—章节匹配
+
+INVENTORY_TEX = r"""\documentclass{article}
+\begin{document}
+\section{引言}
+\label{sec:intro}
+%%¶ intro-01
+引言同时提到四状态模型与 40 维系统，总结性节不参与对象与角色检查。
+
+\section{实验设置}
+\label{sec:setup}
+%%¶ setup-01
+主体系统是四状态线性模型，在 15 个训练族上评测。
+
+%%¶ setup-02
+另设基准集 B9，但在结果中尚未用到。
+
+%%¶ tab-data
+\begin{table*}[!t]
+\centering
+\caption{各数据集概览}
+\label{tab:data}
+\begin{notetabular}{ll}
+\toprule
+数据集 & 说明\\
+\midrule
+四状态线性模型 & 二维线性量测\\
+Lorenz-96 & \begin{tabular}[t]{@{}l@{}}40 维非线性\\15 族\end{tabular}\\
+\bottomrule
+\end{notetabular}
+\end{table*}
+
+\section{实验结果}
+\label{sec:results}
+%%¶ res-01
+四状态模型在全部场景上均优于中位数，四状态模型发散最少。
+
+\subsection{泛化性}
+\label{sec:q2}
+%%¶ res-q2
+\subsubsection{高维系统}
+\label{sec:q2-l96}
+%%¶ res-40
+本段混写 40\,维系统 的数据、训练与对照设定。
+
+%%¶ res-42
+在 lorenz-96 上，40维系统 的中位数最低，40 维 系统发散最少。
+\end{document}
+"""
+
+
+def _write_inventory_paper(root: Path, tex: str = INVENTORY_TEX):
+    zh = root / "2026-inv" / "manuscript-ieee" / "zh"
+    zh.mkdir(parents=True)
+    (zh / "main.tex").write_text(tex, encoding="utf-8")
+    cfg = root / "config.toml"
+    cfg.write_text(
+        f'repo = "{root}"\n[[papers]]\nid = "inv"\ndir = "2026-inv"\nmanuscript = "manuscript-ieee"\n',
+        encoding="utf-8",
+    )
+    return cfg, zh.parent
+
+
+def _inventory_skel(ms: Path, *, explicit_kinds: bool = True, l96_rank: str = "primary") -> dict:
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    sec_intro = {"ref": "sec:intro", "title": "引言", "level": "section", "summary": True,
+                 "question": "背景", "answer": "引入",
+                 "paras": [{"id": "intro-01", "zh": shas["intro-01"], "role": "结果", "claim": "引言概览"}]}
+    sec_setup = {"ref": "sec:setup", "title": "实验设置", "level": "section",
+                 "question": "实验如何设置", "answer": "四状态与 B9",
+                 "paras": [
+                     {"id": "setup-01", "zh": shas["setup-01"], "role": "设定", "claim": "四状态模型设定"},
+                     {"id": "setup-02", "zh": shas["setup-02"], "role": "设定", "claim": "B9 设定"},
+                 ]}
+    sec_res = {"ref": "sec:results", "title": "实验结果", "level": "section",
+               "question": "结果如何", "answer": "全面领先",
+               "paras": [{"id": "res-01", "zh": shas["res-01"], "role": "结果", "claim": "四状态结果"}]}
+    sec_q2 = {"ref": "sec:q2", "title": "泛化性", "level": "subsection", "paras": []}
+    sec_l96 = {"ref": "sec:q2-l96", "title": "高维系统", "level": "subsubsection",
+               "question": "高维表现", "answer": "高维领先",
+               "paras": [
+                   {"id": "res-40", "zh": shas["res-40"], "role": "设定", "claim": "高维数据训练对照设定"},
+                   {"id": "res-42", "zh": shas["res-42"], "role": "结果", "claim": "高维系统结果",
+                    "sentences_zh": shas["res-42"],
+                    "sentences": [{"role": "主张", "gist": "lorenz-96 精度最高"}]},
+               ]}
+    if explicit_kinds:
+        sec_intro["kind"] = "intro"
+        sec_setup["kind"] = "setup"
+        sec_res["kind"] = "results"
+    return {
+        "schema": sk.SCHEMA,
+        "doc": "main",
+        "thesis": "主旨",
+        "questions": {"Q1": "精度"},
+        "objects": [
+            {"id": "four", "kind": "system", "name": "四状态线性模型",
+             "aliases": ["四状态模型", "4-state"], "rank": "primary", "table": "tab:data"},
+            {"id": "l96", "kind": "system", "name": "Lorenz-96",
+             "aliases": ["40 维系统", "40 维非线性"], "rank": l96_rank, "table": "tab:data"},
+            {"id": "b9", "kind": "dataset", "name": "B9", "aliases": ["基准集 B9"], "rank": "secondary"},
+        ],
+        "sections": [sec_intro, sec_setup, sec_res, sec_q2, sec_l96],
+    }
+
+
+def test_inventory_background_case_triggers_and_clears(tmp_path):
+    """复现背景案例：两个系统（一个只在表与结果节出现）、结果节混入设定段；修复后全部消警。"""
+    _, ms = _write_inventory_paper(tmp_path)
+    sections = parse(ms / "zh" / "main.tex")
+    skel = _inventory_skel(ms, explicit_kinds=True)
+    issues = sk.check(skel, sections)
+    by_code = {i["code"]: [x for x in issues if x["code"] == i["code"]] for i in issues}
+
+    # 1. Lorenz-96 在结果节出现但未在 setup 交代 → object_used_before_setup (warn, para 定位)
+    assert len(by_code["object_used_before_setup"]) == 1
+    u = by_code["object_used_before_setup"][0]
+    assert u["level"] == "warn" and u["object"] == "l96" and u["para"] == "res-40"
+    assert "推断" not in u["message"]
+
+    # 2. Lorenz-96 在表 tab:data 单元格中但 setup 正文未交代 → object_table_only (warn, section 定位)
+    assert len(by_code["object_table_only"]) == 1
+    t = by_code["object_table_only"][0]
+    assert t["level"] == "warn" and t["object"] == "l96" and t["section"] == "sec:setup"
+
+    # 3. B9 在 setup 交代了但 results/analysis 未使用 → object_setup_unused (info, para 定位)
+    assert len(by_code["object_setup_unused"]) == 1
+    s = by_code["object_setup_unused"][0]
+    assert s["level"] == "info" and s["object"] == "b9" and s["para"] == "setup-02"
+
+    # 4. 两个 primary 系统：four 在 section(sec:results)，l96 在 subsubsection(sec:q2-l96) → object_rank_mismatch
+    assert len(by_code["object_rank_mismatch"]) == 1
+    r = by_code["object_rank_mismatch"][0]
+    assert r["level"] == "info" and r["object"] == "l96" and r["section"] == "sec:q2-l96"
+
+    # 5. 结果节里的设定段 res-40 → role_in_results (warn)；引言虽有 role=结果 但 summary: true 不报
+    assert [i["para"] for i in by_code["role_in_results"]] == ["res-40"]
+    assert by_code["role_in_results"][0]["level"] == "warn"
+    assert "result_in_setup" not in by_code
+    assert "mixed_setup_para" not in by_code
+
+    # 修复对象与角色问题：在 setup 补交代 Lorenz-96、在 results 用到 B9、将 l96 标为 secondary、把 res-40 改为结果段
+    fixed_tex = INVENTORY_TEX.replace(
+        "主体系统是四状态线性模型，在 15 个训练族上评测。",
+        "主体系统是四状态线性模型与 40 维系统，在 15 个训练族上评测。",
+    ).replace(
+        "四状态模型在全部场景上均优于中位数，四状态模型发散最少。",
+        "四状态模型在全部场景与基准集 B9 上均优于中位数，四状态模型发散最少。",
+    )
+    (ms / "zh" / "main.tex").write_text(fixed_tex, encoding="utf-8")
+    fixed_sections = parse(ms / "zh" / "main.tex")
+    fixed_skel = _inventory_skel(ms, explicit_kinds=True, l96_rank="secondary")
+    fixed_skel["sections"][-1]["paras"][0]["role"] = "结果"
+    # res-40 无句级骨架、正文仍是设定文字：仅改 role 仍会触发 mixed_setup_para
+    assert any(i["code"] == "mixed_setup_para" and i["para"] == "res-40" for i in sk.check(fixed_skel, fixed_sections))
+    fixed_tex = fixed_tex.replace("本段混写 40\\,维系统 的数据、训练与对照设定。", "40\\,维系统 在全部场景上误差最低。")
+    (ms / "zh" / "main.tex").write_text(fixed_tex, encoding="utf-8")
+    fixed_sections = parse(ms / "zh" / "main.tex")
+    fixed_skel = _inventory_skel(ms, explicit_kinds=True, l96_rank="secondary")
+    fixed_skel["sections"][-1]["paras"][0]["role"] = "结果"
+    fixed_codes = {i["code"] for i in sk.check(fixed_skel, fixed_sections)}
+    assert not (fixed_codes & {
+        "object_used_before_setup", "object_table_only", "object_setup_unused",
+        "object_rank_mismatch", "role_in_results", "result_in_setup", "mixed_setup_para",
+    })
+
+
+def test_object_used_before_setup_order_and_same_level_rank(tmp_path):
+    """results 出现在 setup 之前时也报 object_used_before_setup；同层级 primary 不报 rank_mismatch。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{先看结果}
+\label{sec:res-a}
+%%¶ p1
+甲系统表现极佳。
+
+\section{另一结果}
+\label{sec:res-b}
+%%¶ p2
+乙系统表现极佳。
+
+\section{实验设置}
+\label{sec:setup}
+%%¶ p3
+甲系统与乙系统的实验设置如下。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "主旨", "questions": {"Q1": "q"},
+        "objects": [
+            {"id": "a", "kind": "system", "name": "甲系统", "aliases": ["甲系统"]},
+            {"id": "b", "kind": "system", "name": "乙系统", "aliases": ["乙系统"]},
+        ],
+        "sections": [
+            {"ref": "sec:res-a", "title": "先看结果", "level": "section", "kind": "results",
+             "question": "q", "answer": "a", "paras": [{"id": "p1", "zh": shas["p1"], "role": "结果", "claim": "c"}]},
+            {"ref": "sec:res-b", "title": "另一结果", "level": "section", "kind": "results",
+             "question": "q", "answer": "a", "paras": [{"id": "p2", "zh": shas["p2"], "role": "结果", "claim": "c"}]},
+            {"ref": "sec:setup", "title": "实验设置", "level": "section", "kind": "setup",
+             "question": "q", "answer": "a", "paras": [{"id": "p3", "zh": shas["p3"], "role": "设定", "claim": "c"}]},
+        ],
+    }
+    issues = sk.check(skel, sections)
+    early = [i for i in issues if i["code"] == "object_used_before_setup"]
+    assert {i["object"] for i in early} == {"a", "b"}
+    assert all("早于 setup 节" in i["message"] for i in early)
+    assert not any(i["code"] == "object_rank_mismatch" for i in issues)
+
+
+def test_section_kind_inference_and_role_checks(tmp_path):
+    """未写 kind 时按段 role 多数票推断并在 issue 注明“推断”；验证 result_in_setup 与 mixed_setup_para。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{设置}
+\label{sec:setup}
+%%¶ s1
+设定一。
+%%¶ s2
+设定二。
+%%¶ s3
+这里提前写了结果。
+
+\section{结果}
+\label{sec:res}
+%%¶ r1
+结果一。
+%%¶ r2
+结果二。
+%%¶ r3
+这里写了方法细节。
+%%¶ r4
+第一句。第二句。第三句。
+%%¶ r5
+第一句。第二句。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "主旨", "questions": {"Q1": "q"},
+        "sections": [
+            {"ref": "sec:setup", "title": "设置", "level": "section", "question": "q", "answer": "a",
+             "paras": [
+                 {"id": "s1", "zh": shas["s1"], "role": "设定", "claim": "c"},
+                 {"id": "s2", "zh": shas["s2"], "role": "设定", "claim": "c"},
+                 {"id": "s3", "zh": shas["s3"], "role": "结果", "claim": "c"},
+             ]},
+            {"ref": "sec:res", "title": "结果", "level": "section", "question": "q", "answer": "a",
+             "paras": [
+                 {"id": "r1", "zh": shas["r1"], "role": "结果", "claim": "c"},
+                 {"id": "r2", "zh": shas["r2"], "role": "结果", "claim": "c"},
+                 {"id": "r3", "zh": shas["r3"], "role": "方法", "claim": "c"},
+                 {"id": "r4", "zh": shas["r4"], "role": "结果", "claim": "c", "sentences_zh": shas["r4"],
+                  "sentences": [
+                      {"role": "框架", "gist": "交代 dataset 生成与划分"},
+                      {"role": "证据", "rel": "展开", "gist": "说明训练种子与 baseline 参数"},
+                      {"role": "主张", "rel": "因此", "gist": "精度领先"},
+                  ]},
+                 {"id": "r5", "zh": shas["r5"], "role": "结果", "claim": "c", "sentences_zh": shas["r5"],
+                  "sentences": [
+                      {"role": "框架", "gist": "说明训练配置"},
+                      {"role": "主张", "rel": "因此", "gist": "误差下降一半"},
+                  ]},
+             ]},
+        ],
+    }
+    issues = sk.check(skel, sections)
+    in_setup = [i for i in issues if i["code"] == "result_in_setup"]
+    in_res = [i for i in issues if i["code"] == "role_in_results"]
+    mixed = [i for i in issues if i["code"] == "mixed_setup_para"]
+
+    assert len(in_setup) == 1 and in_setup[0]["para"] == "s3" and "推断" in in_setup[0]["message"]
+    assert len(in_res) == 1 and in_res[0]["para"] == "r3" and "推断" in in_res[0]["message"]
+    # r4 为 2/3 像设定（>50%）应触发；r5 为 1/2（=50%）不触发
+    assert len(mixed) == 1 and mixed[0]["level"] == "info" and mixed[0]["para"] == "r4"
+
+
+def test_inventory_cli_suggest_json_and_mcp(tmp_path, capsys):
+    """验证 skeleton inventory 的文本 / --json / --suggest（不写文件）及 MCP 同步。"""
+    cfg, ms = _write_inventory_paper(tmp_path)
+    skel_path = ms / "skeleton.yaml"
+
+    # --suggest 不需要 skeleton.yaml，且绝不创建或改写它
+    code, out = run(capsys, "skeleton", "inventory", "--config", str(cfg), "--paper", "inv", "--suggest")
+    assert code == 0 and not skel_path.exists()
+    assert "tab:data" in out and "Lorenz-96" in out and "四状态线性模型" in out
+    assert "sec:setup" in out and "sec:q2-l96" in out
+
+    code, out_json = run(capsys, "skeleton", "inventory", "--config", str(cfg), "--paper", "inv", "--suggest", "--json")
+    assert code == 0
+    sdata = json.loads(out_json)
+    assert sdata["tables"][0]["label"] == "tab:data"
+    assert sdata["tables"][0]["items"] == ["四状态线性模型", "Lorenz-96"]
+    assert any(s["ref"] == "sec:q2-l96" and s["level"] == "subsubsection" for s in sdata["sections"])
+
+    # 写入骨架后运行 inventory（文本与 JSON）
+    skel_path.write_text(yaml.safe_dump(_inventory_skel(ms), allow_unicode=True, sort_keys=False), encoding="utf-8")
+    before_bytes = skel_path.read_bytes()
+
+    code, text = run(capsys, "skeleton", "inventory", "--config", str(cfg), "--paper", "inv")
+    assert code == 0
+    assert "四状态线性模型" in text and "Lorenz-96" in text and "tab:data ✓" in text
+    assert "sec:q2-l96(res-40)" in text
+
+    code, inv_json = run(capsys, "skeleton", "inventory", "--config", str(cfg), "--paper", "inv", "--json")
+    assert code == 0
+    idata = json.loads(inv_json)
+    by_id = {o["id"]: o for o in idata["objects"]}
+    assert by_id["l96"]["counts_by_kind"]["results"] == 4  # res-40 的 40\,维系统 + res-42 的 3 处变体
+    assert by_id["l96"]["counts_by_kind"].get("setup", 0) == 0
+    assert by_id["l96"]["in_table"] is True
+    assert by_id["l96"]["main_results"]["ref"] == "sec:q2-l96"
+    assert skel_path.read_bytes() == before_bytes
+
+    # MCP 同步调用
+    box = mcp.Toolbox(cfg, state_dir=tmp_path / "state")
+    assert "inventory" in box.groups["skeleton"]
+    res = box.call("skeleton", {"action": "inventory", "paper": "inv", "suggest": True, "json": True})
+    assert not res["isError"]
+    assert json.loads(res["content"][0]["text"])["tables"][0]["label"] == "tab:data"
+
+
+def test_inventory_math_delimiter_normalization(tmp_path):
+    """数学定界符、薄空格与花括号不拆断对象别名（如 $2+39+13=54$ 个配置）。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{实验设置}
+\label{sec:setup}
+%%¶ setup-12
+前三类合计 $2+39+13=54$ 个配置，另有 \(12\)~组{对照} 与 54\,个配置 说明。
+
+\section{实验结果}
+\label{sec:res}
+%%¶ res-01
+在 54 个配置和 12 组对照上均领先。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+        "objects": [
+            {"id": "cfg54", "kind": "baseline", "name": "54 个配置", "aliases": ["54 个对照配置"]},
+            {"id": "grp12", "kind": "baseline", "name": "12 组对照"},
+        ],
+        "sections": [
+            {"ref": "sec:setup", "title": "实验设置", "level": "section", "kind": "setup", "question": "q", "answer": "a",
+             "paras": [{"id": "setup-12", "zh": shas["setup-12"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:res", "title": "实验结果", "level": "section", "kind": "results", "question": "q", "answer": "a",
+             "paras": [{"id": "res-01", "zh": shas["res-01"], "role": "结果", "claim": "c"}]},
+        ],
+    }
+    issues = sk.check(skel, sections)
+    assert not any(i["code"] == "object_used_before_setup" for i in issues)
+    data = json.loads(sk.inventory.format_inventory(skel, sections, as_json=True, chains_fn=sk.chains, depth_fn=sk.depth))
+    by_id = {o["id"]: o for o in data["objects"]}
+    assert by_id["cfg54"]["counts_by_kind"]["setup"] == 2
+    assert by_id["grp12"]["counts_by_kind"]["setup"] == 1
+
+
+def test_mixed_setup_para_without_sentences_and_patterns(tmp_path):
+    """无句级骨架时按正文句子判断 mixed_setup_para，并识别 200 条×100 步与中英文设置词。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{实验结果}
+\label{sec:res}
+%%¶ r-zh
+测试采用 200 条×100 步轨迹。每次重复 5 次并固定种子，迭代上限为 50 轮。精度提升明显。
+
+%%¶ r-en
+We use batch size 64 and learning rate 1e-3 for 20 epochs. We run 50 iterations with 3 repeats and 5 seeds. Accuracy improves.
+
+%%¶ r-mix-ok
+批大小设为 32，学习率为 1e-4。误差降低一半。发散次数为零。
+
+%%¶ r-stale
+采用 200 条×100 步轨迹。迭代上限 50 轮。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+        "sections": [{
+            "ref": "sec:res", "title": "实验结果", "level": "section", "kind": "results", "question": "q", "answer": "a",
+            "paras": [
+                {"id": "r-zh", "zh": shas["r-zh"], "role": "结果", "claim": "c"},
+                {"id": "r-en", "zh": shas["r-en"], "role": "结果", "claim": "c"},
+                {"id": "r-mix-ok", "zh": shas["r-mix-ok"], "role": "结果", "claim": "c"},
+                {"id": "r-stale", "zh": shas["r-stale"], "role": "结果", "claim": "c",
+                 "sentences_zh": "00000000", "sentences": [{"role": "主张", "gist": "设定种子与迭代"}]},
+            ],
+        }],
+    }
+    mixed = [i for i in sk.check(skel, sections) if i["code"] == "mixed_setup_para"]
+    assert {i["para"] for i in mixed} == {"r-zh", "r-en"}
+    assert all("正文" in i["message"] for i in mixed)
+
+
+def test_object_scope_undefined_per_system(tmp_path):
+    """指标/other 的 per 检查：每个目标系统需在 setup 或 method 节与指标同段出现。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{实验设置}
+\label{sec:setup}
+%%¶ setup-04
+四状态线性模型末 50 步位置 RMSE 超过 100\,m 记为发散。
+
+%%¶ setup-18
+Lorenz-96 系统取 $F=8$，以四阶 RK 积分。
+
+\section{方法}
+\label{sec:method}
+%%¶ meth-01
+四状态线性模型和 Lorenz-96 均计时统计。
+
+\section{实验结果}
+\label{sec:res}
+%%¶ res-01
+四状态线性模型与 Lorenz-96 的发散和计时统计均显著更优。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+        "objects": [
+            {"id": "four", "kind": "system", "name": "四状态线性模型", "per": ["l96"]},  # system 写 per 不检查
+            {"id": "l96", "kind": "system", "name": "Lorenz-96"},
+            {"id": "diverge", "kind": "metric", "name": "发散", "per": ["four", "l96"]},
+            {"id": "timing", "kind": "other", "name": "计时统计", "per": ["four", "l96"]},
+        ],
+        "sections": [
+            {"ref": "sec:setup", "title": "实验设置", "level": "section", "kind": "setup", "question": "q", "answer": "a",
+             "paras": [{"id": "setup-04", "zh": shas["setup-04"], "role": "设定", "claim": "c"},
+                       {"id": "setup-18", "zh": shas["setup-18"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:method", "title": "方法", "level": "section", "kind": "method", "question": "q", "answer": "a",
+             "paras": [{"id": "meth-01", "zh": shas["meth-01"], "role": "方法", "claim": "c"}]},
+            {"ref": "sec:res", "title": "实验结果", "level": "section", "kind": "results", "question": "q", "answer": "a",
+             "paras": [{"id": "res-01", "zh": shas["res-01"], "role": "结果", "claim": "c"}]},
+        ],
+    }
+    undef = [i for i in sk.check(skel, sections) if i["code"] == "object_scope_undefined"]
+    assert len(undef) == 1
+    assert undef[0]["level"] == "warn"
+    assert undef[0]["message"] == "指标 发散 在系统 Lorenz-96 上没有交代定义"
+    assert undef[0]["object"] == "diverge" and undef[0]["section"] == "sec:setup"
+
+    # 在 Lorenz-96 设置段补写“分量 MSE>9”定义发散后消警
+    fixed_tex = tex.replace("以四阶 RK 积分。", "以四阶 RK 积分；分量 MSE>9 记为发散。")
+    (ms / "zh" / "main.tex").write_text(fixed_tex, encoding="utf-8")
+    fixed_sections = parse(ms / "zh" / "main.tex")
+    assert not any(i["code"] == "object_scope_undefined" for i in sk.check(skel, fixed_sections))
+
+
+def test_object_coverage_imbalance(tmp_path):
+    """同 kind primary 对象在 setup+method 段数比值 >=4 且最少 <=2 时报 object_coverage_imbalance。"""
+    def run_case(n_a: int, n_b: int, rank_b: str = "primary"):
+        paras_tex = "\n".join(
+            [f"%%¶ s-a{k}\n甲系统设定 {k}。" for k in range(n_a)]
+            + [f"%%¶ s-b{k}\n乙系统设定 {k}。" for k in range(n_b)]
+        )
+        tex = f"\\documentclass{{article}}\n\\begin{{document}}\n\\section{{设置}}\n\\label{{sec:setup}}\n{paras_tex}\n\\end{{document}}\n"
+        _, ms = _write_inventory_paper(tmp_path / f"{n_a}_{n_b}_{rank_b}", tex)
+        sections = parse(ms / "zh" / "main.tex")
+        shas = {p.id: p.sha for s in sections for p in s.paras}
+        skel = {
+            "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+            "objects": [
+                {"id": "a", "kind": "system", "name": "甲系统", "rank": "primary"},
+                {"id": "b", "kind": "system", "name": "乙系统", "rank": rank_b},
+            ],
+            "sections": [{"ref": "sec:setup", "title": "设置", "level": "section", "kind": "setup", "question": "q", "answer": "a",
+                          "paras": [{"id": p.id, "zh": shas[p.id], "role": "设定", "claim": "c"} for s in sections for p in s.paras]}],
+        }
+        return [i for i in sk.check(skel, sections) if i["code"] == "object_coverage_imbalance"]
+
+    hit_4_1 = run_case(4, 1)
+    assert len(hit_4_1) == 1 and hit_4_1[0]["level"] == "info"
+    assert "甲系统 4 段" in hit_4_1[0]["message"] and "乙系统 1 段" in hit_4_1[0]["message"]
+    assert len(run_case(8, 2)) == 1
+    assert run_case(3, 1) == []      # 比值 < 4
+    assert run_case(12, 3) == []     # 最少 > 2
+    assert run_case(4, 1, rank_b="secondary") == []  # secondary 不参与
+
+
+def test_summary_sections_display_kind_and_table_opt_in(tmp_path):
+    """summary 节在 inventory 表按 kind/标题推断/summary 归类且不参与检查；未写 table 不显示 ✗。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+%%¶ front-01
+摘要提到甲模型。
+
+\section{Introduction}
+\label{sec:intro}
+%%¶ intro-01
+引言提到甲模型。
+
+\section{结论}
+\label{sec:concl}
+%%¶ concl-01
+结论提到甲模型。
+
+\section{全文总览}
+\label{sec:ov}
+%%¶ ov-01
+总览提到甲模型。
+
+\section{带显式类型的综述}
+\label{sec:custom}
+%%¶ custom-01
+这里提到甲模型。
+
+\section{实验设置}
+\label{sec:setup}
+%%¶ setup-01
+设置提到甲模型。
+
+%%¶ tab-1
+\begin{table}[!t]
+\caption{概览}\label{tab:one}
+\begin{tabular}{ll}
+\toprule
+对象 & 说明\\
+\midrule
+乙模型 & 仅出现在表中\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{实验结果}
+\label{sec:res}
+%%¶ res-01
+结果提到甲模型与乙模型。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+        "objects": [
+            {"id": "a", "kind": "system", "name": "甲模型", "table": "tab:one"},  # 显式写 table 但不在表中 → ✗
+            {"id": "b", "kind": "system", "name": "乙模型"},                      # 未写 table → 不核对、不显示 ✗、不报 object_table_only
+        ],
+        "sections": [
+            {"ref": "front", "title": "前置", "level": "section", "summary": True, "question": "q", "answer": "a",
+             "paras": [{"id": "front-01", "zh": shas["front-01"], "role": "总结", "claim": "c"}]},
+            {"ref": "sec:intro", "title": "Introduction", "level": "section", "summary": True, "question": "q", "answer": "a",
+             "paras": [{"id": "intro-01", "zh": shas["intro-01"], "role": "结果", "claim": "c"}]},
+            {"ref": "sec:concl", "title": "结论", "level": "section", "summary": True, "question": "q", "answer": "a",
+             "paras": [{"id": "concl-01", "zh": shas["concl-01"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:ov", "title": "全文总览", "level": "section", "summary": True, "question": "q", "answer": "a",
+             "paras": [{"id": "ov-01", "zh": shas["ov-01"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:custom", "title": "带显式类型的综述", "level": "section", "summary": True, "kind": "discussion",
+             "question": "q", "answer": "a", "paras": [{"id": "custom-01", "zh": shas["custom-01"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:setup", "title": "实验设置", "level": "section", "kind": "setup", "question": "q", "answer": "a",
+             "paras": [{"id": "setup-01", "zh": shas["setup-01"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:res", "title": "实验结果", "level": "section", "kind": "results", "question": "q", "answer": "a",
+             "paras": [{"id": "res-01", "zh": shas["res-01"], "role": "结果", "claim": "c"}]},
+        ],
+    }
+    inv_json = json.loads(sk.inventory.format_inventory(skel, sections, as_json=True, chains_fn=sk.chains, depth_fn=sk.depth))
+    by_id = {o["id"]: o for o in inv_json["objects"]}
+    counts_a = by_id["a"]["counts_by_kind"]
+    assert counts_a == {"front": 1, "intro": 1, "conclusion": 1, "summary": 1, "discussion": 1, "setup": 1, "results": 1}
+    assert "unknown" not in counts_a
+    assert by_id["a"]["in_table"] is False
+    assert by_id["b"]["table"] is None and by_id["b"]["in_table"] is None
+
+    inv_text = sk.inventory.format_inventory(skel, sections, as_json=False, chains_fn=sk.chains, depth_fn=sk.depth)
+    assert "unknown" not in inv_text and "summary" in inv_text and "conclusion" in inv_text
+    assert "表 tab:one ✗" in inv_text
+    line_b = next(line for line in inv_text.splitlines() if "乙模型 (b)" in line and line.startswith("- "))
+    assert "✗" not in line_b and "表" not in line_b
+
+    # summary 节仍不参与检查，未写 table 的乙模型不报 object_table_only
+    issues = sk.check(skel, sections)
+    assert not any(i["code"] in ("role_in_results", "result_in_setup", "object_table_only") for i in issues)
+
+
+def test_default_object_scope_coverage_method_missing_and_lint(tmp_path):
+    """默认主体消除 scope 误报、计入 coverage 与 method 节段数、捕获 object_method_missing 与 default 校验错误。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{方法}
+\label{sec:method}
+%%¶ meth-01
+我们把滤波器当作被控对象，策略读取新息统计量。
+
+%%¶ meth-02
+状态预测与量测更新均采用解析形式。
+
+\section{实验设置}
+\label{sec:setup}
+%%¶ setup-01
+位置误差超过 100\,m 记为发散。
+
+%%¶ setup-02
+所有实验采用相同随机种子与评测协议。
+
+%%¶ setup-03
+Lorenz-96 系统取 $F=8$，以四阶 RK 积分。
+
+\section{实验结果}
+\label{sec:res}
+%%¶ res-01
+四状态线性模型与 Lorenz-96 的发散显著更少。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+        "objects": [
+            {"id": "four", "kind": "system", "name": "四状态线性模型", "rank": "primary", "default": True},
+            {"id": "l96", "kind": "system", "name": "Lorenz-96", "rank": "primary"},
+            {"id": "diverge", "kind": "metric", "name": "发散", "per": ["four", "l96"]},
+        ],
+        "sections": [
+            {"ref": "sec:method", "title": "方法", "level": "section", "kind": "method", "question": "q", "answer": "a",
+             "paras": [{"id": "meth-01", "zh": shas["meth-01"], "role": "方法", "claim": "c"},
+                       {"id": "meth-02", "zh": shas["meth-02"], "role": "方法", "claim": "c"}]},
+            {"ref": "sec:setup", "title": "实验设置", "level": "section", "kind": "setup", "question": "q", "answer": "a",
+             "paras": [{"id": "setup-01", "zh": shas["setup-01"], "role": "设定", "claim": "c"},
+                       {"id": "setup-02", "zh": shas["setup-02"], "role": "设定", "claim": "c"},
+                       {"id": "setup-03", "zh": shas["setup-03"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:res", "title": "实验结果", "level": "section", "kind": "results", "question": "q", "answer": "a",
+             "paras": [{"id": "res-01", "zh": shas["res-01"], "role": "结果", "claim": "c"}]},
+        ],
+    }
+    issues = sk.check(skel, sections)
+    # 1. 默认系统不点名、setup-01 定义发散 → four 不报 scope，仅 l96 报 scope；
+    #    若指标只在点名了 l96 的 setup-03 出现，则不计入默认系统 four → 仍报 four
+    undef = [i for i in issues if i["code"] == "object_scope_undefined"]
+    assert len(undef) == 1 and undef[0]["scope"] == "l96"
+    only_l96 = {**skel, "objects": [*skel["objects"], {"id": "rk", "kind": "metric", "name": "四阶 RK", "per": ["four", "l96"]}]}
+    rk_undef = [i for i in sk.check(only_l96, sections) if i["code"] == "object_scope_undefined" and i["object"] == "rk"]
+    assert len(rk_undef) == 1 and rk_undef[0]["scope"] == "four"
+    # 2. default 计入未点名其他系统的段：four=4 段（meth-01/02 + setup-01/02），l96=1 段（setup-03）→ 触发失衡
+    imb = [i for i in issues if i["code"] == "object_coverage_imbalance"]
+    assert len(imb) == 1 and "四状态线性模型 4 段" in imb[0]["message"] and "Lorenz-96 1 段" in imb[0]["message"]
+    # 3. l96 在 method 节 0 段，four 按默认规则有 2 段 → 报 object_method_missing
+    mm = [i for i in issues if i["code"] == "object_method_missing"]
+    assert len(mm) == 1 and mm[0]["level"] == "warn" and mm[0]["object"] == "l96"
+    assert mm[0]["message"] == "Lorenz-96 在方法节没有交代" and mm[0]["section"] == "sec:method"
+
+    # 4. 两个同 kind default → lint error；非 system/dataset 标 default → lint error
+    dup_skel = {
+        **skel,
+        "objects": [
+            {"id": "four", "kind": "system", "name": "四状态线性模型", "default": True},
+            {"id": "l96", "kind": "system", "name": "Lorenz-96", "default": True},
+            {"id": "diverge", "kind": "metric", "name": "发散", "default": True},
+        ],
+    }
+    dup_issues = sk.check(dup_skel, sections)
+    assert any(i["level"] == "error" and i["code"] == "object_default_duplicate" for i in dup_issues)
+    assert any(i["level"] == "error" and i["code"] == "object_default_invalid" and i["object"] == "diverge" for i in dup_issues)
+
+
+def test_setup_sentence_in_results_rule(tmp_path):
+    """results / analysis 节中单句同时命中硬件与规模数字时，即使占比低于阈值也报 setup_sentence_in_results。"""
+    tex = r"""\documentclass{article}
+\begin{document}
+\section{实验设置}
+\label{sec:setup}
+%%¶ setup-01
+同一 GPU 上并行计时 200 条轨迹。
+
+\section{实验结果}
+\label{sec:res}
+%%¶ res-01
+Example 在全部场景中误差最低。同一 GPU 上并行计时 200 条轨迹。STM32H743 上短于 20 个对照。精度稳定提升。
+
+\section{分析}
+\label{sec:ana}
+%%¶ ana-01
+误差下降来自有界动作。RTX 5090 显卡跑 100 步迭代并设上限 50。结构解释清晰。
+\end{document}
+"""
+    _, ms = _write_inventory_paper(tmp_path, tex)
+    sections = parse(ms / "zh" / "main.tex")
+    shas = {p.id: p.sha for s in sections for p in s.paras}
+    skel = {
+        "schema": sk.SCHEMA, "doc": "main", "thesis": "t", "questions": {"Q1": "q"},
+        "sections": [
+            {"ref": "sec:setup", "title": "实验设置", "level": "section", "kind": "setup", "question": "q", "answer": "a",
+             "paras": [{"id": "setup-01", "zh": shas["setup-01"], "role": "设定", "claim": "c"}]},
+            {"ref": "sec:res", "title": "实验结果", "level": "section", "kind": "results", "question": "q", "answer": "a",
+             "paras": [{"id": "res-01", "zh": shas["res-01"], "role": "结果", "claim": "c"}]},
+            {"ref": "sec:ana", "title": "分析", "level": "section", "kind": "analysis", "question": "q", "answer": "a",
+             "paras": [{"id": "ana-01", "zh": shas["ana-01"], "role": "分析", "claim": "c"}]},
+        ],
+    }
+    issues = sk.check(skel, sections)
+    assert not any(i["code"] == "mixed_setup_para" for i in issues)
+    hits = [i for i in issues if i["code"] == "setup_sentence_in_results"]
+    assert len(hits) == 2
+    by_para = {i["para"]: i for i in hits}
+    assert set(by_para) == {"res-01", "ana-01"}  # setup-01 不报，STM32H743+20个不误报
+    for pid, it in by_para.items():
+        assert it["level"] == "info" and "sentence" not in it
+        assert "第 2 句" in it["message"]

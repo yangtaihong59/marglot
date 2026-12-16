@@ -670,7 +670,8 @@ a.xref.stale { color: var(--orange); }
 /* xr 跨文档引用：登记过的文档是普通链接（整页跳过去）；未登记的外部文档只显示编号，悬停说明出处 */
 span.xref.external { cursor: help; border-bottom: 1px dotted var(--faint); }
 .cite { color: var(--link); cursor: help; }
-.citegroup { white-space: nowrap; }
+.citegroup { white-space: nowrap; cursor: pointer; }
+.citegroup:hover .cite, .cite:hover { text-decoration: underline; }
 .fn { font-size: .84em; color: var(--muted); }
 .fn-mark { font: var(--t-11) var(--ui); border-radius: 3px; padding: 0 4px; margin: 0 2px; vertical-align: 1px; background: var(--fill-2); color: var(--muted); }
 .inline-heading { font-weight: 600; margin: .2em 0; }
@@ -877,7 +878,8 @@ table.tex-table .table-wrap { margin: 0; }
 @keyframes qflash { 0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .note.hist { opacity: .82; }
 .note .hist-tag { color: var(--muted); }
-.note-reply.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* 限行只作用于文字，避免容器下内边距露出下一行。 */
+.note-reply.clamp > .reply-preview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .note .reply-more { display: block; margin-top: 2px; }
 
 /* 对话串、接受/再改、改前改后、标签 */
@@ -1373,3 +1375,10 @@ dialog p { margin: 0 0 var(--s-2); }
   #pbar, .row-actions, .notes { display: none !important; }
   body { background: #fff; }
 }
+
+/* 批注外框不规定定位方式或高度，连续旁注、PDF 页边与时间线自行排布。 */
+.review-card { min-width: 0; overflow-wrap: anywhere; }
+.review-card > :is(.review-head,.review-body,.review-actions) { min-width: 0; }
+.review-card .review-entry { white-space: pre-wrap; }
+.review-card > .review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1); }
+.review-card .review-closed { color: var(--muted); font-size: var(--t-12); }

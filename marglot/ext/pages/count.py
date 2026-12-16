@@ -8,15 +8,15 @@ from pathlib import Path
 
 from ... import tools
 
-_CACHE: dict[tuple[str, int], int | None] = {}
+_CACHE: dict[tuple[str, int, int, int, int], int | None] = {}
 
 
 def pdf_pages(path: Path) -> int | None:
     try:
-        stamp = path.stat().st_mtime_ns
+        info = path.stat()
     except OSError:
         return None
-    key = (str(path), stamp)
+    key = (str(path), info.st_mtime_ns, info.st_ctime_ns, info.st_ino, info.st_size)
     if key not in _CACHE:
         try:
             out = tools.run("pages", ["pdfinfo", str(path)], timeout=20).stdout

@@ -47,7 +47,9 @@
         `<div class="diff-legend">${LANG_NAME[lang]}本轮已删除（基准 ${esc(baseRef)} 中的原文）</div>${row.diff[lang]}</div></div>`;
     }
     if (!c) return `<div class="cell ${lang} missing" data-lang="${lang}">${LANG_NAME[lang]}稿中没有这个编号</div>`;
-    return `<div class="cell ${lang}" data-lang="${lang}" lang="${L}"><div class="content">${c.html}</div></div>`;
+    const fieldLbl = row.kind === 'field' && lang === 'zh' && row.field_label
+      ? `<span class="bf-label">${esc(row.field_label)}</span>` : '';
+    return `<div class="cell ${lang}" data-lang="${lang}" lang="${L}">${fieldLbl}<div class="content">${c.html}</div></div>`;
   }
 
   function mediaHtml(row) {
@@ -58,6 +60,11 @@
   }
 
   function blockHtml(row, i, view, parts) {
+    if (row.kind === 'decision') {
+      const did = (row.decision && row.decision.id) || '';
+      return `<section class="row block kind-decision" data-index="${i}" data-pid="${esc(pidOf(row))}" id="${esc(rowDomId(row, i))}">` +
+        `<div class="dec-card" data-decision-id="${esc(did)}"></div><div class="notes"></div></section>`;
+    }
     const cls = ['row', 'block', 'kind-' + row.kind];
     if (row.wide) cls.push('wide');
     if (row.deleted) cls.push('deleted');
@@ -106,14 +113,6 @@
   function briefHeadHtml(brief) {
     if (!brief) return '';
     const state = brief.state || 'running';
-    const fields = [];
-    if (brief.summary) fields.push(`<div class="bh-field"><dt>现状</dt><dd>${esc(brief.summary)}</dd></div>`);
-    if (brief.next) fields.push(`<div class="bh-field"><dt>下一步</dt><dd>${esc(brief.next)}</dd></div>`);
-    if (brief.eta) fields.push(`<div class="bh-field"><dt>预计</dt><dd>${esc(brief.eta)}</dd></div>`);
-    if (Array.isArray(brief.paths) && brief.paths.length) {
-      const paths = brief.paths.map((p) => `<code>${esc(p)}</code>`).join('');
-      fields.push(`<div class="bh-field"><dt>路径</dt><dd class="bh-paths">${paths}</dd></div>`);
-    }
     const fmt = window.Tiling?.env?.fmtTime ? window.Tiling.env.fmtTime(brief.updated) : (brief.updated || '');
     const ver = brief.version ? ` · v${brief.version}` : '';
     const area = brief.area ? `<span class="br-area">${esc(brief.area)}</span>` : '';
@@ -122,7 +121,6 @@
       `<span class="br-sess">${esc(brief.session || '')}</span>${area}<span class="grow"></span>` +
       `<span class="br-time" title="${esc(brief.updated || '')}">${esc(fmt)}${esc(ver)}</span></div>` +
       `<h1 class="bh-title">${esc(brief.title || brief.id)}</h1>` +
-      (fields.length ? `<dl class="bh-fields">${fields.join('')}</dl>` : '') +
       '</header>';
   }
 

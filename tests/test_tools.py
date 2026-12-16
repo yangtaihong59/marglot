@@ -48,7 +48,7 @@ def test_builtin_declarations_cover_calls():
     assert declared["core"] == ["git", "python"]
     assert declared["figures"] == [] and declared["zh-en-sync"] == ["python"]
     assert declared["pdf-view"] == []  # PDF 由浏览器里的 pdf.js 渲染，不再调用外部程序
-    assert declared["pages"] == ["pdfinfo"] and declared["evidence"] == ["pdftoppm", "pdftotext"]
+    assert declared["pages"] == ["pdfinfo", "pdftotext"] and declared["evidence"] == ["pdftoppm", "pdftotext"]
     assert "latexmk" in declared["builds"] and "python3" not in tools.exec_names(
         next(p for p in BUILTIN if p.name == "builds").capabilities)
 
@@ -93,4 +93,4 @@ def test_build_command_must_be_whitelisted(tmp_path):
 
 def test_api_lists_declared_tools(cfg, tmp_path):
     data = TestClient(create_app(cfg, "example", tmp_path), base_url="http://127.0.0.1").get("/api/plugins").json()
-    assert data["tools"]["declared"]["pages"] == ["pdfinfo"]
+    assert data["tools"]["declared"]["pages"] == ["pdfinfo", "pdftotext"]

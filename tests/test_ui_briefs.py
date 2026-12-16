@@ -100,13 +100,14 @@ def test_briefs_list_grouping_filtering_annotate_reply_and_accept(demo_cfg, tmp_
         page.locator(".win .br-session").select_option("")
         expect(page.locator(".briefs-pane .br-card")).to_have_count(3)
 
-        # 3. 点开 waiting 简报，检查页头字段、Markdown 渲染（表、图）与安全过滤
+        # 3. 点开 waiting 简报，检查精简页头、字段行、Markdown 渲染（表、图）与安全过滤
         page.locator('.briefs-pane .br-card[data-id="b-wait"]').click()
         brief_win = page.locator('.win:has(.doc-root.is-brief)')
         expect(brief_win.locator(".bh-title")).to_have_text("门控阈值消融结果待确认")
         expect(brief_win.locator(".brief-head")).to_contain_text("agent-exp")
         expect(brief_win.locator(".brief-head")).to_contain_text("等用户决定")
-        expect(brief_win.locator(".brief-head")).to_contain_text("experiments/gate_ablation.csv")
+        expect(brief_win.locator(".brief-head")).not_to_contain_text("experiments/gate_ablation.csv")
+        expect(brief_win.locator('.row.kind-field[data-pid="field-paths"]')).to_contain_text("experiments/gate_ablation.csv")
         expect(brief_win.locator(".brief-table")).to_contain_text("0.37")
         expect(brief_win.locator(".brief-fig img")).to_have_count(1)
         assert page.evaluate("window.__xss === undefined")
@@ -157,6 +158,8 @@ def test_briefs_list_grouping_filtering_annotate_reply_and_accept(demo_cfg, tmp_
         page.keyboard.press("Enter")
         expect(second_para.locator(".note-text")).to_have_text("这段临时说明后续可以删掉")
 
+        assert card.get_attribute("data-source") == "doc"
+        assert card.get_attribute("data-mode") == "read"
         note_id = int(card.get_attribute("data-id"))
 
         # 5. AI 通过 CLI 回复第一条批注，页面通过 SSE 自动出现回复与接受按钮
@@ -169,6 +172,12 @@ def test_briefs_list_grouping_filtering_annotate_reply_and_accept(demo_cfg, tmp_
         expect(card.locator(".act-accept")).to_be_visible()
 
         # 用户点“接受”，状态变为已完结
+        card.locator(".act-accept").click()
+        expect(card.locator(".chip.st-closed")).to_have_text("已完结")
+
+        card.get_by_role("button", name="撤回完结").click()
+        expect(card.locator(".chip.st-replied")).to_have_text("待确认")
+        expect(card.locator(".note-reply")).to_contain_text("三组种子标准差为 0.004")
         card.locator(".act-accept").click()
         expect(card.locator(".chip.st-closed")).to_have_text("已完结")
 
@@ -187,7 +196,7 @@ def test_briefs_list_grouping_filtering_annotate_reply_and_accept(demo_cfg, tmp_
             "brief", "update", "b-wait", "--file", str(patch_file),
             "--session", "agent-exp", "--if-version", "1", "--config", str(cfg_path),
         ]) == 0
-        expect(brief_win.locator(".brief-head")).to_contain_text("已按反馈补充方差并精简正文", timeout=6000)
+        expect(brief_win.locator('.row.kind-field[data-pid="field-summary"]')).to_contain_text("已按反馈补充方差并精简正文", timeout=6000)
         # 第一段编号稳定，原批注仍在第一段
         expect(brief_win.locator(".doc-root > .row.kind-para").first.locator(".note")).to_have_count(1)
         # 被删第二段的批注落到“原段落已删除的批注”
@@ -236,7 +245,7 @@ def test_brief_auto_refresh_preserves_scroll_position(demo_cfg, tmp_path, browse
         # 更新末尾段落与摘要，窗口自动刷新后滚动位置应保持接近原值
         paras[-1] = "第 24 段：末尾已更新的新结论。"
         bstore.update("b-long", {"summary": "第二版摘要", "detail": "\n\n".join(paras)}, session="agent-scroll", if_version=1)
-        expect(brief_win.locator(".brief-head")).to_contain_text("第二版摘要", timeout=6000)
+        expect(brief_win.locator('.row.kind-field[data-pid="field-summary"]')).to_contain_text("第二版摘要", timeout=6000)
         after_top = scroller.evaluate("el => el.scrollTop")
         assert abs(after_top - before_top) < 80, f"scroll drifted: {before_top} -> {after_top}"
         assert errors == []
@@ -434,6 +443,203 @@ def test_briefs_workspace_topbar_chip_narrow_overflow_and_remote(demo_cfg, tmp_p
         expect(overflow_btn).to_be_visible()
         overflow_btn.click()
         expect(page.locator(".briefs-pane")).to_be_visible()
+        assert errors == []
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_brief_field_annotation_and_decisions_ui_flow(demo_cfg, tmp_path, browser):
+    """字段行划句批注与改后标“段落已改”；三种决策卡（单选/多选/文本）作答→改选→CLI回复→接受→题目已改提示。"""
+    root = briefs_dir()
+    bstore = BriefsStore(root)
+    bstore.set("b-dec-ui", {
+        "area": "example",
+        "title": "投稿前拍板清单",
+        "state": "waiting",
+        "summary": "消融实验全部跑完，主表误差下降 11%，待拍板三项写作与实验取舍。",
+        "next": "按决定更新正文与附录表格",
+        "eta": "今晚 23:00",
+        "paths": ["experiments/ablation.csv", "manuscript/sec3.tex"],
+        "decisions": [
+            {
+                "id": "voice",
+                "question": "实验分析节采用哪种语态？",
+                "type": "single",
+                "options": [
+                    {"label": "第一人称 we", "detail": "更紧凑，符合 IEEE 顶刊习惯"},
+                    {"label": "被动语态", "detail": "与方法节保持统一"},
+                ],
+                "recommend": "第一人称 we",
+            },
+            {
+                "id": "ablations",
+                "question": "主文表 3 保留哪些消融项？",
+                "type": "multi",
+                "options": [
+                    {"label": "去门控", "detail": "影响最显著"},
+                    {"label": "去多尺度", "detail": "中等影响"},
+                    {"label": "去归一化", "detail": "差异很小"},
+                ],
+                "recommend": ["去门控", "去多尺度"],
+            },
+            {
+                "id": "constraints",
+                "question": "还有哪些必须满足的审稿或格式要求？",
+                "type": "text",
+            },
+        ],
+        "detail": "## 补充背景\n\n详细消融数据见附件表格。",
+    }, session="agent-dec")
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    server, thread, url = serve(app)
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(url)
+        page.wait_for_selector(".win[data-id=w1] .doc-root > .row")
+        page.locator("#briefs-chip").click()
+
+        brief_win = page.locator('.win:has(.doc-root.is-brief)')
+        expect(brief_win.locator(".bh-title")).to_have_text("投稿前拍板清单")
+        # 页头仅留元数据与标题，不含 summary/next/eta/paths
+        expect(brief_win.locator(".brief-head")).not_to_contain_text("主表误差下降 11%")
+        expect(brief_win.locator(".brief-head")).not_to_contain_text("experiments/ablation.csv")
+
+        # 顺序：字段行 → 决策卡 → 正文
+        row_pids = brief_win.locator(".doc-root > .row").evaluate_all("els => els.map(e => e.dataset.pid)")
+        assert row_pids[:7] == [
+            "field-summary", "field-next", "field-eta", "field-paths",
+            "dec-voice", "dec-ablations", "dec-constraints",
+        ]
+
+        # 1. 字段行划句批注
+        sum_row = brief_win.locator('.row.kind-field[data-pid="field-summary"]')
+        expect(sum_row.locator(".bf-label")).to_have_text("现状")
+        selected = sum_row.evaluate("""row => {
+            const target = '主表误差下降 11%';
+            const walker = document.createTreeWalker(row.querySelector('.content'), NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                const idx = node.data.indexOf(target);
+                if (idx >= 0) {
+                    const r = document.createRange();
+                    r.setStart(node, idx);
+                    r.setEnd(node, idx + target.length);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(r);
+                    return true;
+                }
+            }
+            return false;
+        }""")
+        assert selected
+        sum_row.dispatch_event("mouseup")
+        page.locator("#sel-note").click()
+        sum_row.locator(".note-editor textarea").fill("确认是相对基线还是相对次优下降 11%？")
+        page.keyboard.press("Enter")
+        expect(sum_row.locator(".note .note-text")).to_have_text("确认是相对基线还是相对次优下降 11%？")
+        expect(sum_row.locator("mark.qmark")).to_have_count(1)
+
+        # 2. 单选决策卡：推荐标记、detail 说明、选定 + 补充说明 → 提交 → 显示“你选了 … · 等会话处理”
+        voice_card = brief_win.locator('.dec-card[data-decision-id="voice"]')
+        expect(voice_card.locator(".dec-rec")).to_have_text("推荐")
+        expect(voice_card.locator(".dec-opt-detail").first).to_contain_text("IEEE 顶刊习惯")
+        expect(voice_card.locator(".dec-submit")).to_be_disabled()
+        voice_card.locator('.dec-opt[data-label="第一人称 we"]').click()
+        voice_card.locator(".dec-comment").fill("方法节保持客观即可")
+        voice_card.locator(".dec-submit").click()
+        expect(voice_card.locator(".dec-answer-text")).to_contain_text("你选了 第一人称 we")
+        expect(voice_card.locator(".dec-answer-text")).to_contain_text("等会话处理")
+        expect(voice_card.locator(".dec-answer-comment")).to_contain_text("方法节保持客观即可")
+        # 不自动修改简报 state
+        assert bstore.get("b-dec-ui")["state"] == "waiting"
+
+        # 改选：改为“被动语态”
+        voice_card.locator(".dec-reselect").click()
+        voice_card.locator('.dec-opt[data-label="被动语态"]').click()
+        voice_card.locator(".dec-comment").fill("全文统一被动语态")
+        voice_card.locator(".dec-submit").click()
+        expect(voice_card.locator(".dec-answer-text")).to_contain_text("你选了 被动语态")
+        expect(voice_card.locator(".dec-answer-comment")).to_contain_text("全文统一被动语态")
+
+        # 3. 多选决策卡
+        abl_card = brief_win.locator('.dec-card[data-decision-id="ablations"]')
+        abl_card.locator('.dec-opt[data-label="去门控"]').click()
+        abl_card.locator('.dec-opt[data-label="去多尺度"]').click()
+        abl_card.locator(".dec-submit").click()
+        expect(abl_card.locator(".dec-answer-text")).to_contain_text("你选了 去门控、去多尺度")
+        expect(abl_card.locator(".dec-answer-text")).to_contain_text("等会话处理")
+
+        # 4. 文本决策卡：无选项按钮，空内容禁用提交
+        txt_card = brief_win.locator('.dec-card[data-decision-id="constraints"]')
+        assert txt_card.locator(".dec-options").count() == 0
+        expect(txt_card.locator(".dec-submit")).to_be_disabled()
+        txt_card.locator(".dec-comment").fill("正文不超过 12 页双栏")
+        txt_card.locator(".dec-submit").click()
+        expect(txt_card.locator(".dec-answer-text")).to_contain_text("正文不超过 12 页双栏")
+        expect(txt_card.locator(".dec-answer-text")).to_contain_text("等会话处理")
+
+        # 5. 会话用 CLI reply 回复单选答复 → 卡片自动显示会话回复并可点击“接受”
+        voice_nid = int(voice_card.get_attribute("data-note-id"))
+        cfg_path = tmp_path / "config.toml"
+        assert cli.main([
+            "reply", "--paper", "_briefs", "--id", str(voice_nid), "--status", "replied",
+            "--reply", "已全文统一为被动语态，并同步润色第三节。", "--by", "agent-dec", "--config", str(cfg_path),
+        ]) == 0
+        expect(voice_card.locator(".dec-reply")).to_contain_text("已全文统一为被动语态，并同步润色第三节。", timeout=6000)
+        expect(voice_card.locator(".dec-accept")).to_be_visible()
+        voice_card.locator(".dec-accept").click()
+        expect(voice_card.locator(".dec-answer-text")).to_contain_text("已完结")
+        expect(voice_card.locator(".dec-reply")).to_contain_text("已全文统一为被动语态")
+
+        voice_card.get_by_role("button", name="撤回完结").click()
+        expect(voice_card.locator(".dec-answer-text")).to_contain_text("会话已回复")
+        expect(voice_card.locator(".dec-reply")).to_contain_text("已全文统一为被动语态")
+        voice_card.locator(".dec-accept").click()
+        expect(voice_card.locator(".dec-answer-text")).to_contain_text("已完结")
+
+        # 6. 会话改动 summary 与 ablations 题目（id 不变）→ 字段批注标“段落已改”，决策卡保留答复并提示“题目已改”
+        bstore.update("b-dec-ui", {
+            "summary": "消融实验全部跑完，主表相对基线下降 11.4%。",
+            "decisions": [
+                {
+                    "id": "voice",
+                    "question": "实验分析节采用哪种语态？",
+                    "type": "single",
+                    "options": [
+                        {"label": "第一人称 we", "detail": "更紧凑，符合 IEEE 顶刊习惯"},
+                        {"label": "被动语态", "detail": "与方法节保持统一"},
+                    ],
+                    "recommend": "第一人称 we",
+                },
+                {
+                    "id": "ablations",
+                    "question": "主文表 3 保留哪些消融项（新增种子敏感性）？",
+                    "type": "multi",
+                    "options": [
+                        {"label": "去门控", "detail": "影响最显著"},
+                        {"label": "去多尺度", "detail": "中等影响"},
+                        {"label": "种子敏感性", "detail": "审稿人常问"},
+                    ],
+                },
+                {
+                    "id": "constraints",
+                    "question": "还有哪些必须满足的审稿或格式要求？",
+                    "type": "text",
+                },
+            ],
+        }, session="agent-dec", if_version=1)
+
+        expect(sum_row.locator(".note .chip.stale").first).to_have_text("段落已改", timeout=6000)
+        expect(abl_card.locator(".dec-changed")).to_have_text("题目已改", timeout=6000)
+        expect(abl_card.locator(".dec-answer-text")).to_contain_text("你选了 去门控、去多尺度")
         assert errors == []
     finally:
         ctx.close()
