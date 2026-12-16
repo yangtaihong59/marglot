@@ -744,20 +744,22 @@ def test_window_menu_keyboard(browser, live_url):
 
 
 APP_NAMES = {
-    "history": "操作历史", "image": "图片审阅", "search": "全局搜索", "video": "视频审阅",
     "doc": "阅读", "toc": "目录", "pdf": "PDF", "notes": "批注列表", "briefs": "简报", "skeleton": "骨架",
     "settings": "设置", "evidence": "证据", "style": "写作倾向", "docs": "文档管理", "help": "帮助",
 }
 
 
+LAUNCHER_NAMES = {**APP_NAMES, "history": "操作历史", "image": "图片审阅",
+                  "search": "全局搜索", "video": "视频审阅"}
+
 def test_launcher_and_reader_title(browser, rich_url):
     ctx, page, errors = open_shell(browser, rich_url, paper="demo", reduced_motion="reduce")
-    assert page.evaluate("Object.fromEntries(Tiling.apps().map(a => [a.name, a.label]))") == APP_NAMES
+    assert page.evaluate("Object.fromEntries(Tiling.apps().map(a => [a.name, a.label]))") == LAUNCHER_NAMES
     assert page.get_attribute("#help-btn", "aria-label") == "帮助"
     page.click("#launch-btn")
     page.wait_for_selector("#launcher-list li")
     labels = page.locator("#launcher-list .li-label").all_text_contents()
-    assert set(labels) == (set(APP_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果"}
+    assert set(labels) == (set(LAUNCHER_NAMES.values()) - {"阅读"}) | {"阅读 · 正文", "阅读 · 补充材料", "阅读 · 扩展结果"}
     page.keyboard.press("Escape")
     pane = page.locator(".win[data-id=w1]")
     picker = pane.locator(".doc-picker")
