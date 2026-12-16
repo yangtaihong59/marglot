@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | doc | doc，默认 main | create、edit、followup、close、reopen |
 | video | version | create、reply、revise、close、reopen |
-| pdf | 稿件用 lang、doc、fingerprint。文献用 bib、fingerprint，可带 doc、para、claim | create、request、question、agree、locate、close、reopen |
+| pdf | 稿件用 lang、doc、fingerprint。文献用 bib、fingerprint，可带 doc、para、claim | create、request、question、agree、locate、close、reopen、edit、delete |
 
 正文和视频的 close 调用原 accept。视频的网页 reply 是用户发言。Agent 身份仍由原本机命令提供，网页不能指定 Agent 作者或代填评价。正文已提交轮次禁止编辑，旧决策被新决策代替后无法重开。PDF 的 fingerprint 取对应阅读器返回的当前 SHA-256，写入旧版本会收到 409。
 
@@ -35,3 +35,13 @@ PDF 的 agree 记录认可。close 完结单条讨论，历史、评价、原文
 
 - `scan(registry, pid)` 只读遍历上述 items 字典，source 由宿主填写。不得初始化存储、转换旧数据、创建轮次或派发新任务。独立文档任务可返回 id 为 None 的记录，携带 target、pending、closed、tasks。
 - `dispatch(registry, pid, action, key, target, data)` 使用原有业务方法写入并返回结果。key 是批注编号，创建时为 None。data 是移除 source 和 target 后的请求体。宿主检查来源和动作名称，提供者仍须验证目标归属、状态和权限。
+
+### 删除和恢复 PDF 批注
+
+仅在单条批注的 `actions` 包含 `delete` 时提供删除。用户创建的稿件和文献批注可连同回复一起删除，已完结的也可以。Agent 创建的卡片、从证据库投影的引文和无法确认创建者的旧记录不提供删除。
+
+向公共批注接口发送 `{"source":"pdf","action":"delete","id":"批注编号","target":{"doc":"main","lang":"en","fingerprint":"当前文件指纹"},"revision":"这条批注的当前 revision"}`。文献使用对应的 target。批注有新回复或文件换版时返回 409，请刷新后核对。删除后批注及关联任务隐藏，已发布的历史记录保留。通过 `POST /api/papers/{pid}/history` 提交 `{"id":"删除响应中 history_event.id 的值","action":"restore"}` 恢复原对话、定位及任务。撤回后请重新读取 revision。搜索仍沿用显式更新索引机制。
+
+### 编辑 PDF 个人批注
+
+未完结且由用户创建的普通批注在 `actions` 中提供 `edit`。向公共 `/notes` 接口提交 `source: "pdf"`、`action: "edit"`、`id`、`target`、当前 `revision` 和非空 `text`。只更新首条用户留言 `history[0].text`，保留原句、位置、回复和任务。其他人或窗口回复、修改或更换 PDF 后须先刷新再操作。历史记录支持撤销与重做。

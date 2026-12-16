@@ -20,6 +20,61 @@
     create: (host) => briefsWindow(host),
   });
 
+  // 列表与详情共用同一个版本条件。撤回资格只取服务返回的当前版本。
+  const pending = new Set();
+  const reversible = new Map();
+  async function transition(brief, action) {
+    const { env } = window.Tiling;
+    const { id, version } = brief;
+    if (pending.has(id)) return;
+    const editing = () => env.windows().some(({ inst }) => inst.win?.pid === '_briefs' && inst.win.doc === id && inst.dirty?.());
+    if (editing()) return env.toast('请先保存或取消这条简报的批注草稿', true);
+    pending.add(id);
+    try {
+      const result = await env.api(`briefs/${encodeURIComponent(id)}/${action}`, {
+        method: 'POST', body: { if_version: version },
+      });
+      if (result.can_restore) env.ui.undo({
+        message: '简报已完结，更新或服务重启前可撤回', label: '撤回完结',
+        run: () => transition(result, 'restore'),
+      });
+      else env.toast(result.state === 'waiting' ? '简报已回到待决列表' : '简报已完结');
+    } catch (err) {
+      env.toast(err.message, true);
+    } finally {
+      pending.delete(id);
+      env.emit('briefs', { changed: [id] });
+      if (!editing()) env.reloadDoc('_briefs', id);
+    }
+  }
+
+  function attachAction(container, brief) {
+    const action = brief.state === 'waiting' ? 'complete'
+      : brief.state === 'done' && brief.can_restore ? 'restore' : '';
+    const old = container.querySelector('.br-action');
+    if (old?.dataset.action === action && old.dataset.version === String(brief.version)) return;
+    old?.remove();
+    if (!action) return;
+    const finish = action === 'complete';
+    container.append(window.Tiling.env.ui.button({
+      className: 'br-action', plain: true, label: finish ? '完结简报' : '撤回完结',
+      title: finish ? '移入已完成，保留全部批注' : '服务重启或简报更新前可撤回',
+      data: { action, version: brief.version },
+      onClick(ev) {
+        ev.stopPropagation();
+        return transition(brief, action);
+      },
+    }));
+  }
+
+  function syncHeader(inst) {
+    const win = inst?.win;
+    if (win?.pid !== '_briefs') return;
+    const brief = win.data?.header?.brief;
+    const meta = win.root.querySelector('.brief-head .bh-meta');
+    if (meta && brief) attachAction(meta, { ...brief, can_restore: reversible.get(brief.id) === brief.version });
+  }
+
   // 顶栏简报提示：有“等用户决定”的简报或简报上有待确认 AI 回复时显示，点击打开简报。
   (function initBriefsChip() {
     const env = window.Tiling.env;
@@ -34,6 +89,9 @@
         if (cur !== seq) return;
         const items = res.briefs || [];
         const waiting = items.filter((b) => b.state === 'waiting').length;
+        reversible.clear();
+        for (const b of items) if (b.can_restore) reversible.set(b.id, b.version);
+        for (const { inst } of env.windows()) syncHeader(inst);
         const replied = items.reduce((sum, b) => sum + (b.replied_notes || 0), 0);
         if (!waiting && !replied) {
           chip.hidden = true;
@@ -56,6 +114,7 @@
       const chip = document.getElementById('briefs-chip');
       if (chip) chip.addEventListener('click', () => env.openBriefs().catch((err) => env.toast(err.message, true)));
     });
+    env.on('doc', ({ id, kind }) => { if (kind === 'render') syncHeader(env.instance(id)); });
     env.on('ready', refreshChip);
     env.on('briefs', refreshChip);
     env.on('review', (e) => { if (e.pid === '_briefs') refreshChip(); });
@@ -76,36 +135,19 @@
     const actionNames = { confirm: '确认完成', revise: '退回修改' };
     let seq = 0;
 
-    host.body.innerHTML = '<div class="app-pane briefs-pane"><div class="br-panel" hidden></div><div class="br-list"></div></div>';
-    const toggle = env.ui.button({ label: '筛选', className: 'small br-toggle' });
-    toggle.setAttribute('aria-expanded', 'false');
+    host.body.innerHTML = '<div class="app-pane briefs-pane"><div class="br-list"></div></div>';
     const tools = document.createElement('span');
-    tools.className = 'br-tools';
-    const sel = env.ui.select({ label: '按会话筛选', options: [{ value: '', label: '全部会话' }] });
-    sel.classList.add('br-session');
-    tools.append(sel);
+    tools.className = 'picker br-tools';
+    const label = document.createElement('span');
+    label.className = 'picker-label win-current';
+    const sel = ui.select({ label: '按会话筛选', options: [{ value: '', label: '全部会话' }] });
+    sel.className = 'picker-native br-session';
+    tools.append(label, sel);
     const count = document.createElement('span');
     count.className = 'br-count muted';
-    host.tools.replaceChildren(toggle, tools, count);
-    const panel = host.body.querySelector('.br-panel');
+    host.tools.replaceChildren(tools, count);
     const list = host.body.querySelector('.br-list');
-    list.append(env.ui.loading({ message: '正在载入简报…' }));
-
-    // 窄窗时将筛选下拉收进内容区折叠栏，放宽恢复到标题栏。
-    const resize = new ResizeObserver(() => {
-      const compact = !!toggle.offsetWidth;
-      if (compact === panel.contains(tools)) return;
-      if (compact) panel.append(tools);
-      else host.tools.insertBefore(tools, count);
-      panel.hidden = true;
-      toggle.setAttribute('aria-expanded', 'false');
-    });
-    resize.observe(toggle);
-    toggle.onclick = () => {
-      panel.hidden = !panel.hidden;
-      toggle.setAttribute('aria-expanded', String(!panel.hidden));
-      if (!panel.hidden) host.body.scrollTop = 0;
-    };
+    list.append(ui.loading({ message: '正在载入简报…' }));
 
     function activeBriefId() {
       const doc = env.focusedDoc();
@@ -122,7 +164,7 @@
         sel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}">${esc(cur)}</option>`);
       }
       sel.value = cur;
-      toggle.textContent = cur ? `会话 · ${cur}` : '筛选';
+      label.textContent = tools.title = cur || '全部会话';
     }
 
     function cardHtml(b, activeId) {
@@ -139,7 +181,7 @@
         `<div class="br-card-meta"><span class="br-st st-${esc(state)}"><span class="br-dot st-${esc(state)}"></span>${esc(STATE_LABEL[state] || state)}</span>` +
         `<span class="br-sess">${esc(b.session)}</span>${area}<span class="grow"></span>` +
         `${openBadge}${repliedBadge}<span class="br-time" title="${esc(b.updated || '')}">${esc(env.fmtTime(b.updated))}</span></div>` +
-        `<button type="button" class="br-title">${esc(b.title || b.id)}</button>${summary}${next}</article>`;
+        `<div class="br-title-row"><button type="button" class="br-title">${esc(b.title || b.id)}</button></div>${summary}${next}</article>`;
     }
 
     function decide(task, action) {
@@ -253,8 +295,9 @@
       syncFilterOptions();
       const items = data.briefs || [];
       const waiting = items.filter((b) => b.state === 'waiting').length;
-      count.textContent = waiting ? `${items.length} 条 · ${waiting} 待决` : `${items.length} 条`;
-      host.setObject(st.session || '');
+      count.innerHTML = waiting
+        ? `<span class="br-total">${items.length} 条 · </span>${waiting} 待决` : `${items.length} 条`;
+      count.title = count.textContent;
       if (!items.length) {
         list.innerHTML = st.session
           ? '<p class="br-empty">当前会话筛选下没有简报。</p>'
@@ -279,6 +322,10 @@
         }
       }
       list.innerHTML = html;
+      const byId = new Map(items.map(b => [b.id, b]));
+      for (const card of list.querySelectorAll('.br-card')) {
+        attachAction(card.querySelector('.br-title-row'), byId.get(card.dataset.id));
+      }
     }
 
     async function load() {
@@ -378,7 +425,7 @@
       menuItems: () => [
         { label: '刷新简报', run: () => load() },
       ],
-      destroy() { dead = true; seq++; dialog?.close(); resize.disconnect(); offs.forEach((off) => off()); },
+      destroy() { dead = true; seq++; dialog?.close(); offs.forEach((off) => off()); },
     };
   }
 })();

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from ...store import StoreError
 from .abstract import EXTRACT_VERSION, agent_summary, extract
 
 KINDS = ("note", "evidence", "translate", "judge", "explain")
@@ -100,9 +102,47 @@ def initialize(record: dict, pages: list, *, reference=True):
     queue(record, "", "summary", "核对原文并补全研究问题、方法、结论、局限性与本文关系。")
 
 
+def revision(record, key):
+    """版本涵盖原文、用户操作和回复，恢复后旧窗口仍须重新读取。"""
+    item = record["added"].get(key)
+    patch = record["edits"].get(key, {})
+    first = next(iter(patch.get("history", [])), {})
+    if not item or first.get("action") != "create" or first.get("author") != "user":
+        return None
+    raw = json.dumps([item, patch], sort_keys=True).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def change_personal(record, data):
+    key = text(data, "id", True)
+    stamp = revision(record, key)
+    if not stamp:
+        raise StoreError("只能修改本人创建的 PDF 批注", 403)
+    patch = record["edits"][key]
+    from ...activity import guard
+    guard(patch.get("history", []))
+    restore = data["action"] == "restore"
+    if stamp != data.get("revision") or restore != bool(patch.get("deleted")):
+        raise StoreError("批注已变化，请重新打开后操作", 409)
+    if data["action"] == "edit":
+        if record["added"][key]["kind"] != "note" or patch.get("closed"):
+            raise StoreError("仅可编辑未完结的个人批注", 403)
+        # 仅覆盖本人原始留言，追问、回复和证据来源保持原样。
+        first = patch["history"][0]
+        value = text(data, "text")
+        if first["text"] == value:
+            return stamp
+        first["text"] = value
+    else:
+        patch["deleted"] = not restore
+    patch["generation"] = uuid4().hex
+    return revision(record, key)
+
+
 def active_task(record, task):
     """完结只暂停派发，不改已有任务状态和完成时间。"""
-    return task["status"] == "pending" and not record["edits"].get(task["item"], {}).get("closed")
+    patch = record["edits"].get(task["item"], {})
+    return task["status"] == "pending" and not patch.get("closed") and not patch.get("deleted")
 
 
 def finish(record: dict, item: str, data: dict, kinds: set) -> None:
@@ -177,6 +217,8 @@ def apply(record, projected, data, *, bib, doc, para, claim, pages, locate, agen
         if not item:
             raise ValueError("当前 PDF 没有这条标注")
     patch = record["edits"].setdefault(item_id, {})
+    if patch.get("deleted"):
+        raise StoreError("批注已删除", 409)
     from ...activity import guard
     guard(patch.get("history", []))
     prompt = text(data, "text")
@@ -236,10 +278,11 @@ def relocate(item, pages, locate):
 
 def present(record, projected, pages, locate, doc, para, claim, fingerprint=None):
     rows = []
-    tasks = [task for task in record["tasks"] if not task["item"] or task["item"] in projected
-             or task["item"] in record["added"]]
+    visible = {k: v for k, v in (projected | record["added"]).items()
+               if not record["edits"].get(k, {}).get("deleted")}
+    tasks = [task for task in record["tasks"] if not task["item"] or task["item"] in visible]
     pending = {task["item"] for task in tasks if active_task(record, task)}
-    for key, row in (projected | record["added"]).items():
+    for key, row in visible.items():
         item = dict(history=[], verdict="pending", reason="", suggestion="") | row | record["edits"].get(key, {})
         if item.get("anchor_fingerprint", fingerprint) != fingerprint:
             # 新版不可用旧页码来消歧。保留原文及对话，跨全篇仅接受唯一定位。
@@ -255,6 +298,13 @@ def present(record, projected, pages, locate, doc, para, claim, fingerprint=None
                            (item["doc"] == doc and item["para"] == para if para else True))
         item["closed"] = bool(item.get("closed"))
         item["actions"] = ["locate", "reopen"] if item["closed"] else ["locate", "agree", "request", "question", "close"]
+        if stamp := revision(record, key):
+            item["revision"] = stamp
+            item["actions"].append("delete")
+            if item["kind"] == "note" and not item["closed"]:
+                item["actions"].append("edit")
+        item.pop("generation", None)
+        item.pop("deleted", None)
         item["pending"] = key in pending
         rows.append(item)
     result = dict(items=rows, tasks=tasks)

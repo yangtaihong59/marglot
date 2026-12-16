@@ -921,12 +921,12 @@
       return;
     }
     if (editable || menu.contains(ev.target)) return;
-    // 系统键保留原生激活行为，避免 PDF 用空格翻页。
-    if (ev.target.closest('.win-ctl') && (ev.key === ' ' || ev.key === 'Enter')) return;
+    // 系统键和可激活控件保留原生行为，避免 PDF 用空格翻页。
+    if (ev.target.closest('.win-ctl, .pdf-app :is(button,summary,a[href],[role=button])') && (ev.key === ' ' || ev.key === 'Enter')) return;
     if (ev.key === 'Escape') { closeLauncher(); closeMenu(); tooltip.hide(); return; }
     if (blocked) return;
     // 应用命令只发给对应应用的焦点窗口：按用户的快捷键找到应用 keys 表里的键名（默认组合，如 'KeyJ'、'Shift+KeyE'）。
-    const fid = focused();
+    const fid = W.sheet?.id || focused();
     const app = fid && W.state.windows[fid]?.app;
     const name = K.matchApp(ev, W.mainMod, W.keymap, { app });
     const inst = name && env.instance(fid);

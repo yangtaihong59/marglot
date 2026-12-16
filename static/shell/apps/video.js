@@ -7,7 +7,9 @@
   const sec = (s) => Number(s.toFixed(3));
   const stamp = (s) => {
     const ms = Math.round(1000 * s);
-    return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0');
+    const hours = Math.floor(ms / 3600000);
+    const minutes = Math.floor(ms / 60000) % 60;
+    return (hours ? hours + ':' + String(minutes).padStart(2, '0') : minutes) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0');
   };
   const span = (n) => stamp(n.start) + (n.end == null ? '' : ' – ' + stamp(n.end));
   const clamp = (x) => Math.max(0, Math.min(1, x));
@@ -36,41 +38,95 @@
     create(host) {
       const { body, env } = host;
       const { esc } = env;
+      const paths = {
+        film: 'M3 4h18v16H3zM3 9h18M7 4v5m5-5v5m5-5v5',
+        down: 'M6 9l6 6 6-6', reload: 'M20 10a8 8 0 1 0 0 5M20 4v6h-6',
+        add: 'M5 12h14M12 5v14', sidebar: 'M3 4h18v16H3zM15 4v16',
+        play: 'M7 4l12 8-12 8z', pause: 'M8 5v14m8-14v14',
+        prev: 'M5 5v14M19 5L9 12l10 7z', next: 'M19 5v14M5 5l10 7-10 7z',
+        mute: 'M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12',
+        silent: 'M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5',
+        fullscreen: 'M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5',
+        in: 'M15 4H8v16h7', out: 'M9 4h7v16H9', clear: 'M6 6l12 12M18 6L6 18',
+        link: 'M9 15l6-6m-3-3 2-2a4.25 4.25 0 0 1 6 6l-3 3m-5 5-2 2a4.25 4.25 0 0 1-6-6l3-3',
+        start: 'M3 4h18v13H9l-5 4v-4H3zM8 10h8m-4-4v8',
+      };
+      const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
+      const control = (key, title, glyph = key, extra = '') =>
+        `<button class="vr-icon vr-${key === 'notes' ? 'refresh' : key}" data-do="${key}" title="${title}" aria-label="${title}">${icon(glyph)}${extra}</button>`;
       body.innerHTML = `
       <div class="vr-pane">
-        <div class="vr-row">
-          <select class="vr-version" aria-label="视频版本"></select>
-          <button class="btn" data-do="reload">刷新</button>
-          <button class="btn" data-do="add">添加视频</button>
+        <div class="vr-bar">
+          <button class="vr-picker vr-icon" data-do="picker" aria-expanded="false" title="搜索视频版本">
+            ${icon('film')}<b>选择视频</b><small></small>${icon('down')}
+          </button>
+          <select class="vr-version" tabindex="-1" aria-label="视频版本"></select>
+          ${control('reload', '重新扫描视频版本') }
+          ${control('add', '添加视频')}
+          <details class="vr-links" hidden>
+            <summary class="vr-icon" title="复制视频链接" aria-label="复制视频链接">${icon('link')}</summary>
+            <div class="vr-pop">
+              <div class="vr-row"><span>当前时间</span>${copyOptions('time')}</div>
+              <div class="vr-row vr-range"><label>从 <input class="vr-from" type="number" min="0" step="0.001"> 秒</label>
+                <label>到 <input class="vr-until" type="number" min="0" step="0.001"> 秒</label>${copyOptions('range')}</div>
+              <div class="vr-row"><span>整个视频</span>${copyOptions('whole')}</div>
+            </div>
+          </details>
+          ${control('sidebar', '显示或收起批注')}
         </div>
-        <form class="vr-row vr-add" hidden>
+        <div class="vr-browser vr-pop" hidden>
+          <input type="search" class="vr-filter" placeholder="搜索文件名、版本或日期" aria-label="搜索视频版本">
+          <div class="vr-options"></div>
+        </div>
+        <form class="vr-row vr-add-form" hidden>
           <input required placeholder="video/其他版本.mp4" aria-label="论文内视频相对路径">
           <button class="btn primary">添加</button>
         </form>
         <div class="vr-msg" role="status"></div>
         <div class="vr-grid">
-          <section>
-            <div class="vr-player" hidden>
-              <div class="vr-stage">
-                <video preload="metadata" playsinline></video>
-                <canvas aria-label="画面标记"></canvas>
+          <section class="vr-player" tabindex="0" aria-label="播放与时间轴" hidden>
+            <div class="vr-stage">
+              <video preload="metadata" playsinline></video>
+              <canvas aria-label="画面标记"></canvas>
+            </div>
+            <div class="vr-controls">
+              <div class="vr-clock"><output></output><span></span></div>
+              <div class="vr-tools">
+                ${control('in', '设置入点 (I)')}${control('out', '设置出点 (O)')}
+                <span class="vr-region">入点 / 出点</span>
+                ${control('preview', '播放选中区间', 'play')}
+                ${control('clear', '清除区间')}
               </div>
-              <div class="vr-track"></div>
-              <input class="vr-seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="播放位置">
-              <div class="vr-row">
-                <button class="btn vr-play" data-do="play">播放</button>
-                <output>0:00</output>
-                <button class="btn ghost" data-do="mute">静音</button>
-                <button class="btn primary vr-start" data-do="start">暂停批注</button>
+              <div class="vr-transport">
+                ${control('prev', '后退 0.1 秒 (←)')}
+                ${control('play', '播放 (空格)')}
+                ${control('next', '前进 0.1 秒 (→)')}
+              </div>
+              <div class="vr-audio">
+                ${control('mute', '静音')}
+                <input class="vr-volume" type="range" min="0" max="1" step=".01" value="1" aria-label="音量">
+                <select class="vr-speed" aria-label="播放速度" title="播放速度">
+                  ${[.25,.5,.75,1,1.25,1.5,2].map(v => `<option value="${v}" ${v === 1 ? 'selected' : ''}>${v}×</option>`).join('')}
+                </select>
+                ${control('fullscreen', '切换全屏')}
+              </div>
+              ${control('start', '暂停批注 (M)', 'start', '暂停批注')}
+            </div>
+            <div class="vr-edit">
+              <div class="vr-timeline">
+                <div class="vr-ruler"></div>
+                <canvas class="vr-thumbs"></canvas>
+                <div class="vr-track"></div>
+                <div class="vr-selection" hidden></div><i class="vr-head"></i>
+                <input class="vr-seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="播放位置">
               </div>
             </div>
-            <details class="vr-links" hidden>
-              <summary>复制视频链接</summary>
-              <div class="vr-row"><span>当前时间</span>${copyOptions('time')}</div>
-              <div class="vr-row vr-range"><label>从 <input class="vr-from" type="number" min="0" step="0.001"> 秒</label>
-                <label>到 <input class="vr-until" type="number" min="0" step="0.001"> 秒</label>${copyOptions('range')}</div>
-              <div class="vr-row"><span>整个视频</span>${copyOptions('whole')}</div>
-            </details>
+          </section>
+          <section class="vr-inspector">
+            <div class="vr-row vr-heading">
+              <strong class="vr-count"></strong><small>按时间排列</small>
+              ${control('notes', '刷新批注','reload')}
+            </div>
             <form class="vr-compose" hidden>
               <div class="vr-row">
                 <strong></strong>
@@ -84,12 +140,6 @@
                 <small>在画面上拖动</small>
               </div>
             </form>
-          </section>
-          <section>
-            <div class="vr-row">
-              <strong class="vr-count"></strong>
-              <button class="btn ghost" data-do="notes">刷新批注</button>
-            </div>
             <div class="vr-notes"></div>
           </section>
         </div>
@@ -108,7 +158,7 @@
       const dirty = () => !!draft || [...pane.querySelectorAll('.vr-reply')].some((x) => x.value.trim());
       const discard = () => !busy && (!dirty() || confirm('放弃未发布的视频批注或回复？'));
       const location = () => ({ pid, videoPaper: pid, version: version?.id, time: sec(video.readyState ? video.currentTime : queuedTime),
-        note: selected || undefined, end: segment?.end });
+        note: selected || undefined, folded: grid.classList.contains('collapsed'), end: segment?.end });
 
       // object-fit: contain 的有效内容区域。坐标只依赖原画幅，画布重新布局后按比例重画。
       function paint() {
@@ -149,6 +199,8 @@
       }
       const observer = new ResizeObserver(() => {
         if (!env.isVisible(host.id)) video.pause();
+        ruler();
+        filmstrip();
         paint();
       });
       observer.observe(video);
@@ -205,10 +257,14 @@
         noteText.dispatchEvent(new Event('input'));
         canvas.classList.toggle('editing', !!next);
         seek.disabled = $('.vr-play').disabled = $('.vr-start').disabled = !!next;
+        for (const b of pane.querySelectorAll('.vr-prev,.vr-next,.vr-in,.vr-out,.vr-clear,.vr-preview,.vr-sidebar')) b.disabled = !!next;
         if (next) {
+          sidebar(true);
+          $('.vr-inspector').scrollTop = 0;
           selected = null;
           $('article.active')?.classList.remove('active');
           $('form.vr-compose strong').textContent = stamp(next.start);
+          if (range() && Math.abs(next.start - from.valueAsNumber) < .01) $('.vr-end').value = until.value;
           $('.vr-end').max = video.duration;
           chooseTool('rect');
           $('.vr-text').focus();
@@ -224,15 +280,221 @@
         return c.toDataURL('image/jpeg', .82);
       }
 
+      const grid = $('.vr-grid'), browser = $('.vr-browser'), filter = $('.vr-filter');
+      function sidebar(show) {
+        grid.classList.toggle('collapsed', !show);
+        $('.vr-sidebar').setAttribute('aria-expanded', String(show));
+      }
+      function options() {
+        const search = filter.value.trim().toLowerCase();
+        $('.vr-options').innerHTML = Array.from(select.options).filter(o => o.text.toLowerCase().includes(search))
+          .map(o => `<button class="vr-option" data-version="${o.value}" aria-pressed="${o.selected}">
+            <b>${esc(o.text.split(' · ').slice(-3)[0].split('/').pop())}</b><small>${esc(o.text)}</small></button>`).join('') || '<p>未找到视频</p>';
+      }
+      function picker(show) {
+        browser.hidden = !show;
+        $('.vr-picker').setAttribute('aria-expanded', String(show));
+        if (show) {
+          filter.value = '';
+          options();
+          filter.focus();
+        }
+      }
+      filter.oninput = options;
+      browser.onkeydown = e => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter' && e.target === filter) $('.vr-option')?.click();
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          (e.target === filter ? $('.vr-option') : e.key === 'ArrowDown'
+            ? e.target.nextElementSibling : e.target.previousElementSibling || filter)?.focus();
+        }
+      };
+      function dismiss(ev) {
+        if (!browser.hidden && !browser.contains(ev.target) && !$('.vr-picker').contains(ev.target)) picker(false);
+        if (!$('.vr-links').contains(ev.target)) $('.vr-links').open = false;
+      }
+      document.addEventListener('pointerdown', dismiss);
+      const line = $('.vr-timeline'), from = $('.vr-from'), until = $('.vr-until');
+      function range() {
+        const a = from.valueAsNumber, b = until.valueAsNumber;
+        const valid = a >= 0 && b > a && b <= video.duration + .001;
+        const box = $('.vr-selection');
+        box.hidden = !valid;
+        if (valid) {
+          box.style.left = a / video.duration * 100 + '%';
+          box.style.width = (b - a) / video.duration * 100 + '%';
+        }
+        $('.vr-region').textContent = valid ? stamp(a) + ' – ' + stamp(b)
+          : from.value ? '入点 ' + stamp(a) : '入点 / 出点';
+        $('.vr-preview').hidden = !valid;
+        $('.vr-clear').hidden = !from.value && !until.value;
+        return valid;
+      }
+      function clearPlayback() {
+        if (segment) { segment = null; message(''); }
+      }
+      from.oninput = until.oninput = () => { clearPlayback(); range(); };
+      function mark(key) {
+        const t = sec(video.currentTime);
+        clearPlayback();
+        if (key === 'clear') {
+          from.value = until.value = '';
+        } else if (key === 'in') {
+          from.value = t;
+          if (t >= until.valueAsNumber) until.value = '';
+        } else {
+          if (!from.value) from.value = 0;
+          if (t <= from.valueAsNumber) return env.toast('出点需晚于入点', true);
+          until.value = t;
+        }
+        range();
+      }
+      function ruler() {
+        const d = video.duration, width = line.clientWidth;
+        if (!Number.isFinite(d) || !d || !width) return;
+        const step = d / Math.max(1, Math.floor(width / 85));
+        const base = 10 ** Math.floor(Math.log10(step));
+        const tick = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]
+          .find(x => x >= step && step >= 1) || [1, 2, 5, 10].find(x => x * base >= step) * base;
+        const labels = [];
+        for (let t = 0; t < d && t / d * width < width - 64; t += tick) {
+          labels.push(`<span style="left:${100 * t / d}%">${stamp(t).slice(0, tick < 1 ? -2 : -4)}</span>`);
+        }
+        $('.vr-ruler').innerHTML = labels.join('');
+        $('.vr-ruler').style.backgroundSize = (tick * 20 / d) + '% 5px';
+      }
+      // 独立解码器串行抽取有限帧。切版、关窗时终止请求，不改播放头。
+      const strip = $('.vr-thumbs');
+      let sampler;
+      function stopSampling() {
+        if (!sampler) return;
+        sampler.onseeked = sampler.onloadedmetadata = sampler.onerror = null;
+        sampler.removeAttribute('src');
+        sampler.load();
+        sampler = null;
+      }
+      const previews = [];
+      function filmstrip() {
+        if (!previews.length || !strip.clientWidth || !strip.clientHeight) return;
+        const count = Math.min(previews.length, Math.ceil(strip.clientWidth / 74));
+        const slot = Math.ceil(2 * strip.clientWidth / count), height = strip.clientHeight * 2;
+        strip.width = slot * count;
+        strip.height = height;
+        const ctx = strip.getContext('2d');
+        for (let i = 0; i < count; i++) {
+          const frame = previews[Math.floor((i + .5) * previews.length / count)];
+          if (!frame) continue;
+          const scale = Math.max(slot / frame.width, height / frame.height);
+          const w = slot / scale, h = height / scale;
+          ctx.drawImage(frame, (frame.width - w) / 2, (frame.height - h) / 2, w, h, i * slot, 0, slot, height);
+        }
+      }
+      observer.observe(strip);
+      function thumbnails() {
+        stopSampling();
+        const count = Math.max(3, Math.min(12, Math.ceil(line.clientWidth / 100)));
+        previews.length = count;
+        const v = sampler = document.createElement('video');
+        let index = 0;
+        v.muted = v.playsInline = true;
+        v.preload = 'metadata';
+        const sample = () => { v.currentTime = (index + .5) / count * v.duration; };
+        v.onloadedmetadata = () => Number.isFinite(v.duration) && v.duration > 0 ? sample() : stopSampling();
+        v.onseeked = () => {
+          if (v !== sampler || dead) return;
+          const frame = previews[index] = document.createElement('canvas');
+          const ratio = 240 / Math.max(v.videoWidth, v.videoHeight);
+          frame.width = Math.max(1, Math.round(v.videoWidth * ratio));
+          frame.height = Math.max(1, Math.round(v.videoHeight * ratio));
+          frame.getContext('2d').drawImage(v, 0, 0, frame.width, frame.height);
+          filmstrip();
+          if (++index === count) stopSampling();
+          else sample();
+        };
+        v.onerror = stopSampling;
+        v.src = video.currentSrc;
+      }
+      let raf;
+      // 时刻提示与手动选中分开，播放不抢回复焦点，也不滚动侧栏。
+      let cues = [];
+      function highlight() {
+        const t = video.currentTime;
+        for (const {note, article, marker} of cues) {
+          const active = t >= note.start && t <= (note.end ?? note.start + .5);
+          article.classList.toggle('playing', active);
+          marker?.classList.toggle('playing', active);
+        }
+      }
+      function clock() {
+        seek.value = video.currentTime;
+        $('output').textContent = stamp(video.currentTime);
+        $('.vr-head').style.left = clamp(video.currentTime / (video.duration || 1)) * 100 + '%';
+      }
+      function tick() {
+        clock();
+        if (!video.paused && !dead) raf = requestAnimationFrame(tick);
+      }
+      function scrub(ev) {
+        const box = line.getBoundingClientRect();
+        seek.value = clamp((ev.clientX - box.left) / box.width) * video.duration;
+        seek.oninput();
+        clock();
+        highlight();
+      }
+      line.onpointerdown = ev => {
+        if (draft || ev.button || ev.target.closest('button') || !Number.isFinite(video.duration)) return;
+        video.pause();
+        line.setPointerCapture(ev.pointerId);
+        player.focus({preventScroll:true});
+        scrub(ev);
+      };
+      line.onpointermove = ev => { if (line.hasPointerCapture(ev.pointerId)) scrub(ev); };
+      video.onclick = () => { player.focus(); $('.vr-play').click(); };
+      $('.vr-speed').onchange = e => { video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
+      $('.vr-volume').oninput = e => { video.volume = Number(e.target.value); video.muted = !video.volume; };
+      function symbol(key, glyph, title) {
+        const button = $('.vr-' + key);
+        button.innerHTML = icon(glyph);
+        button.title = title;
+        button.setAttribute('aria-label', title);
+      }
+      video.onvolumechange = () => {
+        const quiet = video.muted || !video.volume;
+        symbol('mute', quiet ? 'silent' : 'mute', quiet ? '取消静音' : '静音');
+        $('.vr-volume').value = quiet ? 0 : video.volume;
+      };
+      pane.onkeydown = e => {
+        if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (e.key === 'Escape' && (!browser.hidden || $('.vr-links').open)) {
+          picker(false);
+          $('.vr-links').open = false;
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (draft || (e.target !== player && !e.target.closest('.vr-player button'))) return;
+        if (e.key === ' ' && e.target !== player) return;
+        const key = ({' ': 'play', arrowleft: 'prev', arrowright: 'next', i:'in', o:'out', m:'start'})[e.key.toLowerCase()];
+        if (!key) return;
+        e.preventDefault();
+        e.stopPropagation();
+        $('[data-do=' + key + ']').click();
+      };
+
       function timeline() {
         const d = video.duration;
         $('.vr-track').innerHTML = !Number.isFinite(d) || !d ? '' : notes.map((n) =>
           `<button data-jump="${n.id}" title="${span(n)}" aria-label="跳至 ${span(n)}" class="vr-${n.status}"
             style="left:${clamp(n.start / d) * 100}%;width:${clamp(((n.end || n.start) - n.start) / d) * 100}%"></button>`).join('');
+        const articles = pane.querySelectorAll('.vr-notes article');
+        const markers = line.querySelectorAll('[data-jump]');
+        cues = notes.map((note, i) => ({note, article: articles[i], marker: markers[i]}));
+        highlight();
       }
       function render() {
         const replies = new Map([...pane.querySelectorAll('.vr-reply')].map((el) => [el.closest('article').dataset.id, el.value]));
-        $('.vr-count').textContent = notes.length + ' 条批注';
+        $('.vr-count').textContent = '批注  ·  ' + notes.length;
         frames.disconnect();
         $('.vr-notes').innerHTML = notes.map((n) => {
           const closed = n.status === 'closed';
@@ -245,10 +507,10 @@
             label: actions.revise, style: 'btn small', data: { action: 'revise' },
           }) : '';
           return cards.frame({
-            id: n.id, style: `vr-${n.status} ${selected === n.id ? 'active' : ''}`, headClass: 'vr-row',
+            id: n.id, focusable: true, style: `vr-${n.status} ${selected === n.id ? 'active' : ''}`, headClass: 'vr-row',
             head: `<button class="btn small" data-jump="${n.id}">${span(n)}</button>
               <small>${status[n.status]}</small>
-              <button class="btn small ghost" data-do="link" aria-expanded="false">复制批注链接</button>`,
+              <button class="btn small ghost" data-do="link" aria-expanded="false" title="复制批注链接" aria-label="复制批注链接">${icon("link")}</button>`,
             body: `<div class="vr-note-links" hidden>${copyOptions('note')}</div>
               <p>${esc(n.text)}</p>
               ${n.frame ? `<details ${version.available ? '' : 'open'}><summary>查看截图</summary>
@@ -259,7 +521,7 @@
                 label: (h.author === 'agent' ? 'AI' : '我') + ' · ' + actions[h.action], text: h.text || actions[h.action], style: 'vr-log',
               }))}
               ${closed ? '' : '<form class="vr-response"></form>'}`,
-            footerClass: 'vr-row', footer: revise + stateButton,
+            footerClass: 'vr-row', footer: (closed ? '' : '<button class="btn small ghost" data-do="respond">回复</button>') + revise + stateButton,
           });
         }).join('') || (version ? '<p>暂停到想讨论的画面，点「暂停批注」。</p>' : '');
         for (const img of pane.querySelectorAll('.vr-shot img')) frames.observe(img);
@@ -268,8 +530,9 @@
           const input = cards.compose(response, 'reply', {
             label: '回复视频批注', placeholder: '回复或写下再改要求', action: '回复',
             value: replies.get(article.dataset.id) || '',
-            cancel: () => { input.value = ''; input.dispatchEvent(new Event('input')); input.blur(); },
+            cancel: () => { input.value = ''; input.dispatchEvent(new Event('input')); input.blur(); response.hidden = true; },
           });
+          response.hidden = !input.value;
           input.classList.add('vr-reply');
           input.maxLength = 10000;
           const send = response.querySelector('[type=submit]');
@@ -288,8 +551,12 @@
         if (!n) return message('此版本没有这条批注。');
         if (draft && !discard()) return;
         if (draft) compose(null);
+        sidebar(true);
         selected = id;
+        if (segment) message('');
         segment = null;
+        from.value = until.value = '';
+        range();
         video.pause();
         queuedTime = n.start;
         if (video.readyState) video.currentTime = n.start;
@@ -300,12 +567,40 @@
         paint();
         env.persist();
       }
+      // 使用 click 统一鼠标和触屏，拖动选字、折叠截图与编辑操作由子控件处理。
+      const list = $('.vr-notes');
+      const controls = 'button,a,input,textarea,select,label,form,details,summary,.vr-note-links,[contenteditable],[role=button]';
+      let press;
+      list.onpointerdown = ev => {
+        press = { x: ev.clientX, y: ev.clientY, ignore: !!ev.target.closest(controls) };
+      };
+      list.onpointermove = ev => {
+        if (press && ev.buttons && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > 7) press.ignore = true;
+      };
+      list.onpointercancel = () => { press = null; };
+      list.onclick = ev => {
+        const article = ev.target.closest('article');
+        const ignore = press?.ignore;
+        press = null;
+        if (!article || busy || ev.defaultPrevented || ev.button || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey ||
+            ignore || ev.target.closest(controls)) return;
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(article, true)) return;
+        jump(article.dataset.id);
+      };
+      list.onkeydown = ev => {
+        if (!ev.target.matches('article') || busy || ev.defaultPrevented || ev.isComposing ||
+            ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !['Enter', ' '].includes(ev.key)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!ev.repeat) jump(ev.target.dataset.id);
+      };
       async function refresh(id) {
         if (!version) return;
         const token = serial;
         const data = await env.api(path());
         if (dead || token !== serial) return;
-        notes = data.notes;
+        notes = data.notes.sort((a, b) => a.start - b.start);
         render();
         if (id) jump(id);
       }
@@ -322,7 +617,8 @@
           if (dead || token !== serial) return;
           pid = next;
           host.setObject(env.paperName(pid));
-          if (add) $('.vr-add').hidden = true;
+          picker(false);
+          if (add) $('.vr-add-form').hidden = true;
           // 切换整篇论文时，窗口壳只改 pid，旧版本、时间和批注均不能带到新论文。
           if (target.videoPaper && target.videoPaper !== pid) target = { pid };
           const wanted = result.added || target.version;
@@ -330,11 +626,18 @@
           select.replaceChildren(...result.versions.map((v) =>
             new Option((v.available ? '' : '旧版 · ') + v.path + ' · ' + new Date(v.modified * 1000).toLocaleString() + ' · ' + v.id.slice(0, 7), v.id)));
           select.value = version?.id || '';
+          stopSampling();
+          previews.length = 0;
+          strip.width = 0;
+          $('.vr-picker b').textContent = version ? (version.available ? '' : '旧版 · ') + version.path.split('/').pop() : '选择视频';
+          $('.vr-picker small').textContent = select.length + ' 版';
+          sidebar(target.note || !version?.available || !(target.folded ?? grid.classList.contains('collapsed')));
           selected = null;
           notes = [];
           compose(null);
           player.hidden = !version?.available;
-          $('.vr-links').hidden = player.hidden;
+          $('.vr-sidebar').hidden = $('.vr-links').hidden = player.hidden;
+          $('.vr-heading').hidden = !version;
           $('.vr-links').open = false;
           $('.vr-grid').classList.toggle('archive', player.hidden);
           video.removeAttribute('src');
@@ -343,7 +646,7 @@
           if (!version) return message(wanted ? '没有找到指定版本。' : '将 MP4 放入论文的 video/out/ 后刷新，或添加 video/ 下的其他视频。');
           queuedTime = Number.isFinite(target.time) ? Math.max(0, target.time) : 0;
           segment = !target.note && target.end > queuedTime ? { start: queuedTime, end: target.end } : null;
-          $('.vr-from').value = String(queuedTime);
+          from.value = segment ? String(queuedTime) : '';
           $('.vr-until').value = segment?.end ?? '';
           message(!version.available ? '原视频已移走或覆盖，仍可查看截图和讨论。' :
             segment ? '播放区间 ' + span(segment) + ' · 拖动进度条可退出区间' : '');
@@ -369,22 +672,29 @@
         }
         if (queuedTime > video.duration + .001) message('链接时间超出视频时长，已暂停在片尾。');
         video.currentTime = Math.min(queuedTime, video.duration);
+        $('.vr-clock span').textContent = Number.isFinite(video.duration) ? ' / ' + stamp(video.duration) : '';
+        ruler();
+        range();
+        clock();
+        thumbnails();
         timeline();
         paint();
       };
       video.onerror = () => message('无法播放。请刷新版本，或使用浏览器支持的 MP4 编码。');
       video.onplay = () => {
         if (segment && video.currentTime >= segment.end) video.currentTime = segment.start;
-        $('.vr-play').textContent = '暂停';
+        symbol('play', 'pause', '暂停 (空格)');
+        cancelAnimationFrame(raf);
+        tick();
       };
-      video.onpause = () => { $('.vr-play').textContent = '播放'; env.persist(); };
+      video.onpause = () => { symbol('play', 'play', '播放 (空格)'); cancelAnimationFrame(raf); clock(); env.persist(); };
       video.ontimeupdate = () => {
+        highlight();
         if (segment && !video.paused && video.currentTime >= segment.end) {
           video.pause();
           video.currentTime = segment.end;
         }
-        seek.value = video.currentTime;
-        $('output').textContent = stamp(video.currentTime) + ' / ' + (Number.isFinite(video.duration) ? stamp(video.duration) : '…');
+        clock();
         const n = current();
         if (n && (video.currentTime < n.start - .05 || video.currentTime > (n.end ?? n.start + .1))) {
           selected = null;
@@ -393,7 +703,12 @@
         }
       };
       seek.oninput = () => {
-        if (segment) { segment = null; message(''); }
+        if (segment) {
+          segment = null;
+          message('');
+          from.value = until.value = '';
+          range();
+        }
         video.currentTime = Number(seek.value);
         host.save();
       };
@@ -404,9 +719,9 @@
       };
       window.addEventListener('beforeunload', unload);
       select.onchange = () => open({ pid, version: select.value });
-      $('.vr-add').onsubmit = (ev) => {
+      $('.vr-add-form').onsubmit = (ev) => {
         ev.preventDefault();
-        open({ pid }, $('.vr-add input').value.trim());
+        open({ pid }, $('.vr-add-form input').value.trim());
       };
       async function write(url, data, article, transition) {
         if (busy) return;
@@ -456,7 +771,7 @@
       }
       const reply = (action) => (note, button, article) => {
         const input = article.querySelector('.vr-reply');
-        if (!input.value.trim()) { input.focus(); return; }
+        if (!input.value.trim()) { input.closest('form').hidden = false; input.focus(); return; }
         write(path() + '/' + note.id, { action, text: input.value }, article);
       };
       const change = (action) => (note, button, article) => {
@@ -464,9 +779,18 @@
         write(null, null, article, action);
       };
       const dispatch = cards.bind({ reply: reply('reply'), followup: reply('revise'), close: change('close'), reopen: change('reopen') });
+      function startNote() {
+        try { compose({ start: sec(video.currentTime), marks: [], frame: snapshot() }); }
+        catch (e) { fail(e); }
+      }
       pane.onclick = (ev) => {
         const b = ev.target.closest('button');
         if (!b || busy) return;
+        if (b.dataset.version) {
+          picker(false);
+          open({pid, version:b.dataset.version});
+          return;
+        }
         if (b.dataset.copy) return copyLink(b);
         if (b.dataset.tool) chooseTool(b.dataset.tool);
         if (b.dataset.jump) jump(b.dataset.jump);
@@ -475,13 +799,48 @@
         }
         switch (b.dataset.do) {
           case 'play': if (video.paused) video.play().catch(fail); else video.pause(); break;
-          case 'mute': video.muted = !video.muted; b.textContent = video.muted ? '取消静音' : '静音'; break;
+          case 'mute':
+            video.muted = !video.muted && video.volume > 0;
+            if (!video.volume) video.volume = 1;
+            break;
+          case 'picker': picker(browser.hidden); break;
+          case 'sidebar': sidebar(grid.classList.contains('collapsed')); host.save(); break;
+          case 'fullscreen':
+            if (document.fullscreenElement === pane) document.exitFullscreen().catch(fail);
+            else if (pane.requestFullscreen) pane.requestFullscreen().catch(fail);
+            else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+            else env.toast('浏览器不支持全屏', true);
+            break;
+          case 'prev': case 'next':
+            video.pause();
+            seek.value = video.currentTime + (b.dataset.do === 'prev' ? -.1 : .1);
+            seek.oninput();
+            break;
+          case 'in': case 'out': case 'clear': mark(b.dataset.do); break;
+          case 'preview':
+            if (!range()) break;
+            segment = { start: from.valueAsNumber, end: until.valueAsNumber };
+            video.currentTime = segment.start;
+            video.play().catch(fail);
+            break;
           case 'start':
             video.pause();
             if (video.readyState < 2 || video.seeking) return env.toast('请等待画面加载完成。', true);
-            try { compose({ start: sec(video.currentTime), marks: [], frame: snapshot() }); }
-            catch (e) { fail(e); }
+            if (range() && Math.abs(video.currentTime - from.valueAsNumber) > .001) {
+              const token = serial;
+              const t = from.valueAsNumber;
+              video.addEventListener('seeked', () => {
+                if (serial === token && !dead && !draft && !busy && video.paused && Math.abs(video.currentTime - t) < .01) startNote();
+              }, { once:true });
+              video.currentTime = t;
+            } else startNote();
             break;
+          case 'respond': {
+            const reply = b.closest('article').querySelector('.vr-response');
+            reply.hidden = false;
+            reply.querySelector('textarea').focus();
+            break;
+          }
           case 'link': {
             const options = b.closest('article').querySelector('.vr-note-links');
             options.hidden = !options.hidden;
@@ -495,7 +854,7 @@
             break;
           }
           case 'undo': draft.marks.pop(); paint(); break;
-          case 'add': $('.vr-add').hidden = !$('.vr-add').hidden; $('.vr-add input').focus(); break;
+          case 'add': $('.vr-add-form').hidden = !$('.vr-add-form').hidden; $('.vr-add-form input').focus(); break;
           case 'notes': refresh().catch(fail); break;
           case 'reload': open({ pid }); break;
         }
@@ -509,6 +868,9 @@
         open, serialize: location, dirty,
         destroy() {
           dead = true;
+          stopSampling();
+          document.removeEventListener('pointerdown', dismiss);
+          cancelAnimationFrame(raf);
           offHistory();
           observer.disconnect();
           frames.disconnect();

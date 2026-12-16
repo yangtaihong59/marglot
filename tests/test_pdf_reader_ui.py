@@ -7,7 +7,7 @@ from urllib.request import urlopen
 
 import pytest
 
-from conftest import serve, single_doc_layout, tbl
+from conftest import serve, single_doc_layout, tbl, wait_until
 from marglot.ext.evidence.evidence import EvidenceStore
 from marglot.server import create_app
 
@@ -134,7 +134,7 @@ def test_reader(site, browser):
         start(page, site)
         assert not page.locator(".ev-pane").count()
         assert page.locator(".pe-card").count() == 2
-        assert page.locator(".pe-mark[data-id=x0]").count() >= 2
+        wait_until(page, "document.querySelectorAll('.pe-mark[data-id=x0]').length >= 2")
         assert page.locator('.page[data-page-number="2"] .pe-mark.active').count()
         assert "部分支持" in page.inner_text(".pe-card.active")
         assert "整条主张" in page.inner_text(".pe-card.active")
@@ -148,7 +148,8 @@ def test_reader(site, browser):
         page.select_option(".pe-scope", "all")
         assert "待定位" in page.inner_text(".pe-card[data-id=amb]")
         assert not page.locator(".pe-mark[data-id=amb]").count()
-        page.locator(".pe-card[data-id=x0] [data-act=request]").click()
+        page.locator(".pe-card[data-id=x0] .pe-card-more").click()
+        page.click(".ui-popover [data-act=request]")
         page.fill(".pe-compose textarea", "说明适用范围")
         page.click(".pe-compose [type=submit]")
         page.get_by_text("说明适用范围", exact=False).last.wait_for()
@@ -166,10 +167,12 @@ def test_selection(site, browser):
         page = ctx.new_page()
         posts = stub(page, site)
         start(page, site)
+        page.locator('.page[data-page-number="2"] .textLayer span').filter(has_text="six coastal").first.scroll_into_view_if_needed()
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         page.locator('.page[data-page-number="2"] .textLayer span').filter(has_text="six coastal").first.evaluate(
             """el => { const range = document.createRange(); range.selectNodeContents(el);
             getSelection().removeAllRanges(); getSelection().addRange(range); }""")
-        page.click(".pe-selection [data-kind=note]")
+        page.click(".pe-quick")
         page.fill(".pe-compose textarea", "选字测试")
         page.click(".pe-compose [type=submit]")
         page.wait_for_selector(".pe-card[data-id=mine]")
@@ -216,6 +219,8 @@ def test_pointer_selection_zoom_and_retry(site, browser):
         line = page.locator('.page[data-page-number="2"] .textLayer span').filter(has_text="six coastal").first
         line.scroll_into_view_if_needed()
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        line.evaluate("el => { const s = el.closest('.pdf-scroll'); s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight / 2; }")
+        page.evaluate("() => new Promise(r => requestAnimationFrame(r))")
         box = line.bounding_box()
         x, y = box["x"], box["y"] + box["height"] / 2
         page.mouse.move(x + 1, y)
@@ -223,10 +228,11 @@ def test_pointer_selection_zoom_and_retry(site, browser):
         page.mouse.move(x + 32, y, steps=5)
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         assert line.bounding_box()["y"] == box["y"]
-        assert not page.locator(".pe-selection").is_visible()
+        assert not page.locator(".pe-quick").is_visible()
         page.mouse.move(x + box["width"] - 1, y, steps=15)
         page.mouse.up()
-        page.click(".pe-selection [data-kind=judge]")
+        page.click(".pe-card[data-id=x0] .pe-card-more")
+        page.click(".ui-popover [data-act=excerpt]")
         page.fill(".pe-compose textarea", "核实范围")
         page.route("**/pdf/reference/evidence?*", lambda route: route.fulfill(status=409, json={"detail": "稍后重试"}), times=1)
         page.click(".pe-compose [type=submit]")
@@ -241,19 +247,20 @@ def test_pointer_selection_zoom_and_retry(site, browser):
         width = mark.bounding_box()["width"]
         page.locator(".pdf-zoom select").select_option("1.5")
         # PDF.js 会移除旧文字层再完成缩放，等待新一帧而不持有旧节点。
-        page.wait_for_function("""async w => {
+        wait_until(page, """(async w => {
             const mark = document.querySelector('.pe-mark[data-id=mine]');
             if (!mark || mark.getBoundingClientRect().width <= w) return false;
             await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
             return mark.isConnected && mark.getBoundingClientRect().width > w;
-        }""", arg=width)
+        })(%s)""" % json.dumps(width))
         page.wait_for_selector(".pe-lines path.active", state="attached")
         mark.scroll_into_view_if_needed()
         box = mark.bounding_box()
         page.mouse.click(box["x"] + 15, box["y"] + box["height"] / 2)
         page.wait_for_selector(".pe-card[data-id=x1].active")
-        page.click(".pe-card[data-id=x1] [data-act=paper]")
-        page.wait_for_function("() => location.hash === '#field-01'")
+        page.click(".pe-card[data-id=x1] .pe-card-more")
+        page.click(".ui-popover [data-act=paper]")
+        wait_until(page, "location.hash === '#field-01'")
 
 
 def test_missing_pdf_distinguishes_claim_and_citation(site, browser):
@@ -303,11 +310,17 @@ def test_shared_reference_card(site, browser):
         card.wait_for()
         title = card.locator("blockquote").inner_text()
         with page.expect_response("**/papers/demo/notes") as response:
-            card.locator("[data-note-action=close]").click()
+            assert not card.locator("[data-note-action=delete]").count()
+            card.locator(".pe-card-more").click()
+            page.click(".ui-popover [data-note-action=close]")
         assert response.value.ok
         target = response.value.request.post_data_json["target"]
         assert target["bib"] == "Field" and target["fingerprint"] and target["claim"] == site[2][0]
-        card.locator("[data-note-action=reopen]").click()
-        card.locator("[data-note-action=close]").wait_for()
+        card.locator(".review-closed").wait_for()
+        card.locator(".pe-card-more").click()
+        page.click(".ui-popover [data-note-action=reopen]")
+        card.locator(".review-closed").wait_for(state="detached")
+        card.locator(".pe-card-more").click()
+        page.wait_for_selector(".ui-popover [data-note-action=close]")
         assert card.locator("blockquote").inner_text() == title
         assert not card.locator(".review-closed").count()

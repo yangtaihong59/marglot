@@ -471,11 +471,31 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
             for field in ("summary", "next", "eta"):
                 if "](" in (entry.get(field) or ""):
                     entry[field + "_html"] = render_field(entry[field], resolver)
+            entry["can_restore"] = registry.briefs.can_restore(b)
             entry["open_notes"] = c.get("open", 0)
             entry["replied_notes"] = c.get("replied", 0)
             entry["total_notes"] = c.get("total", 0)
             rows.append(entry)
         return {"briefs": rows, "sessions": sessions, "states": list(BRIEF_STATES), "state_labels": dict(STATE_LABELS)}
+
+    async def change_brief_state(brief_id: str, request: Request, *, restore: bool) -> dict:
+        payload = await json_body(request)
+        if set(payload) != {"if_version"}:
+            raise HTTPException(400, "仅接受当前版本号 if_version")
+        try:
+            result = registry.briefs.user_complete(brief_id, if_version=payload["if_version"], restore=restore)
+        except BriefError as exc:
+            raise store_error(exc) from None
+        return {"id": result["id"], "version": result["version"], "state": result["state"],
+                "can_restore": registry.briefs.can_restore(result)}
+
+    @app.post("/api/briefs/{brief_id}/complete")
+    async def complete_brief(brief_id: str, request: Request) -> dict:
+        return await change_brief_state(brief_id, request, restore=False)
+
+    @app.post("/api/briefs/{brief_id}/restore")
+    async def restore_brief(brief_id: str, request: Request) -> dict:
+        return await change_brief_state(brief_id, request, restore=True)
 
     @app.get("/api/briefs/assets/{filename}")
     def brief_asset(filename: str) -> FileResponse:

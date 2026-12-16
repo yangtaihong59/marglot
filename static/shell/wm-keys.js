@@ -94,19 +94,21 @@
     return c && c.scope === 'global' ? { action: c.action, arg: c.arg } : null;
   }
   // 应用命令：按键 → 应用 keys 表里的键名（如 'KeyJ'、'Shift+KeyE'）或 null；输入框里不调用。
-  // 登记时带 app（默认 'doc'）的命令只匹配对应应用；没登记或属于别的应用的键（如 PDF 窗口自己的 ↑/↓、g、空格）
+  // 登记时 app 可以是单个应用或共享同一命令的应用列表；没登记或属于别的应用的键（如 PDF 窗口自己的 ↑/↓、g、空格）
   // 按原样（无修饰或只带 Shift）发给当前应用，只要这个键名没被当前应用登记占用。
   function matchApp(ev, mainMod = 'alt', overrides = {}, { app = null } = {}) {
     const chord = chordOf(ev);
     if (!chord) return null;
+    // 重绑和禁用也要在全部参与窗口生效，原键不能再走未登记单键的回退。
+    const applies = c => !app || !c.app || c.app === app || (Array.isArray(c.app) && c.app.includes(app));
     const c = table(mainMod, overrides).get(chord);
     if (c) {
       if (c.scope === 'global') return null;
-      if (!app || !c.app || c.app === app) return c.code;
+      if (applies(c)) return c.code;
     }
     if (strong(chord)) return null;
     const owned = BY_ID.get(`app:${chord}`);
-    if (owned && (!app || !owned.app || owned.app === app)) return null;
+    if (owned && applies(owned)) return null;
     return chord;
   }
 

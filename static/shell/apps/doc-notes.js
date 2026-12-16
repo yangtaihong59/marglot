@@ -6,10 +6,11 @@
 (function () {
   const cards = window.Tiling.env.ui.noteCards.register('doc', { actions: ['edit', 'delete', 'followup', 'close', 'reopen'] });
   const K = window.WmKeys;
-  K.registerApp('KeyJ', '下一条已提交的待处理批注');
-  K.registerApp('KeyK', '上一条已提交的待处理批注');
-  K.registerApp('KeyN', '收起 / 展开全部批注');
-  K.registerApp('KeyC', '写批注：有选中文字就批注选区，否则批注当前段（最近跳到或悬停的段，否则窗口顶部那段）');
+  const readers = { app: ['doc', 'pdf', 'ref-pdf'] };
+  K.registerApp('KeyJ', '下一条待处理批注（正文仅已提交，PDF 为当前范围内未完结）', readers);
+  K.registerApp('KeyK', '上一条待处理批注（正文仅已提交，PDF 为当前范围内未完结）', readers);
+  K.registerApp('KeyN', '收起 / 展开批注（PDF 仅当前窗口）', readers);
+  K.registerApp('KeyC', '写批注（PDF 需选中文字，正文无选区时批注最近跳到或悬停的段落，默认顶部段落）', readers);
   const { statusNames: STATUS_NAME, displayStatus, isSuperseded, reopenButton } = window.Review;
   const NV_ROUNDS = { focus: '本轮 + 待处理', cur: '仅本轮', all: '全部轮次' };
   const LOCK_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7V5.3a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
@@ -89,15 +90,7 @@
     const tell = (hook, ...args) => { for (const p of win.parts()) if (p[hook]) p[hook](...args); };
 
     // ---------------------------------------------------------------- 卡片
-    function replyHtml(note) {
-      if (!note.reply && !note.declined) return '';
-      const by = note.reply_by ? esc(note.reply_by) + ' ' : '';
-      const label = note.declined ? '<span class="tagchip">未采纳</span>' : '';
-      const reply = note.reply || '';
-      const long = reply.length > 140;
-      return `<div class="note-reply${long ? ' clamp' : ''}"><span class="reply-preview"><span class="who">${by}回复</span>${label}${esc(reply)}</span></div>` +
-        (long ? '<button class="link reply-more" type="button">展开回复</button>' : '');
-    }
+    const replyHtml = cards.replyHtml;
     const aiAuthorHtml = (note) => note.author === 'user' ? '' : `<span class="chip ai-author">AI · ${esc(note.author)}</span>`;
     const isBrief = () => win.pid === '_briefs';
     const roundLabel = (r) => (isBrief() ? '' : ` · 第 ${r} 轮`);
@@ -114,17 +107,13 @@
     }
     // 卡片底行：左边是标签与提示，右边是接受 / 再改与其他部分的按钮（如“改前 / 改后”）。
     function threadActionsHtml(note, extras) {
-      const judge = displayStatus(note) === 'replied'
-        ? cards.button('close', { label: '接受', style: 'btn small act-accept', title: '接受并完结整串批注' }) +
-          cards.button('followup', { label: '再改', style: 'btn small act-redo', title: '追问或要求再改：作为这条批注的子回复，状态回到待处理' })
-        : reopenButton(note);
+      const judge = displayStatus(note) === 'replied' ? cards.judgement() : reopenButton(note);
       const more = win.parts().map((p) => (p.noteActions ? p.noteActions(note) : '')).join('');
       return `${extras}<span class="grow"></span>${judge}${more}`;
     }
     function noteHtml(note, row, hist = false) {
-      const tools = editable(note)
-        ? `<span class="note-tools">${cards.button('edit', { style: 'link act-edit' })}${cards.button('delete', { style: 'link danger act-delete' })}</span>`
-        : `<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">${LOCK_SVG}已提交</span>`;
+      const tools = editable(note) ? cards.tools() :
+        `<span class="chip locked" title="本轮已提交，批注只读；可另加新批注">${LOCK_SVG}已提交</span>`;
       const multi = (note.para_ids || []).length > 1
         ? `<span class="chip span" title="${esc(note.para_ids.join('、'))}">跨 ${note.para_ids.length} 段</span>` : '';
       const stale = !row ? '' : (note.para_id === note.anchor && noteStale(note, row) ? '<span class="chip stale" title="批注之后这一段已经修改">段落已改</span>' : '') +
@@ -132,16 +121,14 @@
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
       const status = displayStatus(note);
-      return cards.frame({
-        id: note.id, style: `note note-frame st-${status}${hist ? ' hist' : ''}${note.author !== 'user' ? ' ai-note' : ''}`,
-        headClass: 'note-meta', bodyClass: 'note-body', footerClass: 'note-actions',
-        head: `<span class="chip st-${status}">${STATUS_NAME[status] || status}</span>` +
-          aiAuthorHtml(note) +
+      return cards.read({
+        id: note.id, status, style: (hist ? ' hist' : '') + (note.author !== 'user' ? ' ai-note' : ''),
+        label: STATUS_NAME[status], tools,
+        meta: aiAuthorHtml(note) +
           (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
-          `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span><span class="grow"></span>${tools}`,
-        body: (row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`) +
-          (note.quote ? `<blockquote>${esc(note.quote)}</blockquote>` : '') +
-          `<div class="note-text">${esc(note.text)}</div>${replyHtml(note)}${threadHtml(note)}`,
+          `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span>`,
+        origin: row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`,
+        quote: note.quote, text: note.text, replies: replyHtml(note) + threadHtml(note),
         footer: threadActionsHtml(note, extras),
       });
     }
@@ -564,15 +551,6 @@
       tell('notesChanged');
     }
 
-    function editorHtml(el, note, captured, paras) {
-      const where = el.dataset.pid && !el.dataset.pid.startsWith('h:') ? el.dataset.pid : '';
-      const spanHint = !note && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
-      const context = spanHint + (captured ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(captured)}</blockquote>` : '');
-      return `<div class="ed-head sheet-grab">` +
-        `<div class="ed-title">${note ? `编辑批注 #${note.id}` : '新批注'}${where ? `<span class="ed-sub">${esc(where)}</span>` : ''}</div>` +
-        '</div>' + (context ? `<div class="note-body">${context}</div>` : '');
-    }
-
     // 写入态与阅读态定位同一个外框，输入框只负责显示光标和滚动文字。
     function focusComposer(input) {
       const frame = input.closest('.note-frame');
@@ -600,16 +578,15 @@
       }
       const captured = note ? note.quote || '' : quote || '';
       const form = document.createElement('form');
-      form.className = 'note-editor note-frame';
       if (note) form.dataset.noteId = note.id;
       form.dataset.quote = captured;
       form.dataset.paras = JSON.stringify(note ? [] : paras);
-      form.innerHTML = editorHtml(el, note, captured, paras);
       form.classList.toggle('q-en', (note ? note.lang : lang) === 'en');
       mountEditor(box, form);
       el.classList.add('has-editor');
-      const text = cards.compose(form, note ? 'edit' : 'new', {
-        label: '批注内容', placeholder: '写批注…', action: '保存', value: note ? note.text : '',
+      const text = cards.editor(form, {
+        editing: !!note, number: note?.id, value: note?.text, quote: captured, paras,
+        where: el.dataset.pid && !el.dataset.pid.startsWith('h:') ? el.dataset.pid : '',
         cancel: () => closeEditor(form),
       });
       form.addEventListener('submit', (ev) => { ev.preventDefault(); saveNote(el, form, note); });
@@ -678,8 +655,7 @@
       form = document.createElement('form');
       form.className = 'followup-form';
       art.appendChild(form);
-      const ta = cards.compose(form, 'reply', {
-        label: '追问内容', placeholder: '继续追问或说明还要怎么改…', action: '发送',
+      const ta = cards.followup(form, {
         cancel: () => {
           const parent = form.closest('.note');
           form.remove();
@@ -784,8 +760,7 @@
       }
       const more = t.closest('.reply-more');
       if (more) {
-        const open = more.previousElementSibling.classList.toggle('clamp');
-        more.textContent = open ? '展开回复' : '收起回复';
+        cards.expand(more);
         win.part('rail')?.syncFrame(more.closest('.note-frame'));
         return true;
       }

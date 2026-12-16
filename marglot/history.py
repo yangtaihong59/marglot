@@ -60,7 +60,7 @@ def invoke(registry, pid, source, op, key, target, data):
             registry, pid, op, key, target, data
         )
 
-    if source != "doc" and op not in ("close", "reopen"):
+    if source != "doc" and op not in ("close", "reopen", "delete", "edit"):
         return run()
     if op not in OPPOSITE or (
         source == "doc" and (not str(key).isdecimal() or len(str(key)) > 18)
@@ -69,12 +69,20 @@ def invoke(registry, pid, source, op, key, target, data):
     with activity.edit(registry, pid) as state:
         before = capture(registry, pid, source, key, target)
         if not before or not before.get("ref"):
+            if op in ("edit", "delete") and source != "doc":
+                raise HTTPException(409, "批注或原件已变化，请刷新")
             return run()
+        if op in ("edit", "delete") and source != "doc" and op not in before["actions"]:
+            raise HTTPException(403, "该批注不允许此操作")
+        if source != "doc" and op == "edit":
+            if not isinstance(data.get("text"), str) or not data["text"].strip():
+                raise HTTPException(400, "请填写批注内容")
         with activity.expecting(before["history"]):
             result = run()
         after = None if op == "delete" else capture(registry, pid, source, key, target)
         if before != after:
-            event = record(state, source, key, target, op, before, after)
+            event = record(state, source, key, target, op, before, after,
+                           stamp=result.pop("_revision", None) if isinstance(result, dict) else None)
             inverse = state["inverses"].get(event["id"])
             if inverse and isinstance(result, dict):
                 result = dict(
@@ -84,7 +92,7 @@ def invoke(registry, pid, source, op, key, target, data):
         return result
 
 
-def record(state, source, key, target, op, before, after, mode=""):
+def record(state, source, key, target, op, before, after, mode="", stamp=None):
     ref = (before or after)["ref"]
     group = digest([source, ref])
     previous = state.setdefault("inverses", {})
@@ -92,6 +100,9 @@ def record(state, source, key, target, op, before, after, mode=""):
         if e.get("group") == group:
             previous.pop(e["id"], None)
     item = (before or {}).get("item", {})
+    if source != "doc" and op == "edit":
+        # 历史回放须恢复真实留言，不能使用可能回退到引文的列表摘要。
+        item = {"text": before["history"][0]["text"]}
     event = activity.publish(
         state,
         source,
@@ -106,7 +117,17 @@ def record(state, source, key, target, op, before, after, mode=""):
     if op == "delete" and item.get("kind") == "decision":
         return event
     inverse = OPPOSITE[op]
-    if op == "delete":
+    if source != "doc" and op in ("delete", "restore"):
+        # 已领取的任务及提醒保留原记录，随所属批注一起隐藏或恢复。
+        for task in state.get("tasks", {}).values():
+            if task["ref"].get("anchor", {}).get("note") == key and task["ref"]["kind"] == ref["kind"]:
+                if op == "delete":
+                    task["note_deleted"] = True
+                else:
+                    task.pop("note_deleted", None)
+    if op == "delete" and source != "doc":
+        expected = stamp
+    elif op == "delete":
         expected = [row for row in before["history"] if row["id"] != item["id"]]
     else:
         expected = after
@@ -114,6 +135,7 @@ def record(state, source, key, target, op, before, after, mode=""):
         target=target,
         op=inverse,
         expected=digest(expected),
+        **({"revision": stamp} if stamp else {}),
         item=item,
         action="restore"
         if op == "delete"
@@ -137,7 +159,14 @@ def replay(registry, pid, data):
         if not adapter or event["ref"]["kind"] not in registry.plugins.links:
             raise HTTPException(404, "来源未启用")
         op, item = entry["op"], entry["item"]
-        if op == "restore":
+        stamp = None
+        if op == "restore" and source != "doc":
+            if "delete" not in adapter.actions or not entry.get("revision"):
+                raise HTTPException(409, "来源不支持恢复")
+            adapter.dispatch(registry, pid, op, key, target,
+                             dict(action=op, id=key, revision=entry["revision"]))
+            before = None
+        elif op == "restore":
             store = registry.store(pid)
             current = store.thread(item["parent_id"]) if item["parent_id"] else []
             if digest(current) != entry["expected"]:
@@ -150,22 +179,28 @@ def replay(registry, pid, data):
             if not before or digest(before) != entry["expected"]:
                 raise HTTPException(409, "对象或版本已变化，不能覆盖")
             with activity.expecting(before["history"]):
-                if op == "delete":
+                if op == "delete" and source == "doc":
                     registry.store(pid).delete(key)
                 elif op in adapter.actions:
                     payload = dict(action=op, id=key)
-                    if op == "edit":
+                    if op == "edit" and source != "doc":
+                        payload.update(text=item["text"], revision=before["revision"])
+                    elif op == "edit":
                         payload.update(
                             {
                                 k: item[k]
                                 for k in ("text", "tags", "lang", "category", "quote")
                             }
                         )
-                    adapter.dispatch(registry, pid, op, key, target, payload)
+                    if op == "delete":
+                        payload["revision"] = before["revision"]
+                    result = adapter.dispatch(registry, pid, op, key, target, payload)
+                    if op == "delete":
+                        stamp = result["_revision"]
                 else:
                     raise HTTPException(409, "来源不支持恢复")
         after = None if op == "delete" else capture(registry, pid, source, key, target)
-        event = record(state, source, key, target, op, before, after, entry["action"])
+        event = record(state, source, key, target, op, before, after, entry["action"], stamp)
         inverse = state["inverses"].get(event["id"])
         return dict(event, event=event, actions=[inverse["action"]] if inverse else [])
 

@@ -136,6 +136,7 @@ def setup(ctx, version):
         agent=False,
         page=None,
         lang=None,
+        personal_change=False,
     ):
         if lang:
             path, key = manuscript(paper, doc, lang)
@@ -157,7 +158,9 @@ def setup(ctx, version):
         # 文献各版核实互相隔离。论文保留同一讨论串，每条物理坐标各自绑定生成时的 PDF。
         with records(state).edit(key, "build" if lang else fingerprint) as record:
             review.initialize(record, pages, reference=not lang)
-            if data is not None:
+            if personal_change:
+                stamp = review.change_personal(record, data)
+            elif data is not None:
                 review.apply(
                     record,
                     source,
@@ -174,6 +177,11 @@ def setup(ctx, version):
             result = review.present(
                 record, source, pages, locate, doc, para, claim, fingerprint
             )
+            if personal_change:
+                if version(path) != token:
+                    raise HTTPException(409, "PDF 版本已改变")
+                if data["action"] == "delete":
+                    result["_revision"] = stamp
             if page is not None:
                 if not 1 <= page <= len(pages):
                     raise ValueError("这页没有可用的文字层")
@@ -543,6 +551,7 @@ def setup(ctx, version):
                     location=location,
                     text=content or item["notes"] or item["original"],
                     actions=item["actions"],
+                    revision=item.get("revision"),
                     closed=item["closed"],
                     pending=item["pending"],
                     history=history,
@@ -564,11 +573,12 @@ def setup(ctx, version):
             target.get("claim", ""),
             payload,
             lang=lang,
+            personal_change=action in ("edit", "delete", "restore"),
         )
 
     ctx.add_note_source(
         "pdf",
-        actions=("create", "request", "question", "locate", "agree", "close", "reopen"),
+        actions=("create", "request", "question", "locate", "agree", "close", "reopen", "delete", "edit"),
         scan=scan,
         dispatch=dispatch,
     )

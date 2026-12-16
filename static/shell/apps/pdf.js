@@ -280,14 +280,29 @@
       else if (V && V.pdf) pageInput.value = String(V.viewer.currentPageNumber);
     });
     pageInput.addEventListener('keydown', (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === 'Enter' || ev.key === 'Escape') { if (ev.key === 'Escape' && V && V.pdf) pageInput.value = String(V.viewer.currentPageNumber); scroll.focus(); }
     });
 
     // 缩放：下拉里是预设与常用百分比；Ctrl / ⌘ + 滚轮、触控板捏合、触屏双指与 + / - 键按比例缩放（以指针或两指中点为不动点）。
     const zoomSel = $('.pdf-zoom select');
+    let fittingNotes = false;
+    function applyZoom(viewer, value) {
+      fittingNotes = true;
+      viewer.currentScaleValue = value;
+      const reserve = reader?.part('pdfNoteWidth')?.() || 0;
+      if (reserve && ['page-width', 'auto', 'page-fit'].includes(value)) {
+        const page = $('.pdfViewer .page');
+        if (page) {
+          const ratio = Math.max(80, scroll.clientWidth - reserve - 40) / page.offsetWidth;
+          if (value === 'page-width' || ratio < 1) viewer.currentScale *= ratio;
+        }
+      }
+      fittingNotes = false;
+    }
     function setZoom(value) {
       P.zoom = value;
-      if (V && V.pdf) V.viewer.currentScaleValue = value;
+      if (V && V.pdf) applyZoom(V.viewer, value);
     }
     zoomSel.addEventListener('change', () => { setZoom(zoomSel.value); if (!host.menu) scroll.focus(); });
     function showZoom(scale, preset) {
@@ -346,6 +361,7 @@
     let findTimer = 0;
     findInput.addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(() => runFind(''), 250); });
     findInput.addEventListener('keydown', (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === 'Enter') { ev.preventDefault(); runFind('again', ev.shiftKey); }
       if (ev.key === 'Escape') { ev.preventDefault(); closeFind(); }
     });
@@ -354,9 +370,12 @@
     $('.pdf-find-close').addEventListener('click', closeFind);
     // ⌘ / Ctrl + F：指针在本窗口上或焦点在本窗口里时，改为窗口内搜索。
     function onDocKey(ev) {
-      if (!(ev.metaKey || ev.ctrlKey) || ev.key.toLowerCase() !== 'f') return;
+      if (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229 || ev.altKey || ev.shiftKey ||
+          !(ev.metaKey || ev.ctrlKey) || ev.key.toLowerCase() !== 'f') return;
       const win = host.body.parentElement;
-      if (!win.contains(document.activeElement) && !win.matches(':hover')) return;
+      if (!env.isVisible(host.id) || document.querySelector('dialog[open]')) return;
+      const active = document.activeElement.closest('.win');
+      if (active ? active !== win : !win.matches('.focused, .sheet, :hover')) return;
       ev.preventDefault();
       openFind();
     }
@@ -366,6 +385,7 @@
     function menuItems() {
       const f = current();
       const items = f ? [{ info: fileInfo(f) }] : [];
+      items.push(...(reader?.part('pdfNoteMenu')?.() || []));
       function collapsed(selector, label) {
         const b = $(selector);
         if (!b.offsetWidth) items.push({ label, disabled: b.disabled, run: () => b.click() });
@@ -453,16 +473,21 @@
       }
       pages.style.transform = '';
       fitWidth = scroll.clientWidth;
-      V.viewer.currentScaleValue = P.zoom;
+      applyZoom(V.viewer, P.zoom);
     }
+    scroll.addEventListener('pdf-layout', fit);
     const resizeObs = new ResizeObserver(fit);
     resizeObs.observe(scroll);
 
     // ---------------------------------------------------------------- 单键（焦点窗口、非输入框）：翻页、缩放、跳页
     const scrollBy = (dy, smooth) => scroll.scrollBy({ top: dy, behavior: smooth ? 'smooth' : 'auto' });
     const pageStep = () => scroll.clientHeight - 40;
+    const noteKeys = () => reader.part('pdfNoteKeys');
+    const step = dir => { if (!noteKeys()?.step(dir)) scrollBy(dir * 60); };
     const keys = {
-      KeyJ: () => scrollBy(60), KeyK: () => scrollBy(-60), ArrowDown: () => scrollBy(60), ArrowUp: () => scrollBy(-60),
+      KeyC: () => noteKeys()?.create(), KeyN: () => noteKeys()?.toggle(),
+      KeyJ: () => step(1), KeyK: () => step(-1),
+      ArrowDown: () => scrollBy(60), ArrowUp: () => scrollBy(-60),
       Space: () => scrollBy(pageStep(), true), 'Shift+Space': () => scrollBy(-pageStep(), true),
       PageDown: () => scrollBy(pageStep(), true), PageUp: () => scrollBy(-pageStep(), true),
       Equal: () => V && V.pdf && V.viewer.increaseScale(), 'Shift+Equal': () => V && V.pdf && V.viewer.increaseScale(),
@@ -485,10 +510,10 @@
       const find = new mod.PDFFindController({ eventBus, linkService: link });
       const viewer = new mod.PDFViewer({ container: scroll, viewer: $('.pdfViewer'), eventBus, linkService: link, findController: find, textLayerMode: 1 });
       link.setViewer(viewer);
-      eventBus.on('pagesinit', () => { fitWidth = scroll.clientWidth; viewer.currentScaleValue = P.zoom; pageInput.value = String(viewer.currentPageNumber); setStatus(''); });
+      eventBus.on('pagesinit', () => { fitWidth = scroll.clientWidth; applyZoom(viewer, P.zoom); pageInput.value = String(viewer.currentPageNumber); setStatus(''); });
       eventBus.on('pagechanging', ({ pageNumber }) => { pageInput.value = String(pageNumber); P.page = pageNumber; host.save(); });
       eventBus.on('scalechanging', ({ scale, presetValue }) => {
-        if (!presetValue) P.zoom = String(scale);
+        if (!presetValue && !fittingNotes) P.zoom = String(scale);
         showZoom(scale, presetValue || presetOf(P.zoom));
         if (!reference) prefs.set('pdfZoom', P.zoom);
         host.save();

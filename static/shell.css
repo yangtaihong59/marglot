@@ -448,6 +448,7 @@ body.wm-touch .doc-foot { display: none; }
 .doc-root.notes-side > .row > .notes > * { margin: var(--rail-gap-before, 0px) 0 0; flex: none; }
 .doc-root.notes-side > .row > .notes > .note { padding-inline: 14px; }
 /* 共用外框只按阅读窗口限高，头尾保留自然高度，中间的正文和输入区按可用空间收缩。 */
+.pe-deck > .note-frame,
 .notes-side > .row > .notes > .note-frame {
   display: flex;
   flex-direction: column;
@@ -863,7 +864,7 @@ body.m-sheet-open #pbar, body:has(.win.sheet) #pbar, body:has(.win:not(.behind) 
 #pbar button svg { width: 22px; height: 22px; }
 
 /* 批注编辑框：底部面板，跟随键盘（--kb、--vvh 由 touch.js 按 visualViewport 计算）；标题和卡片内的操作见 content.css 的触屏一节 */
-body.wm-touch .doc-root .notes > .note-editor {
+body.wm-touch :is(.doc-root .notes > .note-editor, .pe-reader > .pe-sheet) {
   position: fixed;
   left: 0;
   right: 0;
@@ -880,7 +881,7 @@ body.wm-touch .doc-root .notes > .note-editor {
   box-shadow: var(--shadow-3);
   animation: sheet-in var(--dur-3) var(--ease);
 }
-body.wm-touch.kb-open .doc-root .notes > .note-editor { padding-bottom: var(--s-3); }
+body.wm-touch.kb-open :is(.doc-root .notes > .note-editor, .pe-reader > .pe-sheet) { padding-bottom: var(--s-3); }
 
 /* ============================================================ 手机（§7）：不平铺，单窗占满；引用、PDF、证据、目录从底部滑出 */
 body.wm-phone #wbar {
@@ -1036,12 +1037,12 @@ body.wm-tablet #mbar #stale-next { height: 44px; }
   body.wm-tablet #mbar #progress:not([hidden]) + #doc-stat::before { margin-right: 2px; }
   body.wm-tablet #mbar #progress-state:not(:empty) { margin-left: 1px; }
 }
-body.wm-tablet .doc-root .notes > .note-editor { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
+body.wm-tablet :is(.doc-root .notes > .note-editor, .pe-reader > .pe-sheet) { left: max(0px, calc(50% - 340px)); right: max(0px, calc(50% - 340px)); }
 body.wm-tablet .m-sheet { left: max(0px, calc(50% - 300px)); right: max(0px, calc(50% - 300px)); }
 
 /* ============================================================ 减少动态效果 */
 @media (prefers-reduced-motion: reduce) {
   .win, .ws-dot, #mbar, #wbar, #pbar, .m-win { transition: none; }
   .win-enter, .win-leave, .win-show, .sheet-enter, .sheet-leave, .ws.slide-in-r, .ws.slide-in-l, .ws.slide-out-l, .ws.slide-out-r,
-  #launcher, .m-sheet, #pbar, #sheet-scrim, body.wm-touch .doc-root .notes > .note-editor { animation: none; }
+  #launcher, .m-sheet, #pbar, #sheet-scrim, body.wm-touch :is(.doc-root .notes > .note-editor, .pe-reader > .pe-sheet) { animation: none; }
 }

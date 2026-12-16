@@ -72,7 +72,7 @@ def proposals(registry, pid):
 
 
 def visible(registry, task):
-    return (task["ref"]["kind"] in registry.plugins.links and
+    return (not task.get("note_deleted") and task["ref"]["kind"] in registry.plugins.links and
             (task["source"] == "manual" or task["source"] in registry.plugins.note_sources))
 
 

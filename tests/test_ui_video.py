@@ -8,6 +8,7 @@ from pathlib import Path
 
 from conftest import serve, wait_until
 from marglot import cli
+from marglot.ext.video.review import Review
 from marglot.server import create_app
 
 
@@ -110,6 +111,10 @@ def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
           await Tiling.env.instance('w1').open({pid:'demo', version:uid, time:1.4});
         }""", uid)
         wait_until(page, "Math.abs(document.querySelector('video').currentTime - 1.4) < .02")
+        pane.locator(".vr-notes summary").click()
+        pane.locator(".vr-shot img").click()
+        pane.locator("[data-do=original]").click()
+        assert abs(pane.locator("video").evaluate("v=>v.currentTime") - 1.4) < .02
         page.evaluate("""async data => {
           await Tiling.env.instance('w1').open(data);
         }""", {"pid": "demo", "version": uid, "note": note["id"]})
@@ -124,6 +129,8 @@ def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
         if dest:
             page.screenshot(path=Path(dest) / "narrow.png")
         assert pane.locator('article.review-card[data-source=video][data-mode=read] .review-actions').count() == 1
+        assert pane.locator(".vr-response").is_hidden()
+        pane.locator("[data-do=respond]").click()
         reply = pane.locator('form.review-card[data-mode=reply] .composer textarea.vr-reply')
         reply.fill("补充")
         reply.press("Shift+Enter")
@@ -145,6 +152,7 @@ def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
             "source": "video", "id": note["id"], "target": {"version": uid}, "action": "close",
         }
         pane.locator("[data-action=reopen]").click()
+        pane.locator("[data-do=respond]").click()
         pane.locator("[data-action=reply]").wait_for()
         film.write_bytes(film.read_bytes() + b"new")
         pane.locator("[data-do=reload]").click()
@@ -192,6 +200,149 @@ def test_video_settings(browser, demo_cfg, tmp_path):
         page.click("#launch-btn")
         page.click('#launcher-list li:has-text("视频审阅")')
         page.locator(".vr-msg", has_text="video/out").wait_for()
+    finally:
+        page.close()
+        server.should_exit = True
+        thread.join(5)
+
+
+def test_video_studio(browser, demo_cfg, tmp_path):
+    """真实桌面拖动、入出点预览与截图草稿，控制区不得干扰编辑。"""
+    page = browser.new_page(viewport={"width": 1920, "height": 1000})
+    page.set_default_timeout(5000)
+    folder = demo_cfg.paper("demo").dir / "video/out"
+    folder.mkdir(parents=True)
+    film = sample(page)
+    for i in range(34):
+        (folder / f"trajectory-{i:02}.mp4").write_bytes(film + bytes([i]))
+    app = create_app(demo_cfg, "demo", tmp_path, plugin_table={"enable": ["video-review"]})
+    server, thread, url = serve(app)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.goto(url)
+        page.click("#launch-btn")
+        page.click('#launcher-list li:has-text("视频审阅")')
+        pane = page.locator(".vr-pane")
+        pane.locator(".vr-picker").click()
+        pane.locator(".vr-filter").fill("trajectory-09")
+        assert pane.locator(".vr-option").count() == 1
+        pane.locator(".vr-filter").press("Enter")
+        pane.locator(".vr-picker b", has_text="trajectory-09").wait_for()
+        wait_until(page, "document.querySelector('video').readyState >= 2")
+        wait_until(page, """(() => {
+            const c = document.querySelector('.vr-thumbs');
+            return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
+        })()""")
+        pane.locator(".vr-sidebar").click()
+        assert pane.locator(".vr-inspector").is_hidden()
+        pane.locator(".vr-sidebar").click()
+        pane.locator(".vr-speed").select_option("1.5")
+        assert pane.locator("video").evaluate("v=>v.playbackRate") == 1.5
+        box = pane.locator(".vr-timeline").bounding_box()
+        def drag(x):
+            page.mouse.move(box["x"] + box["width"] * .05, box["y"] + 10)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"] * x, box["y"] + 10, steps=5)
+            page.mouse.up()
+            wait_until(page, "!document.querySelector('video').seeking")
+        drag(.2)
+        page.keyboard.press("i")
+        drag(.7)
+        page.keyboard.press("o")
+        duration = pane.locator("video").evaluate("v=>v.duration")
+        assert abs(float(pane.locator(".vr-from").input_value()) / duration - .2) < .01
+        assert abs(float(pane.locator(".vr-until").input_value()) / duration - .7) < .01
+        pane.locator(".vr-preview").click()
+        wait_until(page, """(() => {
+            const v=document.querySelector('video');
+            return v.paused && !v.seeking && Math.abs(v.currentTime/v.duration-.7)<.01;
+        })()""")
+        pane.locator(".vr-start").click()
+        pane.locator(".vr-text").wait_for()
+        pane.locator(".vr-text").press_sequentially("iom ")
+        assert pane.locator(".vr-text").input_value() == "iom "
+        assert abs(pane.locator("video").evaluate("v=>v.currentTime") / duration - .2) < .01
+        assert pane.locator(".vr-end").input_value() == pane.locator(".vr-until").input_value()
+        assert not errors
+    finally:
+        page.close()
+        server.should_exit = True
+        thread.join(5)
+
+
+def test_video_card_jump(browser, demo_cfg, tmp_path):
+    """卡片点击或轻触跳转，拖选和编辑不改变播放位置。"""
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, has_touch=True)
+    page.set_default_timeout(5000)
+    paper = demo_cfg.paper("demo")
+    folder = paper.dir / "video/out"
+    folder.mkdir(parents=True)
+    (folder / "motion.mp4").write_bytes(sample(page))
+    review = Review(paper.dir, tmp_path / paper.id)
+    version = review.versions()["versions"][0]["id"]
+    point = review.create(version, {"start": .325, "text": "定位到第一处标记。"})
+    segment = review.create(version, {
+        "start": 1.125, "end": 1.625, "text": "这段文字可以拖动选择复制，点一下则定位到片段开始。",
+        "marks": [{"kind": "rect", "x": .3, "y": .1, "u": .6, "v": .7}],
+    })
+    app = create_app(demo_cfg, "demo", tmp_path, plugin_table={"enable": ["video-review"]})
+    server, thread, url = serve(app)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.goto(url + f"?to=video/demo/{version}")
+        pane = page.locator(".vr-pane")
+        first = pane.locator(f'article[data-id="{point["id"]}"]')
+        second = pane.locator(f'article[data-id="{segment["id"]}"]')
+        video = pane.locator("video")
+
+        def check(target):
+            wait_until(page, "document.querySelector('video').readyState >= 2 && !document.querySelector('video').seeking")
+            assert video.evaluate("v=>v.paused")
+            assert abs(video.evaluate("v=>v.currentTime") - target["start"]) < .01
+            assert pane.locator("article.active").get_attribute("data-id") == target["id"]
+
+        first.wait_for()
+        pane.locator(".vr-play").click()
+        wait_until(page, "document.querySelector('video').currentTime > .1")
+        second.locator("p").click()
+        check(segment)
+        assert pane.locator(".vr-stage canvas").evaluate(
+            "c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x)")
+        first.click(position={"x": 5, "y": 5})
+        check(point)
+        second.locator("small").click()
+        check(segment)
+        first.press("Enter")
+        check(point)
+        second.press("Space")
+        check(segment)
+        first.locator("[data-jump]").click()
+        check(point)
+        box = second.locator("p").bounding_box()
+        page.mouse.move(box["x"] + 2, box["y"] + 9)
+        page.mouse.down()
+        page.mouse.move(box["x"] + 123, box["y"] + 9, steps=6)
+        page.mouse.up()
+        assert page.evaluate("getSelection().toString().length > 0")
+        check(point)
+        second.locator("[data-do=link]").click()
+        second.locator("[data-do=respond]").click()
+        second.locator(".vr-reply").fill("保留回复草稿")
+        second.locator(".vr-reply").click()
+        check(point)
+        page.set_viewport_size({"width": 430, "height": 900})
+        second.locator("p").tap()
+        check(segment)
+        assert second.locator(".vr-reply").input_value() == "保留回复草稿"
+        pane.locator(".vr-start").click()
+        pane.locator(".vr-text").fill("保留新建草稿")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        first.locator("p").tap()
+        assert pane.locator(".vr-text").input_value() == "保留新建草稿"
+        assert abs(video.evaluate("v=>v.currentTime") - segment["start"]) < .01
+        assert not errors
     finally:
         page.close()
         server.should_exit = True

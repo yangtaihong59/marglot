@@ -52,14 +52,58 @@
       form.dataset.mode = mode;
       return window.Tiling.env.ui.composer(form, options);
     }
-    function transition(env, pid, id, action, target = {}) {
-      if (sources.get(source) !== kit || !allowed.has(action) || !['close', 'reopen'].includes(action)) throw new Error('不支持此状态操作');
+    function replyHtml(note) {
+      if (!note.reply && !note.declined) return '';
+      const by = note.reply_by ? esc(note.reply_by) + ' ' : '';
+      const label = note.declined ? '<span class="tagchip">未采纳</span>' : '';
+      const reply = note.reply || '';
+      const long = reply.length > 140;
+      return `<div class="note-reply${long ? ' clamp' : ''}"><span class="reply-preview"><span class="who">${by}回复</span>${label}${esc(reply)}</span></div>` +
+        (long ? '<button class="link reply-more" type="button">展开回复</button>' : '');
+    }
+    function expand(more) {
+      const clamped = more.previousElementSibling.classList.toggle('clamp');
+      more.textContent = clamped ? '展开回复' : '收起回复';
+    }
+    function tools(edit = true, remove = true) {
+      if (!edit && !remove) return '';
+      return `<span class="note-tools">${edit ? button('edit', { style: 'link act-edit' }) : ''}${remove ? button('delete', { style: 'link danger act-delete' }) : ''}</span>`;
+    }
+    function judgement() {
+      return button('close', { label: '接受', style: 'btn small act-accept', title: '接受并完结整串批注' }) +
+        button('followup', { label: '再改', style: 'btn small act-redo', title: '追问或要求再改：作为这条批注的子回复，状态回到待处理' });
+    }
+    function read({ id, status, label, style = '', meta, tools, origin = '', quote, text, replies = '', footer, focusable }) {
+      return frame({
+        id, style: `note note-frame st-${status} ${style}`, focusable,
+        headClass: 'note-meta', bodyClass: 'note-body', footerClass: 'note-actions',
+        head: `<span class="chip st-${status}">${esc(label || statusNames[status] || status)}</span>${meta}<span class="grow"></span>${tools}`,
+        body: origin + (quote ? `<blockquote>${esc(quote)}</blockquote>` : '') +
+          `<div class="note-text">${esc(text)}</div>${replies}`, footer,
+      });
+    }
+    function editor(form, { editing, number, value, quote, where, paras = [], cancel }) {
+      form.classList.add('note-editor', 'note-frame');
+      const span = !editing && paras.length > 1 ? `<div class="ed-span">跨 ${paras.length} 段：${esc(paras.join('、'))}</div>` : '';
+      const context = span + (quote ? `<blockquote class="ed-quote" title="引文（选中的文字）">${esc(quote)}</blockquote>` : '');
+      const title = editing ? '编辑批注' + (number ? ' #' + esc(String(number)) : '') : '新批注';
+      form.innerHTML = `<div class="ed-head sheet-grab"><div class="ed-title">${title}${where ? `<span class="ed-sub">${esc(where)}</span>` : ''}</div></div>` +
+        (context ? `<div class="note-body">${context}</div>` : '');
+      return compose(form, editing ? 'edit' : 'new', {
+        label: '批注内容', placeholder: '写批注…', action: '保存', value, cancel,
+      });
+    }
+    function followup(form, { cancel }) {
+      return compose(form, 'reply', { label: '追问内容', placeholder: '继续追问或说明还要怎么改…', action: '发送', cancel });
+    }
+    function transition(env, pid, id, action, target = {}, revision, text) {
+      if (sources.get(source) !== kit || !allowed.has(action) || !['close', 'reopen', 'delete', 'edit'].includes(action)) throw new Error('不支持此状态操作');
       return env.api(`papers/${encodeURIComponent(pid)}/notes`, {
-        method: 'POST', body: { source, action, id, target },
+        method: 'POST', body: { source, action, id, target, revision, text },
       });
     }
     const unregister = () => { if (sources.get(source) === kit) sources.delete(source); };
-    const kit = Object.freeze({ frame, history, button, compose, bind, transition, unregister });
+    const kit = Object.freeze({ frame, read, tools, judgement, replyHtml, expand, editor, followup, history, button, compose, bind, transition, unregister });
     sources.set(source, kit);
     return kit;
   }

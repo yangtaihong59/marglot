@@ -254,6 +254,8 @@ class BriefsStore:
         self.assets_dir = self.root / "assets"
         self.db_path = self.root / "annotations.sqlite"
         self._lock_path = self.root / ".briefs.lock"
+        # 只允许撤回本服务中用户亲自完结且内容仍未改变的版本。
+        self._completed: dict[str, str] = {}
 
     @contextmanager
     def _locked(self):
@@ -359,6 +361,35 @@ class BriefsStore:
                 merged["updated"] = now_utc()
             merged["version"] = existing.get("version", 0) + 1
             return self._save_record(path, merged)
+
+    def can_restore(self, record: dict) -> bool:
+        signature = self._completed.get(record["id"])
+        return bool(signature and record["state"] == "done" and signature == brief_signature(record))
+
+    def user_complete(self, brief_id: str, *, if_version: int, restore: bool = False) -> dict:
+        """用户只能完结待决简报，或撤回本次完结。会话修改仍走 _load_owned。"""
+        path = self._path(brief_id)
+        if type(if_version) is not int or if_version < 1:
+            raise BriefError("if_version 必须是正整数")
+        with self._locked():
+            record = self._read_path(path)
+            if record.get("id") != path.stem or record.get("version") != if_version:
+                raise BriefError("简报已更新，请刷新后重试", 409)
+            if restore:
+                if not self.can_restore(record):
+                    raise BriefError("只能撤回本次服务中用户完结且尚未更新的简报", 409)
+            elif record.get("state") != "waiting":
+                raise BriefError("只能完结待决简报", 409)
+            changed = dict(record, state="waiting" if restore else "done",
+                           version=if_version + 1, updated=now_utc())
+            if _validate_record(changed) != changed:
+                raise BriefError("原简报字段需要修订，不能仅变更状态", 409)
+            saved = self._save_record(path, changed)
+            if restore:
+                self._completed.pop(path.stem, None)
+            else:
+                self._completed[path.stem] = brief_signature(saved)
+            return saved
 
     def delete(self, brief_id: str, *, session: str, if_version: int) -> dict:
         path = self._path(brief_id)

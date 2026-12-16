@@ -7,36 +7,35 @@
   margin: 0 auto;
 }
 
-.br-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-}
-.br-session {
-  height: 24px;
-  padding: 0 var(--s-2);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--sep-strong);
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--t-12);
-  max-width: 180px;
-}
 .br-count {
+  flex: none;
+  margin-left: auto;
   font-size: var(--t-12);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.br-toggle { display: none; }
-.br-panel {
-  margin-bottom: var(--s-3);
-  padding: var(--s-2) var(--s-3);
-  border-radius: var(--r-md);
-  background: var(--fill-1);
+@container tools (max-width: 214px) {
+  .br-count .br-total { display: none; }
 }
-@container win (max-width: 380px) {
-  .win-tools .br-toggle { display: inline-flex; }
+@container tools (max-width: 118px) {
+  .br-count { display: none; }
 }
+@container win (max-width: 360px) {
+  .win-head:has(.br-tools) .win-title { display: none; }
+}
+.br-action {
+  background: transparent;
+  color: var(--text-2);
+  font: 500 var(--t-12)/1.5 var(--ui);
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  padding: 2px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.br-action:is(:hover,:focus-visible) { color: var(--link); background: var(--accent-soft); }
+.br-action:disabled { opacity: .6; cursor: wait; }
+.br-sess,.br-area { min-width: 0; overflow-wrap: anywhere; }
 
 /* 状态分组 */
 .br-group {
@@ -157,7 +156,16 @@ details.br-group[open] > summary.br-group-head .br-caret { transform: rotate(90d
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.br-title-row {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.br-title-row .br-action { margin-right: -4px; }
 .br-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer;
   font: 600 var(--t-15)/1.4 var(--ui);
   color: var(--text);
@@ -675,7 +683,7 @@ details.br-group[open] > summary.br-group-head .br-caret { transform: rotate(90d
 
 /* 触屏适配 */
 body.wm-touch .br-card { min-height: var(--tap); padding: var(--s-3); }
-body.wm-touch .br-session { font-size: 16px; height: 34px; }
+body.wm-touch .br-action { min-height: 36px; padding-inline: 10px; }
 body.wm-touch .dec-opt { min-height: var(--tap); padding: 10px 12px; }
 body.wm-touch .dec-comment { font-size: 16px; min-height: var(--tap); }
 body.wm-touch .dec-form-bar .btn,

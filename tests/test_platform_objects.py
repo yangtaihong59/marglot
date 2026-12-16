@@ -24,7 +24,7 @@ def test_pdf_precise_object(manuscript, browser):
         assert page.evaluate("Tiling.env.objects.open('marglot:pdf/demo/main?lang=en&page=1')")
         wait_until(page, "document.querySelector('.pdf-page')?.value==='1'")
         drag(page)
-        page.click(".pe-selection [data-kind=note]")
+        page.click(".pe-quick")
         page.fill(".pe-compose textarea", "这段在第一页")
         page.press(".pe-compose textarea", "Enter")
         card = page.locator(".pe-card")

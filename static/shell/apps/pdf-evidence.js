@@ -3,7 +3,7 @@
 (function () {
   window.Tiling.readerExt('pdf', 'pdf-view', { name: 'pdf-notes', attach });
   const notes = window.Tiling.env.ui.noteCards.register('pdf', {
-    owner: 'pdf-view', actions: ['agree', 'question', 'followup', 'close', 'reopen'],
+    owner: 'pdf-view', actions: ['edit', 'delete', 'agree', 'question', 'followup', 'close', 'reopen'],
   });
   const KINDS = { note: '普通批注', evidence: '关联为证据', translate: '翻译', judge: '判断支持', explain: '解释' };
   const VERDICT = { direct: '直接支持', partial: '部分支持', contradiction: '矛盾', background: '背景', pending: '待核查' };
@@ -42,21 +42,33 @@
       <button class="pe-toggle" type="button" aria-expanded="false">批注</button>
       <button type="button" data-act="refresh" title="刷新批注" aria-label="刷新批注">↻</button>
       </div><div class="pe-message" role="status"></div>
-      <div class="pe-selection" hidden>${Object.entries(kinds).map(([k, v]) => `<button type="button" data-kind="${k}">${v}</button>`).join('')}</div>
       <form class="pe-compose" hidden></form>`;
     const rail = document.createElement('aside');
     rail.className = 'pe-rail';
     rail.setAttribute('aria-label', reference ? '文献批注' : '稿件 PDF 批注');
     rail.hidden = true;
     const deck = document.createElement('div');
-    deck.className = 'pe-deck';
+    deck.className = 'pe-deck notes-side';
     rail.append(deck);
     const lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     lines.setAttribute('class', 'pe-lines');
     lines.setAttribute('aria-hidden', 'true');
-    root.append(bar, rail, lines);
+    const quick = document.createElement('button');
+    quick.type = 'button';
+    quick.className = 'pe-quick btn primary small';
+    quick.textContent = '＋ 批注';
+    quick.hidden = true;
+    quick.setAttribute('aria-label', '批注所选 PDF 文字');
+    const content = document.createElement('div');
+    content.className = 'pe-content';
+    const viewer = scroll.querySelector('.pdfViewer');
+    scroll.append(content);
+    content.append(viewer, rail);
+    const tools = bar.querySelector('.pe-tools');
+    host.tools.append(tools);
+    root.append(bar, lines, quick);
     root.classList.add('pe-reader');
-    const $ = (sel) => bar.querySelector(sel);
+    const $ = (sel) => bar.querySelector(sel) || tools.querySelector(sel);
     const scope = $('.pe-scope'), toggle = $('.pe-toggle'), form = $('.pe-compose');
     const touch = $('.pe-touch');
     function touchMode(on) {
@@ -69,12 +81,12 @@
     } else {
       scope.remove();
       $('.pe-summary').remove();
-      $('.pe-tools').insertAdjacentHTML('afterbegin', '<span class="pe-hint">选中文字即可批注</span>');
+
     }
     const message = (s) => { $('.pe-message').textContent = s; };
     let file, endpoint, data, draft, selection, destination;
     let seq = 0, saving = false, ready = false, narrow = false, show = true, active, pendingJump;
-    let frames = [], before = 0, frameId = 0, paintNeeded = false, align = false;
+    let frames = [], frameId = 0, paintNeeded = false, align = false;
     const locations = new Map();
     const idOf = (el) => el?.closest('[data-id]')?.dataset.id;
     const element = (id) => deck.querySelector(`[data-id="${CSS.escape(id)}"]`);
@@ -98,9 +110,32 @@
           `<p><b>原文片段</b> ${esc(x.quote)} <button type="button" data-page="${+x.page}">第 ${+x.page} 页</button></p>`).join('');
     }
 
-    const can = (item, action) => item?.actions?.includes(action) ?? !['close', 'reopen'].includes(action);
+    const can = (item, action) => item?.actions?.includes(action) ?? !['edit', 'close', 'reopen', 'delete'].includes(action);
+    const personal = x => x.kind === 'note' && x.history?.[0]?.author === 'user';
+    const removable = x => can(x, 'delete') && x.revision != null;
+    const reviewable = x => !personal(x) && (x.kind === 'evidence' || x.translation ||
+      (x.verdict && x.verdict !== 'pending') || x.history?.some(h => h.author === 'agent'));
+    function personalCard(x, page) {
+      const thread = x.history.slice(1).filter(h => h.text && ['reply', 'request', 'question'].includes(h.action));
+      const replied = thread.at(-1)?.author === 'agent';
+      const status = x.closed ? 'closed' : replied ? 'replied' : 'open';
+      const actions = x.closed && can(x, 'reopen') ? notes.button('reopen', { style: 'btn small act-reopen' }) :
+        replied && can(x, 'close') && can(x, 'request') ? notes.judgement() : '';
+      const where = [x.from_previous_build ? '旧版批注' : '', page ? `第 ${page} 页` : ''].filter(Boolean).join(' · ');
+      return notes.read({
+        id: x.id, status, style: 'pe-card', focusable: true,
+        meta: `<span class="when">${esc(where)}</span><span class="pe-status"></span>`,
+        tools: notes.tools(can(x, 'edit') && x.revision != null, removable(x)),
+        quote: x.original, text: x.history[0].text,
+        replies: thread.map(h => h.author === 'agent' ? notes.replyHtml({ reply: h.text, reply_by: 'Agent' }) :
+          `<div class="note-child"><div class="nc-meta">追问</div><div class="note-text">${esc(h.text)}</div></div>`).join(''),
+        footer: '<span class="grow"></span>' + actions,
+      });
+    }
+
     function cardHtml(x) {
       const page = x.page || x.rects?.[0]?.page;
+      if (personal(x)) return personalCard(x, page);
       const source = x.claim && data.items.find((other) => other.claim === x.claim && other.overall?.status_name);
       const ck = x.overall?.status_name ? x.overall : source?.overall;
       const asked = x.history?.[0]?.author === 'user' && x.history[0].action === 'create';
@@ -111,19 +146,22 @@
       const queued = data.tasks?.some((t) => t.item === x.id && t.status === 'pending');
       const pending = !x.closed && (x.pending ?? queued);
       const line = (k, v) => v ? `<p><b>${k}</b> ${esc(v)}</p>` : '';
-      const title = [x.from_previous_build ? '旧版批注' : '', x.claim, x.para, page ? `第 ${page} 页` : ''].filter(Boolean).join(' · ');
-      const action = (name, label, key = name) => can(x, name)
-        ? notes.button(key, { label, data: { act: name } }) : '';
+      const title = [x.from_previous_build ? '旧版批注' : '', x.claim, x.para,
+        page ? `第 ${page} 页` : ''].filter(Boolean).join(' · ');
       return notes.frame({
-        id: x.id, style: 'pe-card', focusable: true,
+        id: x.id, style: 'pe-card pe-evidence', focusable: true,
         head: `<span class="pe-origin${asked ? ' pe-user' : ''}">${esc(role)}</span><span>${esc(title)}</span>
           ${x.closed ? '<span class="review-closed">已完结</span>' : ''}
-          <span class="pe-status">${['ambiguous', 'missing'].includes(x.location) ? '待定位' : ''}</span>`,
-        body: `<blockquote>${esc(x.original)}</blockquote>
+          <span class="pe-status">${['ambiguous', 'missing'].includes(x.location) ? '待定位' : ''}</span>
+          <span class="pe-actions">
+            ${removable(x) ? notes.button('delete', {label: '删除', title: '删除这条批注'}) : ''}
+            <button type="button" class="pe-card-more" data-act="more" aria-haspopup="menu" aria-expanded="false" aria-label="更多批注操作">···</button>
+          </span>`,
+        body: `<details class="pe-quote"><summary><span>${esc(x.original)}</span><span class="pe-quote-label">引文</span></summary><blockquote>${esc(x.original)}</blockquote></details>
         ${line('译文', x.translation || (x.kind === 'note' ? '' : '待翻译'))}
         ${line('本文表述', statement(x))}
         ${line('备注', x.notes)}
-        ${x.kind === 'note' && !evaluated ? '' : `<section class="pe-verdict"><strong>${evaluated ? 'Agent 摘录评价' : '摘录评价'} · ${VERDICT[x.verdict] || '待核查'}</strong>
+        ${(!evaluated && x.kind !== 'evidence') ? '' : `<section class="pe-verdict"><strong>${evaluated ? 'Agent 摘录评价' : '摘录评价'} · ${VERDICT[x.verdict] || '待核查'}</strong>
         ${line('理由', x.reason)}${line('建议', x.suggestion)}</section>`}
         ${x.claim && ck?.status_name ? `<details><summary>整条主张 · ${esc(ck.status_name)}</summary>
           ${(ck.ai || []).map((a) => line(esc(a.model), [WHOLE[a.verdict] || a.verdict, a.reason].filter(Boolean).join(' · '))).join('')}
@@ -137,28 +175,32 @@
         }))}
         ${pending ? '<p class="pe-meta">已交给 Agent，等待核查</p>' : ''}
         ${x.closed && queued ? '<p class="pe-meta">核查已暂停，撤回完结后恢复待办</p>' : ''}`,
-        footer: `<button type="button" data-act="jump">PDF 原句</button>
-          ${x.para ? '<button type="button" data-act="paper">本文段落</button>' : ''}
-          ${action('agree', '认可')}${action('question', '质疑')}${action('request', '追问', 'followup')}
-          ${x.closed ? action('reopen') : action('close')}
-          <button type="button" data-act="copy">复制链接</button>`,
+        footer: '',
       });
     }
 
     function place() {
       const small = root.clientWidth < 630;
-      if (small !== narrow) { narrow = small; show = !small; }
+      if (small !== narrow) { narrow = small; show = !small || !!inline && form.parentNode !== root; }
       root.classList.toggle('pe-narrow', narrow);
+      deck.style.setProperty('--rail-frame-max', Math.max(180, scroll.clientHeight - 24) + 'px');
       rail.hidden = !show || !frames.length;
       toggle.textContent = !rail.hidden ? (narrow ? '看 PDF' : '收起批注') : `批注 ${frames.length}`;
       toggle.setAttribute('aria-expanded', String(!rail.hidden));
       root.style.setProperty('--pe-head', bar.offsetHeight + 'px');
+      const hadRail = content.classList.contains('pe-with-rail');
+      content.classList.toggle('pe-with-rail', !rail.hidden && !narrow);
+      if (hadRail !== content.classList.contains('pe-with-rail')) scroll.dispatchEvent(new Event('pdf-layout'));
+      tools.hidden = bar.hidden;
       schedule(false, true);
     }
     const observer = new ResizeObserver(place);
     observer.observe(root);
     observer.observe(bar);
-    const cards = new ResizeObserver(() => schedule());
+    const cards = new ResizeObserver(() => {
+      if (inline && form.contains(document.activeElement)) reveal = true;
+      schedule();
+    });
     function render(jump = false) {
       cards.disconnect();
       clearInk();
@@ -186,7 +228,8 @@
       for (const f of frames) {
         const hit = text.locate(f.item);
         locations.set(f.item.id, hit);
-        f.card.querySelector('.pe-status').textContent = hit.state;
+        const status = f.card.querySelector('.pe-status');
+        if (status) status.textContent = hit.state;
         // PDF.js 只重建部分页。复用其余页上的标记，避免缩放和后台加载导致目标闪断。
         f.marks ||= [];
         let used = 0;
@@ -241,26 +284,30 @@
       }
       if (rail.hidden || narrow) {
         lines.replaceChildren();
-        if (!rail.hidden && align) rail.scrollTop = Math.max(0, (element(active)?.offsetTop || 0) - 12);
+        if (!rail.hidden && align) scroll.scrollTop = Math.max(0, (element(active)?.offsetTop || 0) - 12);
         align = false;
         return;
       }
-      const reserve = Math.max(0, 10 - ordered[0].top);
-      for (const f of ordered) f.card.style.top = f.top + reserve + 'px';
+      for (const f of ordered) f.card.style.top = f.top + 'px';
       const end = ordered.at(-1);
-      deck.style.height = Math.max(scroll.scrollHeight + reserve, end.top + end.height + reserve + 14) + 'px';
-      if (align || before !== reserve) rail.scrollTop = scroll.scrollTop + reserve;
-      before = reserve;
+      deck.style.height = Math.max(0, end.top + end.height + 24) + 'px';
+      if (reveal) {
+        reveal = false;
+        form.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
       align = false;
       const base = root.getBoundingClientRect();
-      const edge = area.right - base.left - 6;
+      const edge = rail.getBoundingClientRect().left - base.left - 5;
       const paths = [];
       for (const f of ordered) {
+        if (f.item.id !== active) continue;
         const a = f.marks?.map((el) => el.getBoundingClientRect()).find((r) =>
           r.bottom > area.top && r.top < area.bottom && r.left < area.right && r.right > area.left);
         if (!a) continue;
         const b = f.card.getBoundingClientRect();
-        const x = Math.min(edge, a.right - base.left), y = a.bottom - base.top;
+        // 连线只在纸张外的留白中行进，双栏文本不被横线穿过。
+        const pageEdge = f.first.closest('.page').getBoundingClientRect().right - base.left;
+        const x = Math.min(edge, pageEdge + 2), y = a.bottom - base.top;
         const d = window.Tiling.env.ui.marginLayout.path(x, y, edge, b.left - base.left - 4, b.top - base.top + 14);
         paths.push(`<path class="${f.item.id === active ? 'active' : ''}" d="${d}"/>`);
       }
@@ -278,16 +325,82 @@
       schedule(false, true);
     }
 
-    function resetForm() {
+    // 桌面让编辑器占据同一张旁注卡的位置。触屏沿用阅读框底部输入面板。
+    let inline, reveal = false;
+    function resetForm(cancel = false) {
+      const session = inline;
+      inline = null;
+      reveal = false;
+      if (session) {
+        bar.append(form);
+        form.className = 'pe-compose';
+        form.removeAttribute('style');
+        delete form.dataset.id;
+        scope.disabled = false;
+        if (cancel) { active = session.active; show = session.show; }
+      }
       draft = null;
       form.hidden = true;
       form.replaceChildren();
+      if (session && cancel) {
+        render();
+        scroll.scrollTop = session.top;
+        scroll.focus({ preventScroll: true });
+      } else if (!session) place();
+    }
+    function write(payload) {
+      const item = find(payload.id);
+      const editing = payload.action === 'edit';
+      const reply = payload.action === 'request';
+      inline = { active, show, top: scroll.scrollTop };
+      draft = payload;
+      scope.disabled = true;
+      quick.hidden = true;
+      getSelection().removeAllRanges();
+      const cancel = () => { if (!saving) resetForm(true); };
+      form.hidden = false;
+      if (reply) {
+        form.classList.add('followup-form');
+        element(item.id).append(form);
+      } else {
+        const anchor = item || { ...payload, id: 'draft', location: 'manual' };
+        form.dataset.id = anchor.id;
+        if (narrow || env.mode() !== 'desk') {
+          root.append(form);
+          form.classList.add('pe-sheet');
+        } else {
+          const existing = frames.find(f => f.item.id === anchor.id);
+          if (existing) {
+            cards.unobserve(existing.card);
+            existing.card.replaceWith(form);
+            existing.card = form;
+          } else {
+            deck.append(form);
+            frames.push({ card: form, item: anchor });
+          }
+          cards.observe(form);
+          show = true;
+          active = anchor.id;
+        }
+      }
+      const input = reply ? notes.followup(form, { cancel }) : notes.editor(form, {
+        editing, where: (item || payload).page ? `第 ${(item || payload).page} 页` : '',
+        quote: (item || payload).original, value: item?.history[0].text, cancel,
+      });
+      if (item) active = item.id;
+      reveal = true;
       place();
+      schedule(true, true);
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.scrollTop = input.scrollHeight;
     }
     function compose(payload, title, required) {
       if (draft || saving) { form.querySelector('textarea')?.focus(); return; }
       if (reference) $('.pe-summary').open = false;
-      $('.pe-selection').hidden = true;
+      quick.hidden = true;
+      if (payload.kind === 'note' || payload.action === 'edit' ||
+          (payload.action === 'request' && personal(find(payload.id)))) return write(payload);
       draft = payload;
       const claimOptions = new Map();
       if (file.claim) claimOptions.set(file.claim, file.para);
@@ -299,6 +412,9 @@
         form.insertAdjacentHTML('beforeend', `<label>本文主张 <select name="claim"><option value="">当前引用</option>${
           [...claimOptions].map(([id, para]) => `<option value="${esc(id)}" ${id === selected ? 'selected' : ''}>${esc(id)} · ${esc(para)}</option>`).join('')
         }</select></label>`);
+      }
+      if (reference && payload.action === 'create') {
+        form.insertAdjacentHTML('beforeend', `<details class="pe-more-kinds"><summary>更多选项</summary><div class="pe-selection">${Object.entries(kinds).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${k === payload.kind}">${v}</button>`).join('')}${active && can(find(active), 'locate') && locations.get(active)?.state === '待定位' ? '<button type="button" data-kind="locate">标定当前摘录</button>' : ''}</div></details>`);
       }
       form.hidden = false;
       const input = notes.compose(form, payload.id ? 'reply' : 'new', {
@@ -376,10 +492,10 @@
       try {
         const { fingerprint } = data;
         const { bib, doc, para, claim, lang } = file;
-        const changing = ['close', 'reopen'].includes(payload.action);
+        const changing = ['close', 'reopen', 'delete', 'edit'].includes(payload.action);
         const result = changing
           ? await notes.transition(env, file.pid || host.state.pid, payload.id, payload.action,
-            reference ? { bib, doc: doc || 'main', para: para || '', claim: claim || '', fingerprint } : { doc, lang, fingerprint })
+            reference ? { bib, doc: doc || 'main', para: para || '', claim: claim || '', fingerprint } : { doc, lang, fingerprint }, payload.revision, payload.action === 'edit' ? payload.text : undefined)
           : await env.api(endpoint, { method: 'POST', body: { fingerprint, ...payload } });
         if (seq !== request) return;
         const known = new Set(data.items.map((x) => x.id));
@@ -387,15 +503,28 @@
         const created = data.items.find((x) => !known.has(x.id));
         active = payload.id || created?.id || active;
         if (find(active) && !visible(find(active))) scope.value = 'all';
+        const session = inline;
+        const returnFocus = session && (root.contains(document.activeElement) || document.activeElement === document.body);
         resetForm();
         selection = null;
-        getSelection().removeAllRanges();
-        show = true;
+        // 个人输入框打开时已清空旧选区。保存返回前可能已经在选下一句，不能清除或抢焦点。
+        const selecting = dragging || !getSelection().isCollapsed;
+        if (!session && root.contains(getSelection().anchorNode)) getSelection().removeAllRanges();
+        show = session && narrow ? session.show : true;
         render(false);
-        const notice = { agree: '已认可这条摘录', close: '批注已完结', reopen: '已撤回完结', locate: '定位已更新' };
+        if (session && narrow && !show) scroll.scrollTop = session.top;
+        if (returnFocus && !selecting) scroll.focus({ preventScroll: true });
+        if (session && selecting) requestAnimationFrame(readSelection);
+        if (session || payload.action === 'delete') {
+          env.emit('history', { pid: file.pid || host.state.pid, ref: { kind: reference ? 'ref' : 'pdf' } });
+        }
+        const notice = { edit: '批注已保存', delete: '批注已删除', agree: '已认可这条摘录', close: '批注已完结', reopen: '已撤回完结', locate: '定位已更新' };
         env.activity.notify(file.pid || host.state.pid, changing ? result : null, notice[payload.action] || (payload.kind === 'note' ? '批注已保存' : '已提交给 Agent'));
       } catch (error) {
-        if (request === seq) env.toast(error.message || '保存失败，请重试', true);
+        if (request === seq) {
+          env.toast(error.message || '保存失败，请重试', true);
+          if (error.status === 409 && payload.action === 'delete') queueMicrotask(() => load(false));
+        }
       } finally {
         saving = false;
         controls.forEach((x) => { x.disabled = false; });
@@ -419,15 +548,16 @@
       render(false);
     });
     listen(toggle, 'click', () => {
+      if (inline) return form.querySelector('textarea')?.focus();
       if (!frames.length) {
-        message('在 PDF 中选择文字，可以批注或提交给 Agent');
+        message('在 PDF 中选择文字，可以添加批注');
         return;
       }
       show = !show;
       place();
     });
-    listen(bar, 'pointerdown', (ev) => { if (ev.target.closest('[data-kind]')) ev.preventDefault(); });
-    listen(bar, 'click', (ev) => {
+    listen(tools, 'pointerdown', (ev) => { if (ev.target.closest('[data-kind]')) ev.preventDefault(); });
+    const controlsClick = (ev) => {
       const btn = ev.target.closest('button');
       if (!btn) return;
       if (btn.dataset.act === 'refresh') load(!data);
@@ -436,29 +566,68 @@
         if (narrow) { show = false; place(); }
         goToPage(+btn.dataset.page);
       }
-      if (btn.dataset.kind && selection) {
+      if (btn.dataset.kind && selection && !saving) {
         const kind = btn.dataset.kind;
         if (kind === 'locate') submit({ action: 'locate', id: active, page: selection.page, rects: selection.rects });
-        else compose({ action: 'create', kind, ...selection }, kinds[kind], kind === 'note');
+        else {
+          const value = form.querySelector('textarea')?.value || '';
+          const payload = { action: 'create', ...selection, kind };
+          if (draft?.action === 'create') resetForm();
+          compose(payload, kinds[kind], kind === 'note');
+          const input = form.querySelector('textarea');
+          if (input && value) { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }
+        }
       }
-    });
+    };
+    listen(bar, 'click', controlsClick);
+    listen(tools, 'click', controlsClick);
+
     // 拖选结束再展开工具条，防止文字层在按住鼠标时移动。
     let dragging = false;
     function readSelection() {
-      if (!ready || draft || !data || saving || dragging || events.signal.aborted) return;
+      if (!ready || draft || !data || saving || dragging || events.signal.aborted) { quick.hidden = true; return; }
       selection = text.selection();
-      const tools = $('.pe-selection');
-      tools.hidden = !selection;
-      const relink = tools.querySelector('[data-kind=locate]');
-      if (relink) relink.remove();
-      if (selection && active && can(find(active), 'locate') && locations.get(active)?.state === '待定位') {
-        tools.insertAdjacentHTML('beforeend', '<button type="button" data-kind="locate">标定当前摘录</button>');
+      quick.hidden = true;
+      if (!selection) return;
+      const range = getSelection().getRangeAt(0);
+      const rect = range.getBoundingClientRect(), area = scroll.getBoundingClientRect();
+      const left = Math.max(8, area.left), right = Math.min(window.innerWidth - 8, area.right);
+      const top = Math.max(8, area.top), bottom = Math.min(window.innerHeight - 8, area.bottom);
+      if (rect.bottom < top || rect.top > bottom || rect.right < left || rect.left > right) return;
+      quick.hidden = false;
+      const w = quick.offsetWidth, h = quick.offsetHeight;
+      if (right - left < w || bottom - top < h) { quick.hidden = true; return; }
+      let x = Math.max(left, Math.min(rect.right - w, right - w));
+      const below = rect.bottom + 8;
+      const y = below + h <= bottom ? below : rect.top - h - 8;
+      if (y < top || y + h > bottom) { quick.hidden = true; return; }
+      const outside = rect.right + 8;
+      if (outside + w <= right) {
+        // 只命中测试几个采样点，不遍历文字层；右侧留白时避免压住下一行。
+        quick.hidden = true;
+        const clear = [[outside + 2, y + 2], [outside + w - 2, y + 2],
+          [outside + w / 2, y + h / 2], [outside + 2, y + h - 2], [outside + w - 2, y + h - 2]]
+          .every(([px, py]) => !document.elementFromPoint(px, py)?.closest('.textLayer span'));
+        if (clear) x = outside;
+        quick.hidden = false;
       }
+      quick.style.left = x + 'px';
+      quick.style.top = y + 'px';
     }
-    scroll.addEventListener('pointerdown', () => { dragging = true; }, { capture: true, signal: events.signal });
-    function finishSelection() {
+    listen(quick, 'pointerdown', (ev) => ev.preventDefault());
+    listen(quick, 'mousedown', (ev) => ev.preventDefault());
+    listen(quick, 'click', () => {
+      if (!selection || draft || saving) return;
+      compose({ action: 'create', kind: 'note', ...selection }, kinds.note, true);
+    });
+    listen(document, 'keydown', (ev) => { if (ev.key === 'Escape') quick.hidden = true; });
+    listen(window, 'resize', () => { quick.hidden = true; });
+
+    scroll.addEventListener('pointerdown', () => { dragging = true; quick.hidden = true; }, { capture: true, signal: events.signal });
+    function finishSelection(ev) {
       if (!dragging) return;
       dragging = false;
+      if (ev.type === 'pointercancel') { quick.hidden = true; return; }
       requestAnimationFrame(readSelection);
     }
     for (const name of ['pointerup', 'pointercancel']) document.addEventListener(name, finishSelection, { capture: true, signal: events.signal });
@@ -469,24 +638,72 @@
       if (can(item, action)) submit({ id: item.id, action });
     };
     const ask = (action) => (item) => {
-      if (!can(item, action)) return;
+      if (!can(item, action) || draft || saving) return;
       active = item.id;
       compose({ id: item.id, action }, action === 'question' ? '质疑摘录' : '向 Agent 追问', true);
     };
+    async function remove(item) {
+      if (saving || !removable(item)) return;
+      if (draft) return env.toast('请先保存或取消正在写的批注', true);
+      const context = file;
+      const history = item.history || [];
+      if (item.pending || history.some(h => ['reply', 'request', 'question'].includes(h.action))) {
+        const excerpt = (history[0]?.text || item.original).slice(0, 60);
+        if (!await env.ui.confirm({
+          title: '删除整条批注？', message: '“' + excerpt + '” 的追问、回复和相关待办也会一起移除。',
+          accept: '删除批注', danger: true,
+        })) return;
+      }
+      // 等待用户确认时，窗口、PDF 或后台轮询结果都可能已改变。
+      if (events.signal.aborted || saving || draft || context !== file || find(item.id)?.revision !== item.revision) {
+        return env.toast('批注已变化，请重新查看后操作', true);
+      }
+      submit({ action: 'delete', id: item.id, revision: item.revision });
+    }
     const dispatch = notes.bind({
-      close: change('close'), reopen: change('reopen'), agree: change('agree'),
-      question: ask('question'), followup: ask('request'),
+      delete: remove, edit: item => compose({ action: 'edit', id: item.id, revision: item.revision }),
+      followup: ask('request'), close: change('close'), reopen: change('reopen'),
     });
+    let menu;
+    function more(anchor, item) {
+      if (anchor.getAttribute('aria-expanded') === 'true') return menu?.close();
+      const items = [];
+      function add(action, label, run, key = action) {
+        if (can(item, action)) items.push({ label, data: { noteAction: key, act: action }, onClick: () => run(item) });
+      }
+      add('request', '追问', ask('request'), 'followup');
+      if (reference && excerpt && item.kind === 'evidence' && !draft && !saving) {
+        items.push({ label: '核查所选文字', data: { act: 'excerpt' }, onClick: () => {
+          selection = excerpt || text.selection();
+          if (!selection) return env.toast('请先在 PDF 中选择文字');
+          active = item.id;
+          compose({ action: 'create', ...selection, kind: 'judge' }, kinds.judge, false);
+        } });
+      }
+      if (reviewable(item)) {
+        add('agree', '认可', change('agree'));
+        add('question', '质疑', ask('question'));
+      }
+      if (item.closed) add('reopen', '撤回完结', change('reopen'));
+      else add('close', '完结', change('close'));
+      if (item.para) items.push({ label: '本文段落', data: { act: 'paper' },
+        onClick: () => env.openLink({ kind: 'paper', paper: host.state.pid, doc: item.doc || file.doc, para: item.para }) });
+      items.push({ label: '复制链接', data: { act: 'copy' },
+        onClick: () => env.objects.copyMenu(anchor, pdfLink({ note: item.id, claim: item.claim }), item.original.slice(0, 56)) });
+      menu = env.ui.dropdown({ anchor, items, onClose: () => { menu = null; } });
+    }
     function activate(ev) {
+      if (ev.target.closest('form')) return;
+      const moreReply = ev.target.closest('.reply-more');
+      if (moreReply) return notes.expand(moreReply);
       const id = idOf(ev.target);
       const x = find(id);
       if (!x || dispatch(ev.target, x)) return;
-      const act = ev.target.closest('[data-act]')?.dataset.act;
+      const button = ev.target.closest('[data-act]');
+      const act = button?.dataset.act;
       if (!act && (ev.target.closest('summary, details') || !getSelection().isCollapsed)) return;
-      if (act === 'copy') {
-        env.objects.copyMenu(ev.target.closest('button'), pdfLink({ note: id, claim: x.claim }), x.original.slice(0, 56));
-      } else if (act === 'paper') {
-        env.openLink({ kind: 'paper', paper: host.state.pid, doc: x.doc || file.doc, para: x.para });
+      if (act === 'more') {
+        more(button, x);
       } else if (act === 'claim') {
         const doc = x.doc || file.doc;
         const pid = host.state.pid;
@@ -500,9 +717,14 @@
         focus(id, true);
       }
     }
+    // 从文献的证据卡打开核查时，菜单获得焦点前先记住所选范围。
+    let excerpt;
+    listen(rail, 'pointerdown', ev => {
+      if (reference && ev.target.closest('.pe-card-more')) excerpt = text.selection();
+    });
     listen(rail, 'click', activate);
     listen(rail, 'keydown', (ev) => {
-      if (ev.target.matches('.pe-card') && ev.key === 'Enter') activate(ev);
+      if (!ev.isComposing && ev.keyCode !== 229 && ev.target.matches('.pe-card') && ev.key === 'Enter') activate(ev);
     });
     // 覆盖色块不接收指针，拖选原文仍由 PDF.js 处理。仅无选区的单击进行几何命中。
     listen(scroll, 'click', (ev) => {
@@ -519,17 +741,11 @@
       place();
       focus(ids[(ids.indexOf(active) + 1) % ids.length], false);
     });
-    listen(scroll, 'scroll', () => schedule(false, true));
-    listen(rail, 'scroll', () => {
-      if (!narrow && !rail.hidden && !align) {
-        const y = Math.min(scroll.scrollHeight - scroll.clientHeight, Math.max(0, rail.scrollTop - before));
-        if (Math.abs(scroll.scrollTop - y) > 1) scroll.scrollTop = y;
-      }
-      schedule();
-    });
+    listen(scroll, 'scroll', () => { quick.hidden = true; schedule(false, true); });
     for (const event of ['pointerdown', 'wheel', 'touchstart']) listen(scroll, event, () => { pendingJump = null; });
     function close() {
       seq++;
+      excerpt = null;
       clearTimeout(poll);
       ready = false;
       destination = file = endpoint = data = selection = pendingJump = active = null;
@@ -543,13 +759,13 @@
         $('.pe-digest').replaceChildren();
       }
       message('');
-      $('.pe-selection').hidden = true;
+      quick.hidden = true;
       bar.hidden = true;
       place();
     }
     const dirty = () => !!draft || saving;
     const offHistory = env.on('history', ({ pid, ref }) => {
-      if (!dirty() && pid === (file.pid || host.state.pid) && ['ref', 'pdf'].includes(ref?.kind)) load(false);
+      if (file && !dirty() && pid === (file.pid || host.state.pid) && ['ref', 'pdf'].includes(ref?.kind)) load(false);
     });
     return {
       beforeOpen() {
@@ -557,7 +773,30 @@
         env.toast('请先提交或取消 PDF 批注', true);
         return false;
       },
-      provides: { pdfLink, selectPdfText: () => !bar.hidden && root.classList.contains('pe-select-text') },
+      provides: { pdfNoteKeys: {
+        create() {
+          if (draft || saving) { form.querySelector('textarea')?.focus(); return true; }
+          if (!data || !ready || !endpoint) return false;
+          selection = text.selection();
+          if (!selection?.original) { env.toast('请先在 PDF 中选择文字'); return true; }
+          compose({ action: 'create', ...selection, kind: 'note' }, kinds.note, true);
+          getSelection().removeAllRanges();
+          return true;
+        },
+        step(dir) {
+          if (draft || saving) { form.querySelector('textarea')?.focus(); return true; }
+          const available = frames.filter(f => !f.item.closed).sort((a,b) => a.top-b.top);
+          if (!available.length) return false;
+          const i = available.findIndex(f => f.item.id === active);
+          const next = available[i < 0 ? (dir < 0 ? available.length - 1 : 0) : (i + dir + available.length) % available.length];
+          show = true; place(); focus(next.item.id, true); return true;
+        },
+        toggle() { if (draft || saving) { form.querySelector('textarea')?.focus(); return; } toggle.click(); },
+      }, pdfNoteMenu: () => !file ? [] : [
+        ...(reference ? [{ label: '批注范围', select: scope }, { label: '文献摘要', run: () => { $('.pe-summary').open = !$('.pe-summary').open; } }] : []),
+        { label: '选择 PDF 文字', checked: root.classList.contains('pe-select-text'), run: () => touch.click() },
+        { label: '刷新 PDF 批注', run: () => load(!data) },
+      ], pdfNoteWidth: () => !rail.hidden && !narrow ? rail.offsetWidth + 12 : 0, pdfLink, selectPdfText: () => !bar.hidden && root.classList.contains('pe-select-text') },
       close,
       open(target, opts) {
         close();
@@ -578,7 +817,7 @@
         schedule(true, true);
       },
       textLayer() { schedule(true, true); },
-      resize() { schedule(true, true); },
+      resize() { quick.hidden = true; schedule(true, true); },
       dirty,
       destroy() {
         offHistory();
@@ -589,8 +828,11 @@
         observer.disconnect();
         cancelAnimationFrame(frameId);
         clearInk();
+        quick.remove();
         bar.remove();
         rail.remove();
+        tools.remove();
+        content.replaceWith(viewer);
         lines.remove();
         root.classList.remove('pe-reader', 'pe-select-text', 'pe-narrow');
         root.style.removeProperty('--pe-head');
