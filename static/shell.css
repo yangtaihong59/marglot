@@ -958,6 +958,7 @@ body.wm-phone #wbar {
 }
 body.wm-phone #ws-list, body.wm-phone #launch-btn, body.wm-phone #help-btn, body.wm-phone #pending-group,
 body.wm-phone #briefs-chip, body.wm-phone #pages-chip, body.wm-phone #ev-chip, body.wm-phone #update-chip { display: none !important; }
+body.wm-phone :is(#replied-prev, #replied-down) { display: none; }
 body.wm-phone #paper-picker { margin-left: var(--s-1); max-width: 55vw; font-size: var(--t-15); }
 body.wm-phone #paper-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.wm-phone #settings-btn { width: var(--tap); height: var(--tap); }
@@ -1010,7 +1011,7 @@ body.wm-touch #launcher-input { font-size: 17px; }
 /* ============================================================ 平板（§7）：最多两格（横屏左右、竖屏上下），触屏控件，底部栏 */
 .tablet-label, .doc-pending { display: none; }
 body.wm-tablet { --m-bar: 60px; }
-body.wm-tablet :is(#launch-btn, #pending-group, #replied-next) { display: none; }
+body.wm-tablet :is(#launch-btn, #pending-group, #replied-group, #replied-next) { display: none; }
 body.wm-tablet .doc-root { padding-bottom: calc(50vh + var(--pbar-space, 0px)); }
 body.wm-tablet .doc-pending:not(:empty) { display: flex; align-items: center; white-space: nowrap; margin-left: auto; flex: none; }
 body.wm-tablet .doc-pending .ib { width: auto; min-width: 44px; height: 44px; color: var(--accent); font-size: var(--t-15); }

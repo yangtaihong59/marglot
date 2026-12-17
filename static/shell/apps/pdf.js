@@ -487,6 +487,7 @@
     const keys = {
       KeyC: () => noteKeys()?.create(), KeyN: () => noteKeys()?.toggle(),
       KeyJ: () => step(1), KeyK: () => step(-1),
+      'Shift+KeyJ': () => noteKeys()?.stepOpen(1), 'Shift+KeyK': () => noteKeys()?.stepOpen(-1),
       ArrowDown: () => scrollBy(60), ArrowUp: () => scrollBy(-60),
       Space: () => scrollBy(pageStep(), true), 'Shift+Space': () => scrollBy(-pageStep(), true),
       PageDown: () => scrollBy(pageStep(), true), PageUp: () => scrollBy(-pageStep(), true),

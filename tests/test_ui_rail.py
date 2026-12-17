@@ -498,14 +498,19 @@ def test_long_para_continuous_rail_aligns_on_focus(long_demo, browser):
     st_tail = rail_state(page, "intro-01", ids["tail"])
     assert abs(st_tail["cardTop"] - st_tail["markTop"]) <= 2
     assert st_tail["cardTop"] >= st_tail["boxTop"] - 1 and st_tail["cardBottom"] <= st_tail["boxBottom"] + 1
-    # 键盘 j 跳转到已提交待处理批注：同样在栏内对齐引文
+    # 键盘 j 跳转到待确认批注、Shift+J 跳转到已提交待处理批注：均在栏内完整对齐引文
     page.click(f'{ROOT} > .row[data-pid="intro-00"] h2.zh')
     wait_scroll_settled(page, "intro-01")
     page.keyboard.press("j")
     wait_scroll_settled(page, "intro-01")
-    st_j = rail_state(page, "intro-01", ids["open"])
+    st_j = rail_state(page, "intro-01", ids["n1"])
     assert abs(st_j["cardTop"] - st_j["markTop"]) <= 24
     assert st_j["cardTop"] >= st_j["boxTop"] - 1 and st_j["cardBottom"] <= st_j["boxBottom"] + 1
+    page.keyboard.press("Shift+KeyJ")
+    wait_scroll_settled(page, "intro-01")
+    st_open = rail_state(page, "intro-01", ids["open"])
+    assert abs(st_open["cardTop"] - st_open["markTop"]) <= 24
+    assert st_open["cardTop"] >= st_open["boxTop"] - 1 and st_open["cardBottom"] <= st_open["boxBottom"] + 1
     # 从批注列表跳转过来（宽屏并排保持旁注栏开启）
     page.set_viewport_size({"width": 1920, "height": 900})
     page.keyboard.press("Alt+Enter")

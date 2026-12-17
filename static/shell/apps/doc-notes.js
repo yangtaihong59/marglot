@@ -1,5 +1,5 @@
 // 阅读窗口的批注部分：段下批注卡片、引文高亮、新建（含选区批注、跨段）、编辑、删除、追问（再改）、接受、
-// 历史批注折叠与轮次 / 状态显示筛选、待处理跳转（窗口键 j / k）、收起全部批注（n）、写批注（c）。
+// 历史批注折叠与轮次 / 状态显示筛选、待确认与待处理跳转（窗口键 j / k、Shift+J / Shift+K）、收起全部批注（n）、写批注（c）。
 // 一切都限定在本窗口（root 内查找、窗口内滚动），数据来自同一论文共用的 Review 仓（review.js）：
 // 一个窗口改了批注，同一论文的其他窗口随事件 'review' 一起重画。
 'use strict';
@@ -7,8 +7,10 @@
   const cards = window.Tiling.env.ui.noteCards.register('doc', { actions: ['edit', 'delete', 'followup', 'close', 'reopen'] });
   const K = window.WmKeys;
   const readers = { app: ['doc', 'pdf', 'ref-pdf'] };
-  K.registerApp('KeyJ', '下一条待处理批注（正文仅已提交，PDF 为当前范围内未完结）', readers);
-  K.registerApp('KeyK', '上一条待处理批注（正文仅已提交，PDF 为当前范围内未完结）', readers);
+  K.registerApp('KeyJ', '下一条待确认批注（PDF 无待确认时跳未完结）', readers);
+  K.registerApp('KeyK', '上一条待确认批注（PDF 无待确认时跳未完结）', readers);
+  K.registerApp('Shift+KeyJ', '下一条待处理批注（正文仅已提交）', readers);
+  K.registerApp('Shift+KeyK', '上一条待处理批注（正文仅已提交）', readers);
   K.registerApp('KeyN', '收起 / 展开批注（PDF 仅当前窗口）', readers);
   K.registerApp('KeyC', '写批注（PDF 需选中文字，正文无选区时批注最近跳到或点击的段落，默认顶部段落）', readers);
   const { statusNames: STATUS_NAME, displayStatus, isSuperseded, reopenButton } = window.Review;
@@ -335,16 +337,19 @@
       const { open, replied } = store().pending(win.doc);
       const items = [];
       if (open) {
-        items.push({ label: `上一条待处理批注（共 ${open} 条）`, short: '↑', count: open, run: () => jumpNotes(-1, 'open') },
+        items.push({ label: `上一条待处理批注（共 ${open} 条）`, short: '↑', heading: `待处理批注 ${open}`, run: () => jumpNotes(-1, 'open') },
           { label: `下一条待处理批注（共 ${open} 条）`, short: '↓', run: () => jumpNotes(1, 'open') });
       }
-      if (replied) items.push({ label: `下一条待确认批注（共 ${replied} 条）`, short: `待确认 ${replied}`, run: () => jumpNotes(1, 'replied') });
+      if (replied) {
+        items.push({ label: `上一条待确认批注（共 ${replied} 条）`, short: '↑', heading: `待确认 ${replied}`, run: () => jumpNotes(-1, 'replied') },
+          { label: `下一条待确认批注（共 ${replied} 条）`, short: '↓', run: () => jumpNotes(1, 'replied') });
+      }
       return items;
     }
     function renderNav() {
       nav.replaceChildren();
       for (const item of noteCommands()) {
-        if (item.count) nav.append(`待处理批注 ${item.count}`);
+        if (item.heading) nav.append(item.heading);
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'ib';
@@ -984,7 +989,7 @@
         notes: {
           visible: noteVisible,
           marksFor,
-          jumpReplied: () => jumpNotes(1, 'replied'),
+          jumpReplied: (dir = 1) => jumpNotes(dir, 'replied'),
           show: showNote,
         },
       },
@@ -1006,8 +1011,10 @@
           const el = win.currentRow();
           if (el && !el.classList.contains('kind-decision')) openEditor(el, {});
         },
-        KeyJ: () => jumpNotes(1, 'open'),
-        KeyK: () => jumpNotes(-1, 'open'),
+        KeyJ: () => jumpNotes(1, 'replied'),
+        KeyK: () => jumpNotes(-1, 'replied'),
+        'Shift+KeyJ': () => jumpNotes(1, 'open'),
+        'Shift+KeyK': () => jumpNotes(-1, 'open'),
         KeyN: () => {
           const on = !document.body.classList.contains('notes-collapsed');
           setCollapsed(on);

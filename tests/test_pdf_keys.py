@@ -1,8 +1,14 @@
 """临时稿件与文献窗口复用同一组可改键批注命令。"""
+import test_pdf_reader_ui as reader_ui
+import test_shared_pdf_ui as shared
 from conftest import single_doc_layout, wait_until
-from test_pdf_reader_ui import site, start, stub  # noqa: F401
-from test_shared_pdf_ui import drag, manuscript  # noqa: F401
 from test_ui_pdf import open_demo, open_reader
+
+site = reader_ui.site
+manuscript = shared.manuscript
+start = reader_ui.start
+stub = reader_ui.stub
+drag = shared.drag
 
 
 def test_manuscript_keys(manuscript, browser):
@@ -114,6 +120,83 @@ def test_shared_binding_follows_focused_reader(manuscript, browser):
         page.keyboard.press("Control+f")
         second.locator(".pdf-find-q").wait_for()
         assert page.locator(".pdf-find-q:visible").count() == 1
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_manuscript_replied_and_open_note_jk(manuscript, browser):
+    """PDF 窗口按 j / k 仅在待确认批注间前后循环切换，按 Shift+J / Shift+K 选中待处理批注。"""
+    items = [
+        {
+            "id": "open1",
+            "kind": "note",
+            "page": 1,
+            "original": "Field observations.",
+            "location": "matched",
+            "revision": 1,
+            "history": [{"author": "user", "action": "create", "text": "普通待处理批注"}],
+        },
+        {
+            "id": "r1",
+            "kind": "note",
+            "page": 1,
+            "original": "We study errors in coastal navigation.",
+            "location": "matched",
+            "revision": 1,
+            "history": [
+                {"author": "user", "action": "create", "text": "第一条待确认"},
+                {"author": "agent", "action": "reply", "text": "已核查并更新"},
+            ],
+        },
+        {
+            "id": "r2",
+            "kind": "note",
+            "page": 1,
+            "original": "Our method uses a robust estimator.",
+            "location": "matched",
+            "revision": 1,
+            "history": [
+                {"author": "user", "action": "create", "text": "第二条待确认"},
+                {"author": "agent", "action": "reply", "text": "已补充说明"},
+            ],
+        },
+    ]
+    ctx, page, errors = open_demo(browser, manuscript)
+    try:
+        page.set_default_timeout(6000)
+        def respond(route):
+            resp = route.fetch()
+            payload = resp.json()
+            payload["items"] = items
+            payload["tasks"] = []
+            route.fulfill(response=resp, json=payload)
+
+        page.route("**/pdf/en/annotations?*", respond)
+        open_reader(page)
+        page.wait_for_selector('.pe-card[data-id="open1"].active')
+        page.wait_for_selector('.pe-mark[data-id="r2"]')
+
+        for expected in ("r1", "r2", "r1"):
+            page.keyboard.press("KeyJ")
+            page.wait_for_selector(f'.pe-card[data-id="{expected}"].active')
+            page.wait_for_selector(f'.pe-mark[data-id="{expected}"].active')
+
+        for expected in ("r2", "r1", "r2"):
+            page.keyboard.press("KeyK")
+            page.wait_for_selector(f'.pe-card[data-id="{expected}"].active')
+            page.wait_for_selector(f'.pe-mark[data-id="{expected}"].active')
+
+        page.keyboard.press("Shift+KeyJ")
+        page.wait_for_selector('.pe-card[data-id="open1"].active')
+        page.wait_for_selector('.pe-mark[data-id="open1"].active')
+
+        page.keyboard.press("KeyJ")
+        page.wait_for_selector('.pe-card[data-id="r1"].active')
+        page.keyboard.press("Shift+KeyK")
+        page.wait_for_selector('.pe-card[data-id="open1"].active')
+        page.wait_for_selector('.pe-mark[data-id="open1"].active')
+
         assert not errors, errors
     finally:
         ctx.close()

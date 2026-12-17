@@ -115,6 +115,16 @@
     const removable = x => can(x, 'delete') && x.revision != null;
     const reviewable = x => !personal(x) && (x.kind === 'evidence' || x.translation ||
       (x.verdict && x.verdict !== 'pending') || x.history?.some(h => h.author === 'agent'));
+    function isReplied(x) {
+      if (x.closed) return false;
+      if (personal(x)) {
+        const thread = x.history.slice(1).filter(h => h.text && ['reply', 'request', 'question'].includes(h.action));
+        return thread.at(-1)?.author === 'agent';
+      }
+      const queued = data?.tasks?.some((t) => t.item === x.id && t.status === 'pending');
+      if (x.pending ?? queued) return false;
+      return reviewable(x) && x.history?.at(-1)?.action !== 'agree';
+    }
     function personalCard(x, page) {
       const thread = x.history.slice(1).filter(h => h.text && ['reply', 'request', 'question'].includes(h.action));
       const replied = thread.at(-1)?.author === 'agent';
@@ -793,8 +803,19 @@
         },
         step(dir) {
           if (draft || saving) { focusInput(form.querySelector('textarea')); return true; }
-          const available = frames.filter(f => !f.item.closed).sort((a,b) => a.top-b.top);
+          const unclosed = frames.filter(f => !f.item.closed);
+          const pool = unclosed.filter(f => isReplied(f.item));
+          const available = (pool.length ? pool : unclosed).sort((a, b) => a.top - b.top);
           if (!available.length) return false;
+          const i = available.findIndex(f => f.item.id === active);
+          const next = available[i < 0 ? (dir < 0 ? available.length - 1 : 0) : (i + dir + available.length) % available.length];
+          show = true; place(); focus(next.item.id, true); return true;
+        },
+        stepOpen(dir) {
+          if (draft || saving) { focusInput(form.querySelector('textarea')); return true; }
+          if (!data || !ready || !endpoint) return false;
+          const available = frames.filter(f => !f.item.closed && !isReplied(f.item)).sort((a, b) => a.top - b.top);
+          if (!available.length) { env.toast('没有待处理的批注'); return true; }
           const i = available.findIndex(f => f.item.id === active);
           const next = available[i < 0 ? (dir < 0 ? available.length - 1 : 0) : (i + dir + available.length) % available.length];
           show = true; place(); focus(next.item.id, true); return true;

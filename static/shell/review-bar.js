@@ -1,4 +1,4 @@
-// 顶栏的审阅部分：待处理与待确认的批注、阅读进度与未读跳转（u / p）、“N 段读后有改动”（i）、提交批注。
+// 顶栏的审阅部分：待确认（j / k）与待处理（Shift+J / Shift+K）的批注、阅读进度与未读跳转（u / p）、“N 段读后有改动”（i）、提交批注。
 // 进度与跳转跟随焦点阅读窗口（焦点不在阅读窗口时为本工作区最近获得焦点的那个，见 shell.js focusedDoc）：按钮等同在该窗口里按对应的键；
 // “提交批注 (n)”是当前工作区论文的本轮批注（跨文档；工作区里没有阅读窗口也照常显示）。
 'use strict';
@@ -80,10 +80,13 @@
     const { open, replied } = i ? env.review(i.pid).pending(i.doc) : { open: 0, replied: 0 };
     $('#pending-group').hidden = open === 0;
     $('#nv-chip').textContent = `待处理 ${open}`;
-    $('#nv-chip').title = `已提交且待统筹处理 ${open} 条；j / k 在焦点窗口里逐条跳转`;
+    $('#nv-chip').title = `已提交且待统筹处理 ${open} 条；Shift+J / Shift+K 在焦点窗口里逐条跳转`;
+    const repliedGroup = $('#replied-group');
     const chip = $('#replied-next');
+    if (repliedGroup) repliedGroup.hidden = replied === 0;
     chip.hidden = replied === 0;
     chip.textContent = `待确认 ${replied}`;
+    chip.title = `待确认 ${replied} 条；点击或按 j 跳到下一条，k 上一条`;
   }
 
   function updateSubmit(store) {
@@ -211,9 +214,11 @@
     $('#submit-round').addEventListener('click', submitRound);
     $('#submit-dialog').addEventListener('close', onSubmitClose);
     $('#submit-list').addEventListener('click', onListClick);
-    $('#pending-prev').addEventListener('click', () => press('KeyK'));
-    $('#pending-next').addEventListener('click', () => press('KeyJ'));
-    $('#replied-next').addEventListener('click', () => target()?.inst.win.part('notes').jumpReplied());
+    $('#pending-prev').addEventListener('click', () => press('Shift+KeyK'));
+    $('#pending-next').addEventListener('click', () => press('Shift+KeyJ'));
+    $('#replied-prev')?.addEventListener('click', () => press('KeyK'));
+    $('#replied-next').addEventListener('click', () => press('KeyJ'));
+    $('#replied-down')?.addEventListener('click', () => press('KeyJ'));
     $('#unread-prev').addEventListener('click', () => press('KeyP'));
     $('#unread-next').addEventListener('click', () => press('KeyU'));
     $('#stale-next').addEventListener('click', () => press('KeyI'));

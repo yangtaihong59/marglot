@@ -385,9 +385,9 @@ def test_deleted_heading_note_can_be_reached_and_accepted(demo_cfg, tmp_path, br
         expect(card.locator(".note-child")).to_contain_text("首段还在吗？")
         page.click("#pending-next")
         expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(cross["id"]))
-        page.keyboard.press("k")
+        page.keyboard.press("Shift+KeyK")
         expect(section.locator(".note.active")).to_be_visible()
-        page.keyboard.press("j")
+        page.keyboard.press("Shift+KeyJ")
         expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(cross["id"]))
         page.click("#submit-round")
         page.click("#submit-list .sl-jump")
@@ -519,10 +519,16 @@ def test_submit_dialog_lists_round_and_jumps(live, browser):
 
 
 def test_window_keys_only_reach_focused_window(live, browser):
-    """j 没有待处理时提示；输入框里不触发快捷键；单键只发给焦点窗口，mainMod 组合不被当成单键。"""
-    url, pid, *_ = live
+    """j 没有待确认、Shift+J 没有待处理时提示；输入框里不触发快捷键；单键只发给焦点窗口，mainMod 组合不被当成单键。"""
+    url, pid, old, _, store = live
+    if store.get(old)["status"] == "replied":
+        store.accept(old)
     ctx, page, errors = open_shell(browser, url)
     page.keyboard.press("j")
+    page.wait_for_timeout(200)
+    assert "没有待确认" in page.inner_text("#toast")
+    page.evaluate("document.querySelector('#toast').hidden = true")
+    page.keyboard.press("Shift+KeyJ")
     page.wait_for_timeout(200)
     assert "没有待处理" in page.inner_text("#toast")
     launch(page, "正文")
@@ -834,6 +840,128 @@ def test_note_entrypoints_place_visible_caret_in_textarea(demo_cfg, tmp_path, br
         page.click(f'{r4} .note[data-id="{replied_note["id"]}"] .act-redo')
         followup = page.locator(f'{r4} .note[data-id="{replied_note["id"]}"] .followup-form textarea')
         _assert_visible_caret(page, followup, "追问输入")
+        assert errors == []
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_replied_notes_prev_next_shortcuts_bar_and_remap(demo_cfg, tmp_path, browser):
+    """待确认（j/k）与待处理（Shift+J/K）批注：前后循环、顶栏双向按钮、输入框不误触发、帮助列出与改键、全部接受后隐藏并提示。"""
+    from marglot.server import create_app
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    store = app.state.registry.store("demo")
+    r1 = store.create(para_id="intro-01", text="第一条待确认")
+    r2 = store.create(para_id="intro-02", text="第二条待确认")
+    open_note = store.create(para_id="intro-03", text="已提交待处理")
+    r3 = store.create(para_id="intro-04", text="第三条待确认")
+    store.submit_round()
+    for note, reply in ((r1, "已改第一条"), (r2, "已改第二条"), (r3, "已改第三条")):
+        store.reply(note["id"], "replied", reply)
+
+    server, thread, url = serve(app)
+    ctx = browser.new_context(viewport={"width": 1600, "height": 960}, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(url, wait_until="networkidle")
+        page.wait_for_selector(f"{W1} .doc-root > .row")
+
+        expect(page.locator("#replied-group")).to_be_visible()
+        expect(page.locator("#replied-next")).to_have_text("待确认 3")
+        expect(page.locator("#nv-chip")).to_have_text("待处理 1")
+
+        # j（KeyJ）向下循环 1 -> 2 -> 3 -> 1（跳过 open 批注）
+        for idx, note in ((1, r1), (2, r2), (3, r3), (1, r1)):
+            page.keyboard.press("KeyJ")
+            expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(note["id"]))
+            expect(page.locator("#toast")).to_have_text(f"待确认 {idx}/3：#{note['id']}")
+
+        # k（KeyK）向上循环 1 -> 3 -> 2 -> 1
+        for idx, note in ((3, r3), (2, r2), (1, r1)):
+            page.keyboard.press("KeyK")
+            expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(note["id"]))
+            expect(page.locator("#toast")).to_have_text(f"待确认 {idx}/3：#{note['id']}")
+
+        # 顶栏待确认按钮：#replied-down 下一条、#replied-prev 上一条、#replied-next 下一条
+        page.click("#replied-down")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r2["id"]))
+        expect(page.locator("#toast")).to_have_text(f"待确认 2/3：#{r2['id']}")
+        page.click("#replied-prev")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r1["id"]))
+        expect(page.locator("#toast")).to_have_text(f"待确认 1/3：#{r1['id']}")
+        page.click("#replied-next")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r2["id"]))
+        expect(page.locator("#toast")).to_have_text(f"待确认 2/3：#{r2['id']}")
+
+        # Shift+J / Shift+K 与顶栏 #pending-next / #pending-prev 跳转到已提交的待处理批注
+        for trigger in (
+            lambda: page.keyboard.press("Shift+KeyJ"),
+            lambda: page.keyboard.press("Shift+KeyK"),
+            lambda: page.click("#pending-next"),
+            lambda: page.click("#pending-prev"),
+        ):
+            page.evaluate("document.querySelector('#toast').hidden = true")
+            trigger()
+            expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(open_note["id"]))
+            expect(page.locator("#toast")).to_have_text(f"待处理 1/1：#{open_note['id']}")
+
+        # 切回待确认 r2，便于后续验证输入框不触发与改键
+        page.click(f'{W1} .note[data-id="{r2["id"]}"] .note-text')
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r2["id"]))
+
+        # 批注输入框内输入 j / k / Shift+J / Shift+K 正常录入 "jkJK" 且不触发跳转
+        para1 = row(W1, "intro-01")
+        center(page, para1)
+        page.hover(f"{para1} .row-head")
+        page.click(f"{para1} .act-note")
+        editor = page.locator(f"{para1} .note-editor textarea")
+        expect(editor).to_be_focused()
+        page.keyboard.press("KeyJ")
+        page.keyboard.press("KeyK")
+        page.keyboard.press("Shift+KeyJ")
+        page.keyboard.press("Shift+KeyK")
+        expect(editor).to_have_value("jkJK")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r2["id"]))
+        page.locator(f"{para1} .note-editor").get_by_role("button", name="取消").click()
+        expect(page.locator(f"{para1} .note-editor")).to_have_count(0)
+
+        # 打开帮助窗口（?）核对 app:KeyJ/KeyK 与 app:Shift+KeyJ/Shift+KeyK，并验证自定义改键
+        page.keyboard.press("Shift+Slash")
+        help_pane = page.locator(".help-pane")
+        expect(help_pane).to_be_visible()
+        expect(help_pane.locator('dt[data-id="app:KeyJ"]')).to_be_visible()
+        expect(help_pane.locator('dt[data-id="app:KeyK"]')).to_be_visible()
+        expect(help_pane.locator('dt[data-id="app:Shift+KeyJ"]')).to_be_visible()
+        expect(help_pane.locator('dt[data-id="app:Shift+KeyK"]')).to_be_visible()
+        page.click('.win:has(.help-pane) [data-wm="close"]')
+        expect(help_pane).to_have_count(0)
+
+        page.evaluate("Tiling.env.keymap.set('app:KeyK', ['KeyM'])")
+        page.keyboard.press("KeyK")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r2["id"]))
+        page.keyboard.press("KeyM")
+        expect(page.locator(f"{W1} .note.active")).to_have_attribute("data-id", str(r1["id"]))
+        expect(page.locator("#toast")).to_have_text(f"待确认 1/3：#{r1['id']}")
+        page.evaluate("Tiling.env.keymap.set('app:KeyK', ['KeyK'])")
+
+        # 接受全部 3 条待确认批注后，#replied-group 与 #replied-next 隐藏，按 j / k 给出提示
+        for note in (r1, r2, r3):
+            card = page.locator(f'{W1} .note[data-id="{note["id"]}"]')
+            card.locator(".act-accept").click()
+            expect(card).to_have_class(re.compile(r"\bst-closed\b"))
+        expect(page.locator("#replied-group")).to_be_hidden()
+        expect(page.locator("#replied-next")).to_be_hidden()
+
+        page.keyboard.press("KeyJ")
+        expect(page.locator("#toast")).to_have_text("没有待确认的批注")
+        page.evaluate("document.querySelector('#toast').hidden = true")
+        page.keyboard.press("KeyK")
+        expect(page.locator("#toast")).to_have_text("没有待确认的批注")
         assert errors == []
     finally:
         ctx.close()
