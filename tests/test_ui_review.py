@@ -96,13 +96,13 @@ def select_text(page, win: str) -> dict:
 
 
 def test_key_c_opens_note_for_current_row_or_selection(live, browser):
-    """窗口键 c：没有选区时在当前段（悬停的段）开批注框，键不会打进文本框；有选区时批注选区。"""
+    """窗口键 c：没有选区时在当前段（点击的段）开批注框，键不会打进文本框；有选区时批注选区。"""
     url, *_ = live
     ctx, page, errors = open_shell(browser, url)
     set_view(page, W1, "zh")
     r = row(W1, "res-02")
     center(page, r)
-    page.hover(f"{r} .row-head")
+    page.click(f"{r} .cell")
     page.keyboard.press("c")
     form = f"{r} .note-editor"
     page.wait_for_selector(form)

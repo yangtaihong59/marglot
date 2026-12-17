@@ -445,6 +445,19 @@ body.legend-hidden .legend-show { display: inline-block; }
 .row { max-width: var(--dual-max); margin: 0 auto; position: relative; }
 .row.block { padding: var(--s-2) 0 var(--s-5); }
 .row.kind-float-part { padding-top: 2px; }
+@media (hover: hover) {
+  .doc-root > .row:not(.read-focus):hover { background-color: var(--fill-1); }
+}
+.doc-root > .row.read-focus {
+  background-color: color-mix(in srgb, var(--accent) 5%, transparent);
+  box-shadow: -5px 0 color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.doc-root > .row.read-focus::before {
+  content: ""; position: absolute; inset: 0 auto 0 -7px; width: 2px;
+  background: var(--accent); pointer-events: none;
+}
+.doc-root > .row.read-focus > .row-head .pid { color: var(--accent); background: var(--accent-soft); }
+.doc-root > .row.read-focus.flash { animation: none; }
 .row.flash { animation: flash 1.6s var(--ease); }
 @keyframes flash { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
 /* 按句定位的高亮（sentence.js：PDF 阅读器的按句定位、遥控的 goto）：段落上的覆盖层，不改正文。强调色淡底，淡入后停一会儿淡出

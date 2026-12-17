@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import urllib.request
 
@@ -96,7 +97,8 @@ def test_jump_unread_auto_advance_and_marks(live_url, browser):
     page.evaluate(f"document.querySelector('{W1} .win-body').scrollTop = 0")
     first = press(page, "u")
     assert first == pids[0]
-    page.click(f'{ROWS}[data-pid="{first}"] .act-read', force=True)
+    page.hover(f'{ROWS}[data-pid="{first}"] .row-head')
+    page.click(f'{ROWS}[data-pid="{first}"] .act-read')
     wait_read(page, 1)
     second = press(page, "u")
     assert second == pids[1]
@@ -111,7 +113,8 @@ def test_jump_unread_auto_advance_and_marks(live_url, browser):
     page.check(".settings-pane [data-pref=autoNextUnread]")
     assert page.evaluate("JSON.parse(localStorage.getItem('paper-review:autoNextUnread'))") is True
     page.click(f"{W1} .win-title")
-    page.click(f'{ROWS}[data-pid="{second}"] .act-read', force=True)
+    page.hover(f'{ROWS}[data-pid="{second}"] .row-head')
+    page.click(f'{ROWS}[data-pid="{second}"] .act-read')
     wait_read(page, 2)
     page.wait_for_selector(f'{ROWS}.flash[data-pid="{pids[2]}"]')
     # 未读标记：可读段带 is-unread，个数 = 总数 − 已读；标已读后消失；设置开关 hl-unread
@@ -330,7 +333,7 @@ def opened(page, row: str) -> None:
 
 
 def test_keys_toggle_diff_and_confirm_read(demo, browser):
-    """窗口键 d 开 / 关当前段（最近跳到或悬停的段）的对比，Shift+D 关掉全部，r 切换已读 / 未读，标为已读时收起对比。
+    """窗口键 d 开 / 关当前段（最近跳到或点击的段）的对比，Shift+D 关掉全部，r 切换已读 / 未读，标为已读时收起对比。
     两段在工作区里改过，既是本轮修改也是读后有改动，d 打开的是本轮对比。"""
     cfg, url = demo
     ctx, page, errors = open_demo(browser, url)
@@ -343,7 +346,7 @@ def test_keys_toggle_diff_and_confirm_read(demo, browser):
     row, row4 = f'{ROWS}[data-pid="intro-01"]', f'{ROWS}[data-pid="intro-04"]'
     page.click(f"{W1} .win-title")
 
-    page.hover(row + " .cell")
+    page.click(row + " .cell")
     page.keyboard.press("d")
     opened(page, row)
     page.keyboard.press("d")
@@ -351,14 +354,16 @@ def test_keys_toggle_diff_and_confirm_read(demo, browser):
 
     page.keyboard.press("d")
     opened(page, row)
-    assert press(page, "i") in ("intro-01", "intro-04")  # 跳到的段成为当前段
-    page.hover(row4 + " .cell")
+    assert press(page, "i") == "intro-04"
+    wait_read_diff(page, row4)
+    page.keyboard.press("d")  # 先收起 I 自动展开的读后差异
+    page.click(row4 + " .cell")
     page.keyboard.press("d")
     opened(page, row4)
     page.keyboard.press("Shift+D")
     wait_until(page, f"!document.querySelector('{ROWS}.view-diff')")
 
-    page.hover(row4 + " .cell")
+    page.click(row4 + " .cell")
     page.keyboard.press("d")
     opened(page, row4)
     page.keyboard.press("r")
@@ -390,7 +395,7 @@ def test_arrow_keys_reading_scope_and_guards(demo, browser):
     assert press(page, "ArrowUp") == pids[0]
 
     # ← 开关当前段对比；→ 切换已读（标已读时收起对比）
-    page.hover(row1 + " .cell")
+    page.click(row1 + " .cell")
     page.keyboard.press("ArrowLeft")
     opened(page, row1)
     page.keyboard.press("ArrowLeft")
@@ -696,3 +701,53 @@ def test_pdf_figure_renders_at_display_width(demo_cfg, tmp_path, browser):
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def test_focus_reverse_diff_and_stationary_pointer(demo, browser):
+    cfg, url = demo
+    ctx, page, errors = open_demo(browser, url)
+    for pid in ("intro-01", "intro-04"):
+        mark_read(page, pid)
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text().replace(OLD, NEW).replace("稳定的编号", "稳定的段落编号"))
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector("#stale-next:not([hidden])")
+    first = f'{ROWS}[data-pid="intro-01"]'
+    page.click(first + " .cell")
+    page.hover(f'{ROWS}[data-pid="intro-02"] .cell')
+    assert press(page, "i") == "intro-04"
+    assert press(page, "Shift+i") == "intro-01"
+    wait_read_diff(page, first)
+    page.dispatch_event("body", "keydown", {"key": "I", "code": "KeyI", "shiftKey": True, "isComposing": True})
+    assert page.locator(ROWS + ".read-focus").get_attribute("data-pid") == "intro-01"
+    page.keyboard.press("ArrowLeft")
+    assert "view-diff" not in page.get_attribute(first, "class")
+    page.keyboard.press("ArrowLeft")
+    opened(page, first)
+    if path := os.environ.get("MARGLOT_FOCUS_SHOT"):
+        page.screenshot(path=path)
+    page.keyboard.press("ArrowRight")
+    page.wait_for_selector(first + ".is-read.read-focus")
+    assert page.inner_text("#stale-next") == "1 段读后有改动"
+    assert not errors, errors
+    ctx.close()
+
+
+def test_focus_independent_windows_and_wheel(demo, browser):
+    _, url = demo
+    ctx, page, errors = open_demo(browser, url)
+    first = f'{ROWS}[data-pid="intro-01"]'
+    page.click(first + " .cell")
+    launch(page, "正文")
+    other = '.win[data-id=w3] .doc-root > .row[data-pid="intro-02"]'
+    page.click(other + " .cell")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_selector(other + ".is-read.read-focus")
+    assert page.locator(first + ".read-focus.is-unread").count() == 1
+    page.set_viewport_size({"width": 1600, "height": 440})
+    page.click(first + " .cell")
+    page.mouse.wheel(0, 500)
+    wait_until(page, f"document.querySelector('{ROWS}.read-focus:not([data-pid=\"intro-01\"])')")
+    assert page.locator(other + ".read-focus").count() == 1
+    assert not errors, errors
+    ctx.close()

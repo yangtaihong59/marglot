@@ -61,8 +61,8 @@ def test_edit_preview_save(browser, demo):
     text = (root / "sections/intro.tex").read_text()
     assert "%%¶ intro-01 zh=d225ac1c\nCarefully, Reviewers read" in text
     assert "本轮修改" in page.locator(f"{ROOT} > .row[data-pid='intro-01'] .badges").inner_text()
-    # s 键打开悬停的那一块，Esc 关闭（没有改动时不询问）
-    page.locator(f"{ROOT} > .row[data-pid='intro-04'] .cells").hover()
+    # s 键打开点击的那一块，Esc 关闭（没有改动时不询问）
+    page.locator(f"{ROOT} > .row[data-pid='intro-04'] .cells").click()
     page.keyboard.press("s")
     page.wait_for_selector(f"{ROOT} > .row[data-pid='intro-04'] .bedit .cm-content")
     page.locator(".bedit .cm-content").first.click()

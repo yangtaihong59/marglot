@@ -11,6 +11,7 @@
   window.WmKeys.registerApp('KeyP', '上一段未读', { plugin: 'reading-progress', keys: ['KeyP', 'ArrowUp'] });
   window.WmKeys.registerApp('KeyR', '当前段已读 / 未读切换（标为已读时开着的对比一并收起）', { plugin: 'reading-progress', keys: ['KeyR', 'ArrowRight'] });
   window.WmKeys.registerApp('KeyI', '下一段读后有改动（展开标为已读时 → 现在的差异）', { plugin: 'reading-progress' });
+  window.WmKeys.registerApp('Shift+KeyI', '上一段读后有改动（展开标为已读时 → 现在的差异）', { plugin: 'reading-progress' });
   const READ_MARK = '<span class="badge read read-mark" hidden>已读</span>';
   const READ_MARK_BTN = '<button type="button" class="badge read read-mark act-readdiff" aria-expanded="false" hidden>已读</button>';
   const READ_BTN = '<button class="btn ghost act-read" type="button">标为已读</button>';
@@ -22,7 +23,6 @@
   function readingPart(win) {
     const { env, scroller } = win;
     const store = () => env.review(win.pid);
-    let jumpPid = null;   // 上次跳到的段（按段落编号记，正文重绘后下标会变）
 
     function readState(row) {
       const mark = store().readsOf(win.doc)[pidOf(row)];
@@ -107,15 +107,12 @@
     }
 
     // ---------------------------------------------------------------- 跳到未读
-    // 出发点：上次跳到的段还在窗口里就以它为准，否则以窗口顶部第一段为准（向后找时算在内，向前找时不算）。
+    // 出发点：有焦点段就以它为准，否则以窗口顶部第一段为准（向后找时算在内，向前找时不算）。
     function currentRowIndex(dir) {
       const els = win.rowEls();
       const top = scroller.getBoundingClientRect().top;
-      const bottom = scroller.getBoundingClientRect().bottom;
-      if (jumpPid != null) {
-        const el = els.find((x) => x.dataset.pid === jumpPid);
-        if (el && el.getClientRects().length) { const r = el.getBoundingClientRect(); if (r.top < bottom && r.bottom > top) return els.indexOf(el); }
-      }
+      const selected = win.selectedRow();
+      if (selected?.getClientRects().length) return els.indexOf(selected);
       const i = els.findIndex((el) => !el.hidden && el.getClientRects().length && el.getBoundingClientRect().bottom > top + 4);
       if (i < 0) return -1;
       return dir > 0 ? i - 1 : i;
@@ -128,8 +125,13 @@
       const i = window.ReadScope.nextWhere(win.data.rows, win.view, want, from, dir, (row, k) => els[k].hidden);
       if (i < 0) return null;
       const el = win.reveal(els[i]);
-      jumpPid = el.dataset.pid;
-      win.scrollTo(el, 12);
+      const box = scroller.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      // 上三分之一附近已能完整阅读时不挪动。长段尽可能多留正文空间。
+      const target = Math.max(12, Math.min(box.height / 3, box.height - r.height - 12));
+      const y = r.top - box.top;
+      const near = y >= 8 && y <= target + 48 && r.bottom <= box.bottom - 8;
+      win.scrollTo(el, near ? y : target);
       win.flash(el);
       return el;
     }
@@ -140,9 +142,9 @@
       return el;
     }
     // 逐段过读后有改动的段：跳到下一段，原位展开“标为已读时 → 现在”的差异。
-    function jumpStale() {
+    function jumpStale(dir = 1) {
       if (!win.data) return null;
-      const el = jumpWhere(isStale, 1);
+      const el = jumpWhere(isStale, dir);
       const n = progress().stale;
       if (!el) { env.toast(n ? '没有可跳转的读后有改动段落（可能被筛选隐藏）' : '没有读后有改动的段落'); return null; }
       if (paraDiff()) setReadDiff(el, true, { manual: true });
@@ -245,20 +247,20 @@
         const { read, total, stale } = progress();
         const items = [{ label: '全部标为已读', disabled: store().marking.has(win.doc) || read === total, run: markAll }];
         if (stale && env.mode() === 'tablet' && getComputedStyle(document.getElementById('stale-next')).display === 'none') {
-          items.push({ label: `读后改 ${stale} · 下一段读后有改动`, run: jumpStale });
+          items.push({ label: `读后改 ${stale} · 下一段读后有改动`, run: () => jumpStale() });
         }
         return items;
       },
       rowBadges: () => (paraDiff() ? READ_MARK_BTN : READ_MARK),
       rowActions: () => READ_BTN,
       clicks: { '.act-read': (el) => toggleRead(el), '.act-readdiff': (el) => toggleReadDiff(el) },
-      keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1), KeyI: () => jumpStale(), KeyR: toggleReadKey },
+      keys: { KeyU: () => jumpUnread(1), KeyP: () => jumpUnread(-1), KeyI: () => jumpStale(), 'Shift+KeyI': () => jumpStale(-1), KeyR: toggleReadKey },
       filters: [{
         key: 'unread', order: 10, control: { type: 'check', label: '未读' },
         test: (row) => countable(row) && !isRead(row), chip: () => '未读',
       }],
-      rendered() { disconnect(); jumpPid = null; updateAll(); },
-      viewChanged() { jumpPid = null; updateAll(); },
+      rendered() { disconnect(); updateAll(); },
+      viewChanged() { updateAll(); },
       destroy() { disconnect(); off(); },
     };
   }

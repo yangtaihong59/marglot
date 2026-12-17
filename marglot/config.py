@@ -32,6 +32,8 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 DECLARATION = "paper-review.toml"
 DOC_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 DOC_KINDS = ("manuscript", "supplement", "cover-letter", "response", "attachment", "other")
+# 配置只传递安全的名称，能否显示由客户端当前的内置图标表决定。
+DOC_ICON_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
 KIND_NAMES = {"manuscript": "正文", "supplement": "补充材料", "cover-letter": "Cover letter",
               "response": "审稿回复", "attachment": "附件", "other": "其他"}
 # 自动发现与猜测时跳过的目录（旧稿归档、产物、视频工程、图片目录等；是文件系统目录名，与插件无关）。
@@ -65,6 +67,7 @@ class DocConfig:
     page_limit: int | None = None
     source: str = "declared"  # declared / guessed
     order: int = 0
+    icon: str | None = None
 
     def main(self, lang: str) -> str | None:
         return self.zh if lang == "zh" else self.en
@@ -96,6 +99,7 @@ class DocConfig:
     def as_dict(self, base: Path | None = None) -> dict:
         root = self.root.relative_to(base).as_posix() if base and self.root.is_relative_to(base) else str(self.root)
         return {"id": self.id, "name": self.name, "kind": self.kind, "kind_name": KIND_NAMES.get(self.kind, self.kind),
+                **({"icon": self.icon} if self.icon else {}),
                 "root": root or ".", "zh": self.zh, "en": self.en, "langs": self.langs(), "build_dir": self.build_dir,
                 "build": {k: " ".join(shlex.quote(a) for a in v) for k, v in self.build.items()},
                 "sync": self.sync, "page_limit": self.page_limit, "source": self.source}
@@ -223,8 +227,10 @@ def load_declaration(paper: PaperConfig, path: Path) -> list[DocConfig]:
         elif raw is not None:
             cmd = _command(raw, f"文档 {did}")
             build = {lang: list(cmd) for lang in mains}
+        icon = item.get("icon")
         limit = item.get("page_limit")
         docs.append(DocConfig(
+            icon=icon if isinstance(icon, str) and DOC_ICON_RE.fullmatch(icon) else None,
             id=did, name=str(item.get("name") or KIND_NAMES.get(kind, did)), kind=kind, root=root,
             zh=mains.get("zh"), en=mains.get("en"), build_dir=str(item.get("build_dir", "build")), build=build,
             sync=bool(item.get("sync", True)) and len(mains) == 2,
@@ -343,6 +349,8 @@ def declaration_toml(paper: PaperConfig) -> str:
         directory = doc.build_dir if doc.build else detected_build_dir(doc)
         fields = {"id": doc.id, "name": doc.name, "kind": doc.kind, "root": root,
                   **{lang: doc.main(lang) for lang in doc.langs()}, "build_dir": directory}
+        if doc.icon:
+            fields["icon"] = doc.icon
         lines.append("[[docs]]")
         lines.extend(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in fields.items())
         lines.append(build_toml(doc, directory))

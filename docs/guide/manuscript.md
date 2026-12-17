@@ -89,6 +89,22 @@ build_dir = "."             # 回复稿的 PDF 与 response.tex 放在一起
 build = { en = "latexmk -pdf -interaction=nonstopmode -synctex=1 -outdir=. response.tex" }
 ```
 
+要在加号菜单里给某一份文档换图标，在它的 `[[docs]]` 下加一行 `icon = "chart"`。例如，下面这份附件会显示柱状图。修改后刷新网页即可，文档类型和批注归属保持不变。
+
+```toml
+[[docs]]
+id = "charts"
+name = "实验图表"
+kind = "attachment"
+icon = "chart"
+root = "manuscript"
+en = "charts.tex"
+```
+
+可用的内置名称为 `doc`、`supplement`、`cover-letter`、`response`、`attachment`、`chart`、`toc`、`notes`、`briefs`、`docs`、`pdf`、`video`、`image`、`skeleton`、`evidence`、`style`、`search`、`history`、`settings`、`help`、`sdk-demo`、`plugin`。
+
+省略 `icon` 或名称无效时，补充材料、投稿信、审稿回复和附件沿用各自类型的图标，其余文档用 `doc`。仅支持内置名称，不加载图片路径、网址或自定义 SVG。
+
 不想手写时，用 `init-docs` 生成：
 
 ```bash

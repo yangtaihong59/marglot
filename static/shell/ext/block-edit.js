@@ -1,5 +1,5 @@
 // 文档扩展 block-edit（后端插件 block-edit）：按块编辑 LaTeX 源码，每个阅读窗口一份。
-// 段头“源码”按钮与 s 键（悬停或窗口顶部那一块）在该块原位展开编辑器（CodeMirror 6，首次打开时才载入
+// 段头“源码”按钮与 s 键（当前焦点或窗口顶部那一块）在该块原位展开编辑器（CodeMirror 6，首次打开时才载入
 // static/vendor/codemirror/）：中文 / 英文源码各一页，块里引用的共享文件（表体等）另各一页；文档最上方是可折叠的“导言”，
 // 导言区与它 \input 的本地文件按块编辑。正文块输入后约 300 ms 刷新预览（服务端用同一渲染器渲染这一块）；
 // 导言与共享文件没有单独的渲染，保存后重新渲染全文并报告未识别宏、未解析引用的变化。
@@ -10,7 +10,7 @@
 // 设置“保存源码后自动重编 PDF”（默认开）：保存时请服务端防抖编译（与文档管理“编译并解析”同一路径），编完提示结果与页数。
 'use strict';
 (function () {
-  window.WmKeys.registerApp('KeyS', '编辑源码（当前段：最近跳到或悬停的段，否则窗口顶部那一块）', { plugin: 'block-edit' });
+  window.WmKeys.registerApp('KeyS', '编辑源码（当前段：最近跳到或点击的段，否则窗口顶部那一块）', { plugin: 'block-edit' });
   const LANG_NAME = { zh: '中文', en: '英文' };
   const EDIT_BTN = '<button class="btn ghost act-source" type="button" title="编辑这一块的 LaTeX 源码（s）">源码</button>';
   const DEBOUNCE_MS = 300;

@@ -98,13 +98,17 @@ greeting = "你好"
 
 ## 5. 前端插件
 
-页面是平铺窗口壳（设计见 `static/DESIGN.md`），无构建步骤。服务端把已启用的插件名写进 `<meta name="marglot-plugins">`，
+页面是平铺窗口壳（设计见 `static/DESIGN.md`），无构建步骤。服务端把已启用的插件名写进 `<meta name="marglot-plugins">`。
+
+加号菜单按条目、应用、应用名的顺序取第一个已指定的图标名。可用名称见 `static/shell/shell.js` 的 `launchIcons`。未知名称显示通用插件图标，不接受 HTML 或 URL。
+
 插件的脚本（`ctx.add_script`）放在壳的全部脚本之后加载，在里面注册两种东西：
 
 ```js
 // 应用：开在窗口里，出现在启动器；plugin 未启用时不注册
 window.Tiling.app('hello', {
   label: '你好',
+  icon: 'notes',   // 可选，launchItems 返回的单项也能指定 icon
   plugin: 'hello',
   launchItems: (env) => [{ hint: '示例', state: {}, single: true }],
   create(host) {                         // 每个窗口一次；host.body 是内容容器，host.env 是共享服务

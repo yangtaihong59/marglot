@@ -10,7 +10,7 @@
   K.registerApp('KeyJ', '下一条待处理批注（正文仅已提交，PDF 为当前范围内未完结）', readers);
   K.registerApp('KeyK', '上一条待处理批注（正文仅已提交，PDF 为当前范围内未完结）', readers);
   K.registerApp('KeyN', '收起 / 展开批注（PDF 仅当前窗口）', readers);
-  K.registerApp('KeyC', '写批注（PDF 需选中文字，正文无选区时批注最近跳到或悬停的段落，默认顶部段落）', readers);
+  K.registerApp('KeyC', '写批注（PDF 需选中文字，正文无选区时批注最近跳到或点击的段落，默认顶部段落）', readers);
   const { statusNames: STATUS_NAME, displayStatus, isSuperseded, reopenButton } = window.Review;
   const NV_ROUNDS = { focus: '本轮 + 待处理', cur: '仅本轮', all: '全部轮次' };
   const LOCK_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 7V5.3a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';

@@ -18,7 +18,11 @@
     paper: true,                    // 窗口属于论文：启动器按论文列条目（§2.3）
     async launchItems(env, pid) {
       const docs = await env.docsOf(pid);
-      return docs.map((d) => ({ object: d.name, hint: `${env.paperName(pid)} · ${d.kind_name}`, state: { pid, doc: d.id } }));
+      return docs.map((d) => ({
+        object: d.name, hint: `${env.paperName(pid)} · ${d.kind_name}`, state: { pid, doc: d.id },
+        icon: env.hasLaunchIcon?.(d.icon) ? d.icon :
+          ['supplement', 'cover-letter', 'response', 'attachment'].includes(d.kind) ? d.kind : 'doc',
+      }));
     },
     create: (host) => docWindow(host),
   });
@@ -59,8 +63,8 @@
       rowOf: (el) => data.rows[+el.dataset.index],
       rowElOf: (pid) => root.querySelector(`:scope > .row[data-pid="${CSS.escape(pid)}"]`),
       reveal: (el) => revealRow(el),
-      flash: (el, cls = 'flash') => { if (el.parentNode === root) lastRow = el; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); },
-      currentRow: () => currentRow(),
+      flash: (el, cls = 'flash') => { if (el.parentNode === root) selectRow(el); el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); },
+      currentRow, selectedRow,
       scrollTo: (el, gap = 16) => goTo(el, gap),
       goTo: (el, at, smooth) => goTo(el, at, smooth),
       offsetIn: (el) => offsetIn(el),
@@ -76,6 +80,7 @@
     // 落地后约 1.5 s 内跟着版面变化把 el 留在原位，用户一滚动、点击或按键就停。远距离直接跳，近处可平滑滚动。
     let pinStop = null;
     function goTo(el, at, smooth = false) {
+      browseUntil = 0;
       releasePosition();
       if (pinStop) pinStop();
       const offset = () => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
@@ -105,23 +110,56 @@
       // 监听放在滚动开始之后：程序滚动本身不触发这些事件
       setTimeout(() => { if (!stopped) inputs.forEach((t) => scroller.addEventListener(t, stop, { passive: true })); });
     }
-    // 当前段（窗口键 s / d / r 的对象）：最近跳到或悬停的段仍在窗口里就用它，否则取窗口顶部那一段。
-    let lastRow = null;
-    // 跳转或点击才选定分享位置。布局变化与移向菜单时的悬停只影响快捷键。
-    let shareRow = null;
+    // 阅读焦点属于本窗口。只保存段号，重画正文后重新绑定，悬停不参与选段。
+    let focusPid = null;
     let shareLabel = null;
-    root.addEventListener('pointerdown', (ev) => {
-      const row = ev.target.closest?.('.doc-root > .row');
-      if (row) { shareRow = row; shareLabel = null; }
-    });
-    root.addEventListener('mouseover', (ev) => { const r = ev.target instanceof Element && ev.target.closest('.doc-root > .row'); if (r) lastRow = r; });
-    function currentRow(preferred = lastRow) {
+    function selectedRow() {
+      return focusPid == null ? null : win.rowElOf(focusPid);
+    }
+    function selectRow(el) {
+      const prev = root.querySelector(':scope > .row.read-focus');
+      if (prev !== el) prev?.classList.remove('read-focus', 'flash');
+      if (focusPid !== el?.dataset.pid) shareLabel = null;
+      focusPid = el?.dataset.pid ?? null;
+      el?.classList.add('read-focus');
+      return el;
+    }
+    function visibleRow() {
       const box = scroller.getBoundingClientRect();
-      if (preferred?.isConnected && preferred.offsetParent !== null) {
-        const r = preferred.getBoundingClientRect();
-        if (r.top < box.bottom && r.bottom > box.top) return preferred;
-      }
-      return win.rowEls().find((el) => el.offsetParent !== null && el.getBoundingClientRect().bottom > box.top + 24) || null;
+      const rows = win.rowEls();
+      const visible = el => el.offsetParent && el.getBoundingClientRect().bottom > box.top + 24 &&
+        el.getBoundingClientRect().top < box.bottom;
+      return rows.find(el => el.classList.contains('block') && visible(el)) || rows.find(visible) || null;
+    }
+    function currentRow() {
+      const row = selectedRow();
+      if (!row?.offsetParent) return selectRow(visibleRow());
+      const r = row.getBoundingClientRect(), box = scroller.getBoundingClientRect();
+      if (r.bottom <= box.top || r.top >= box.bottom) goTo(row, box.height / 3);
+      return row;
+    }
+    root.addEventListener('click', (ev) => {
+      const row = ev.target.closest?.('.doc-root > .row');
+      if (row) { browseUntil = 0; selectRow(row); shareLabel = null; }
+    }, true);
+
+    // 区分用户滚动与公式加载、切换对比等引起的布局滚动。鼠标停住也会触发 mouseover。
+    let browseUntil = 0;
+    // 到边界的滚轮事件可能没有 scrollend，不把随后的重排当成手动滚动。
+    const browse = () => { browseUntil = performance.now() + 350; };
+    scroller.addEventListener('wheel', browse, { passive: true });
+    scroller.addEventListener('touchmove', browse, { passive: true });
+    scroller.addEventListener('pointerdown', ev => { if (ev.target === scroller) browse(); });
+    scroller.addEventListener('keydown', ev => {
+      if (['PageUp', 'PageDown', 'Space', 'Home', 'End'].includes(ev.code)) browse();
+    });
+    scroller.addEventListener('scrollend', () => { browseUntil = 0; });
+    function trackReading() {
+      const row = selectedRow();
+      if (performance.now() >= browseUntil || !row) return;
+      browse();
+      const r = row.getBoundingClientRect(), box = scroller.getBoundingClientRect();
+      if (r.bottom <= box.top || r.top >= box.bottom) selectRow(visibleRow());
     }
     const offsetIn = (el) => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 
@@ -129,6 +167,8 @@
     const notes = window.DocNotes(win);
     // 最后一个部件只负责告诉配套应用（目录等）筛选结果变了。
     const notify = { afterFilter() {
+      const row = selectedRow();
+      if (focusPid != null) selectRow(row && !row.hidden ? row : null);
       env.emit('progress', host.id);
       env.emit('doc', { id: host.id, kind: 'filter' });
     } };
@@ -377,6 +417,7 @@
     }
     let scrollQueued = false;
     scroller.addEventListener('scroll', () => {
+      trackReading();
       env.tooltip.onScroll(scroller);
       if (scrollQueued) return;
       scrollQueued = true;
@@ -397,7 +438,7 @@
         (id.startsWith('p-') && win.rowElOf(id.slice(2)));
       if (!el) { env.toast(`没有找到 ${id}`, true); return; }
       const row = el.closest('.row');
-      shareRow = row;
+      selectRow(row);
       shareLabel = /^L-(zh|en)-(.+)$/.exec(id);
       if (row) revealRow(row);
       // 目标所在段放得下时从段首显示（图表的锚点在图注末尾），否则对准锚点本身。
@@ -526,6 +567,7 @@
         host.tools.querySelector('select').value = st.doc;
         return false;
       }
+      selectRow(null);
       st.doc = nextDoc;
       const sel = host.tools.querySelector('select');
       if (sel.querySelector(`option[value="${CSS.escape(nextDoc)}"]`)) {
@@ -581,8 +623,8 @@
       resized: () => { each('resized'); restoreAnchor(); },
       dirty,
       menuItems: () => {
-        const row = currentRow(shareRow || lastRow);
-        if (!isBrief && row && row === shareRow && shareLabel) {
+        const row = selectedRow() || visibleRow();
+        if (!isBrief && row && shareLabel) {
           const [, lang, label] = shareLabel;
           return [...parts.flatMap((p) => p.menuItems?.() || []),
             ...env.linkMenu({ kind: 'label', paper: st.pid, doc: st.doc, lang, label }, label)];

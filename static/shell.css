@@ -690,9 +690,11 @@ body.wm-touch :is(.docs-pane [data-act], .win-tools [data-act="rebuild-all"], .n
 .launcher-box { width: min(560px, 92vw); background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--shadow-3); overflow: hidden; }
 #launcher-input { width: 100%; border: 0; outline: none; padding: var(--s-4) var(--s-5); font-size: var(--t-17); background: transparent; box-shadow: inset 0 -.5px 0 var(--sep); }
 #launcher-list { list-style: none; margin: 0; padding: var(--s-2); max-height: 50vh; overflow: auto; }
-#launcher-list li { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); cursor: pointer; }
+#launcher-list li { display: flex; align-items: center; gap: 10px; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); cursor: pointer; }
 #launcher-list li[aria-selected="true"] { background: var(--accent-soft); }
-#launcher-list .li-hint { color: var(--muted); font-size: var(--t-12); }
+#launcher-list .li-icon { width: 18px; height: 18px; flex: none; color: var(--text-2); pointer-events: none; }
+#launcher-list li:is(:hover,[aria-selected="true"]) .li-icon { color: var(--accent); }
+#launcher-list .li-hint { margin-left: auto; color: var(--muted); font-size: var(--t-12); }
 
 /* ============================================================ 窄窗口（容器查询）
    右端始终留出系统键（桌面平铺两枚切开键、各形态的 ⋯ ×），窗窄时副标题让位。
@@ -940,7 +942,7 @@ body.wm-phone .win.sheet .win-body { background: var(--bg); }
 body.wm-phone #launcher { padding-top: calc(var(--safe-top) + var(--s-3)); }
 body.wm-phone .launcher-box { width: calc(100vw - 24px); }
 body.wm-touch #launcher-list li { min-height: var(--tap); align-items: center; }
-#launcher-list .li-label { flex: none; }
+#launcher-list .li-label { flex: none; max-width: calc(100% - 38px); overflow-wrap: anywhere; }
 #launcher-list .li-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.wm-touch #launcher-input { font-size: 17px; }
 

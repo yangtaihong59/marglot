@@ -218,7 +218,7 @@
     sheet: null,          // 手机底部面板里的窗口 { id, temp }；temp 为面板专门开的（收起即关窗），否则是借来显示的已有窗口
   };
   const env = {
-    api, esc, prefs, fmtTime, toast, tooltip, docsOf, loadDocument, reloadDoc, on, emit, exts: EXTS, capabilities, attachReader,
+    hasLaunchIcon, api, esc, prefs, fmtTime, toast, tooltip, docsOf, loadDocument, reloadDoc, on, emit, exts: EXTS, capabilities, attachReader,
     persist: () => persist(),
     plugins: enabledPlugins(),
     paperName: (pid) => paperName(pid),
@@ -944,6 +944,13 @@
   }
 
   // ---------------------------------------------------------------- 启动器（mainMod+Enter）
+  // 启动器只接受本地字典中的图标名。第三方条目不能插入 SVG、路径或外部资源。
+  const launchIcons = window.LauncherIcons;
+  function hasLaunchIcon(key) { return typeof key === 'string' && Object.hasOwn(launchIcons, key); }
+  function launcherIcon(key) {
+    const name = hasLaunchIcon(key) ? key : 'plugin';
+    return `<svg class="li-icon" data-icon="${name}" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${launchIcons[name]}"/></svg>`;
+  }
   let launchItems = [];
   let launchOpts = {};   // 从标题栏切开新开时记录 { from, dir }
   async function openLauncher(opts = {}) {
@@ -958,7 +965,7 @@
         : [spec.launchItems ? spec.launchItems(env) : [{ label: spec.label, state: {} }]];
       for (const it of lists.flat()) {
         const label = it.object ? `${spec.label} · ${it.object}` : it.label || spec.label;
-        entries.push({ ...it, label, app: spec.name, tail: spec.launchTail ?? 0 });
+        entries.push({ ...it, label, icon: it.icon ?? spec.icon ?? spec.name, app: spec.name, tail: spec.launchTail ?? 0 });
       }
     }
     // 保持同组应用及插件自定义条目的原顺序。桌面、手机和分屏共用此入口。
@@ -978,7 +985,7 @@
     const hit = (it) => `${it.label} ${it.hint || ''}`.toLowerCase().includes(q.toLowerCase());
     const items = launchItems.filter((it) => !q || hit(it));
     list.innerHTML = items.map((it, i) => `<li role="option" data-i="${launchItems.indexOf(it)}" aria-selected="${i === 0}">` +
-      `<span class="li-label">${esc(it.label)}</span><span class="li-hint">${esc(it.hint || '')}</span></li>`).join('');
+      launcherIcon(it.icon) + `<span class="li-label">${esc(it.label)}</span><span class="li-hint">${esc(it.hint || '')}</span></li>`).join('');
   }
   function pickLauncher(li, float) {
     const it = launchItems[+li.dataset.i];
