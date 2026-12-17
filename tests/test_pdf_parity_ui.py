@@ -1,4 +1,7 @@
 """个人 PDF 批注与阅读框共用编辑器，连续划选、修改和失败重试。"""
+import io
+
+from PIL import Image
 from playwright.sync_api import expect
 
 from test_pdf_delete_ui import capture
@@ -99,6 +102,50 @@ def test_new_selection_during_save(manuscript, browser):
         editor.fill("第二条")
         editor.press("Enter")
         expect(page.locator(".pe-card.note")).to_have_count(2)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def _assert_visible_pdf_caret(page, editor, typed: str, *, expected_value: str | None = None) -> int:
+    expect(editor).to_be_focused()
+    assert editor.evaluate("el => document.activeElement === el")
+    sel_type = page.evaluate("() => window.getSelection()?.type || ''")
+    assert sel_type != "None", f"Expected active FrameSelection, got {sel_type!r}"
+    img = Image.open(io.BytesIO(editor.screenshot(caret="initial"))).convert("RGB")
+    pixels = img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata()
+    red_pixels = sum(1 for r, g, b in pixels if r >= 200 and g <= 60 and b <= 60)
+    assert red_pixels > 0, f"Expected visible red caret pixels > 0, got {red_pixels}"
+    page.keyboard.type(typed)
+    expect(editor).to_have_value(typed if expected_value is None else expected_value)
+    return red_pixels
+
+
+def test_pdf_note_entrypoints_keep_visible_caret(manuscript, browser):
+    """PDF 划词点 .pe-quick 与按 c 打开 .pe-compose textarea 均应保留可见光标并可直接录入。"""
+    ctx, page, errors = open_demo(browser, manuscript)
+    try:
+        page.set_default_timeout(6000)
+        open_reader(page)
+        page.wait_for_selector(".pe-toggle")
+        page.add_style_tag(content="textarea { caret-color: #ff0000 !important; }")
+        editor = page.locator(".pe-compose textarea")
+
+        # 1. PDF 划词 → 点击 .pe-quick（＋ 批注）
+        shared.drag(page)
+        page.click(".pe-quick")
+        _assert_visible_pdf_caret(page, editor, "点击批注输入")
+        editor.press("Enter")
+        expect(page.locator(".pe-card.note")).to_have_count(1)
+
+        # 2. PDF 划词 → 按 c 快捷键
+        select_second_line(page)
+        page.wait_for_selector(".pe-quick")
+        page.keyboard.press("c")
+        _assert_visible_pdf_caret(page, editor, "快捷键批注输入")
+        editor.press("Control+Enter")
+        expect(page.locator(".pe-card.note")).to_have_count(2)
+
         assert not errors, errors
     finally:
         ctx.close()

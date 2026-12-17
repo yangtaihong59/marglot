@@ -121,12 +121,19 @@
       const tags = (note.tags || []).map((t) => `<span class="tagchip">${esc(t)}</span>`).join('');
       const extras = (tags ? `<span class="note-tags">${tags}</span>` : '') + (multi || stale ? `<span class="flags">${multi}${stale}</span>` : '');
       const status = displayStatus(note);
+      const locRaw = row ? (row.unmarked ? '未编号' : String(note.anchor || note.para_id || '').replace(/^h:[a-z]*:/, '')) : String(note.para_id || '');
+      const locFull = (note.para_ids || []).length > 1 ? note.para_ids.join('、') : locRaw;
+      const locTitle = row ? `跳回段落 ${locFull} 并对齐` : `原段落 ${locFull}（已删除）`;
+      const locHtml = row && locRaw
+        ? `<button type="button" class="link note-loc" title="${esc(locTitle)}" aria-label="${esc(locTitle)}">${esc(locRaw)}</button>`
+        : '';
       return cards.read({
         id: note.id, status, style: (hist ? ' hist' : '') + (note.author !== 'user' ? ' ai-note' : ''),
         label: STATUS_NAME[status], tools,
         meta: aiAuthorHtml(note) +
           (hist ? '<span class="chip hist-tag" title="被当前筛选隐藏的历史批注">历史</span>' : '') +
-          `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span>`,
+          `<span class="when" title="${esc(fmtTime(note.created_at))}">#${note.id}${roundLabel(note.round)} · ${fmtShort(note.created_at)}</span>` +
+          locHtml,
         origin: row ? '' : `<div class="note-origin">原段落已删除 · <span>${esc(note.para_ids.join('、'))}</span></div>`,
         quote: note.quote, text: note.text, replies: replyHtml(note) + threadHtml(note),
         footer: threadActionsHtml(note, extras),
@@ -425,15 +432,17 @@
     }
 
     // ---------------------------------------------------------------- 批注焦点（悬停 / 点选粘住）
+    // 悬停只标 .hover（不展开、不重排）；点选粘住标 .active（展开并对齐）。两者均高亮引文、关联段落并通知旁注连线。
     function setActive(id, { sticky: stick = false, force = false } = {}) {
       if (!force && !stick && sticky != null) return;
       if (stick || force) sticky = stick ? id : null;
       hover = id;
-      root.querySelectorAll('.note.active, mark.qmark.active, .math.qmark-math.active').forEach((x) => x.classList.remove('active'));
+      root.querySelectorAll('.note.active, .note.hover, mark.qmark.active, .math.qmark-math.active')
+        .forEach((x) => x.classList.remove('active', 'hover'));
       root.querySelectorAll('.row.linked').forEach((r) => r.classList.remove('linked'));
       const art = id != null && noteEl(id);
       if (art) {
-        art.classList.add('active');
+        art.classList.add(sticky != null ? 'active' : 'hover');
         marksFor(id).forEach((m) => m.classList.add('active'));
         art.closest('.row')?.classList.add('linked');
       }
@@ -553,6 +562,8 @@
 
     // 写入态与阅读态定位同一个外框，输入框只负责显示光标和滚动文字。
     function focusComposer(input) {
+      if (!root.closest('.win')?.classList.contains('focused')) window.Tiling.run('select', win.id);
+      if (document.activeElement === input && window.getSelection()?.type === 'None') input.blur();
       const frame = input.closest('.note-frame');
       input.focus({ preventScroll: true });
       win.part('rail')?.syncFrame(frame);
@@ -564,6 +575,8 @@
 
     // 只有一个文本框；引文取自选中的文字（编辑时沿用原引文）。本窗口里内容为空的其他编辑框先关掉。
     function openEditor(el, { lang = null, quote = '', note = null, paras = [] } = {}) {
+      selection = null;
+      SELECTION.clear();
       root.querySelectorAll('.note-editor').forEach((f) => { if (!f.querySelector('textarea').value.trim()) closeEditor(f); });
       const box = el.querySelector(':scope > .notes');
       const existing = box.querySelector('.note-editor');
@@ -592,8 +605,8 @@
       form.addEventListener('submit', (ev) => { ev.preventDefault(); saveNote(el, form, note); });
       if (!note && captured) markLive(el, lang || 'auto', captured);
       tell('notesChanged');
-      text.setSelectionRange(text.value.length, text.value.length);
       focusComposer(text);
+      text.setSelectionRange(text.value.length, text.value.length);
       text.scrollTop = text.scrollHeight;
     }
 
@@ -650,6 +663,8 @@
 
     // 再改：追问作为子回复挂在原批注下，原批注回到待处理。
     function openFollowup(art, note) {
+      selection = null;
+      SELECTION.clear();
       let form = art.querySelector('.followup-form');
       if (form) { focusComposer(form.querySelector('textarea')); return; }
       form = document.createElement('form');
@@ -733,6 +748,13 @@
           decDrafts.set(d.id, { selected: new Set(prevChoices), comment: prevComment, editing: true, rid: '', ridText: '' });
           delete decCard.dataset.renderSig;
           renderDecision(rowEl, row, list);
+          if (d.type === 'text') {
+            const ta = rowEl.querySelector('.dec-comment');
+            if (ta) {
+              ta.focus({ preventScroll: true });
+              ta.setSelectionRange(ta.value.length, ta.value.length);
+            }
+          }
           return true;
         }
         if (t.closest('.dec-cancel')) {
@@ -749,7 +771,15 @@
         return true;
       }
       if (t.closest('.act-note')) { openEditor(rowEl, selectionFor(rowEl)); return true; }
-      if (t.closest('.note-count')) { rowEl.classList.toggle('notes-open'); tell('notesChanged'); return true; }
+      if (t.closest('.note-count')) {
+        if (root.classList.contains('notes-side') && !document.body.classList.contains('notes-collapsed')) {
+          const first = rowEl.querySelector(':scope > .notes > .note[data-id]');
+          if (first) { focusNote(+first.dataset.id); return true; }
+        }
+        rowEl.classList.toggle('notes-open');
+        tell('notesChanged');
+        return true;
+      }
       if (t.closest('.hist-count')) {
         const pid = rowEl.dataset.pid;
         if (NV.hist.has(pid)) NV.hist.delete(pid); else NV.hist.add(pid);
@@ -760,6 +790,8 @@
       }
       const more = t.closest('.reply-more');
       if (more) {
+        const artForMore = more.closest('.note[data-id]');
+        if (artForMore && !artForMore.classList.contains('active')) setActive(+artForMore.dataset.id, { sticky: true });
         cards.expand(more);
         win.part('rail')?.syncFrame(more.closest('.note-frame'));
         return true;
@@ -767,6 +799,11 @@
       const art = t.closest('.note');
       const note = art && findNote(art.dataset.id);
       if (note) {
+        if (t.closest('.note-loc')) {
+          ev.stopPropagation();
+          focusNote(note.id);
+          return true;
+        }
         const copy = t.closest('.act-copy-child');
         if (copy) {
           const reply = +copy.closest('.note-child').dataset.cid;
@@ -828,11 +865,16 @@
       const id = art ? +art.dataset.id : ids.length ? +ids[0] : null;
       if (id !== hover) setActive(id);
     });
+    root.addEventListener('mouseleave', () => {
+      if (sticky == null && hover != null) setActive(null);
+    });
 
     // ---------------------------------------------------------------- 选区 → 新批注（顶层的“＋ 批注”按钮，见文末）
     let selection = null;   // { rowEl, lang, quote, paras }
     function selectionFor(rowEl) {
-      return selection && selection.rowEl === rowEl ? { lang: selection.lang, quote: selection.quote, paras: selection.paras } : {};
+      const hit = selection && selection.rowEl === rowEl ? { lang: selection.lang, quote: selection.quote, paras: selection.paras } : {};
+      selection = null;
+      return hit;
     }
     const cellOf = (node) => {
       const el = node && (node.nodeType === 1 ? node : node.parentElement);
@@ -957,8 +999,8 @@
         KeyC: () => {
           const sel = window.getSelection();
           if (sel && !sel.isCollapsed && sel.rangeCount && readSelection(sel.getRangeAt(0))) {
+            SELECTION.clear();
             noteFromSelection();
-            sel.removeAllRanges();
             return;
           }
           const el = win.currentRow();
@@ -980,7 +1022,19 @@
   const SELECTION = (() => {
     const owners = new Map();  // 阅读窗口的 root → { readSelection, noteFromSelection }
     let current = null;
+    let timer = 0;
     const btn = () => document.getElementById('sel-note');
+    function clear() {
+      clearTimeout(timer);
+      current = null;
+      const b = btn();
+      if (b) b.hidden = true;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) {
+        if (document.activeElement?.matches?.('textarea, input')) document.activeElement.blur();
+        sel.removeAllRanges();
+      }
+    }
     function check() {
       const b = btn();
       const sel = window.getSelection();
@@ -1007,18 +1061,17 @@
       b.addEventListener('mousedown', (ev) => ev.preventDefault());
       b.addEventListener('click', () => {
         if (!current) return;
-        current.noteFromSelection();
-        window.getSelection().removeAllRanges();
-        b.hidden = true;
+        const target = current;
+        clear();
+        target.noteFromSelection();
       });
       document.addEventListener('mouseup', (ev) => {
         if (!(ev.target instanceof Element && ev.target.closest('#sel-note, .note-editor'))) setTimeout(check, 0);
       });
       document.addEventListener('keyup', (ev) => { if (ev.shiftKey) setTimeout(check, 0); });
-      let timer = 0;
       document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(check, 300); });
       document.body.classList.toggle('notes-collapsed', window.Tiling.env.prefs.get('notesCollapsed', false) === true);
     });
-    return { register: (r, o) => owners.set(r, o), unregister: (r) => owners.delete(r) };
+    return { register: (r, o) => owners.set(r, o), unregister: (r) => owners.delete(r), clear };
   })();
 })();

@@ -751,3 +751,146 @@ def test_focus_independent_windows_and_wheel(demo, browser):
     assert page.locator(other + ".read-focus").count() == 1
     assert not errors, errors
     ctx.close()
+
+
+def test_focus_visual_states_actions_and_narrow_mobile(demo, browser):
+    """阅读焦点视觉态回归：未读/读后改动/已读三态区分、未悬停操作栏可点、360px 窄窗与手机单层无溢出。"""
+    cfg, url = demo
+    ctx, page, errors = open_demo(browser, url)
+    mark_read(page, "intro-01")
+    tex = cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+    tex.write_text(tex.read_text(encoding="utf-8").replace(OLD, NEW), encoding="utf-8")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector("#stale-next:not([hidden])")
+
+    row1 = f'{ROWS}[data-pid="intro-01"]'
+    row2 = f'{ROWS}[data-pid="intro-02"]'
+
+    def focus_styles(sel: str) -> dict:
+        return page.evaluate(f"""() => {{
+            const row = document.querySelector('{sel}');
+            const head = row.querySelector('.row-head');
+            const pid = head.querySelector('.pid');
+            const actions = head.querySelector('.row-actions');
+            const btn = actions.querySelector('.act-read');
+            const r = btn.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const bar = getComputedStyle(row, '::before');
+            const surface = getComputedStyle(row, '::after');
+            const dot = getComputedStyle(head, '::before');
+            return {{
+                cls: row.className,
+                rowBg: getComputedStyle(row).backgroundColor,
+                barBg: bar.backgroundColor,
+                barRadius: parseFloat(bar.borderRadius),
+                surfaceBg: surface.backgroundColor,
+                surfaceRadius: parseFloat(surface.borderRadius),
+                dotContent: dot.content,
+                pidColor: getComputedStyle(pid).color,
+                pidBg: getComputedStyle(pid).backgroundColor,
+                actionsOpacity: parseFloat(getComputedStyle(actions).opacity),
+                btnHit: !!(hit && hit.closest('.act-read')),
+            }};
+        }}""")
+
+    # 1. 读后有改动焦点段（is-stale）：按 i 跳过去，指针停在窗口标题栏（未悬停段落）
+    page.mouse.move(10, 10)
+    assert press(page, "i") == "intro-01"
+    wait_read_diff(page, row1)
+    wait_until(page, f"parseFloat(getComputedStyle(document.querySelector('{row1} > .row-head .row-actions')).opacity) >= 0.8")
+    st_stale = focus_styles(row1)
+    assert "is-stale" in st_stale["cls"] and "read-focus" in st_stale["cls"]
+    assert st_stale["dotContent"] == "none", "焦点段隐藏左侧未读圆点"
+    assert st_stale["barRadius"] >= 99 and st_stale["surfaceRadius"] >= 10
+    assert st_stale["actionsOpacity"] >= 0.8 and st_stale["btnHit"], st_stale
+    assert page.evaluate(f"getComputedStyle(document.querySelector('{row2} > .row-head'), '::before').content") != "none"
+
+    # 2. 不悬停直接点击焦点段右上角“重新标为已读”按钮 → 进入已读焦点态（is-read）
+    page.locator(row1 + " .act-read").click()
+    wait_until(page, f"document.querySelector('{row1}').classList.contains('is-read')")
+    page.mouse.move(10, 10)
+    page.wait_for_timeout(200)
+    st_read = focus_styles(row1)
+    assert "is-read" in st_read["cls"] and "is-stale" not in st_read["cls"] and "read-focus" in st_read["cls"]
+
+    # 3. 普通未读焦点段（intro-02）：按 ↓ 跳转，不悬停
+    assert press(page, "ArrowDown") == "intro-02"
+    page.mouse.move(10, 10)
+    wait_until(page, f"parseFloat(getComputedStyle(document.querySelector('{row2} > .row-head .row-actions')).opacity) >= 0.8")
+    st_unread = focus_styles(row2)
+    assert "is-unread" in st_unread["cls"] and "is-stale" not in st_unread["cls"] and "read-focus" in st_unread["cls"]
+    assert st_unread["actionsOpacity"] >= 0.8 and st_unread["btnHit"], st_unread
+
+    # 三种状态的胶囊条色与段号色均互相区分，且已读焦点绝非强调蓝
+    assert len({st_unread["barBg"], st_stale["barBg"], st_read["barBg"]}) == 3, (st_unread, st_stale, st_read)
+    assert len({st_unread["pidColor"], st_stale["pidColor"], st_read["pidColor"]}) == 3, (st_unread, st_stale, st_read)
+    assert st_read["barBg"] != st_unread["barBg"] and st_read["pidColor"] != st_unread["pidColor"]
+
+    # 3b. 非焦点段悬停在正文上浮现圆角淡底，悬停在旁注卡上不误染父段
+    call(url, "annotations", {"para_id": "intro-01", "lang": "zh", "text": "旁注悬停隔离检查"}, "POST")
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector(f"{row1} .notes .note")
+    page.hover(f"{row1} .cell.zh")
+    assert page.evaluate(f"getComputedStyle(document.querySelector('{row1}'), '::after').content") != "none"
+    page.hover(f"{row1} .notes .note")
+    assert page.evaluate(f"getComputedStyle(document.querySelector('{row1}'), '::after').content") == "none"
+    page.click(f"{row2} .cell")
+    page.mouse.move(10, 10)
+
+    # 4. 手机模式（390x844）：轻点段落（同时拥有 .read-focus 和 .p-selected）无双层叠加、无横向溢出、不被裁切
+    phone = phone_like(browser, ctx)
+    tap_row(phone, "intro-02")
+    mob = phone.evaluate(f"""() => {{
+        const body = document.querySelector('{W1} .win-body');
+        const row = document.querySelector('{row2}');
+        const br = body.getBoundingClientRect();
+        const rr = row.getBoundingClientRect();
+        const cs = getComputedStyle(row);
+        const surf = getComputedStyle(row, '::after');
+        const bar = getComputedStyle(row, '::before');
+        return {{
+            cls: row.className,
+            rowBg: cs.backgroundColor,
+            rowShadow: cs.boxShadow,
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            bodyOverflow: body.scrollWidth - body.clientWidth,
+            surfaceLeft: rr.left + parseFloat(surf.left) - br.left,
+            barLeft: rr.left + parseFloat(bar.left) - br.left,
+            surfaceRadius: parseFloat(surf.borderRadius),
+        }};
+    }}""")
+    assert "p-selected" in mob["cls"] and "read-focus" in mob["cls"], mob
+    assert mob["rowBg"] == "rgba(0, 0, 0, 0)" and mob["rowShadow"] == "none", "不叠加双层背景与阴影"
+    assert mob["docOverflow"] <= 0 and mob["bodyOverflow"] <= 0, mob
+    assert mob["surfaceLeft"] >= 0 and mob["barLeft"] >= 2 and mob["surfaceRadius"] >= 10, mob
+    phone.context.close()
+
+    # 5. 360 px 桌面窄窗：焦点段胶囊条与圆角纸面层不被左缘裁切、无横向溢出
+    page.evaluate("for (const [id, w] of Object.entries(Tiling.state.windows)) if (w.app !== 'doc') Tiling.run('close', null, id)")
+    page.evaluate("Tiling.open({app: 'help', state: {}})")
+    page.wait_for_selector(".help-pane")
+    sp = page.locator(".split.h").first.bounding_box()
+    page.mouse.move(sp["x"] + sp["width"] / 2, sp["y"] + sp["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(374, sp["y"] + sp["height"] / 2, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(250)
+    narrow = page.evaluate(f"""() => {{
+        const body = document.querySelector('{W1} .win-body');
+        const row = document.querySelector('{row2}');
+        const br = body.getBoundingClientRect();
+        const rr = row.getBoundingClientRect();
+        const surfaceLeft = rr.left + parseFloat(getComputedStyle(row, '::after').left) - br.left;
+        const barLeft = rr.left + parseFloat(getComputedStyle(row, '::before').left) - br.left;
+        return {{
+            winWidth: body.clientWidth,
+            overflow: body.scrollWidth - body.clientWidth,
+            surfaceLeft,
+            barLeft,
+        }};
+    }}""")
+    assert narrow["winWidth"] <= 400 and narrow["overflow"] <= 0, narrow
+    assert narrow["surfaceLeft"] >= 0 and narrow["barLeft"] >= 2, narrow
+
+    assert not errors, errors
+    ctx.close()

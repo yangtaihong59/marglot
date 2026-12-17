@@ -79,6 +79,7 @@
       const state = readState(row);
       el.classList.toggle('is-read', state === 'read');
       el.classList.toggle('is-unread', state !== 'read' && countable(row));
+      el.classList.toggle('is-stale', state === 'stale');
       // 已读不单独挂徽标（没有未读点就是读过了）；只有“读后有改动”值得提示。
       const badge = el.querySelector('.read-mark');
       badge.hidden = state !== 'stale';

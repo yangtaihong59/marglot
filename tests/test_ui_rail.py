@@ -76,36 +76,45 @@ def test_side_cards_align_and_connect(demo, browser):
     for view in ("dual", "zh"):
         page.click(f'{W1} .win-tools [data-view="{view}"]')
         wait_side(page, True)
+        # 常态下不画满屏灰线（仅悬停 / 激活且两端同屏时才画唯一强调单线）
+        page.mouse.move(10, 10)
+        wait_until(page, f"document.querySelectorAll('{ROOT} .rail-lines path').length === 0")
         quoted = card_geometry(page, ids["quoted"])
-        # 卡片在正文右侧（整行之外），与引文同高；线从引文第一行末端到卡片左缘
+        # 卡片在正文右侧（整行之外），与引文同高
         assert quoted["card"]["left"] > quoted["cells"]["right"] + 20
         assert abs(quoted["card"]["top"] - quoted["markLine"]["top"]) < 2
-        # 双栏的中文引文：平时线从段落右缘起，引文到右缘的一段只在焦点时显示
+        # 同段两张卡片不重叠：后一张依次下推
+        a, b = card_geometry(page, ids["a"]), card_geometry(page, ids["b"])
+        first, second = sorted([a, b], key=lambda g: g["card"]["top"])
+        assert second["card"]["top"] >= first["card"]["bottom"] + 8
+        # 悬停带引文卡片：绘制唯一强调曲线，起点落引文首行末端，终点落卡片左缘
+        page.hover(f'{ROOT} .note[data-id="{ids["quoted"]}"] .note-text')
+        wait_until(page, f"document.querySelectorAll('{ROOT} .rail-lines path:not(.leg)').length === 1")
+        quoted = card_geometry(page, ids["quoted"])
+        assert quoted["strong"]
         assert abs(quoted["quoteEnd"]["x"] - quoted["markLine"]["right"]) < 1.5
         assert abs(quoted["quoteEnd"]["y"] - quoted["markLine"]["bottom"]) < 1.5
         assert abs(quoted["start"]["y"] - quoted["markLine"]["bottom"]) < 1.5
         if view == "zh":
             assert abs(quoted["start"]["x"] - quoted["markLine"]["right"]) < 1.5
+        else:
+            leg = f'{ROOT} .rail-lines path.leg[data-key="{ids["quoted"]}"]'
+            assert page.locator(leg).count() == 1
+            assert page.evaluate(f"getComputedStyle(document.querySelector('{leg}')).display !== 'none'")
         assert quoted["card"]["left"] - 8 < quoted["end"]["x"] <= quoted["card"]["left"]
         assert quoted["card"]["top"] < quoted["end"]["y"] < quoted["card"]["bottom"]
-        # 同段两张卡片不重叠：后一张依次下推；无引文的那张连到段落右缘
-        a, b = card_geometry(page, ids["a"]), card_geometry(page, ids["b"])
-        first, second = sorted([a, b], key=lambda g: g["card"]["top"])
-        assert second["card"]["top"] >= first["card"]["bottom"] + 8
+        assert not card_geometry(page, ids["a"])["strong"]
+        # 悬停无引文卡片：切为唯一强调曲线，起点落在段落右缘外 6 px
+        page.hover(f'{ROOT} .note[data-id="{ids["a"]}"] .note-text')
+        wait_until(page, f"!!document.querySelector('{ROOT} .rail-lines path.strong[data-key=\"{ids['a']}\"]')")
+        assert page.locator(f"{ROOT} .rail-lines path:not(.leg)").count() == 1
+        assert page.locator(f'{ROOT} .rail-lines path.leg[data-key="{ids["quoted"]}"]').count() == 0
+        a = card_geometry(page, ids["a"])
         assert abs(a["start"]["x"] - (a["cells"]["right"] + 6)) < 1.5
         assert a["cells"]["top"] <= a["start"]["y"] <= a["cells"]["bottom"]
-    # 悬停卡片：这条线加强；点选粘住
-    page.hover(f'{ROOT} .note[data-id="{ids["quoted"]}"] .note-text')
-    wait_until(page, f"document.querySelector('{ROOT} .rail-lines path[data-key=\"{ids['quoted']}\"]').classList.contains('strong')")
-    assert not card_geometry(page, ids["a"])["strong"]
-    # 双栏里中文引文到段落右缘的一段只在焦点时显示
-    page.click(f'{W1} .win-tools [data-view="dual"]')
-    wait_side(page, True)
-    leg = f'{ROOT} .rail-lines path.leg[data-key="{ids["quoted"]}"]'
-    page.hover(f'{ROOT} .note[data-id="{ids["a"]}"] .note-text')
-    wait_until(page, f"getComputedStyle(document.querySelector('{leg}')).display === 'none'")
-    page.hover(f'{ROOT} .note[data-id="{ids["quoted"]}"] .note-text')
-    wait_until(page, f"getComputedStyle(document.querySelector('{leg}')).display !== 'none'")
+    # 移出卡片后连线消失
+    page.mouse.move(10, 10)
+    wait_until(page, f"document.querySelectorAll('{ROOT} .rail-lines path').length === 0")
     assert errors == []
     ctx.close()
 
@@ -435,7 +444,7 @@ def wait_scroll_settled(page, pid: str) -> None:
 
 
 def assert_continuous_frames(page, count: int) -> None:
-    """每张卡片均有外框空间与连线，文档内可达，相邻卡片永不遮挡。"""
+    """每张卡片均有外框空间、互不遮挡且文档内可达；连线至多保留 1 条强调单线，绝不出现多线束。"""
     result = page.locator(ROOT).evaluate("""root => {
         const s = root.parentElement, origin = s.getBoundingClientRect().top - s.scrollTop;
         const cards = [...root.querySelectorAll(':scope > .row > .notes > .note-frame')].filter(c => c.offsetHeight);
@@ -446,10 +455,11 @@ def assert_continuous_frames(page, count: int) -> None:
             const key = c.dataset.id || 'editor';
             if (r.top < end + 3 || r.top < box.top + 3 || r.bottom > box.bottom - 3 ||
                 r.bottom > origin + s.scrollHeight - 3 || b.scrollHeight !== b.clientHeight ||
-                getComputedStyle(b).overflowY !== 'visible' ||
-                !root.querySelector('.rail-lines path[data-key="' + key + '"]:not(.leg)')) failures.push(key);
+                getComputedStyle(b).overflowY !== 'visible') failures.push(key);
             end = r.bottom + 5;
         }
+        const paths = [...root.querySelectorAll('.rail-lines path:not(.leg)')];
+        if (paths.length > 1 || paths.some(p => !p.classList.contains('strong'))) failures.push('rail-lines');
         return {count: cards.length, failures};
     }""")
     assert result == {"count": count, "failures": []}
@@ -535,8 +545,8 @@ def test_rail_editing_reply_history_and_reduced_motion(long_demo, browser):
     assert_continuous_frames(page, 6)
     page.click(f"{row_sel} .hist-count")
     page.wait_for_selector(f'{row_sel} .note.hist[data-id="{ids["hist"]}"]')
-    # 历史卡先插入 DOM，下一帧才统一排布并连线。
-    page.wait_for_selector(f'{ROOT} .rail-lines path[data-key="{ids["hist"]}"]', state="attached")
+    # 历史卡先插入 DOM，下一帧统一排布（未悬停不画常态线）。
+    wait_scroll_settled(page, "intro-01")
     st_hist = rail_state(page, "intro-01", ids["hist"])
     assert st_hist["cellsH"] == st_rm["cellsH"]
     assert_continuous_frames(page, 7)
@@ -788,3 +798,300 @@ def test_note_card_registry_and_draft(demo, browser):
         assert not errors
     finally:
         ctx.close()
+
+
+def test_dense_rail_collapse_single_line_and_bidirectional_links(demo_cfg, tmp_path, browser):
+    """密集长引文 + 已完结 + 跨段挤压：常态无竖线束、卡片默认瘦身/点选展开、.note-loc 屏外方向角标与跳回、.row.linked 与 .notes-far 反查。"""
+    app = create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl())
+    store = app.state.registry.store("demo")
+    long_quote = "这是一段很长的引文测试内容，用来验证未激活卡片折叠为两行、激活后展开。" * 6
+    long_body = "第一行批注意见，需要仔细核对上下文推导。\n" * 24 + "末尾意见"
+    # intro-01 放 1 条长内容普通卡、1 条已完结卡（含未采纳子追问）与 5 条普通卡，将后续段的卡片挤偏超半屏
+    long_id = store.create(para_id="intro-01", lang="zh", quote=long_quote, text=long_body)["id"]
+    closed_id = store.create(para_id="intro-01", lang="zh", quote="并排阅读", text="已完成的第一条修改意见\n第二行详细说明")["id"]
+    store.reply(closed_id, "replied", "已修改并核对")
+    child_id = store.create(para_id="intro-01", text="再追问一句细节", parent_id=closed_id)["id"]
+    store.reply(child_id, "replied", "保留原句说明", declined=True)
+    store.accept(closed_id)
+    tail_ids = [
+        store.create(para_id="intro-01", text=f"挤压卡片 #{i + 1}：说明这一段与后续公式之间的衔接关系。\n补充说明行")["id"]
+        for i in range(6)
+    ]
+    p2_id = store.create(para_id="intro-02", lang="zh", quote="更新规则", text="检查更新规则的符号定义")["id"]
+    p4_id = store.create(para_id="intro-04", lang="zh", quote="稳定的编号", text="核对段落稳定编号描述")["id"]
+    server, thread, url = serve(app)
+    try:
+        ctx, page, errors = open_doc(browser, url, width=1600)
+        wait_side(page, True)
+        page.mouse.move(10, 10)
+        wait_until(page, f"document.querySelectorAll('{ROOT} .rail-lines path').length === 0")
+
+        # 1. 常态下无满屏灰线束；普通长卡与已完结卡均处于瘦身态
+        assert page.locator(f"{ROOT} .rail-lines path").count() == 0
+        long_card = page.locator(f'{ROOT} .note[data-id="{long_id}"]')
+        closed_card = page.locator(f'{ROOT} .note[data-id="{closed_id}"]')
+        assert long_card.locator(".note-body").evaluate("el => getComputedStyle(el).overflowY === 'hidden'")
+        collapsed_h = long_card.bounding_box()["height"]
+        assert closed_card.locator("blockquote").evaluate("el => getComputedStyle(el).display === 'none'")
+        assert closed_card.locator(".note-child .tagchip").is_visible()
+        assert closed_card.locator(".act-reopen").is_visible()
+        closed_h = closed_card.bounding_box()["height"]
+
+        # 2. 卡片头 .note-loc 显示段号（旁注可见，段后隐藏）
+        assert long_card.locator(".note-loc").is_visible()
+        assert long_card.locator(".note-loc").inner_text().strip() == "intro-01"
+        assert page.locator(f'{ROOT} .note[data-id="{p2_id}"] .note-loc').inner_text().strip() == "intro-02"
+
+        # 3. 悬停同屏卡片：标出 .row.linked、画出唯一强调单线、且不展开抖动卡片高度
+        closed_card.locator(".note-text").first.hover()
+        wait_until(page, f"document.querySelector('{ROOT} > .row[data-pid=\"intro-01\"]').classList.contains('linked')")
+        assert page.locator(f"{ROOT} .rail-lines path:not(.leg)").count() == 1
+        assert abs(closed_card.bounding_box()["height"] - closed_h) < 1
+        assert page.evaluate(f"getComputedStyle(document.querySelector('{ROOT} > .row[data-pid=\"intro-01\"]')).boxShadow !== 'none'")
+
+        # 4. 点击长卡激活：解除限行并恢复 .note-body 滚动；点击已完结卡可展开，.act-reopen 始终可点击
+        long_card.locator(".note-text").click()
+        wait_scroll_settled(page, "intro-01")
+        assert long_card.evaluate("c => c.classList.contains('active')")
+        assert long_card.locator(".note-body").evaluate("el => getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight")
+        assert long_card.bounding_box()["height"] > collapsed_h + 60
+        # 清除激活，测已完结卡 .act-reopen 可直接点击
+        page.click(f'{ROOT} > .row[data-pid="intro-00"] h2.zh')
+        wait_scroll_settled(page, "intro-01")
+        closed_card.locator(".act-reopen").click()
+        page.wait_for_selector(f'{ROOT} .note[data-id="{closed_id}"] .act-accept')
+        page.click(f'{ROOT} .note[data-id="{closed_id}"] .act-accept')
+        page.wait_for_selector(f'{ROOT} .note[data-id="{closed_id}"].st-closed')
+
+        # 5. intro-02 与 intro-04 被挤偏超半屏：段头 .notes-far 展示 .note-count，点击直接拉回对齐
+        page.evaluate(f"document.querySelector('{ROOT}').parentElement.scrollTop = 0")
+        page.wait_for_timeout(120)
+        row_p2 = page.locator(f'{ROOT} > .row[data-pid="intro-02"]')
+        wait_until(page, f"document.querySelector('{ROOT} > .row[data-pid=\"intro-02\"]').classList.contains('notes-far')")
+        assert row_p2.locator(".note-count").is_visible()
+        row_p2.locator(".note-count").click()
+        wait_scroll_settled(page, "intro-02")
+        assert page.locator(f'{ROOT} .note[data-id="{p2_id}"].active').count() == 1
+        g_p2 = card_geometry(page, p2_id)
+        assert abs(g_p2["card"]["top"] - g_p2["markLine"]["top"]) <= 4
+        wait_until(page, f"!document.querySelector('{ROOT} > .row[data-pid=\"intro-02\"]').classList.contains('notes-far')")
+
+        # 6. 滚到下方使 intro-01 原段出视口上方：挤在下方的 intro-01 卡片 .note-loc 显示 data-dir="up"，且不画跨屏长竖线
+        page.click(f'{ROOT} > .row[data-pid="intro-00"] h2.zh')
+        wait_scroll_settled(page, "intro-01")
+        last_p1 = page.locator(f'{ROOT} .note[data-id="{tail_ids[-1]}"]')
+        last_p1.evaluate("""c => {
+            const s = c.closest('.doc-root').parentElement;
+            const r = c.getBoundingClientRect();
+            const sr = s.getBoundingClientRect();
+            s.scrollTop += (r.top - sr.top) - 120;
+        }""")
+        wait_until(page, f"document.querySelector('{ROOT} .note[data-id=\"{tail_ids[-1]}\"] .note-loc').dataset.dir === 'up'")
+        last_p1.locator(".note-text").hover()
+        page.wait_for_timeout(120)
+        assert page.locator(f"{ROOT} .rail-lines path").count() == 0, "锚点在屏外时不得绘制跨屏长竖线"
+
+        # 7. 点击 .note-loc 跳回原段并对齐，方向角标清除且同屏强调单线恢复
+        last_p1.locator(".note-loc").click()
+        wait_scroll_settled(page, "intro-01")
+        wait_until(page, f"!document.querySelector('{ROOT} .note[data-id=\"{tail_ids[-1]}\"] .note-loc').dataset.dir")
+        assert page.locator(f'{ROOT} .note[data-id="{tail_ids[-1]}"].active').count() == 1
+        assert page.locator(f"{ROOT} .rail-lines path.strong:not(.leg)").count() == 1
+
+        # 8. 退回段后模式时 .note-loc 自动隐藏
+        page.set_viewport_size({"width": 1100, "height": 900})
+        wait_side(page, False)
+        assert not page.locator(f'{ROOT} .note[data-id="{p4_id}"] .note-loc').is_visible()
+        assert errors == []
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_explicit_row_pivot_and_wheel_no_jump(demo_cfg, tmp_path, browser):
+    """显式点击正文段就近对齐该段旁注；自由滚轮滚动后旁注坐标纹丝不动、绝不跳卡。"""
+    app = create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl())
+    store = app.state.registry.store("demo")
+    for i in range(6):
+        store.create(para_id="intro-01", text=f"首段批注 #{i + 1}")
+    p2_id = store.create(para_id="intro-02", lang="zh", quote="更新规则", text="第二段批注")["id"]
+    store.create(para_id="intro-04", text="第四段批注")
+    server, thread, url = serve(app)
+    try:
+        ctx, page, errors = open_doc(browser, url, width=1600)
+        wait_side(page, True)
+        # 初始状态 intro-02 的卡片被 intro-01 挤偏很远
+        g0 = card_geometry(page, p2_id)
+        assert g0["card"]["top"] - g0["markLine"]["top"] > 100
+
+        # 显式点击 intro-02 正文（非高亮、非旁注）：intro-02 卡片自动就近对齐到 intro-02
+        p2_row = page.locator(f'{ROOT} > .row[data-pid="intro-02"]')
+        p2_row.locator(".cell.en .content").click()
+        wait_scroll_settled(page, "intro-02")
+        g1 = card_geometry(page, p2_id)
+        assert abs(g1["card"]["top"] - g1["markLine"]["top"]) <= 2
+
+        # 记录所有旁注箱体与卡片的排布样式后，用真实鼠标滚轮上下滚动，旁注绝不重排跳卡
+        snap_before = page.evaluate(f"""() => [...document.querySelectorAll('{ROOT} > .row > .notes')].map(b => [
+            b.parentElement.dataset.pid, b.style.getPropertyValue('--rail-top'),
+            [...b.children].map(c => c.style.getPropertyValue('--rail-gap-before'))
+        ])""")
+        body_box = page.locator(f"{W1} .win-body").bounding_box()
+        page.mouse.move(body_box["x"] + body_box["width"] / 2, body_box["y"] + body_box["height"] / 2)
+        page.mouse.wheel(0, 320)
+        page.wait_for_timeout(200)
+        page.mouse.wheel(0, -180)
+        page.wait_for_timeout(200)
+        snap_after = page.evaluate(f"""() => [...document.querySelectorAll('{ROOT} > .row > .notes')].map(b => [
+            b.parentElement.dataset.pid, b.style.getPropertyValue('--rail-top'),
+            [...b.children].map(c => c.style.getPropertyValue('--rail-gap-before'))
+        ])""")
+        assert snap_after == snap_before
+        assert errors == []
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_combined_rail_and_read_focus_integration(demo_cfg, tmp_path, browser):
+    """旁注 + 阅读焦点联合验收：i/Shift+i 跳到读后改动焦点段并展开差异、就近对齐旁注、悬停/点选 .row.read-focus.linked
+    无旧 -5px 0 阴影、.rail-lines 层叠顺序不压盖 .notes 卡片、左缘琥珀胶囊与右上角常显 .row-actions 均可点。"""
+    app = create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl())
+    store = app.state.registry.store("demo")
+    closed_id = store.create(para_id="intro-01", lang="zh", quote="并排阅读", text="已完结紧凑卡")["id"]
+    store.reply(closed_id, "replied", "已核对修订")
+    store.accept(closed_id)
+    focus_note_id = store.create(
+        para_id="intro-01",
+        lang="zh",
+        quote="并排阅读",
+        text="第一行批注正文。\n第二行补充说明。\n第三行详细核对。\n第四行上下文说明。\n第五行额外细节。",
+    )["id"]
+    for i in range(4):
+        store.create(para_id="intro-01", text=f"首段附加批注 #{i + 1}")
+    p2_id = store.create(para_id="intro-02", lang="zh", quote="更新规则", text="检查迭代更新规则")["id"]
+    server, thread, url = serve(app)
+    try:
+        ctx, page, errors = open_doc(browser, url, width=1600)
+        wait_side(page, True)
+
+        # 先把 intro-01 与 intro-02 标为已读，再改稿制造两处读后有改动（.is-stale）
+        for pid in ("intro-01", "intro-02"):
+            page.locator(f'{ROOT} > .row[data-pid="{pid}"] .act-read').click(force=True)
+            wait_until(page, f"document.querySelector('{ROOT} > .row[data-pid=\"{pid}\"]').classList.contains('is-read')")
+
+        tex = demo_cfg.papers[0].manuscript / "zh" / "sections" / "intro.tex"
+        tex.write_text(
+            tex.read_text(encoding="utf-8")
+            .replace("并排阅读", "逐段并排阅读")
+            .replace("更新规则为", "迭代更新规则为"),
+            encoding="utf-8",
+        )
+        page.reload(wait_until="networkidle")
+        wait_side(page, True)
+        page.wait_for_selector("#stale-next:not([hidden])")
+
+        row1 = f'{ROOT} > .row[data-pid="intro-01"]'
+        row2 = f'{ROOT} > .row[data-pid="intro-02"]'
+
+        # 1. 按 i 跳到首处读后有改动段（intro-01）并展开读后差异；不悬停时右上角操作栏常显可点、左缘为琥珀圆头胶囊
+        page.mouse.move(10, 10)
+        page.keyboard.press("i")
+        wait_until(page, f"document.querySelector('{row1}').classList.contains('read-focus')")
+        wait_until(page, f"document.querySelector('{row1}').classList.contains('view-diff')")
+        wait_until(page, f"parseFloat(getComputedStyle(document.querySelector('{row1} > .row-head .row-actions')).opacity) >= 0.8")
+
+        stale_state = page.evaluate(f"""() => {{
+            const row = document.querySelector('{row1}');
+            const head = row.querySelector(':scope > .row-head');
+            const actions = head.querySelector('.row-actions');
+            const btn = actions.querySelector('.act-read');
+            const br = btn.getBoundingClientRect();
+            const hit = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
+            const bar = getComputedStyle(row, '::before');
+            const surf = getComputedStyle(row, '::after');
+            return {{
+                cls: row.className,
+                barBg: bar.backgroundColor,
+                barRadius: parseFloat(bar.borderRadius),
+                surfRadius: parseFloat(surf.borderRadius),
+                surfZ: surf.zIndex,
+                actionsOpacity: parseFloat(getComputedStyle(actions).opacity),
+                btnHit: !!(hit && hit.closest('.act-read')),
+                dotContent: getComputedStyle(head, '::before').content,
+            }};
+        }}""")
+        assert "read-focus" in stale_state["cls"] and "is-stale" in stale_state["cls"], stale_state
+        assert stale_state["barRadius"] >= 99 and stale_state["surfRadius"] >= 10, stale_state
+        assert stale_state["surfZ"] == "-1" and stale_state["dotContent"] == "none", stale_state
+        assert stale_state["actionsOpacity"] >= 0.8 and stale_state["btnHit"], stale_state
+
+        # 2. 按 i 跳到 intro-02，再按 Shift+i 回到 intro-01：验证键盘跳段（含 Shift+KeyI）同步更新 rowPivot 并对齐该段旁注
+        page.keyboard.press("i")
+        wait_until(page, f"document.querySelector('{row2}').classList.contains('read-focus')")
+        wait_scroll_settled(page, "intro-02")
+        g_p2 = card_geometry(page, p2_id)
+        anchor_p2 = g_p2["markLine"]["top"] if g_p2["markLine"] else g_p2["cells"]["top"] + 4
+        assert abs(g_p2["card"]["top"] - anchor_p2) <= 4, g_p2
+
+        page.keyboard.press("Shift+I")
+        wait_until(page, f"document.querySelector('{row1}').classList.contains('read-focus')")
+        wait_scroll_settled(page, "intro-01")
+        g_p1 = card_geometry(page, closed_id)
+        anchor_p1 = g_p1["markLine"]["top"] if g_p1["markLine"] else g_p1["cells"]["top"] + 4
+        assert abs(g_p1["card"]["top"] - anchor_p1) <= 4, g_p1
+
+        # 3. 悬停并点选焦点段上的密集旁注卡：验证 .row.read-focus.linked 无旧 -5px 0 阴影、层叠顺序 .notes > .rail-lines > ::after
+        card = page.locator(f'{ROOT} .note[data-id="{focus_note_id}"]')
+        card.locator(".note-text").hover()
+        wait_until(page, f"document.querySelector('{row1}').classList.contains('linked')")
+        assert page.locator(f"{ROOT} .rail-lines path:not(.leg)").count() == 1
+
+        card.locator(".note-text").click()
+        wait_scroll_settled(page, "intro-01")
+        assert card.evaluate("c => c.classList.contains('active')")
+
+        stack = page.evaluate("""([rootSel, rowSel, nid]) => {
+            const root = document.querySelector(rootSel);
+            const row = document.querySelector(rowSel);
+            const cardEl = root.querySelector(`.note[data-id="${nid}"]`);
+            const svg = root.querySelector(':scope > .rail-lines');
+            const cr = cardEl.getBoundingClientRect();
+            const rr = root.getBoundingClientRect();
+            const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            rect.setAttribute('x', String(cr.left - rr.left));
+            rect.setAttribute('y', String(cr.top - rr.top));
+            rect.setAttribute('width', String(cr.width));
+            rect.setAttribute('height', String(cr.height));
+            rect.style.pointerEvents = 'all';
+            svg.style.pointerEvents = 'auto';
+            svg.appendChild(rect);
+            const hitCard = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
+            rect.remove();
+            svg.style.pointerEvents = '';
+            return {
+                rowShadow: getComputedStyle(row).boxShadow,
+                rowIsolation: getComputedStyle(row).isolation,
+                rootIsolation: getComputedStyle(root).isolation,
+                hitInsideNotes: !!(hitCard && hitCard.closest('.notes')),
+                hitTag: hitCard ? hitCard.tagName : null,
+            };
+        }""", [ROOT, row1, focus_note_id])
+        assert "-5px" not in stack["rowShadow"] and "8px" in stack["rowShadow"], stack
+        assert stack["rootIsolation"] == "isolate" and stack["rowIsolation"] == "auto", stack
+        assert stack["hitInsideNotes"] is True, f".rail-lines 不得压盖 .read-focus 段的 .notes 卡片: {stack}"
+
+        # 4. 不悬停正文直接点击右上角“重新标为已读”，切回已读焦点态（.read-focus.is-read）
+        page.mouse.move(10, 10)
+        page.locator(f"{row1} .act-read").click()
+        wait_until(page, f"document.querySelector('{row1}').classList.contains('is-read')")
+        read_bar_bg = page.evaluate(f"getComputedStyle(document.querySelector('{row1}'), '::before').backgroundColor")
+        assert read_bar_bg != stale_state["barBg"]
+
+        assert errors == []
+        ctx.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

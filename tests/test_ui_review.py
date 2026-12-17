@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import urllib.request
 
+from PIL import Image
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -695,6 +697,144 @@ def test_reopen_busy_failure_and_retry(demo_cfg, tmp_path, browser):
         expect(page.locator(f"{W1} .note-meta .st-replied")).to_have_text("待确认")
         assert store.get(nid)["status"] == "replied"
         assert not errors
+    finally:
+        ctx.close()
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def _count_red_caret_pixels(locator) -> int:
+    img = Image.open(io.BytesIO(locator.screenshot(caret="initial"))).convert("RGB")
+    pixels = img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata()
+    return sum(1 for r, g, b in pixels if r >= 200 and g <= 60 and b <= 60)
+
+
+def _assert_visible_caret(page, editor, typed: str, *, expected_value: str | None = None) -> int:
+    expect(editor).to_be_focused()
+    assert editor.evaluate("el => document.activeElement === el")
+    sel_type = page.evaluate("() => window.getSelection()?.type || ''")
+    assert sel_type != "None", f"Expected active FrameSelection, got {sel_type!r}"
+    red_pixels = _count_red_caret_pixels(editor)
+    assert red_pixels > 0, f"Expected visible red caret pixels > 0, got {red_pixels}"
+    page.keyboard.type(typed)
+    expect(editor).to_have_value(typed if expected_value is None else expected_value)
+    return red_pixels
+
+
+def _drag_select_zh(page, pid: str, start: int = 1, length: int = 5) -> str:
+    r = row(W1, pid)
+    center(page, r)
+    info = page.evaluate(
+        """([sel, start, length]) => {
+            const p = document.querySelector(sel + ' .cell.zh .content p');
+            const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+            const node = walker.nextNode();
+            const range = document.createRange();
+            range.setStart(node, start);
+            range.setEnd(node, start + length);
+            const rect = range.getBoundingClientRect();
+            return {
+                x1: rect.left + 1,
+                x2: rect.right - 1,
+                y: rect.top + rect.height / 2,
+                text: range.toString(),
+            };
+        }""",
+        [r, start, length],
+    )
+    page.mouse.move(info["x1"], info["y"])
+    page.mouse.down()
+    page.mouse.move(info["x2"], info["y"], steps=10)
+    page.mouse.up()
+    page.wait_for_selector("#sel-note:not([hidden])")
+    picked = page.evaluate("() => window.getSelection().toString().trim()")
+    assert picked, info
+    return picked
+
+
+def test_note_entrypoints_place_visible_caret_in_textarea(demo_cfg, tmp_path, browser):
+    """划词按钮、KeyC、段头 + 批注、编辑与再改均应把可见输入光标置入目标文本框。"""
+    from marglot.server import create_app
+
+    app = create_app(demo_cfg, "demo", tmp_path / "state")
+    store = app.state.registry.store("demo")
+    editable_note = store.create(para_id="intro-04", text="原文内容")
+    replied_note = store.create(para_id="intro-04", text="待确认的旧批注")
+    store.reply(replied_note["id"], "replied", "已修改，请确认")
+
+    server, thread, url = serve(app)
+    ctx = browser.new_context(viewport={"width": 1600, "height": 960}, reduced_motion="reduce")
+    single_doc_layout(ctx, "demo")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(url, wait_until="networkidle")
+        page.wait_for_selector(f"{W1} .doc-root > .row")
+        page.add_style_tag(content="textarea { caret-color: #ff0000 !important; }")
+        launch(page, "目录", keyboard=False)
+        page.wait_for_selector(W2)
+        page.evaluate("Tiling.run('select', 'w1')")
+        set_view(page, W1, "zh")
+
+        r1 = row(W1, "intro-01")
+        r4 = row(W1, "intro-04")
+        editor1 = page.locator(f"{r1} .note-editor textarea")
+
+        # 1. 真实鼠标拖选正文 → 先切 WM 焦点到目录窗 w2 → 点悬浮 #sel-note
+        picked = _drag_select_zh(page, "intro-01")
+        page.evaluate("Tiling.run('select', 'w2')")
+        expect(page.locator(W2)).to_have_class(re.compile(r"\bfocused\b"))
+        page.click("#sel-note")
+        expect(page.locator(W1)).to_have_class(re.compile(r"\bfocused\b"))
+        expect(page.locator("#sel-note")).to_be_hidden()
+        expect(page.locator(f"{r1} .note-editor .ed-quote")).to_contain_text(picked)
+        _assert_visible_caret(page, editor1, "悬浮按钮输入")
+        page.locator(f"{r1} .note-editor").get_by_role("button", name="取消").click()
+        expect(page.locator(f"{r1} .note-editor")).to_have_count(0)
+
+        # 2. 真实鼠标拖选文字 → 按 KeyC
+        picked = _drag_select_zh(page, "intro-01")
+        page.keyboard.press("c")
+        expect(page.locator("#sel-note")).to_be_hidden()
+        expect(page.locator(f"{r1} .note-editor .ed-quote")).to_contain_text(picked)
+        _assert_visible_caret(page, editor1, "快捷键输入")
+        page.locator(f"{r1} .note-editor").get_by_role("button", name="取消").click()
+        expect(page.locator(f"{r1} .note-editor")).to_have_count(0)
+
+        # 3. 真实鼠标拖选文字 → 点击段头 + 批注（.act-note）
+        picked = _drag_select_zh(page, "intro-01")
+        page.hover(f"{r1} .row-head")
+        page.click(f"{r1} .act-note")
+        expect(page.locator("#sel-note")).to_be_hidden()
+        expect(page.locator(f"{r1} .note-editor .ed-quote")).to_contain_text(picked)
+        _assert_visible_caret(page, editor1, "选区段头输入")
+        page.locator(f"{r1} .note-editor").get_by_role("button", name="取消").click()
+        expect(page.locator(f"{r1} .note-editor")).to_have_count(0)
+
+        # 4. 无选区点击段头 + 批注（.act-note）
+        page.evaluate("() => window.getSelection().removeAllRanges()")
+        page.hover(f"{r1} .row-head")
+        page.click(f"{r1} .act-note")
+        _assert_visible_caret(page, editor1, "无选区段头输入")
+        page.locator(f"{r1} .note-editor").get_by_role("button", name="取消").click()
+        expect(page.locator(f"{r1} .note-editor")).to_have_count(0)
+
+        # 5. 点击已有批注的编辑（.act-edit），校验光标在末尾且可接着末尾追加打字
+        center(page, r4)
+        page.click(f'{r4} .note[data-id="{editable_note["id"]}"] .act-edit')
+        editor4 = page.locator(f"{r4} .note-editor textarea")
+        expect(editor4).to_be_focused()
+        assert editor4.evaluate("el => [el.selectionStart, el.selectionEnd, el.value.length]") == [4, 4, 4]
+        _assert_visible_caret(page, editor4, "追加", expected_value="原文内容追加")
+        page.locator(f"{r4} .note-editor").get_by_role("button", name="取消").click()
+        expect(page.locator(f"{r4} .note-editor")).to_have_count(0)
+
+        # 6. 点击待确认批注的再改（.act-redo）
+        page.click(f'{r4} .note[data-id="{replied_note["id"]}"] .act-redo')
+        followup = page.locator(f'{r4} .note[data-id="{replied_note["id"]}"] .followup-form textarea')
+        _assert_visible_caret(page, followup, "追问输入")
+        assert errors == []
     finally:
         ctx.close()
         server.should_exit = True

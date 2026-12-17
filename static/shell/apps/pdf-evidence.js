@@ -327,6 +327,15 @@
 
     // 桌面让编辑器占据同一张旁注卡的位置。触屏沿用阅读框底部输入面板。
     let inline, reveal = false;
+    function focusInput(input, toEnd = false) {
+      if (!input) return;
+      if (document.activeElement === input && getSelection()?.type === 'None') input.blur();
+      input.focus({ preventScroll: true });
+      if (toEnd) {
+        input.setSelectionRange(input.value.length, input.value.length);
+        input.scrollTop = input.scrollHeight;
+      }
+    }
     function resetForm(cancel = false) {
       const session = inline;
       inline = null;
@@ -391,16 +400,15 @@
       reveal = true;
       place();
       schedule(true, true);
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(input.value.length, input.value.length);
-      input.scrollTop = input.scrollHeight;
+      focusInput(input, true);
     }
     function compose(payload, title, required) {
-      if (draft || saving) { form.querySelector('textarea')?.focus(); return; }
+      if (draft || saving) { focusInput(form.querySelector('textarea')); return; }
       if (reference) $('.pe-summary').open = false;
       quick.hidden = true;
       if (payload.kind === 'note' || payload.action === 'edit' ||
           (payload.action === 'request' && personal(find(payload.id)))) return write(payload);
+      if (!getSelection().isCollapsed) getSelection().removeAllRanges();
       draft = payload;
       const claimOptions = new Map();
       if (file.claim) claimOptions.set(file.claim, file.para);
@@ -422,8 +430,8 @@
         action: payload.kind === 'note' ? '保存批注' : '提交给 Agent', required,
         cancel: () => { if (!saving) resetForm(); },
       });
-      input.focus({ preventScroll: true });
       place();
+      focusInput(input, true);
     }
 
     function pdfLink({ page, note, claim }) {
@@ -548,7 +556,7 @@
       render(false);
     });
     listen(toggle, 'click', () => {
-      if (inline) return form.querySelector('textarea')?.focus();
+      if (inline) return focusInput(form.querySelector('textarea'));
       if (!frames.length) {
         message('在 PDF 中选择文字，可以添加批注');
         return;
@@ -576,6 +584,7 @@
           compose(payload, kinds[kind], kind === 'note');
           const input = form.querySelector('textarea');
           if (input && value) { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }
+          focusInput(input, true);
         }
       }
     };
@@ -775,23 +784,22 @@
       },
       provides: { pdfNoteKeys: {
         create() {
-          if (draft || saving) { form.querySelector('textarea')?.focus(); return true; }
+          if (draft || saving) { focusInput(form.querySelector('textarea')); return true; }
           if (!data || !ready || !endpoint) return false;
           selection = text.selection();
           if (!selection?.original) { env.toast('请先在 PDF 中选择文字'); return true; }
           compose({ action: 'create', ...selection, kind: 'note' }, kinds.note, true);
-          getSelection().removeAllRanges();
           return true;
         },
         step(dir) {
-          if (draft || saving) { form.querySelector('textarea')?.focus(); return true; }
+          if (draft || saving) { focusInput(form.querySelector('textarea')); return true; }
           const available = frames.filter(f => !f.item.closed).sort((a,b) => a.top-b.top);
           if (!available.length) return false;
           const i = available.findIndex(f => f.item.id === active);
           const next = available[i < 0 ? (dir < 0 ? available.length - 1 : 0) : (i + dir + available.length) % available.length];
           show = true; place(); focus(next.item.id, true); return true;
         },
-        toggle() { if (draft || saving) { form.querySelector('textarea')?.focus(); return; } toggle.click(); },
+        toggle() { if (draft || saving) { focusInput(form.querySelector('textarea')); return; } toggle.click(); },
       }, pdfNoteMenu: () => !file ? [] : [
         ...(reference ? [{ label: '批注范围', select: scope }, { label: '文献摘要', run: () => { $('.pe-summary').open = !$('.pe-summary').open; } }] : []),
         { label: '选择 PDF 文字', checked: root.classList.contains('pe-select-text'), run: () => touch.click() },

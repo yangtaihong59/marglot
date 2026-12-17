@@ -510,10 +510,68 @@ body.wm-touch .doc-foot { display: none; }
 .notes-side .note-body > blockquote { margin-top: 4px; }
 .notes-side .note-body > .note-reply { padding-block: 5px; margin-top: 5px; }
 .notes-side .note-reply.clamp > .reply-preview { -webkit-line-clamp: 2; }
+/* 旁注未激活卡片默认瘦身，点击激活或进入编辑/追问后自动恢复完整滚动。 */
+.notes-side .note:not(.active):not(:has(.composer)) > .note-body { overflow: hidden; }
+.notes-side .note:not(.active):not(:has(.composer)) blockquote {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.notes-side .note:not(.active):not(:has(.composer)) .note-body > .note-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.notes-side .note:not(.active):not(:has(.composer)) .note-child .note-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 未激活的已完结旁注折叠成单行摘要卡，保留状态、子追问标签与撤回完结按钮。 */
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) { padding-block: 6px; }
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) blockquote { display: none; }
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) .note-text {
+  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) .note-reply { margin-top: 4px; padding-block: 3px; }
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) .note-reply > .reply-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) .note-child { margin-top: 4px; padding-top: 2px; }
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) .note-child .note-text { -webkit-line-clamp: 1; }
+.notes-side .note.st-closed:not(.active):not(:has(.composer)) > .note-actions { margin-top: 4px; }
+/* 卡片头段号与屏外方向角标（仅旁注模式显示，点按跳回原段并对齐）。 */
+.doc-root.notes-side .note-loc {
+  display: inline-flex;
+  align-items: center;
+  font: 500 var(--t-11)/18px var(--mono);
+  color: var(--muted);
+  background: var(--fill-2);
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-root.notes-side .note-loc:hover { color: var(--accent); background: var(--accent-soft); }
+.doc-root.notes-side .note-loc[data-dir="up"]::before { content: "↑ "; }
+.doc-root.notes-side .note-loc[data-dir="down"]::before { content: "↓ "; }
+.doc-root.notes-side .note-loc[data-dir],
+.doc-root.notes-side .note-loc[data-displaced="1"] { color: var(--accent); background: var(--accent-soft); }
 .rail-lines { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 0; }
-.rail-lines path { fill: none; stroke: color-mix(in srgb, var(--text) 24%, transparent); stroke-width: 1; }
+.rail-lines path { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .rail-lines path.strong { stroke: var(--accent); stroke-width: 1.5; }
-.rail-lines path.leg:not(.strong) { display: none; }
 .doc-root:not(.notes-side) > .rail-lines, body.drag-h .rail-lines, body.drag-v .rail-lines { display: none; }
 
 /* ============================================================ 帮助、设置 */
@@ -636,7 +694,8 @@ kbd { font: 500 var(--t-12)/1 var(--mono); padding: 2px 5px; border-radius: var(
   background: color-mix(in srgb, var(--red) 9%, var(--bg)); color: var(--text); font: var(--t-13)/1.4 var(--ui); box-shadow: inset 0 -.5px 0 var(--sep); }
 .doc-issues span { flex: 1; min-width: 0; }
 .doc-issues code { font: var(--t-12) var(--mono); color: var(--red); }
-.doc-root { position: relative; }
+/* .doc-root 建立统一层叠上下文，兜住 .row::after(z-index:-1)，且不把 .row > .notes(z-index:1) 困在 .rail-lines(z-index:0) 之下 */
+.doc-root { position: relative; isolation: isolate; }
 
 /* ============================================================ 目录 */
 .toc-app { display: flex; flex-direction: column; min-height: 100%; padding: var(--s-2) var(--s-2) var(--s-4); font-family: var(--ui); }
@@ -703,8 +762,9 @@ body.wm-touch :is(.docs-pane [data-act], .win-tools [data-act="rebuild-all"], .n
 @container win (max-width: 560px) {
   .win-sub, .win-head > .win-current { display: none; }
   .win-tools { gap: var(--s-1); }
-  .doc-root { padding-left: 12px; padding-right: 12px; }
-  body.hl-unread .row.block.is-unread > .row-head::before { left: -10px; width: 6px; height: 6px; margin-top: -3px; }
+  .doc-root { padding-left: 14px; padding-right: 12px; }
+  .doc-root > .row { --focus-bleed-l: 12px; --focus-bleed-r: 10px; --focus-bar-l: -9px; }
+  body.hl-unread .row.block.is-unread:not(.read-focus) > .row-head::before { left: -11px; width: 6px; height: 6px; margin-top: -3px; }
   .help-pane { padding-inline: var(--s-4); }
   .keys { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .keys dt { white-space: normal; min-width: 0; }
@@ -866,6 +926,7 @@ body.m-sheet-open #pbar, body:has(.win.sheet) #pbar, body:has(.win:not(.behind) 
 #pbar button svg { width: 22px; height: 22px; }
 
 /* 批注编辑框：底部面板，跟随键盘（--kb、--vvh 由 touch.js 按 visualViewport 计算）；标题和卡片内的操作见 content.css 的触屏一节 */
+body.wm-touch .doc-root:has(.note-editor) { isolation: auto; }
 body.wm-touch :is(.doc-root .notes > .note-editor, .pe-reader > .pe-sheet) {
   position: fixed;
   left: 0;
