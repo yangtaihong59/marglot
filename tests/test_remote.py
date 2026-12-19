@@ -98,11 +98,30 @@ def test_reconnect_replaces_old_stream():
         remote = Remote()
         old = remote.connect("pa", "desk")
         new = remote.connect("pa", "desk")
+        sentinel = old.queue.get_nowait()
         remote.disconnect(old)   # 旧连接晚于新连接结束：不撤销新连接
-        return remote, new
+        return remote, new, sentinel
 
-    remote, new = run(go())
+    remote, new, sentinel = run(go())
+    assert sentinel is None
+    assert new.queue.empty()
     assert remote.clients == {"pa": new}
+
+
+def test_report_disconnect_wakes_stream_and_is_idempotent():
+    async def go():
+        remote = Remote()
+        client = remote.connect("pa", "desk")
+        remote.report("pa", {"disconnect": True, "visible": False})
+        sentinel = client.queue.get_nowait()
+        # 重复调用幂等，不抛 404
+        remote.report("pa", {"disconnect": True})
+        remote.report("missing", {"disconnect": True})
+        return remote, sentinel
+
+    remote, sentinel = run(go())
+    assert sentinel is None
+    assert remote.clients == {}
 
 
 # ---------------------------------------------------------------- SSE 通道与命令行
@@ -213,6 +232,20 @@ def test_cli_commands_reach_the_page_over_sse(served, capsys):
     # 页面关掉（连接断开）后不再列出
     page.stop()
     wait_for(lambda: not clients(url))
+
+
+def test_disconnect_report_http_closes_stream_and_is_idempotent(served):
+    url, _ = served
+    page = FakePage(url, "pdisc")
+    page.start()
+    page.ready.wait(10)
+    wait_for(lambda: [c["id"] for c in clients(url)] == ["pdisc"])
+    assert post(url, "ui/clients/pdisc", {"disconnect": True}) == {"ok": True}
+    wait_for(lambda: not clients(url))
+    page.join(timeout=5)
+    assert not page.is_alive()
+    # 重复上报断开仍幂等返回 200
+    assert post(url, "ui/clients/pdisc", {"disconnect": True}) == {"ok": True}
 
 
 def test_cli_timeout_when_page_does_not_answer(served, capsys):

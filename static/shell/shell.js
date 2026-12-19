@@ -108,7 +108,7 @@
   // 壳内事件：'focus'（焦点窗口变了，参数为窗口编号）、'review'（批注 / 已读变了，见 review.js）、'progress'（阅读进度变了）、
   // 'doc-select'（窗内切换文档）、'doc'（阅读窗口 { id, kind: render | scroll | view | filter }，目录、PDF 等配套应用据此跟随）、
   // 'reload'（{ pid, doc }：该文档要重新载入，如重新解析之后、点了更新提示条）、'evidence'（{ pid }：证据数据变了）、
-  // 'wm'（布局变了）、'mode'（形态变了）、'ready'（壳启动完毕，遥控据此连接）。
+  // 'wm'（布局变了）、'mode'（形态变了）、'dpr'（屏幕像素比变了）、'ready'（壳启动完毕，遥控据此连接）。
   const listeners = new Map();
   function on(name, fn) {
     if (!listeners.has(name)) listeners.set(name, new Set());
@@ -1281,6 +1281,44 @@
     commit(W.state, { animate: false });
     emit('mode', W.mode);
   }
+  let lastDpr = window.devicePixelRatio || 1;
+  let dprQuery = null;
+  function watchDpr() {
+    if (typeof window.matchMedia !== 'function') return;
+    if (dprQuery) dprQuery.removeEventListener('change', onDprChange);
+    const dpr = window.devicePixelRatio || 1;
+    dprQuery = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    dprQuery.addEventListener('change', onDprChange, { once: true });
+  }
+  function checkDpr() {
+    const dpr = window.devicePixelRatio || 1;
+    if (dpr === lastDpr) return;
+    lastDpr = dpr;
+    watchDpr();
+    emit('dpr', dpr);
+  }
+  function onDprChange() {
+    const dpr = window.devicePixelRatio || 1;
+    watchDpr();
+    scheduleViewportSync();
+    if (dpr !== lastDpr) {
+      lastDpr = dpr;
+      emit('dpr', dpr);
+    }
+  }
+  function syncViewport() {
+    checkDpr();
+    if (modeNow() !== W.mode) { onModeChange(); return; }
+    if (W.view && W.state) W.view.render(W.state, { animate: false });
+  }
+  let viewportFrame = 0;
+  function scheduleViewportSync() {
+    if (viewportFrame) return;
+    viewportFrame = requestAnimationFrame(() => {
+      viewportFrame = 0;
+      syncViewport();
+    });
+  }
 
   // ---------------------------------------------------------------- 启动
   async function start() {
@@ -1310,7 +1348,8 @@
     for (const [id, rec] of Object.entries(W.state.windows)) {
       if (!APPS.has(rec.app)) W.state = C.closeWindow(W.state, id);
     }
-    W.view = window.WmView.mount($('#desk'), {
+    const desk = $('#desk');
+    W.view = window.WmView.mount(desk, {
       frameOf,
       onFocus: (id) => { if (id !== focused() && !(W.sheet && W.sheet.id === id)) commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.focusWindow(ws, id)), { animate: false }); },
       onRatio: (path, ratio) => commit(C.updateWorkspace(W.state, W.state.active, (ws) => C.setRatio(ws, path, ratio)), { animate: false }),
@@ -1330,7 +1369,23 @@
     bindLauncher();
     bindMenu();
     document.addEventListener('keydown', onKey, true);
-    window.addEventListener('resize', () => W.view.render(W.state, { animate: false }));
+    window.addEventListener('resize', syncViewport);
+    let deskW = desk.clientWidth;
+    let deskH = desk.clientHeight;
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (desk.clientWidth === deskW && desk.clientHeight === deskH) return;
+        deskW = desk.clientWidth;
+        deskH = desk.clientHeight;
+        scheduleViewportSync();
+      }).observe(desk);
+    }
+    window.visualViewport?.addEventListener('resize', scheduleViewportSync);
+    document.addEventListener('fullscreenchange', scheduleViewportSync);
+    document.addEventListener('webkitfullscreenchange', scheduleViewportSync);
+    window.addEventListener('pageshow', scheduleViewportSync);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleViewportSync(); });
+    watchDpr();
     matchMedia(TABLET_Q).addEventListener('change', onModeChange);
     matchMedia(PHONE_Q).addEventListener('change', onModeChange);
     window.addEventListener('pagehide', persist);

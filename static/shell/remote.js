@@ -137,30 +137,73 @@
     env.api('ui/ack', { method: 'POST', body: reply }).catch(() => {});  // 服务端不在了就算了
   }
 
-  // ---------------------------------------------------------------- 连接与活跃报告
+  // ---------------------------------------------------------------- 连接、多标签租约调度与活跃报告
+  const MAX_SSE = 2;
+  const PEER_TTL_MS = 45000;
+  const HEARTBEAT_MS = 15000;
+  const DISCOVERY_MS = 40;
+  let source = null;
+  let started = false;
+  let suspended = false;
+  let readyToOpen = false;
+  let initTimer = 0;
+  let lastActive = Date.now();
+  let lastBroadcast = 0;
+  const peers = new Map();  // 同源其他标签页 → { activeAt, visible, seenAt }
+  let channel = null;
   let timer = 0;
   let active = false;
+
+  function broadcast(type) {
+    if (!channel) return;
+    try {
+      channel.postMessage({ type, id: ID, activeAt: lastActive, visible: !document.hidden });
+    } catch { /* 通道已关闭时忽略 */ }
+  }
+
+  function prunePeers(now = Date.now()) {
+    for (const [id, info] of peers) {
+      if (now - info.seenAt > PEER_TTL_MS) peers.delete(id);
+    }
+  }
+
+  // 同源最多保持 MAX_SSE 条 SSE：可见标签页优先，其次按最近活跃降序，再按编号字典序降序确定性打破平局。
+  function shouldConnect() {
+    const now = Date.now();
+    prunePeers(now);
+    const list = [{ id: ID, activeAt: lastActive, visible: !document.hidden }];
+    for (const [id, info] of peers) list.push({ id, activeAt: info.activeAt, visible: !!info.visible });
+    list.sort((a, b) => ((b.visible ? 1 : 0) - (a.visible ? 1 : 0)) || (b.activeAt - a.activeAt) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0));
+    return list.findIndex((x) => x.id === ID) < MAX_SSE;
+  }
+
   function report(isActive) {
+    if (!source) return;
     active = active || isActive;
     if (!timer) timer = setTimeout(send, 1000);
   }
   function send() {
-    const body = { active, mode: T.mode, workspace: T.state.active, paper: env.paper(), visible: !document.hidden };
     timer = 0;
+    if (!source) { active = false; return; }
+    const body = { active, mode: T.mode, workspace: T.state.active, paper: env.paper(), visible: !document.hidden };
     active = false;
     env.api(`ui/clients/${ID}`, { method: 'POST', body }).catch(() => {});  // 还没连上时下次再报
   }
 
-  function connect() {
-    const source = new EventSource(`api/ui/events?client=${ID}&mode=${T.mode}`);
-    source.onopen = () => {
+  function openSource() {
+    if (source) return false;
+    const s = new EventSource(`api/ui/events?client=${ID}&mode=${T.mode}`);
+    source = s;
+    s.onopen = () => {
+      if (source !== s) return;
       report(false);
       env.emit('sse-open');
       // 断线期间可能切换过插件或完成了后台版本检查。
       env.api('plugins').then((data) => env.emit('plugins', data.enabled)).catch(() => {});
       if (env.checkUpdate) env.checkUpdate();
     };
-    source.onmessage = (ev) => {
+    s.onmessage = (ev) => {
+      if (source !== s) return;
       const cmd = JSON.parse(ev.data);
       if (cmd.event === 'plugins') env.emit('plugins', cmd.enabled);
       else if (cmd.event === 'update') env.emit('update', cmd.status);
@@ -176,10 +219,129 @@
         env.emit('briefs', cmd);
       } else execute(cmd);
     };
-    for (const name of ['keydown', 'pointerdown', 'wheel']) document.addEventListener(name, () => report(true), { capture: true, passive: true });
-    document.addEventListener('visibilitychange', () => report(!document.hidden));
+    return true;
+  }
+
+  function closeSource(notifyServer = false, keepalive = false) {
+    if (timer) { clearTimeout(timer); timer = 0; active = false; }
+    if (!source) return false;
+    const s = source;
+    source = null;
+    s.close();
+    if (notifyServer) {
+      fetch(`api/ui/clients/${ID}`, {
+        method: 'POST',
+        headers: { 'X-Paper-Review': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disconnect: true, visible: !document.hidden }),
+        keepalive,
+      }).catch(() => {});
+    }
+    return true;
+  }
+
+  function syncLease() {
+    if (suspended) {
+      closeSource(true, false);
+      return;
+    }
+    if (shouldConnect()) {
+      if (readyToOpen) openSource();
+    } else {
+      closeSource(true, false);
+    }
+  }
+
+  function markActive(forceBroadcast = false) {
+    if (suspended) return;
+    const now = Date.now();
+    lastActive = now;
+    readyToOpen = true;
+    if (initTimer) { clearTimeout(initTimer); initTimer = 0; }
+    const wasDisconnected = !source;
+    if (forceBroadcast || wasDisconnected || now - lastBroadcast >= 1000) {
+      lastBroadcast = now;
+      broadcast('state');
+    }
+    syncLease();
+    if (wasDisconnected && source) {
+      if (env.poll) env.poll();
+      report(true);
+    } else {
+      report(true);
+    }
+  }
+
+  function connect() {
+    if (started) return;
+    started = true;
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        channel = new BroadcastChannel('marglot-remote');
+        channel.onmessage = (ev) => {
+          const msg = ev.data;
+          if (!msg || !msg.id || msg.id === ID) return;
+          const now = Date.now();
+          if (msg.type === 'bye') {
+            peers.delete(msg.id);
+            syncLease();
+            return;
+          }
+          if (msg.type === 'hello' || msg.type === 'state' || msg.type === 'beat') {
+            peers.set(msg.id, { activeAt: Number(msg.activeAt) || 0, visible: !!msg.visible, seenAt: now });
+            if (msg.type === 'hello' && !suspended) broadcast('state');
+            syncLease();
+          }
+        };
+      } catch { channel = null; }
+    }
+    for (const name of ['keydown', 'pointerdown', 'wheel']) {
+      document.addEventListener(name, () => markActive(false), { capture: true, passive: true });
+    }
+    window.addEventListener('focus', () => markActive(true));
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        markActive(true);
+      } else {
+        lastBroadcast = Date.now();
+        broadcast('state');
+        syncLease();
+        report(false);
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      suspended = true;
+      if (initTimer) { clearTimeout(initTimer); initTimer = 0; }
+      broadcast('bye');
+      closeSource(true, true);
+    });
+    window.addEventListener('pageshow', (ev) => {
+      if (!ev.persisted) return;
+      suspended = false;
+      readyToOpen = true;
+      lastActive = Date.now();
+      broadcast('hello');
+      syncLease();
+      if (env.poll) env.poll();
+    });
     env.on('wm', () => report(false));
     env.on('mode', () => report(false));
+    setInterval(() => {
+      if (suspended) return;
+      broadcast('beat');
+      syncLease();
+    }, HEARTBEAT_MS);
+
+    broadcast('hello');
+    if (channel) {
+      initTimer = setTimeout(() => {
+        initTimer = 0;
+        readyToOpen = true;
+        syncLease();
+      }, DISCOVERY_MS);
+    } else {
+      readyToOpen = true;
+      syncLease();
+    }
   }
 
   env.on('ready', connect);

@@ -55,6 +55,9 @@ class Remote:
         self.pending: dict[str, asyncio.Future] = {}
 
     def connect(self, cid: str, mode: str) -> Client:
+        old = self.clients.get(cid)
+        if old is not None:
+            old.queue.put_nowait(None)  # 立刻唤醒并结束被顶替的旧 SSE 协程，释放连接槽位
         now = time.time()
         client = self.clients[cid] = Client(cid, mode, now, now)  # 同一页面重连时顶替旧连接
         return client
@@ -64,6 +67,12 @@ class Remote:
             del self.clients[client.id]
 
     def report(self, cid: str, info: dict) -> None:
+        if info.get("disconnect"):
+            client = self.clients.get(cid)
+            if client is not None:
+                client.queue.put_nowait(None)
+                self.disconnect(client)
+            return
         client = self.clients.get(cid)
         if client is None:
             raise RemoteError(404, f"页面 {cid} 没有连接")

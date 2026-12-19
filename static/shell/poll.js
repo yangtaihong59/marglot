@@ -48,6 +48,18 @@
     await Promise.allSettled(jobs);   // 服务暂不可用时下次再试
   }
 
+  const WAKE_MIN_MS = 3000;
+  let lastWake = 0;
+  function wakePoll() {
+    if (document.hidden) return;
+    const now = Date.now();
+    if (now - lastWake < WAKE_MIN_MS) return;
+    lastWake = now;
+    poll();
+  }
+
   document.addEventListener('DOMContentLoaded', () => setInterval(poll, 20000));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wakePoll(); });
+  window.addEventListener('pageshow', (ev) => { if (ev.persisted) wakePoll(); });
   env.poll = poll;   // 测试用：立即查一次
 })();

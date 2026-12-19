@@ -63,13 +63,20 @@
     }
   }
 
-  // 尺寸变化（窗口拖动、切视图）后重画：防抖 200 ms。
+  // 尺寸变化（窗口拖动、切视图、跨屏切换 DPI）后重画：防抖 200 ms。
   const pending = new Set();
   let resizeTimer = 0;
-  const ro = new ResizeObserver((entries) => {
-    for (const e of entries) pending.add(e.target);
+  function scheduleRedraw(els) {
+    for (const el of els) pending.add(el);
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { for (const el of pending) if (el.isConnected) draw(el); pending.clear(); }, 200);
+  }
+  const ro = new ResizeObserver((entries) => {
+    scheduleRedraw(entries.map((e) => e.target));
+  });
+  window.Tiling.env.on('dpr', () => {
+    const els = document.querySelectorAll('.doc-root .fig-pdf.fig-ready');
+    if (els.length) scheduleRedraw(els);
   });
 
   // 每个窗口的滚动容器一个懒加载观察器（上下各一屏内开始画）。

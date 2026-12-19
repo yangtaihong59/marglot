@@ -992,6 +992,12 @@
     }
 
     // ---------------------------------------------------------------- 跟随焦点阅读窗口
+    const offDpr = env.on('dpr', () => {
+      if (V && V.pdf) {
+        fit();
+        V.viewer.refresh();
+      }
+    });
     const offs = reference ? [] : [
       env.on('doc', (e) => {
         const f = followed();
@@ -1046,6 +1052,7 @@
         lookup++;
         revision++;
         if (reader) reader.destroy();
+        offDpr();
         offs.forEach((off) => off());
         clearTimeout(buildTimer);
         document.removeEventListener('keydown', onDocKey);
