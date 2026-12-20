@@ -1,4 +1,4 @@
-// 官方插件清单（27 个）：按“层级（基础 / 扩展）→ 功能分类”组织。
+// 官方插件清单：按“层级（基础 / 扩展）→ 功能分类”组织。
 // 官方与否由 marglot/builtin.py 的 BUILTIN 来源决定；第三方插件不在此列。
 
 /** required：服务必需，关闭则拒绝启动；on：基础插件；optional：扩展插件（默认预设开启，最小预设关闭） */
@@ -127,6 +127,11 @@ export const plugins: PluginInfo[] = [
     hooks: ['路由 /api/papers/{pid}/blocks…', '前端'],
   },
   // 多语言同步
+  {
+    name: 'crossrefs', displayName: '双向引用', tier: 'extension', category: '阅读与导航', default: 'optional', requires: ['source-latex'],
+    summary: '按标签、标题或编号查被引位置，按段落查引用目标。',
+    hooks: ['命令 xref', 'MCP evidence', '路由 /api/papers/{pid}/crossrefs', '搜索', '前端'],
+  },
   {
     name: 'lang-sync', displayName: '多语言同步', tier: 'extension', category: '多语言同步', default: 'optional', requires: ['source-latex'],
     summary: '按语言显示段落状态，记录对齐和同步点。',

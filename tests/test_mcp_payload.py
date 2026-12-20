@@ -29,7 +29,7 @@ def test_initial_cost(preset, groups, cap, demo_cfg, tmp_path, monkeypatch):
     rows = breakdown(box)
     assert set(rows) == {"core", "personal", *box.host.enabled}
     assert tuple(map(sum, zip(*rows.values()))) == (i, size, total)
-    assert sum(map(len, box.groups.values())) == (88 if preset == "default" else 44)
+    assert sum(map(len, box.groups.values())) == (89 if preset == "default" else 44)
     monkeypatch.setattr(mcp.tools, "run", lambda *a, **k: pytest.fail("help 启动了子进程"))
     parser = cli.build_parser(box.cfg.extra["plugins"])
     for spec in box.specs:

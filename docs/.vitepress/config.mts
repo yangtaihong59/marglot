@@ -12,6 +12,7 @@ const sidebar = [
       { text: '简报', link: '/guide/briefs' },
       { text: '按块编辑源码', link: '/guide/block-edit' },
       { text: '论证骨架', link: '/skeleton' },
+      { text: '双向引用', link: '/guide/crossrefs' },
       { text: '命令行与 MCP', link: '/guide/mcp' },
       { text: '配置', link: '/guide/configuration' },
       { text: '安全与访问', link: '/guide/security' },
