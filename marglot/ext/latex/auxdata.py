@@ -152,7 +152,7 @@ def clean_number(text: str) -> str:
 
 
 def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: int = 0,
-              origin: tuple[str, str | None] | None = None) -> AuxData:
+              origin: tuple[str, str | None] | None = None, *, follow_inputs: bool = True) -> AuxData:
     """读取 .aux（及其 \\@input 的子 aux）；prefix 用于 xr 的 \\externaldocument[前缀]。
     origin=(外部文档名, 跳转地址或 None)：xr 外部文档的标签记下出处，供页面显示与跨文档跳转；
     外部文档的引文编号与目录不读（各文档有自己的参考文献表，与 xr 的 nocite 一致）。"""
@@ -221,7 +221,7 @@ def parse_aux(path: Path, data: AuxData | None = None, prefix: str = "", depth: 
                     number = clean_number(ngroups[0]) if ngroups else ""
                     title = title[nend:]
                 data.toc.append((level, number, tex_to_plain(title)))
-            elif kind == "@input":
+            elif kind == "@input" and follow_inputs:
                 groups, _ = _groups(text, i, 1)
                 if groups:
                     parse_aux(path.parent / groups[0], data, prefix, depth + 1, origin)

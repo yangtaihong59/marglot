@@ -17,4 +17,4 @@ page_limit = 12
 # 网页“设置 → 插件”和 CLI 的开关优先于该列表，覆盖文件位置见 marglot doctor。
 # 保存源码会写回 .tex，配置了 build 时可触发本机编译。最小预设用 enable = []。
 [plugins]
-enable = ["builds", "skeleton", "lang-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search"]
+enable = ["builds", "skeleton", "lang-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search", "crossrefs"]

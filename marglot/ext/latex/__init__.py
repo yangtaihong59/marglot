@@ -15,6 +15,7 @@ from __future__ import annotations
 from ...plugins import Plugin, PluginContext
 from . import pipeline as latex
 from .auxdata import parse_bib_entries
+from .crossrefs import scan as scan_crossrefs
 from .diff import pack_tokens, unpack_tokens
 from .macros import katex_macros
 
@@ -23,6 +24,7 @@ def _setup_source(ctx: PluginContext) -> None:
     ctx.add_hook("doc.source", latex.source)
     ctx.provide("katex_macros", katex_macros)
     ctx.provide("parse_bib_entries", parse_bib_entries)
+    ctx.provide("scan_crossrefs", scan_crossrefs)
 
 
 def _setup_render(ctx: PluginContext) -> None:

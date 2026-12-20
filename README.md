@@ -176,6 +176,7 @@ pipx install --force .
 插件可添加界面、命令和审阅事件处理。MCP 可调用稿件命令，插件开关仅供查询。`default` 预设提供多个领域工具，可用 `action="help"` 查参数，按 `nextSteps` 从轮次、证据或骨架目录逐项查看详情。
 
 - [任务](docs/tasks.md) · [插件 SDK](docs/plugins/sdk.md) · [插件总览](docs/plugins/index.md) · [开发指南](PLUGINS.md) · [最小插件](examples/marglot-hello/) · [窗口设计规范](skills/marglot-ui-design/SKILL.md)
+- [双向引用](docs/guide/crossrefs.md) · 按图表、章节或公式查被引位置，按段落反查引用目标
 - [命令行与 MCP](docs/guide/mcp.md) · [简报](docs/guide/briefs.md) · [LaTeX 渲染规则](docs/guide/render-rules.md)
 - [从 paper-review 升级](docs/guide/upgrade.md) · [更新日志](CHANGELOG.md)
 

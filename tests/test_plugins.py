@@ -75,7 +75,7 @@ def test_builtin_default_set_and_listing(cfg, tmp_path):
     data = client.get("/api/plugins").json()
     assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "lang-profiles", "katex", "figures", "floats", "lang-sync", "diff-rounds",
                                "builds", "pages", "pdf-view", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
-                               "diff-view", "sync-badges", "reading-progress", "word-count", "toc", "rail", "drafts", "skeleton", "block-edit", "style-memory", "search"]
+                               "diff-view", "sync-badges", "reading-progress", "word-count", "toc", "rail", "drafts", "skeleton", "block-edit", "style-memory", "search", "crossrefs"]
     html = client.get("/").text
     # 插件样式在正文样式之后、壳样式之前，插件清单写进 meta；占位符不残留
     assert html.index("static/content.css") < html.index('href="static/evidence.css"') < html.index("static/shell.css")
@@ -169,7 +169,7 @@ def test_fresh_paper_without_plugins_section(tmp_path, monkeypatch, bilingual):
     if bilingual:
         (repo / "marglot.toml").write_text('repo = "."\n')
     cfg = config.load(repo=repo)
-    expected = ("builds", "skeleton", "lang-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search")
+    expected = ("builds", "skeleton", "lang-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search", "crossrefs")
     assert PRESETS["default"] == expected
     original = tools.run
 

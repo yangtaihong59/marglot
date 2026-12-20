@@ -1,5 +1,7 @@
 # 命令行与 MCP
 
+用 `evidence(action="xref", paper=P, key="fig:arch")` 查一张图的所有被引位置，或用 `para` 查段落引用的对象。详见[双向引用](./crossrefs)。
+
 `system(action="plugins")` → 加 `id` 查单插件及其权限和外部命令。`paper(action="rebuild",paper=P,json=true)` 每文档一行，从 `cache.stats`、`cache.document`、`cache.report` 分别读取统计、文档、含编译和插件字段的回执。
 
 读批注、写批注、追问与接受、提交一轮、导出、回复、重建、标已读，以及遥控已打开的页面（开窗、跳到某一句并高亮、切工作区），既可以在网页上点，也可以由合作者在终端里敲，或由 AI 代理经 MCP 调用。
