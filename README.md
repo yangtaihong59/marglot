@@ -201,3 +201,7 @@ ruff check .
 Marglot 采用 [Mozilla Public License 2.0](LICENSE)。随包分发的 [KaTeX](static/vendor/katex/LICENSE) 和 [CodeMirror 6](static/vendor/codemirror/LICENSE) 使用 MIT 许可证。[PDF.js](static/vendor/pdfjs/LICENSE) 使用 Apache-2.0。
 
 </details>
+
+## 开发与发布
+
+稳定版使用 `main`，日常开发使用 `dev`。提交改动前请阅读[分支与发布流程](CONTRIBUTING.md)。
