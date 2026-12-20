@@ -67,7 +67,7 @@ def sandbox(tmp_path):
     cfg_path = write(tmp_path / "config.toml", f"""
         repo = "{repo}"
         [plugins]
-        enable = ["builds", "zh-en-sync", "evidence", "evidence-ui", "round-events"]
+        enable = ["builds", "lang-sync", "evidence", "evidence-ui", "round-events"]
         [server]
         port = 8790
         """)
@@ -118,7 +118,7 @@ def test_api_docs_documents_and_isolation(sandbox):
     letter = client.get("/api/papers/2030-a/document?doc=cover_letter").json()
     assert letter["document"]["monolingual"] == "en"
     rows = [r for r in letter["rows"] if r["type"] == "block"]
-    assert rows and all("sync" not in r and r["zh"] is None for r in rows)
+    assert rows and all("sync" not in r and not r["cells"].get("zh") for r in rows), [r["cells"] for r in rows]
     assert client.get("/api/papers/2030-a/document?doc=nope").status_code == 404
 
     # 批注按文档分开；论文之间各有各的库。
@@ -212,8 +212,8 @@ def test_v1_store_migrates_to_main_with_backup(tmp_path):
     assert "doc" not in [r[1] for r in old.execute("PRAGMA table_info(annotations)")]
     notes = store.list()
     assert [n["doc"] for n in notes] == ["main"] * 3 and notes[1]["reply"] == "已改"
-    assert store.reads() == {"intro-01": {"zh_sha": "a", "en_sha": "b", "read_at": "2026-01-01T00:00:00+00:00",
-                                          "commit_sha": None}}
+    assert store.reads() == {"intro-01": {"shas": {"zh": "a", "en": "b"},
+                                          "read_at": "2026-01-01T00:00:00+00:00", "commit_sha": None}}
     assert store.reads("supp") == {}
     # 迁移后同段同内容在不同文档不算重复。
     a = store.create(para_id="x", text="同一句", doc="main")
@@ -288,7 +288,7 @@ def test_init_docs_detects_outputs_and_engines(sandbox, capsys, preamble):
     for did in ("cover_letter", "reply-draft"):
         doc = paper.doc(did)
         assert doc.build_dir == "." and doc.pdf("en").is_file()
-        assert "-outdir=." in doc.build["en"] and doc.build["en"][-1] == Path(doc.en).name
+        assert "-outdir=." in doc.build["en"] and doc.build["en"][-1] == Path(doc.files["en"]).name
 
 
 def test_init_docs_respects_custom_command_and_directory(sandbox):

@@ -146,7 +146,7 @@ def test_flatten_matches_frontend_text_and_cite_ranges():
     assert text == "Method-X [22] 调节 $\\kappa$；对偶 [53–55]。"
     assert {k for _, _, k in cites} == {"a", "t", "m", "k"}
     assert ev.find_quote(text, "调节  $\\kappa$") and not ev.find_quote(text, "不存在")
-    rows = [{"type": "block", "id": "p-1", "kind": "para", "zh": {"html": html, "file": "z.tex", "line": 1}}]
+    rows = [{"type": "block", "id": "p-1", "kind": "para", "cells": {"zh": {"html": html, "file": "z.tex", "line": 1}}}]
     items = extract(rows, "zh", None, None)
     assert [i["anchor"]["cite"] for i in items] == [["a"], ["t", "m", "k"]]
 
@@ -163,8 +163,8 @@ def test_cite_commands_one_claim_per_cite_and_dedupe():
     en = f"<p>Method A {g(['a'], [1])} and B {g(['b', 'c'], [2, 3])} do so.</p>"
     text, cmds, cells = ev.cite_commands(zh)
     assert [k for _, _, k in cmds] == [["a"], ["b", "c"], ["a"], ["a"], ["s", "t"]] and cells == []
-    rows = [{"type": "block", "id": "p-1", "kind": "para", "zh": {"html": zh, "file": "z.tex", "line": 3},
-             "en": {"html": en, "file": "e.tex", "line": 3}}]
+    rows = [{"type": "block", "id": "p-1", "kind": "para", "cells": {"zh": {"html": zh, "file": "z.tex", "line": 3},
+             "en": {"html": en, "file": "e.tex", "line": 3}}}]
     items = cite_claims(rows, "main")
     assert len(items) == 5
     assert items[0]["anchor"]["quote"]["zh"] == items[1]["anchor"]["quote"]["zh"] == "甲方法 [1] 与乙方法 [2, 3] 都这样做。"
@@ -184,7 +184,7 @@ def test_cite_claims_in_table_use_cell_or_row():
             'XYZ 的预处理项<span class="citegroup">[<span class="cite" data-cite="b">2</span>]</span></td><td>4.5</td></tr>'
             '<tr><td>F2</td><td>同 F1</td><td><span class="citegroup">[<span class="cite" data-cite="c">3</span>]</span></td></tr>'
             '</tbody></table></figure>')
-    rows = [{"type": "block", "id": "t-1", "kind": "table", "zh": {"html": html, "file": "z.tex", "line": 1}}]
+    rows = [{"type": "block", "id": "t-1", "kind": "table", "cells": {"zh": {"html": html, "file": "z.tex", "line": 1}}}]
     items = cite_claims(rows, "main")
     assert [i["anchor"]["quote"]["zh"] for i in items] == ["残差序列检验[1]；", "XYZ 的预处理项[2]", "F2同 F1[3]"]
     assert "所在行首格：F1" in items[0]["notes"] and "英文稿没有这一段" in items[0]["notes"]
@@ -719,3 +719,16 @@ def test_legacy_data_remains_literal_and_refs_are_signed():
     h = ev.content_hash(claim(evidence=[item]))
     assert ev.content_hash(claim(evidence=[dict(item, rev="b"*64)])) != h
     assert ev.content_hash(claim(evidence=[dict(item, uses=[{"display":"17"}])])) != h
+
+
+def test_claim_quote_accepts_any_paper_language():
+    from marglot.ext.evidence.evidence import EvidenceError, validate_claim
+    from marglot.ext.evidence.evidence import TYPES
+    base = {"id": "c0001", "type": TYPES[0], "anchor": {"para": "intro-01", "quote": {"es": "El mismo párrafo."}}}
+    try:
+        validate_claim(base)
+    except EvidenceError as e:  # 其它必填字段缺失可以报，但不能因 quote 只有 es 而报
+        assert "quote" not in str(e), e
+    base["anchor"]["quote"] = {}
+    with pytest.raises(EvidenceError, match="quote"):
+        validate_claim(base)

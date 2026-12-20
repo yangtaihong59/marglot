@@ -1,0 +1,8 @@
+# zh 稿的编译设置（marglot migrate-langs 生成）：在本目录运行 latexmk，输出到 build/。
+# 稿件根（../..）加入 TEXINPUTS 与 BIBINPUTS，使 shared/、*.bib 等共用文件可被解析。
+use Cwd qw(abs_path);
+$ENV{'TEXINPUTS'} = '.' . $search_path_separator . abs_path('../..') . $search_path_separator . ($ENV{'TEXINPUTS'} // '');
+ensure_path('BIBINPUTS', abs_path('../..'));
+$pdf_mode = 5;
+$out_dir = 'build';
+$xelatex = 'xelatex -synctex=1 %O %S';

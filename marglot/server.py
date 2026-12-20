@@ -44,7 +44,7 @@ from .links import LinkCatalog
 from .config import LOOPBACK, Config, DocConfig, PaperConfig
 from .document import PaperState, manuscript_prefix
 from .plugins import PluginError, PluginHost, available_plugins
-from .store import DOC_RE, Store, StoreError
+from .store import DOC_RE, Store, StoreError, paper_langs
 
 # 前端资源：已安装时随包放在 marglot/static，从源码目录运行时在仓库根目录的 static/。
 _PACKAGE_DIR = Path(__file__).resolve().parent
@@ -125,7 +125,7 @@ class Registry:
             if paper.id not in self.stores:
                 path = paper.state_dir(self.state_root) / "annotations.sqlite"
                 # 存储插件（钩子 store.open）；没有宿主时（直接构造 Registry）用 SQLite。
-                self.stores[paper.id] = self.open_store(paper, path) if self.open_store else Store(path, paper.name)
+                self.stores[paper.id] = self.open_store(paper, path) if self.open_store else Store(path, paper.name, langs=lambda: paper_langs(paper))
             return self.stores[paper.id]
 
     def state_dir(self, pid: str) -> Path:
@@ -748,12 +748,10 @@ async def json_body(request: Request) -> dict:
 
 def summary(stats: dict) -> dict:
     return {
-        "zh_blocks": stats["zh_blocks"],
-        "en_blocks": stats["en_blocks"],
+        "blocks": stats["blocks"],
         "aligned": stats["aligned"],
-        "zh_only": len(stats["zh_only"]),
-        "en_only": len(stats["en_only"]),
-        "unknown_macros": {lang: stats["render"][lang]["unknown_macros"] for lang in ("zh", "en")},
+        "missing": {lang: len(ids) for lang, ids in stats["missing"].items()},
+        "unknown_macros": {lang: stats["render"][lang]["unknown_macros"] for lang in stats["render"]},
         "changed": stats["changed"],
     }
 

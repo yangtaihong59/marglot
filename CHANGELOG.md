@@ -1,5 +1,9 @@
 # 更新记录
 
+## 2026-12-20 · 多语言同步（不兼容更新）
+
+移除旧中英同步插件。请先备份批注库和论文，按[升级指南](docs/guide/migration.md)逐篇预览并迁移。
+
 ## 2026-12-18（Safari 外接屏热插拔与同源多标签 SSE 连接池修复）
 
 - **Safari 外接屏热插拔视口/DPI 自愈与同源多标签 SSE 连接池限流** —— 通过 `BroadcastChannel` 租约将同浏览器并发 SSE 限制为最多 2 条并在 `pagehide`/顶替时即时回收服务端连接以防耗尽 HTTP/1.1 6 连接池；桌面端改用根初始包含块绕开 Safari 全屏热插拔 `100dvh` 滞留，补齐 `#desk` `ResizeObserver`、`visualViewport`、`fullscreenchange` 与跨屏 `devicePixelRatio` 监听联动正文插图与 PDF 高清重绘。

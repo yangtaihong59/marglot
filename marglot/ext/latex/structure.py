@@ -1,6 +1,6 @@
 """按 main.tex 的 \\input 顺序遍历一种语言的稿件，切出编号块、标题与跨块的环境上下文。
 
-编号块边界与 zh_en_sync.py 相同：从编号行下一行到下一编号行（或文件末尾）之前，指纹也按同一规则计算。
+编号块边界与 lang_sync.py 相同：从编号行下一行到下一编号行（或文件末尾）之前，指纹也按同一规则计算。
 渲染用的“内容”另行清理：去掉 \\input、\\maketitle、\\bibliography 等结构命令，把标题拆成独立条目，
 并记录块开始时仍未闭合的环境（表格被拆成表题、表体、表注三块，列表项各自编号时都靠它渲染）。
 """
@@ -196,7 +196,7 @@ class Walker:
         return not any(self.env_aliases.get(n, n) in FLOAT_ENVS | TABULAR_ENVS | set(VERBATIM_ENVS) for n in names)
 
     def expand_shared_inputs(self, text: str, depth: int = 0) -> str:
-        """块内的 \\input{shared/...} 就地展开（与 zh_en_sync.expand_shared 一致，只限 shared/）。"""
+        """块内的 \\input{shared/...} 就地展开（与 lang_sync.expand_shared 一致，只限 shared/）。"""
         if depth > 6:
             return text
 
@@ -213,7 +213,8 @@ class Walker:
 
     def walk(self, main: str = "main.tex") -> LangWalk:
         main_rel = self.resolve(main)
-        if main_rel is None:
+        # 独立语言目录的入口只能来自本语言，根目录仍可提供共享的 input 文件。
+        if main_rel is None or (self.lang_root.startswith("langs/") and not main_rel.startswith(self.lang_root + "/")):
             raise FileNotFoundError(f"找不到 {self.lang_root}/{main}")
         self.process(main_rel, is_main=True)
         # 与 sync 工具一致：未被 \input 的 sections/*.tex 也纳入（附在末尾并告警）。

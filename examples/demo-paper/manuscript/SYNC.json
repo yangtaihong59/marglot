@@ -1,0 +1,37 @@
+{
+  "schema": "paper.lang_sync.v2",
+  "langs": [
+    "zh",
+    "en"
+  ],
+  "tag": null,
+  "utc": null,
+  "base_commit": null,
+  "fingerprint_rule": "sha1-8: uncomment; collapse whitespace; strip; UTF-8",
+  "imported_from": {
+    "schema": "paper.zh_en_sync.v1",
+    "root": "examples/demo-paper/manuscript",
+    "at": "2026-12-20T16:31:42+00:00"
+  },
+  "paragraphs": {
+    "intro-01": {
+      "agreed": {
+        "zh": "b68031a6",
+        "en": "ab617706"
+      },
+      "at": "2026-12-20T16:31:42+00:00",
+      "by": "import-v1",
+      "note": ""
+    },
+    "intro-02": {
+      "agreed": {
+        "zh": "e66b27e9",
+        "en": "a127f7a3"
+      },
+      "at": "2026-12-20T16:31:42+00:00",
+      "by": "import-v1",
+      "note": ""
+    }
+  },
+  "retired_ids": []
+}

@@ -156,7 +156,7 @@ def test_mark_all_and_undo_across_windows(demo, browser):
     cfg, url = demo
     tex = cfg.papers[0].manuscript / "sections/intro.tex"
     tex.write_text(tex.read_text() + "\n%%¶ en-only\nEnglish only.\n")
-    call(url, "reads", {"para_id": "intro-01", "zh_sha": "old"}, "PUT")
+    call(url, "reads", {"para_id": "intro-01", "shas": {"zh": "old"}}, "PUT")
     ctx, page, errors = open_demo(browser, url)
     page.set_viewport_size({"width": 1600, "height": 500})
     set_view(page, "zh")
@@ -262,7 +262,7 @@ def test_read_then_edit_shows_diff_since_read(demo, browser):
     assert not page.is_visible(row + READ_DIFF) and "view-diff" not in page.get_attribute(row, "class")
 
     # 读时版本找不到：改用读之前最近一版，并说明
-    call(url, "reads", {"para_id": "intro-01", "read": True, "zh_sha": "deadbeef", "en_sha": None}, "PUT")
+    call(url, "reads", {"para_id": "intro-01", "read": True, "shas": {"zh": "deadbeef", "en": None}}, "PUT")
     page.reload(wait_until="networkidle")
     page.wait_for_selector(row + " .act-readdiff:not([hidden])")
     page.click(row + " .act-readdiff")

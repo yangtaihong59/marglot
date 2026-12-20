@@ -91,7 +91,7 @@
     const idOf = (el) => el?.closest('[data-id]')?.dataset.id;
     const element = (id) => deck.querySelector(`[data-id="${CSS.escape(id)}"]`);
     const find = (id) => data?.items.find((x) => x.id === id);
-    const claimText = (x) => x?.statement || x?.anchor?.zh || x?.anchor?.en || '';
+    const claimText = (x) => x?.statement || Object.values(x?.anchor?.quote || {}).find(Boolean) || '';
     function statement(item) {
       if (claimText(item) || !item.claim) return claimText(item);
       return claimText(data.items.find((x) => x.claim === item.claim && claimText(x)));

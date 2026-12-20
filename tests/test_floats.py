@@ -10,11 +10,11 @@ FIG = "\\begin{figure}[!t]\\includegraphics{a.pdf}\\caption{A}\\label{fig:%s}\\e
 
 def block(pid: str, content: str, kind: str = "para", env=None, meta=None) -> tuple[dict, Block]:
     item = Block(pid, "s.tex", 1, content, content, env or [], meta or {})
-    return {"type": "block", "key": "b:" + pid, "id": pid, "kind": kind, "part": "main", "zh": {}, "en": {}}, item
+    return {"type": "block", "key": "b:" + pid, "id": pid, "kind": kind, "part": "main", "cells": {"zh": {}, "en": {}}}, item
 
 
 def heading(title: str) -> tuple[dict, None]:
-    return {"type": "heading", "key": "h:section:" + title, "level": "section", "zh": {"text": title, "number": ""}}, None
+    return {"type": "heading", "key": "h:section:" + title, "level": "section", "cells": {"zh": {"text": title, "number": ""}}}, None
 
 
 def run(spec, prefix_rule=True):

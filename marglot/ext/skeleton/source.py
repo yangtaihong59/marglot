@@ -142,7 +142,7 @@ def plain(tex: str) -> str:
 ENDS = "。！？；"
 EN_ENDS = ".!?;"
 # 英文句末：.!?; 后接空白或段末，常见缩写除外（与网页按句定位 static/shell/sentence.js 的规则一致，ui goto --sentence --lang en 同号）
-EN_ABBREV = re.compile(r"\b(?:e\.g|i\.e|et al|Fig|Figs|Eq|Eqs|Sec|Ref|Refs|vs|cf|No)\.$")
+EN_ABBREV = re.compile(r"\b(?:e\.g|i\.e|et al|Fig|Figs|Eq|Eqs|Sec|Ref|Refs|vs|cf|No|Sr|Sra|Dr|Dra|pág|págs|etc|Ud|Uds)\.$")
 CLOSERS = "”’」』）)】》"
 MATH = "equation|align|gather|multline|eqnarray|math|displaymath"
 MATH_ENVS = re.compile(rf"\\begin\{{({MATH})(\*?)\}}")
@@ -197,8 +197,8 @@ def split_sentences(body: str, lang: str = "zh") -> list[str]:
             depth = max(depth - 1, 0)
         cur.append(c)
         i += 1
-        if lang == "en":
-            if c in EN_ENDS and depth == 0 and (i >= n or text[i].isspace()) \
+        if lang != "zh":
+            if c in EN_ENDS and depth == 0 and (i >= n or text[i].isspace() or text[i] in "¿¡") \
                     and not EN_ABBREV.search("".join(cur)[-7:]):
                 flush()
         elif c in ENDS and depth == 0:
@@ -262,7 +262,7 @@ def _lines(main: Path, extra_dirs: Sequence[Path], *, provider: GitProvider | No
 def merges(doc) -> dict[str, list[str]]:
     """从中文主稿的删除注释提取各段并入过的旧编号，按源码出现顺序去重。"""
     merged: dict[str, list[str]] = {}
-    for _, _, line in _lines(doc.root / doc.zh, [doc.root], all_inputs=True):
+    for _, _, line in _lines(doc.root / doc.main(doc.langs()[0]), [doc.root], all_inputs=True):
         if line is None or not (m := DELETED.match(line)):
             continue
         note, _ = braced(line, m.start(2), "（）" if m[2] == "（" else "()")

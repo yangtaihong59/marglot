@@ -43,6 +43,7 @@ from .briefs_cli import add_brief, run_brief
 from .links_cli import add_links, run_links
 from .doctor import add_doctor, run_doctor
 from .init_config import add_init_config, run_init_config
+from .migrate_langs import add_migrate_langs, run_migrate
 from .output import compact, emit, navigated, read_step
 from .notes_cli import add_note, add_round, run_note, run_round
 from .plugins import CliCommand, McpAction, PluginError, PluginHost, available_plugins
@@ -116,7 +117,7 @@ def add_mcp(sub, add_common) -> None:
 # 核心子命令；插件子命令按各自的 order 插在中间。mcp=False 的命令不作为 MCP 工具。
 CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("rebuild", add_rebuild, None, "", 40, group="paper", actions={
-                     "rebuild": McpAction("重建 rebuild*(paper 或 all_papers) 写缓存，可编译并通知",
+                     "rebuild": McpAction("重建 rebuild*(paper|all_papers) 写缓存，可编译并通知",
                                           "指定 paper，默认 main，all 取该论文全部文档。all_papers 重建所有论文。", {"paper": "demo"})}),
                  CliCommand("note", add_note, None, "", 80, group="note", actions={
                      "list": McpAction("批注 list(paper)"),
@@ -144,17 +145,17 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("brief", add_brief, None, "", 89, group="brief", actions={
                      "list": McpAction("简报 list([session,state])"),
                      "get": McpAction("get(id) 读全文与版本号"),
-                     "set": McpAction("set*(id,session,file|data[,if_version]) 新建不带 if_version，覆盖必带",
+                     "set": McpAction("set*(id,session,file|data[,if_version])",
                                       "新建简报不传 if_version；覆盖已有简报须传当前 version 且 session 匹配。file 传文件路径，或用 data 传 JSON 字符串。",
                                       {"id": "demo-brief", "session": "agent-1", "data": '{"title":"进展","state":"running"}'}),
-                     "update": McpAction("update*(id,session,if_version,file|data) 合并字段，null 删除",
+                     "update": McpAction("update*(id,session,if_version,file|data)",
                                          "只合并给出的字段，值为 null 删除对应字段，未给 updated 自动填当前 UTC 时间。",
                                          {"id": "demo-brief", "session": "agent-1", "if_version": 1, "data": '{"state":"waiting"}'}),
-                     "delete": McpAction("delete*(id,session,if_version) 删除本会话简报"),
-                     "add-image": McpAction("add-image*(path) 复制图片到 assets 并返回引用写法"),
-                     "inbox": McpAction("inbox(session) 查本会话待处理批注索引，再按 note.show(paper=_briefs,id) 读全文"),
-                     "link": McpAction("link(paper|brief[,doc,para|note|round]) 生成站内 Markdown 链接",
-                                       "生成可直接粘贴进简报 detail 的 marglot: 站内 Markdown 链接。",
+                     "delete": McpAction("delete*(id,session,if_version) 限本会话"),
+                     "add-image": McpAction("add-image*(path) 图片入 assets 并返回引用"),
+                     "inbox": McpAction("inbox(session) 待处理批注索引，再用 note.show(paper=_briefs,id) 读全文"),
+                     "link": McpAction("link(paper|brief[,doc,para|note|round]) ",
+                                       "生成站内 Markdown 链接，可直接粘贴进简报 detail 的 marglot: 站内 Markdown 链接。",
                                        {"paper": "demo", "para": "intro-01"})}),
                  CliCommand("links", add_links, None, "", 89, group="links", actions={
                      "list": McpAction("list() 目录", "发现当前启用插件的链接目录。"),
@@ -170,6 +171,7 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("init-config", add_init_config, None, "", 91, group="system", actions={
                      "init-config": McpAction("init-config() write* 新建配置，已有拒写")}),
                  CliCommand("plugins", add_plugins, None, "", 92, group="system", actions={"plugins": McpAction("plugins() 插件", fields=("id",))}),
+                 CliCommand("migrate-langs", add_migrate_langs, None, "", 92, group="system", mcp=False),
                  CliCommand("upgrade", add_upgrade, None, "", 93, mcp=False),
                  CliCommand("mcp", add_mcp, None, "", 95, mcp=False))
 
@@ -334,6 +336,8 @@ def _run_command(args, parse_host: PluginHost, *, raw_argv: list[str] | None = N
             paper = briefsmod.briefs_paper(cfg)
         else:
             paper = cfg.paper(args.paper)
+        if args.command == "migrate-langs":
+            return run_migrate(cfg, paper, args)
         if args.command == "serve":
             return serve(cfg, paper, args, raw_argv=raw_argv)
         if args.command == "rebuild":
@@ -596,15 +600,16 @@ def rebuild_one(cfg, paper, did: str, args, host: PluginHost, lines: list[str], 
         lines.append(compact({**result, "base": {"short": base["short"]}, "notified": notified,
                               "compile": compile_summary(compiled),
                               "sync": {"ok": sync["ok"], "warnings": sum(sync["warnings"].values())},
-                              "render": {lang: render_counts(stats["render"][lang]) for lang in ("zh", "en")},
+                              "render": {lang: render_counts(stats["render"][lang]) for lang in stats["render"]},
                               "cache": {"stats": str(stats_path), "document": str(document_path),
                                         "report": str(report_path)}, **receipt}))
         return 0
     steps.extend(step for step in receipt.get("nextSteps", []) if step not in steps)
     label = paper.name if did == "main" else f"{paper.name}/{did}"
-    lines.append(f"{label}：中文 {stats['zh_blocks']} 段，英文 {stats['en_blocks']} 段，对齐 {stats['aligned']}，"
-                 f"仅中文 {len(stats['zh_only'])}，仅英文 {len(stats['en_only'])}")
-    for lang in ("zh", "en"):
+    per_lang = "，".join(f"{lang} {n} 段" for lang, n in stats["blocks"].items())
+    lacking = "，".join(f"{lang} 缺 {len(ids)}" for lang, ids in stats["missing"].items() if ids)
+    lines.append(f"{label}：{per_lang}，对齐 {stats['aligned']}" + (f"，{lacking}" if lacking else ""))
+    for lang in stats["render"]:
         r = stats["render"][lang]
         lines.append(f"  [{lang}] 未识别宏 {r['unknown_macros']} {r['unknown_macro_names'] or ''}；未识别环境 {r['unknown_envs'] or 0}；未解析引用 {len(r['unresolved_refs'])}；"
                      f"未解析引文 {len(r['unresolved_cites'])}；按源码推算的标签 {len(r['refs_from_source'])}；"

@@ -18,7 +18,6 @@ from fastapi.responses import FileResponse
 from ...plugins import Plugin, PluginContext
 from .registry import MEDIA_TYPES, FigureRegistry
 
-LANGS = ("zh", "en")
 KEY = "figures"  # PaperState.ext 里本插件的键
 
 
@@ -31,8 +30,8 @@ def attach(pipe, envs) -> FigureRegistry:
     figures = pipe.ext.get(KEY)
     if figures is None:
         figures = pipe.ext[KEY] = FigureRegistry(pipe.paper.id, pipe.paper.dir, pipe.paper.manuscript, {}, doc_id=pipe.doc.id)
-    figures.graphicspaths = {lang: envs[lang].graphicspath for lang in LANGS}
-    figures.bases = {lang: pipe.doc.lang_dir(lang) for lang in LANGS}
+    figures.graphicspaths = {lang: envs[lang].graphicspath for lang in envs}
+    figures.bases = {lang: pipe.doc.lang_dir(lang) for lang in envs}
     return figures
 
 

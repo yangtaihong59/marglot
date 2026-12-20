@@ -87,7 +87,7 @@ def routes(app, registry, sources):
 def create_document_note(registry, pid, payload):
     """新旧入口共用字段白名单。网页不能伪造作者或 Agent 回复。"""
     registry.doc(pid, str(payload.get("doc") or "main"))
-    fields = ("doc", "para_id", "lang", "category", "quote", "text", "zh_sha", "en_sha",
+    fields = ("doc", "para_id", "lang", "category", "quote", "text", "shas",
               "client_request_id", "tags", "para_ids", "kind", "meta")
     note, created = registry.store(pid).create_idempotent(**{k: payload[k] for k in fields if k in payload})
     return {**note, "deduplicated": not created}

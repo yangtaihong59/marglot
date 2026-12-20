@@ -34,7 +34,7 @@ description: 使用 Marglot（朱批，人与 AI 共同写作 LaTeX 论文的工
 
 ## 硬规则
 
-1. 中文主稿（`zh/`）是源头：先改中文，再让英文跟随；编号行 `%%¶ <id>` 定下后不改、不重用。
+1. 依任务选择来源和目标语言，按 `paper-lang-sync` 逐段核对。保留 `%%¶ <id>`，不用已删除的编号。
 2. 回复或改完批注后，用 `ui open --app notes` 把批注列表打开给用户看（见 `ui.md`）。
 3. **接入新论文或大改稿件后，交给用户看之前必须跑完 `render-tuning.md` 的渲染调校闭环**（rebuild → `render_audit.py audit` → 写 `[render]` → 再 rebuild，直到未识别数为 0 或剩余项逐条写明理由）；交付时向用户报告未识别数（应为 0）与写入的 `[render]` 条目。小改稿后也至少 `rebuild` 看一遍统计，别等用户截图。
 4. 不碰别人的会话：只停自己起的 tmux 会话（`kill-session -t <名>`），绝不 `kill-server`，不动默认 tmux 服务器。

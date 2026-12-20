@@ -159,6 +159,9 @@ body.ws-reordering, body.ws-reordering .ws-dot { cursor: grabbing; user-select: 
 /* 标题栏 30 px：按钮组约 22 px，上下各留 4 px，不贴边（.seg button 的 min-height 24 px 在这里取消） */
 .win-tools .seg { margin-left: auto; padding: 1px; }
 .win-tools .seg button { height: 20px; min-height: 0; min-width: 26px; font-size: var(--t-11); }
+.win-tools .view-pair { display: inline-flex; gap: var(--s-1); margin-left: var(--s-1); }
+.win-tools .view-pair[hidden] { display: none; }
+.win-tools .view-pair select { height: 22px; max-width: 8em; font: var(--t-11) var(--ui); border: .5px solid var(--sep); border-radius: var(--r-md); background: var(--fill-1); color: var(--text); }
 .win-ctl { display: flex; flex: none; }
 .win-ctl .ib { width: 24px; min-width: 24px; height: 24px; padding: 0; }
 .win-ctl .win-split { display: none; }
@@ -797,6 +800,7 @@ body.wm-touch .win-head { gap: var(--s-1); padding-left: var(--s-3); font-size: 
 body.wm-touch .win-ctl .ib { width: 44px; height: 44px; }
 body.wm-touch .win-tools .picker { height: 44px; min-width: 44px; }
 body.wm-touch .win-tools .seg button { height: 44px; min-width: 44px; font-size: var(--t-13); }
+body.wm-touch .win-tools .view-pair select { height: 44px; min-width: 44px; font-size: 16px; }
 body.wm-touch #win-menu :is(button, a, select, .set-row) { min-height: var(--tap); }
 body.wm-touch #toast button { min-width: var(--tap); min-height: var(--tap); }
 body.wm-touch #win-menu .set-row { padding-block: 2px; }
@@ -818,11 +822,11 @@ body.wm-touch .k-del { width: var(--tap); height: var(--tap); display: inline-fl
 body.wm-touch .k-add { min-width: var(--tap); height: var(--tap); display: inline-flex; align-items: center; justify-content: center; font-size: var(--t-17); }
 body.wm-touch .k-reset { min-height: var(--tap); display: inline-flex; align-items: center; padding: 0 var(--s-2); }
 @container win (max-width: 370px) {
-  body.wm-touch .win-tools .seg:not(.settings-tabs) { display: none; }
+  body.wm-touch .win-tools .seg:not(.settings-tabs), body.wm-touch .win-tools .view-pair { display: none; }
 }
 /* 按扣除系统键和标题后的可用空间收纳，保留文档选择。 */
 @container tools (max-width: 152px) {
-  body.wm-desk .win-tools .seg:not(.settings-tabs) { display: none; }
+  body.wm-desk .win-tools .seg:not(.settings-tabs), body.wm-desk .win-tools .view-pair { display: none; }
 }
 @container win (max-width: 260px) {
   body.wm-desk .win-head { gap: 2px; padding-inline: 4px; }

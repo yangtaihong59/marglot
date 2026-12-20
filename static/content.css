@@ -833,6 +833,20 @@ table.tex-table .table-wrap { margin: 0; }
 .view-dual .row.one-sided.miss-en:not(.run-open) .cells > .cell.zh { max-width: var(--measure-zh); }
 .view-dual .row.one-sided.miss-zh:not(.run-open) .cells > .cell.en { max-width: var(--measure-en); }
 
+/* ---- 多语稿件（scoped）：只画当前视图的语言；中英稿件仍走上面的 view-zh / view-en / view-dual ---- */
+.scoped.view-single .cells, .scoped.view-single .heading-cells { grid-template-columns: minmax(0, 1fr); }
+.scoped.view-single .row { max-width: var(--measure-en); }
+.scoped.view-single.sv-zh .row { max-width: var(--measure-zh); }
+.scoped .cell.s-latin { font-family: var(--en-font); line-height: var(--lh-en); hyphens: auto; -webkit-hyphens: auto; }
+.scoped .cell.s-cjk { font-family: var(--zh-font); line-height: var(--lh-zh); text-align: justify; text-justify: inter-character; }
+.scoped .heading-cells > .s-latin { font-family: var(--en-sans); }
+.scoped .cell.alt, .scoped .heading-cells > .alt { display: none; }
+.scoped.view-single .row.one-sided:not(.run-open) { display: none; }
+/* 并排时缺的那栏本来就只占一列、段落已经显示，再放“点击展开”的折叠条会重复；缺段由段头徽标说明 */
+.scoped.view-dual .fold-bar { display: none; }
+.scoped.view-single .row.one-sided.run-open .cell.alt, .scoped.view-single .row.one-sided.run-open .heading-cells > .alt { display: block; color: var(--text-2); }
+.scoped.view-single .row.one-sided.run-open .cell.missing, .scoped.view-single .row.one-sided.run-open .heading-cells > .missing { display: none; }
+
 /* ============================================================ 批注 */
 .orphan-notes { max-width: var(--measure-zh); margin: var(--s-6) auto 0; padding-top: var(--s-4); border-top: .5px solid var(--sep); }
 .orphan-notes header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); }
@@ -1476,3 +1490,8 @@ dialog p { margin: 0 0 var(--s-2); }
 .review-card .review-entry { white-space: pre-wrap; }
 .review-card > .review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1); }
 .review-card .review-closed { color: var(--muted); font-size: var(--t-12); }
+
+/* lang-sync：段头“对齐这一段 / 以 X 为准”在触屏上按 44 px 点按区 */
+@media (hover: none) {
+  .row-actions .btn.act-align, .row-actions .btn.act-prefer { min-height: 44px; }
+}

@@ -28,7 +28,7 @@ CATEGORIES = (
     "稿件解析与渲染",
     "阅读与导航",
     "批注与协作轮次",
-    "中英同步",
+    "多语言同步",
     "写作质量",
     "编译与导出",
     "存储与访问",
@@ -47,13 +47,13 @@ CORE_EVENTS = frozenset({"round.submitted", "activity.changed"})
 #   doc.source(pipe, provider|None, lang) -> env           文档源：一种语言的遍历结果（provider 为 None 时给空环境）
 #   doc.render(pipe, env, lang, assets, base=False) -> Rendered   渲染一种语言
 #   doc.assets(pipe, envs) -> assets|None                   渲染前准备图片等资源（没有提供者时渲染器拿到 None）
-#   doc.sync(pipe) -> {check, per_id, global, header}       逐段同步状态（没有提供者时各行不带 sync）
+#   doc.sync(pipe) -> {check, per_id, global, header}|None  逐段同步状态（多个提供者按插件顺序取第一个非 None；各自只认自己版本的 SYNC.json；没有提供者时各行不带 sync）
 #   doc.base(pipe) -> {name, commit, note, error, rendered} 对比基准（没有提供者时不标改动）
 #   doc.rows(pipe, rows, item_of) -> (rows, warnings)       行变换，按插件依赖顺序串联（如浮动体重排）
 #   doc.finish(pipe, envs, payload) -> None                 收尾：给 /document 响应补字段（如公式宏表）
 #   doc.signature(paper, repo, state_dir, ext) -> [str]     页面版本指纹的附加部分（如图片源文件、默认基准）
 #   doc.rebuilt(state, built, args) -> {fields, lines}      rebuild 的附加输出（缓存回执字段与文字行）
-#   round.sync_tag(paper) -> str|None                       提交一轮时记下的同步点
+#   round.sync_tag(paper) -> str|None                       提交一轮时记下的同步点（多个提供者取第一个非 None）
 #   store.open(paper, path) -> AnnotationStore              批注库后端（必须恰有一个提供者；协议见 store.AnnotationStore）
 #   http.guard(request) -> Response|None                    访问守卫，按插件依赖顺序串联，任何一个返回响应即拒绝；
 #                                                          第一个守卫必须来自 essential 插件（见 Plugin.essential）
@@ -63,9 +63,10 @@ CORE_HOOKS = {"mcp.instructions": "many",  # (cfg, paper 或 None) -> str，仅�
               "doc.reference_keys": "many",  # (paper) -> 已登记本地文献键，原件仍须通过 doc.reference_pdf 解析
               "doc.reference_pdf": "many",  # (paper, bib_key) -> 已登记原件的论文内相对路径迭代器
               "doc.status": "many", "doc.compile": "one", "document.payload": "many",
-              "doc.source": "one", "doc.render": "one", "doc.assets": "one", "doc.sync": "one", "doc.base": "one",
-              "doc.rows": "many", "doc.finish": "many", "doc.signature": "many", "doc.rebuilt": "many",
-              "round.sync_tag": "one", "store.open": "one", "store.lookup": "one", "http.guard": "many"}
+              "doc.source": "one", "doc.render": "one", "doc.assets": "one", "doc.sync": "many", "doc.base": "one",
+              "doc.rows": "many", "doc.finish": "many", "lang.profile": "many",  # () -> {语言: 档案}，见 marglot/langs.py
+              "doc.signature": "many", "doc.rebuilt": "many",
+              "round.sync_tag": "many", "store.open": "one", "store.lookup": "one", "http.guard": "many"}
 
 
 class PluginError(ValueError):
@@ -456,6 +457,14 @@ class PluginHost:
         """单一提供者的钩子；没有插件提供时为 None（对应功能整体关闭）。"""
         found = self._hooks.get(hook)
         return found[0][1] if found else None
+
+    def first(self, hook: str, *args):
+        """“多个提供者、第一个非 None 生效”的钩子：按插件顺序调用，返回第一个非 None 的结果。"""
+        for fn in self.hooks(hook):
+            result = fn(*args)
+            if result is not None:
+                return result
+        return None
 
     def scripts(self, early: bool = False) -> list[str]:
         return [s for p in self.order for s in getattr(self._contribs[p.name], "early_scripts" if early else "scripts")]

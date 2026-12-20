@@ -50,7 +50,7 @@ packages = [
   "marglot.ext.skeleton",
     "marglot.ext.style_memory",
     "marglot.ext.video",
-    "marglot.ext.zh_en_sync",
+    "marglot.ext.lang_sync",
     "marglot.static",
     "marglot.static.shell",
     "marglot.static.shell.apps",

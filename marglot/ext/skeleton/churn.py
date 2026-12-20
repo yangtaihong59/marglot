@@ -20,7 +20,7 @@ def churn(doc, repo: Path, rounds: list[dict]) -> dict[str, int]:
         return {}
     try:
         provider = GitProvider(repo, commit, doc.root.relative_to(repo).as_posix())
-        old = parse(Path(doc.zh), [Path(".")], provider=provider)
+        old = parse(Path(doc.main(doc.langs()[0])), [Path(".")], provider=provider)
     except (OSError, SubprocessError, UnicodeError):
         return {}
 

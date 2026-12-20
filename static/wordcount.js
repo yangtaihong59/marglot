@@ -22,7 +22,11 @@
   const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", ndash: '–', mdash: '—' };
   const TAG_RE = /<(\/)?([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/)?>/g;
   const CLASS_RE = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
-  const WORD_RE = /\p{Script=Han}|[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF]+(?:[.'’\-][A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF]+)*/gu;
+  // 数字内的逗号（小数逗号 3,14、千分位 1,234）只在 zh/en 之外的语言按一个词计；zh/en 保持原口径。
+  const NUM_COMMA = '[0-9]+(?:,[0-9]+)+(?:\\.[0-9]+)?';
+  const WORD_BODY = "[A-Za-z0-9\\u00C0-\\u024F\\u1E00-\\u1EFF]+(?:[.'’\\-][A-Za-z0-9\\u00C0-\\u024F\\u1E00-\\u1EFF]+)*";
+  const WORD_RE = new RegExp('\\p{Script=Han}|' + WORD_BODY, 'gu');
+  const WORD_RE_COMMA = new RegExp('\\p{Script=Han}|' + NUM_COMMA + '|' + WORD_BODY, 'gu');
   const HAN_RE = /\p{Script=Han}/u;
 
   function decodeEntities(s) {
@@ -75,10 +79,10 @@
   }
 
   // 统计一段纯文本的词/字数与字符数。
-  function countText(text) {
+  function countText(text, lang) {
     const norm = String(text || '').replace(/\s+/g, ' ').trim();
     if (!norm) return { words: 0, chars: 0, hasCjk: false };
-    const matches = norm.match(WORD_RE);
+    const matches = norm.match(lang && lang !== 'zh' && lang !== 'en' ? WORD_RE_COMMA : WORD_RE);
     return {
       words: matches ? matches.length : 0,
       chars: Array.from(norm).length,
@@ -86,26 +90,33 @@
     };
   }
 
-  // 统计文档行数组（与 /document 的 rows 结构一致）。
-  function countRows(rows, view = 'dual') {
-    const v = view === 'zh' || view === 'en' ? view : 'dual';
-    const langs = v === 'dual' ? ['zh', 'en'] : [v];
-    const res = {
-      view: v,
-      zh: langs.includes('zh') ? { words: 0, chars: 0 } : null,
-      en: langs.includes('en') ? { words: 0, chars: 0 } : null,
-    };
+  // 视图 -> 语言列表。view 可为 zh/en/es 等语言码、'dual'/'both'、'a|b'、{mode,langs}。
+  function viewLangs(view, docLangs) {
+    const dl = Array.isArray(docLangs) && docLangs.length ? docLangs : ['zh', 'en'];
+    if (view && typeof view === 'object' && Array.isArray(view.langs)) return view.langs.slice();
+    const v = String(view || 'dual');
+    if (v === 'dual' || v === 'both') return dl.slice(0, 2);
+    if (v.includes('|')) return v.split('|').filter(Boolean);
+    return [v];
+  }
+
+  // 统计文档行数组（与 /document 的 rows 结构一致）；语言取自 row.cells。
+  function countRows(rows, view = 'dual', docLangs = null) {
+    const langs = viewLangs(view, docLangs);
+    const by = {};
+    for (const l of langs) by[l] = { words: 0, chars: 0 };
     for (const row of rows || []) {
       if (!row || row.deleted) continue;
       if (row.type !== 'block' && row.type !== 'heading') continue;
       for (const lang of langs) {
-        const cell = row[lang];
+        const cell = row.cells && row.cells[lang];
         if (!cell || typeof cell.html !== 'string') continue;
-        const c = countText(extractText(cell.html));
-        res[lang].words += c.words;
-        res[lang].chars += c.chars;
+        const c = countText(extractText(cell.html), lang);
+        by[lang].words += c.words;
+        by[lang].chars += c.chars;
       }
     }
+    const res = { view: langs.length === 1 ? langs[0] : 'dual', langs, by, zh: by.zh || null, en: by.en || null };
     return res;
   }
 
@@ -118,39 +129,42 @@
     return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
   }
 
-  function formatDoc(counts) {
+  const unitOf = (lang, names) => (names && names[lang]) || (lang === 'zh' ? '字' : '词');
+  const nameOf = (lang, names) => (names && names[lang]) || ({ zh: '中文', en: '英文', es: '西班牙文' }[lang] || lang);
+  const shortOf = (lang, names) => (names && names[lang]) || ({ zh: '中', en: '英', es: '西' }[lang] || lang);
+
+  // counts: countRows 的结果；opts.units / opts.names / opts.shorts 为按语言的单位、全名、简称（来自 profile）。
+  function formatDoc(counts, opts = {}) {
     if (!counts) return { full: '', mid: '', short: '', title: '' };
-    if (counts.view === 'en' && counts.en) {
-      const { words: w, chars: ch } = counts.en;
+    const langs = counts.langs || ['zh', 'en'].filter((l) => counts[l]);
+    const by = counts.by || { zh: counts.zh, en: counts.en };
+    const g = (l) => by[l] || { words: 0, chars: 0 };
+    if (langs.length === 1) {
+      const l = langs[0];
+      const { words: w, chars: ch } = g(l);
+      const u = unitOf(l, opts.units);
       return {
-        full: `${fmtNum(w)} 词 / ${fmtNum(ch)} 字符`,
-        mid: `${fmtCompact(w)} 词 / ${fmtCompact(ch)} 字符`,
-        short: `${fmtCompact(w)} 词`,
-        title: `正文统计（英文）：${fmtNum(w)} 词 / ${fmtNum(ch)} 字符（不含公式与界面元素）`,
+        full: `${fmtNum(w)} ${u} / ${fmtNum(ch)} 字符`,
+        mid: `${fmtCompact(w)} ${u} / ${fmtCompact(ch)} 字符`,
+        short: `${fmtCompact(w)} ${u}`,
+        title: `正文统计（${nameOf(l, opts.names)}）：${fmtNum(w)} ${u} / ${fmtNum(ch)} 字符（不含公式与界面元素）`,
       };
     }
-    if (counts.view === 'zh' && counts.zh) {
-      const { words: w, chars: ch } = counts.zh;
-      return {
-        full: `${fmtNum(w)} 字 / ${fmtNum(ch)} 字符`,
-        mid: `${fmtCompact(w)} 字 / ${fmtCompact(ch)} 字符`,
-        short: `${fmtCompact(w)} 字`,
-        title: `正文统计（中文）：${fmtNum(w)} 字 / ${fmtNum(ch)} 字符（不含公式与界面元素）`,
-      };
-    }
-    const zh = counts.zh || { words: 0, chars: 0 };
-    const en = counts.en || { words: 0, chars: 0 };
+    const part = (f) => langs.map((l) => f(l, g(l), unitOf(l, opts.units))).join(' · ');
+    const first = g(langs[0]);
+    const firstU = unitOf(langs[0], opts.units);
+    const second = g(langs[1]);
     return {
-      full: `中 ${fmtNum(zh.words)} 字 / ${fmtNum(zh.chars)} 字符 · 英 ${fmtNum(en.words)} 词 / ${fmtNum(en.chars)} 字符`,
-      mid: `中 ${fmtCompact(zh.words)} 字 · 英 ${fmtCompact(en.words)} 词`,
-      short: zh.words > 0 ? `${fmtCompact(zh.words)} 字` : `${fmtCompact(en.words)} 词`,
-      title: `正文统计：中 ${fmtNum(zh.words)} 字 / ${fmtNum(zh.chars)} 字符；英 ${fmtNum(en.words)} 词 / ${fmtNum(en.chars)} 字符（不含公式与界面元素）`,
+      full: part((l, c, u) => `${shortOf(l, opts.shorts)} ${fmtNum(c.words)} ${u} / ${fmtNum(c.chars)} 字符`),
+      mid: part((l, c, u) => `${shortOf(l, opts.shorts)} ${fmtCompact(c.words)} ${u}`),
+      short: first.words > 0 ? `${fmtCompact(first.words)} ${firstU}` : `${fmtCompact(second.words)} ${unitOf(langs[1], opts.units)}`,
+      title: `正文统计：${langs.map((l) => { const c = g(l); return `${shortOf(l, opts.shorts)} ${fmtNum(c.words)} ${unitOf(l, opts.units)} / ${fmtNum(c.chars)} 字符`; }).join('；')}（不含公式与界面元素）`,
     };
   }
 
   function formatSel(sel) {
     if (!sel || (!sel.words && !sel.chars)) return null;
-    const unit = sel.lang === 'en' ? '词' : sel.lang === 'zh' ? '字' : (sel.hasCjk ? '字' : '词');
+    const unit = sel.lang ? unitOf(sel.lang, null) : (sel.hasCjk ? '字' : '词');
     return {
       full: `选中 ${fmtNum(sel.words)} ${unit} / ${fmtNum(sel.chars)} 字符`,
       short: `选中 ${fmtCompact(sel.words)} ${unit}`,
@@ -162,6 +176,7 @@
     extractText,
     countText,
     countRows,
+    viewLangs,
     fmtNum,
     fmtCompact,
     formatDoc,

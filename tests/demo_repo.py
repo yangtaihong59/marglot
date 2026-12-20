@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GIT = ["git", "-c", "user.name=Review Test", "-c", "user.email=review@example.invalid", "-c", "commit.gpgsign=false"]
 
-_spec = importlib.util.spec_from_file_location("zh_en_sync_demo", ROOT / "marglot" / "ext" / "zh_en_sync" / "zh_en_sync.py")
+_spec = importlib.util.spec_from_file_location("lang_sync_demo", ROOT / "marglot" / "ext" / "lang_sync" / "lang_sync.py")
 _sync = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = _sync
 _spec.loader.exec_module(_sync)
@@ -162,7 +162,7 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.check_output([*GIT, "-C", str(repo), *args], text=True).strip()
 
 
-PLUGINS_ALL_ON = '["zh-en-sync", "sync-badges", "builds", "skeleton", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search"]'
+PLUGINS_ALL_ON = '["lang-sync", "sync-badges", "builds", "skeleton", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search"]'
 
 
 def build_demo(tmp: Path) -> Path:
@@ -183,7 +183,7 @@ def build_demo(tmp: Path) -> Path:
         (root / "build" / "main.aux").write_text(DEMO_AUX, encoding="utf-8")
         (root / "build" / "main.bbl").write_text(DEMO_BBL, encoding="utf-8")
     (repo / ".gitignore").write_text("build/\n")
-    (manuscript / "SYNC.json").write_text('{"schema": "paper.zh_en_sync.v1", "tag": "zh-en-sync/3", "utc": "2026-11-01T00:00:00Z", "paragraphs": {}, "retired_ids": []}\n')
+    (manuscript / "SYNC.json").write_text('{"schema": "paper.lang_sync.v2", "tag": "zh-en-sync/3", "utc": "2026-11-01T00:00:00Z", "paragraphs": {}, "retired_ids": []}\n')
     (manuscript / "SYNC.md").write_text("## zh-en-sync/1\n\n## zh-en-sync/2\n\n## zh-en-sync/3\n")
     write_manuscript(manuscript, 1)
     git(repo, "add", "-A")

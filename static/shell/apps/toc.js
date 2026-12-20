@@ -6,8 +6,7 @@
 // 头部“中 / 英”可临时切换，阅读窗口换视图后恢复跟随；双栏时能配对的另一语言标题作为小号副标题。
 'use strict';
 (function () {
-  const OTHER = { zh: 'en', en: 'zh' };
-  const LANG_NAME = { zh: '中文', en: '英文' };
+  const labelOf = (data, l) => R().labelOf(data, l);
   const R = () => window.DocRender;
   const fmtNum = (n) => (/^([IVXLC]+|\d+)$/.test(String(n)) ? `${n}.` : String(n));
   const plain = (text) => String(text || '').replace(/\$([^$]+)\$/g, '$1');
@@ -21,10 +20,10 @@
   }
 
   // 结构差异的提示：只在顶级节上（服务端给出 struct），悬停列出差异。
-  function structNote(e, lang) {
+  function structNote(e, lang, data) {
     const st = e.struct;
     if (!st) return '';
-    const who = LANG_NAME[OTHER[lang]];
+    const who = labelOf(data, st.other || (data.langs || []).find((l) => l !== lang) || lang);
     const lines = [`${who}结构不同`];
     if (st.unpaired) lines.push(`${who}稿没有能对应上的节（标签与段落编号都对不上）`);
     if (st.extra.length) lines.push(`${who}稿缺少：`, ...st.extra.map((t) => `  · ${plain(t)}`));
@@ -33,15 +32,15 @@
   }
 
   // 目录条目：按语言的标题序列，每条带它管到的行（行下标，按阅读窗口当前的行顺序）。
-  function entriesOf(data, lang) {
+  function entriesOf(data, lang, otherLang) {
     const outline = (data.toc_langs || {})[lang] || { entries: [], order: [] };
-    const other = (data.toc_langs || {})[OTHER[lang]] || { entries: [] };
+    const other = (data.toc_langs || {})[otherLang] || { entries: [] };
     const keyIndex = new Map(data.rows.map((r, i) => [r.key, i]));
     const toRows = (start, end) => outline.order.slice(start, end).map((k) => keyIndex.get(k)).filter((i) => i !== undefined);
     const out = [];
     const firstHead = outline.entries.length ? outline.entries[0].start : outline.order.length;
     if (firstHead > 0 && data.rows.length) {
-      out.push({ index: -1, level: 'front', number: '', title: lang === 'en' ? 'Front matter' : '标题与摘要', rows: toRows(0, firstHead) });
+      out.push({ index: -1, level: 'front', number: '', title: R().profOf(data, lang).sentence === 'cjk' || lang === 'zh' ? '标题与摘要' : 'Front matter', rows: toRows(0, firstHead) });
     }
     for (const e of outline.entries) {
       const partner = e.pair === null || e.pair === undefined ? null : other.entries[e.pair];
@@ -80,10 +79,11 @@
       const f = env.focusedDoc();
       const info = f && f.inst && f.inst.info();
       if (info && info.data) {
-        src = { id: f.id, win: f.inst.win, pid: info.pid, doc: info.doc, data: info.data, view: f.inst.win.view };
+        src = { id: f.id, win: f.inst.win, pid: info.pid, doc: info.doc, data: info.data, view: f.inst.win.view, vs: f.inst.win.viewState };
       } else if (env.paper()) {
         const pid = env.paper();
         src = { id: null, win: null, pid, doc: 'main', data: await env.loadDocument(pid, 'main'), view: env.prefs.get('view', 'dual') };
+        src.vs = window.ViewState.normalize(src.view, src.data.langs);
       } else {
         src = null;
       }
@@ -91,9 +91,12 @@
     }
 
     const hasEntries = (l) => !!(((src.data.toc_langs || {})[l] || {}).entries || []).length;
+    const viewOf = () => (src.win && src.win.viewState) || src.vs || window.ViewState.normalize(src.view, src.data.langs) || { mode: 'single', langs: [(src.data.langs || ['zh'])[0]] };
+    const followLang = () => viewOf().langs[0];
     function tocLang() {
-      const want = pick || (src.view === 'en' ? 'en' : 'zh');
-      return hasEntries(want) || !hasEntries(OTHER[want]) ? want : OTHER[want];  // 单语文档：只有一种语言有标题
+      const want = pick || followLang();
+      if (hasEntries(want)) return want;
+      return (src.data.langs || []).find(hasEntries) || want;  // 该语言没有标题：退到有标题的语言
     }
 
     // ---------------------------------------------------------------- 渲染
@@ -102,23 +105,26 @@
       host.setSub(src && src.pid !== env.paper() ? env.paperName(src.pid) : '');
       if (!src) { host.tools.replaceChildren(); nav.innerHTML = '<p class="muted toc-empty">先在这个工作区打开一篇论文。</p>'; shape = ''; return; }
       lang = tocLang();
-      const dual = src.view === 'dual';
-      const next = `${src.id}|${src.pid}|${src.doc}|${lang}|${dual}`;
+      const vs = viewOf();
+      const dual = vs.mode === 'pair';
+      const partnerLang = dual ? vs.langs.find((l) => l !== lang) || null : null;
+      const next = `${src.id}|${src.pid}|${src.doc}|${lang}|${dual}|${partnerLang}`;
       if (next === shape && src.data === shownData) { counts(); return; }
       shape = next;
       shownData = src.data;
-      entries = entriesOf(src.data, lang);
+      entries = entriesOf(src.data, lang, partnerLang);
       const rows = src.data.rows;
       nav.classList.toggle('has-chapters', entries.some((e) => e.level === 'chapter'));  // 书籍类：节以下各缩进一级
       nav.innerHTML = entries.map((e, k) => {
         const target = e.index < 0 ? R().rowDomId(rows[0], 0) : R().rowDomId(rows[e.index], e.index);
-        const sub = dual && e.partner ? `<span class="tsub" data-lang="${OTHER[lang]}">${titleHtml(e.partner.title)}</span>` : '';
+        const sub = dual && partnerLang && e.partner ? `<span class="tsub" data-lang="${partnerLang}">${titleHtml(e.partner.title)}</span>` : '';
         return `<a href="#${esc(target)}" class="lvl-${e.level}" data-index="${e.index}" data-k="${k}"><span class="tnum">${esc(tocNum(e))}</span>` +
           `<span class="ttl" data-lang="${lang}">${titleHtml(e.title)}</span><span class="tun"></span>${sub}<span class="cnts"></span></a>`;
       }).join('');
-      host.tools.innerHTML = hasEntries('zh') && hasEntries('en')
-        ? `<span class="seg toc-lang" role="group" aria-label="目录语言">${['zh', 'en'].map((l) =>
-          `<button type="button" data-toc-lang="${l}" aria-pressed="${l === lang}" title="目录用${LANG_NAME[l]}标题${pick ? '' : '（跟随视图）'}">${l === 'zh' ? '中' : '英'}</button>`).join('')}</span>`
+      const tocLangs = (src.data.langs || []).filter(hasEntries);
+      host.tools.innerHTML = tocLangs.length > 1
+        ? `<span class="seg toc-lang" role="group" aria-label="目录语言">${tocLangs.map((l) =>
+          `<button type="button" data-toc-lang="${l}" aria-pressed="${l === lang}" title="目录用${labelOf(src.data, l)}标题${pick ? '' : '（跟随视图）'}">${R().profOf(src.data, l).short || l}</button>`).join('')}</span>`
         : '';
       renderMath();
       counts();
@@ -164,7 +170,7 @@
         un.className = 'tun' + (left > 0 ? ' cnt cnt-unread' : '');
         un.textContent = left > 0 ? (env.mode() === 'tablet' ? `未读 ${left}` : String(left)) : '';
         un.title = left > 0 ? `本节还有 ${left} 段未读` : '';
-        const note = structNote(e, lang);
+        const note = structNote(e, lang, src.data);
         a.querySelector('.cnts').innerHTML = (changed ? `<span class="cnt cnt-chg" title="本轮修改 ${changed} 段">改 ${changed}</span>` : '') +
           (noteCount ? `<span class="cnt cnt-note" title="批注 ${noteCount} 条">注 ${noteCount}</span>` : '') +
           (note ? `<span class="cnt tstruct" title="${esc(note)}">${esc(note.split('\n')[0])}</span>` : '');
@@ -215,7 +221,7 @@
     host.tools.addEventListener('click', (ev) => {
       const lb = ev.target.closest('button[data-toc-lang]');
       if (!lb) return;
-      pick = lb.dataset.tocLang === (src.view === 'en' ? 'en' : 'zh') ? null : lb.dataset.tocLang;
+      pick = lb.dataset.tocLang === followLang() ? null : lb.dataset.tocLang;
       render();
     });
     host.body.addEventListener('click', (ev) => {

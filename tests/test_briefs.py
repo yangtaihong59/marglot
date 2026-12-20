@@ -233,7 +233,7 @@ def test_markdown_rendering_security():
         '```html\n<script>literal_code()</script>\n```',
     ])
     rows = parse_markdown_rows(md)
-    full_html = "\n".join(r["zh"]["html"] for r in rows)
+    full_html = "\n".join(r["cells"]["zh"]["html"] for r in rows)
     lower = full_html.lower()
 
     # 原始 HTML 标签一律转义，不产生可执行标签或事件属性
@@ -328,8 +328,8 @@ def test_marglot_link_parsing_and_broken_rendering(demo_cfg, tmp_path):
     resp = client.get("/api/papers/_briefs/document", params={"doc": "b-links"})
     assert resp.status_code == 200
     rows = resp.json()["rows"]
-    ok_html = rows[0]["zh"]["html"]
-    broken_html = rows[1]["zh"]["html"]
+    ok_html = rows[0]["cells"]["zh"]["html"]
+    broken_html = rows[1]["cells"]["zh"]["html"]
 
     assert 'data-marglot-kind="paper"' in ok_html and 'data-para="intro-01"' in ok_html
     assert 'data-marglot-kind="note"' in ok_html and 'data-doc="main"' in ok_html and f'data-note="{note["id"]}"' in ok_html
@@ -483,7 +483,7 @@ def test_import_board_first_repeat_conflict_and_dry_run(tmp_path, capsys):
     rows1 = parse_markdown_rows(rec1["detail"])
     figs = [r for r in rows1 if r.get("kind") == "figure"]
     assert len(figs) == 2
-    assert 'src="api/briefs/assets/loss.png"' in figs[0]["zh"]["html"]
+    assert 'src="api/briefs/assets/loss.png"' in figs[0]["cells"]["zh"]["html"]
     # 原生同名条目未被覆盖
     assert store.get("task-local")["title"] == "简报库原生条目"
     # 旧看板未被修改
@@ -572,7 +572,7 @@ def test_cli_and_mcp_brief_roundtrip(demo_cfg, tmp_path, capsys):
     para_row = next(r for r in doc["rows"] if r["type"] == "block" and r["kind"] == "para")
     fig_row = next(r for r in doc["rows"] if r["type"] == "block" and r["kind"] == "figure")
     asset_name = md_ref.split("assets/")[1][:-1]
-    assert asset_name in fig_row["zh"]["html"]
+    assert asset_name in fig_row["cells"]["zh"]["html"]
 
     img_res = client.get(f"/api/briefs/assets/{asset_name}")
     assert img_res.status_code == 200 and img_res.content == TINY_PNG
@@ -782,7 +782,7 @@ def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
     hdr = {"X-Paper-Review": "1"}
     r_field = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
         "doc": "b-dec", "para_id": "field-summary", "quote": "初版摘要",
-        "text": "请写明样本量", "zh_sha": rows[0]["zh"]["sha"],
+        "text": "请写明样本量", "shas": {"zh": rows[0]["cells"]["zh"]["sha"]},
     })
     assert r_field.status_code == 200
     field_nid = r_field.json()["id"]
@@ -790,7 +790,7 @@ def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
     r_dec1 = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
         "doc": "b-dec", "para_id": "dec-gate", "kind": "decision",
         "meta": {"decision_id": "gate", "question": "采用哪种门控方案？", "choices": ["方案 A"], "comment": "先求稳"},
-        "text": "选择：方案 A\n补充：先求稳", "zh_sha": rows[4]["zh"]["sha"],
+        "text": "选择：方案 A\n补充：先求稳", "shas": {"zh": rows[4]["cells"]["zh"]["sha"]},
     })
     assert r_dec1.status_code == 200
     dec1_id = r_dec1.json()["id"]
@@ -799,7 +799,7 @@ def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
     r_dec2 = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
         "doc": "b-dec", "para_id": "dec-gate", "kind": "decision",
         "meta": {"decision_id": "gate", "question": "采用哪种门控方案？", "choices": ["方案 B"], "comment": "改选更快"},
-        "text": "选择：方案 B\n补充：改选更快", "zh_sha": rows[4]["zh"]["sha"],
+        "text": "选择：方案 B\n补充：改选更快", "shas": {"zh": rows[4]["cells"]["zh"]["sha"]},
     })
     assert r_dec2.status_code == 200
     dec2_id = r_dec2.json()["id"]
@@ -814,7 +814,7 @@ def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
     r_dec3 = client.post("/api/papers/_briefs/annotations", headers=hdr, json={
         "doc": "b-dec", "para_id": "dec-gate", "kind": "decision",
         "meta": {"decision_id": "gate", "question": "采用哪种门控方案？", "choices": ["方案 A"], "comment": "先求稳"},
-        "text": "选择：方案 A\n补充：先求稳", "zh_sha": rows[4]["zh"]["sha"],
+        "text": "选择：方案 A\n补充：先求稳", "shas": {"zh": rows[4]["cells"]["zh"]["sha"]},
     })
     assert r_dec3.status_code == 200
     dec3_id = r_dec3.json()["id"]
@@ -856,8 +856,8 @@ def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
     assert inbox_for_session(bstore, note_store, "sess-dec")["total"] == 1
 
     # 改 summary 与题目后，行 id 不变而 sha 变化（旧批注与旧答复据此触发“段落已改 / 题目已改”）
-    old_sum_sha = rows[0]["zh"]["sha"]
-    old_dec_sha = rows[4]["zh"]["sha"]
+    old_sum_sha = rows[0]["cells"]["zh"]["sha"]
+    old_dec_sha = rows[4]["cells"]["zh"]["sha"]
     bstore.update("b-dec", {
         "summary": "现状二：补充了样本量 N=120",
         "decisions": [
@@ -872,5 +872,5 @@ def test_render_field_rows_decisions_and_inbox_flow(demo_cfg, tmp_path, capsys):
     doc2 = client.get("/api/papers/_briefs/document", params={"doc": "b-dec"}).json()
     sum_row2 = next(r for r in doc2["rows"] if r["id"] == "field-summary")
     dec_row2 = next(r for r in doc2["rows"] if r["id"] == "dec-gate")
-    assert sum_row2["zh"]["sha"] != old_sum_sha
-    assert dec_row2["zh"]["sha"] != old_dec_sha
+    assert sum_row2["cells"]["zh"]["sha"] != old_sum_sha
+    assert dec_row2["cells"]["zh"]["sha"] != old_dec_sha

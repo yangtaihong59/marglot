@@ -1,0 +1,17 @@
+# demo-paper 的Marglot 审阅文档清单。路径相对本论文目录。
+# id 是批注库的 doc 维度，定下后不要改；kind 取 manuscript / supplement / cover-letter / response / attachment / other；
+# main 指定各语言的同名主文件；build 为可选的按语言编译命令（在主文件所在目录运行，
+# 不经 shell）；sync 表示参与多语言同步检查；page_limit 可选。
+
+langs = ["zh", "en"]
+
+[[docs]]
+id = "main"
+name = "正文"
+kind = "manuscript"
+root = "manuscript"
+main = "main.tex"
+build_dir = "build"
+build = { default = "latexmk -interaction=nonstopmode -synctex=1 -outdir=build main.tex" }
+sync = true
+page_limit = 12

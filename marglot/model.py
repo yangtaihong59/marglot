@@ -6,7 +6,7 @@
 ``doc.render`` 返回的渲染结果须提供：
 - ``items: list[Item]``：一种语言的条目，按源码顺序；
 - ``title: str``、``aux_info: dict``、``stats() -> dict``、``bib_tables(lang) -> dict``；
-- ``classify(zh: Item | None, en: Item | None) -> (kind, wide)``：一行（两侧条目合在一起）的块类型与是否通栏，
+- ``classify(cells: dict[str, Item | None]) -> (kind, wide)``：一行（各语言条目合在一起，None 表示该语言没有这段）的块类型与是否通栏，
   ``kind`` 取自 ``BLOCK_KINDS``；
 - ``differ``：改动对比，``same(a, b) -> bool``（两组词元是否相同）、``whole(tokens, state) -> html``（整段新增或删除）、
   ``html(old, new, lang) -> html``（行内对比）。

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-# 与 zh_en_sync.py 相同的编号行规则。
+# 与 lang_sync.py 相同的编号行规则。
 MARKER = re.compile(r"^\s*%%¶\s+(\S+)(.*?)\s*$")
 INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 
@@ -80,7 +80,7 @@ class TexError(ValueError):
 
 
 def uncomment(text: str) -> str:
-    """移除非转义的 TeX 注释，保留换行与 \\%（与 zh_en_sync.uncomment 一致）。"""
+    """移除非转义的 TeX 注释，保留换行与 \\%（与 lang_sync.uncomment 一致）。"""
     lines = []
     for line in text.splitlines():
         for match in re.finditer("%", line):
@@ -335,7 +335,7 @@ def is_cjk(ch: str) -> bool:
 
 
 def fingerprint(text: str) -> str:
-    """与 zh_en_sync.fingerprint 相同：去注释、折叠空白、去首尾空白后 SHA-1 前 8 位。"""
+    """与 lang_sync.fingerprint 相同：去注释、折叠空白、去首尾空白后 SHA-1 前 8 位。"""
     import hashlib
 
     return hashlib.sha1(normalized(text).encode("utf-8")).hexdigest()[:8]

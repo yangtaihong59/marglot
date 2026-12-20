@@ -1,4 +1,4 @@
-"""解析器：两篇论文都不崩溃；编号块与 zh_en_sync 的切分逐块一致；中英按编号对齐；统计可报告。"""
+"""解析器：两篇论文都不崩溃；编号块与 lang_sync 的切分逐块一致；中英按编号对齐；统计可报告。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ PAPERS = ["example"]
 
 def tool_paragraphs(sync_tool, manuscript: Path, lang: str) -> list[tuple[str, str]]:
     """用同步工具自己的解析函数读正文（main.tex + sections/），返回 [(编号, 指纹)]。"""
-    base = manuscript / "zh" if lang == "zh" else manuscript
+    base = manuscript / "langs" / lang
     paths = [base / "main.tex", *sorted((base / "sections").glob("*.tex"))]
     files = {p.relative_to(base).as_posix(): p.read_text(encoding="utf-8") for p in paths if p.is_file()}
     document = sync_tool.load_document(files)
@@ -24,7 +24,7 @@ def tool_paragraphs(sync_tool, manuscript: Path, lang: str) -> list[tuple[str, s
 
 
 def our_paragraphs(paper, lang: str) -> list[tuple[str, str]]:
-    walk = walk_language(WorktreeProvider(paper.manuscript), lang)
+    walk = walk_language(WorktreeProvider(paper.manuscript), lang, lang_root=f"langs/{lang}")
     out = []
     for item in walk.items:
         if isinstance(item, Block) and not item.unmarked:
@@ -52,33 +52,33 @@ def test_document_builds_and_aligns(built, pid):
     doc, stats = result.doc, result.stats
     rows = doc["rows"]
     assert rows, "应有内容"
-    block_ids = {lang: {r["id"] for r in rows if r["type"] == "block" and r.get(lang) and not r["unmarked"]} for lang in ("zh", "en")}
-    heading_ids = {lang: {r["id"] for r in rows if r["type"] == "heading" and r.get("id") and r.get(lang)} for lang in ("zh", "en")}
+    block_ids = {lang: {r["id"] for r in rows if r["type"] == "block" and r["cells"].get(lang) and not r["unmarked"]} for lang in ("zh", "en")}
+    heading_ids = {lang: {r["id"] for r in rows if r["type"] == "heading" and r.get("id") and r["cells"].get(lang)} for lang in ("zh", "en")}
     zh = block_ids["zh"] | heading_ids["zh"]
     en = block_ids["en"] | heading_ids["en"]
-    assert stats["zh_blocks"] == len(zh)
-    assert stats["en_blocks"] == len(en)
+    assert stats["blocks"]["zh"] == len(zh)
+    assert stats["blocks"]["en"] == len(en)
     assert stats["aligned"] == len(zh & en)
-    assert stats["zh_only"] == sorted(zh - en)
-    assert stats["en_only"] == sorted(en - zh)
+    assert stats["missing"]["en"] == sorted(zh - en)
+    assert stats["missing"]["zh"] == sorted(en - zh)
     # 对齐的行两侧都有内容，单侧的行另一侧为空并标出同步状态。
     for row in rows:
         if row["type"] != "block" or row.get("deleted") or row["unmarked"]:
             continue
-        if row["id"] in stats["zh_only"]:
-            assert row["en"] is None and row["sync"]["state"] in ("zh-only", "en-pending", "aligned")
-        if row["id"] in stats["en_only"]:
-            assert row["zh"] is None
+        if row["id"] in stats["missing"]["en"]:
+            assert "en" not in row["cells"] and row["sync"]["state"] in ("zh-only", "en-pending", "aligned")
+        if row["id"] in stats["missing"]["zh"]:
+            assert "zh" not in row["cells"]
     print(f"\n[{pid}] {json.dumps(summary(stats), ensure_ascii=False)}")
 
 
 def summary(stats: dict) -> dict:
     return {
-        "zh_blocks": stats["zh_blocks"],
-        "en_blocks": stats["en_blocks"],
+        "zh_blocks": stats["blocks"]["zh"],
+        "en_blocks": stats["blocks"]["en"],
         "aligned": stats["aligned"],
-        "zh_only": len(stats["zh_only"]),
-        "en_only": len(stats["en_only"]),
+        "zh_only": len(stats["missing"]["en"]),
+        "en_only": len(stats["missing"]["zh"]),
         "unknown_macros": {lang: stats["render"][lang]["unknown_macros"] for lang in ("zh", "en")},
         "unresolved_refs": {lang: len(stats["render"][lang]["unresolved_refs"]) for lang in ("zh", "en")},
         "unresolved_cites": {lang: len(stats["render"][lang]["unresolved_cites"]) for lang in ("zh", "en")},
@@ -88,15 +88,15 @@ def summary(stats: dict) -> dict:
 
 @pytest.mark.parametrize("pid", PAPERS)
 def test_one_sided_ids_match_sync_check(built, pid):
-    """仅中文/仅英文的编号与 zh_en_sync check 的 missing_en_id / extra_en_id（限正文）一致。"""
+    """仅中文/仅英文的编号与 lang_sync check 的 missing_en_id / extra_en_id（限正文）一致。"""
     paper, _, result = built[pid]
     stats = result.stats
     check_codes = stats["sync_check"]
     assert check_codes["ok"], check_codes
     rows = {r["id"]: r for r in result.doc["rows"] if r.get("id")}
-    for pid_ in stats["zh_only"]:
+    for pid_ in stats["missing"]["en"]:
         assert rows[pid_]["sync"]["state"] == "zh-only"
-    for pid_ in stats["en_only"]:
+    for pid_ in stats["missing"]["zh"]:
         assert rows[pid_]["sync"]["state"] == "en-only"
 
 
@@ -107,11 +107,11 @@ def test_demo_is_fully_aligned_after_sync(demo_cfg, tmp_path):
     paper = demo_cfg.paper("demo")
     result = PaperState(paper, demo_cfg.repo, tmp_path / "state").get()
     stats = result.stats
-    assert stats["zh_blocks"] == 7 and stats["sync_check"]["ok"] and not stats["sync_check"]["warnings"]
+    assert stats["blocks"]["zh"] == 7 and stats["sync_check"]["ok"] and not stats["sync_check"]["warnings"]
     assert all(r["sync"]["state"] == "aligned" for r in result.doc["rows"] if r["type"] == "block")
     assert {r["kind"] for r in result.doc["rows"] if r["type"] == "block"} >= {"title", "abstract", "table", "para"}
-    assert stats["zh_only"] == [] and stats["en_only"] == []
-    assert stats["aligned"] == stats["zh_blocks"] == stats["en_blocks"]
+    assert stats["missing"]["en"] == [] and stats["missing"]["zh"] == []
+    assert stats["aligned"] == stats["blocks"]["zh"] == stats["blocks"]["en"]
     for lang in ("zh", "en"):
         assert stats["render"][lang]["unknown_macros"] == 0, stats["render"][lang]["unknown_macro_names"]
         assert stats["render"][lang]["table_fallbacks"] == 0
@@ -137,7 +137,7 @@ def test_figures_and_tables_render(built, pid):
             ext = media["url"].split("?")[0].rsplit(".", 1)[1]
             path = registry_of(state).file(media["id"], ext)
             assert path is not None and path.is_file() and media["pdf"] == (ext == "pdf"), media
-    html = "".join((r.get("zh") or {}).get("html", "") for r in tables)
+    html = "".join((r["cells"].get("zh") or {}).get("html", "") for r in tables)
     assert "<table" in html and "rule-top" in html
 
 

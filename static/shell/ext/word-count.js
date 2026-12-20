@@ -13,6 +13,7 @@
 
   // 提取选区落在正文可视文字里的纯文本与语言（排除公式、批注、段头按钮及当前视图隐藏的另一侧语言）。
   function extractSelection(range, root, view) {
+    const vlangs = Array.isArray(view) ? view : null;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const chunks = [];
     const langs = new Set();
@@ -28,7 +29,7 @@
       if (!holder) continue;
       const langEl = el.closest('[data-lang]');
       const lang = langEl ? langEl.dataset.lang : '';
-      if ((view === 'zh' && lang === 'en') || (view === 'en' && lang === 'zh')) continue;
+      if (lang && vlangs && !vlangs.includes(lang)) continue;
       const start = node === range.startContainer ? range.startOffset : 0;
       const end = node === range.endContainer ? range.endOffset : node.data.length;
       if (end <= start) continue;
@@ -39,9 +40,10 @@
       chunks.push(piece);
       if (lang) langs.add(lang);
     }
-    const stat = W.countText(chunks.join(''));
+    const lang = langs.size === 1 ? [...langs][0] : null;
+    const stat = W.countText(chunks.join(''), lang);
     if (!stat.words && !stat.chars) return null;
-    return { ...stat, lang: langs.size === 1 ? [...langs][0] : null };
+    return { ...stat, lang };
   }
 
   function wordCountPart(win) {
@@ -89,7 +91,16 @@
         paint();
         return;
       }
-      docFmt = W.formatDoc(W.countRows(win.data.rows, win.view));
+      const dl = win.data.langs || ['zh', 'en'];
+      const pf = win.data.profiles || {};
+      const units = {}; const shorts = {}; const names = {};
+      for (const l of dl) {
+        const p = pf[l] || {};
+        if (p.count === 'chars') units[l] = '字'; else if (p.count === 'words') units[l] = '词';
+        if (p.short) shorts[l] = p.short;
+        if (p.label) names[l] = p.label;
+      }
+      docFmt = W.formatDoc(W.countRows(win.data.rows, win.viewState || win.view, dl), { units, shorts, names });
       selFmt = readSelection();
       paint();
     }
@@ -100,7 +111,7 @@
       if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
       const range = sel.getRangeAt(0);
       if (!root.contains(range.commonAncestorContainer) && !range.intersectsNode(root)) return null;
-      return W.formatSel(extractSelection(range, root, win.view));
+      return W.formatSel(extractSelection(range, root, win.viewState ? win.viewState.langs : null));
     }
 
     function syncSelection() {

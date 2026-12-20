@@ -34,7 +34,7 @@ def test_all_math_renders_with_vendored_katex(built, pid):
     items = []
     for row in doc["rows"]:
         for lang in ("zh", "en"):
-            cell = row.get(lang)
+            cell = (row.get("cells") or {}).get(lang)
             if not cell or "html" not in cell:
                 continue
             for match in re.finditer(r'class="math( display)?" data-tex="([^"]*)"', cell["html"]):

@@ -118,7 +118,7 @@ def preamble_env(provider: FileProvider, lang: str, walk: LangWalk, lang_root: s
         # xr / xr-hyper：\externaldocument[前缀][选项（如 nocite）]{文件}[网址]
         for m in re.finditer(r"\\externaldocument\s*(?:\[([^\]]*)\])?\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}", plain):
             externals.append((m[1] or "", m[2]))
-    # 后备：补齐 shared/tables/ 中导言区未引入的表体（与 zh_en_sync 的读取范围一致）。
+    # 后备：补齐 shared/tables/ 中导言区未引入的表体（与 lang_sync 的读取范围一致）。
     shared_files = sorted(
         rel for rel in getattr(provider, "files", []) if rel.startswith("shared/tables/") and rel.endswith(".tex")
     )
@@ -260,14 +260,13 @@ def block_item(block: Block, rendered: BlockRender, lang: str) -> Item:
                 source=block, native={"render": rendered, "nodes": nodes})
 
 
-def classify(zh: Item | None, en: Item | None) -> tuple[str, bool]:
-    """一行的块类型与是否通栏：合并两侧的渲染标志，环境取先出现的一侧（中文优先）。"""
-    first = zh or en
-    env = first.source.env
+def classify(cells: dict) -> tuple[str, bool]:
+    """一行的块类型与是否通栏：合并各语言的渲染标志，环境取第一个有这段的语言。cells：{语言: 条目|None}。"""
+    items = [item for item in cells.values() if item]
+    env = items[0].source.env
     flags: set = set()
-    for item in (zh, en):
-        if item:
-            flags |= item.native["render"].flags
+    for item in items:
+        flags |= item.native["render"].flags
     if "float-figure" in flags:
         kind = "figure"
     elif "float-table" in flags:
@@ -287,7 +286,7 @@ def classify(zh: Item | None, en: Item | None) -> tuple[str, bool]:
     elif "list" in flags:
         kind = "item"
     elif "math-display" in flags and not any(
-        getattr(n, "tag", None) == "p" for item in (zh, en) if item for n in item.native["nodes"]
+        getattr(n, "tag", None) == "p" for item in items for n in item.native["nodes"]
     ):
         kind = "equation"
     else:
@@ -331,8 +330,8 @@ class Rendered:
     differ = DIFFER
 
     @staticmethod
-    def classify(zh: Item | None, en: Item | None) -> tuple[str, bool]:
-        return classify(zh, en)
+    def classify(cells: dict) -> tuple[str, bool]:
+        return classify(cells)
 
     def bib_tables(self, lang: str) -> dict:
         out = {lang: self.renderer.bib.table()}

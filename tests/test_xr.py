@@ -69,7 +69,7 @@ def test_cross_document_refs(demo_cfg, tmp_path):
         render = main["stats"]["render"][lang]
         assert render["unresolved_refs"] == [], (lang, render["unresolved_refs"])
     row = next(r for r in main["rows"] if r.get("id") == "intro-xr")
-    html = row["en"]["html"]
+    html = row["cells"]["en"]["html"]
     # 补充材料是登记的文档：编号 S1.1，可点到补充材料的锚点
     assert re.search(r'<a class="xref xdoc" href="\?paper=demo&amp;doc=supp#L-en-supp:x"[^>]*>S1\.1</a>', html), html
 
@@ -78,10 +78,10 @@ def test_cross_document_refs(demo_cfg, tmp_path):
         render = supp["stats"]["render"][lang]
         assert not render["unresolved_refs"] and not render["ref_mismatch"] and not render["refs_from_source"], (lang, render)
     heading = next(r for r in supp["rows"] if r.get("id") == "s-two")
-    assert heading["zh"]["number"] == heading["en"]["number"] == "S1.1"
+    assert heading["cells"]["zh"]["number"] == heading["cells"]["en"]["number"] == "S1.1"
     # 补充材料引用扩展结果（前缀 ext-，未登记的文档）：只显示编号 E3，不是链接
     for lang in ("zh", "en"):
-        ext = next(r for r in supp["rows"] if r.get("id") == "s-p1")[lang]["html"]
+        ext = next(r for r in supp["rows"] if r.get("id") == "s-p1")["cells"][lang]["html"]
         assert re.search(r'<span class="xref xdoc external"[^>]*>E3</span>', ext), ext
 
 
@@ -105,9 +105,9 @@ def test_registered_attachment_in_subdirectory(demo_cfg, tmp_path):
     supp = client.get("/api/papers/demo/document?doc=supp").json()
     # 扩展结果只有英文：中英两侧的引用都跳到它的英文锚点
     for lang in ("zh", "en"):
-        html = next(r for r in supp["rows"] if r.get("id") == "s-p1")[lang]["html"]
+        html = next(r for r in supp["rows"] if r.get("id") == "s-p1")["cells"][lang]["html"]
         assert re.search(r'<a class="xref xdoc" href="\?paper=demo&amp;doc=extended#L-en-sec-e"[^>]*>E3</a>', html), html
     ext = client.get("/api/papers/demo/document?doc=extended").json()
     assert not ext["stats"]["render"]["en"]["unresolved_refs"]
-    text = " ".join((r.get("en") or {}).get("html", "") for r in ext["rows"])
+    text = " ".join((r.get("cells", {}).get("en") or {}).get("html", "") for r in ext["rows"])
     assert "Back to" in text and re.search(r'href="\?paper=demo&amp;doc=supp#L-en-supp:x"[^>]*>S1\.1<', text), text

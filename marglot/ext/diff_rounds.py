@@ -177,7 +177,7 @@ class DiffCache:
     def remember(self, pipe):
         # 只保留最新一份工作区词元，不保留渲染器、语法树或图片对象。
         sig = current_signature(pipe, pipe.deps)
-        self.current = Current(sig, pipe.deps, compact(pipe.current), pipe.current["zh"].differ)
+        self.current = Current(sig, pipe.deps, compact(pipe.current), next(iter(pipe.current.values())).differ)
 
 
 def cache_for(pipe, codec) -> DiffCache:
@@ -231,20 +231,21 @@ def by_key(rendered):
 def compare_para(current, historical, differ, para):
     entries = by_key(current)
     old = by_key(historical)
-    for key in merge(list(entries["zh"]), list(entries["en"])):
-        zh, en = entries["zh"].get(key), entries["en"].get(key)
-        if ((zh or en).id or key) != para:
+    langs = list(entries)
+    for key in merge(*(list(entries[lang]) for lang in langs)):
+        cells = {lang: entries[lang].get(key) for lang in langs}
+        first = next((item for item in cells.values() if item is not None), None)
+        if ((first.id if first else None) or key) != para:
             continue
-        if all(item is None or item.type == "heading" for item in (zh, en)):
-            changed = {lang: changed_state(key, item, lang, old, bool(old), differ)
-                       for lang, item in (("zh", zh), ("en", en))}
+        if all(item is None or item.type == "heading" for item in cells.values()):
+            changed = {lang: changed_state(key, item, lang, old, bool(old), differ) for lang, item in cells.items()}
             return {"changed": changed, "diff": None}
-        return block_diff(key, zh, en, old, bool(old), differ)
+        return block_diff(key, cells, old, bool(old), differ)
     # 原段落已删除的批注仍可查看提交时的原文，包括没有独立编号的标题。
     for items in old.values():
         for key, item in items.items():
             if (item.id or key) == para:
-                return block_diff(key, None, None, old, True, differ)
+                return block_diff(key, {lang: None for lang in langs}, old, True, differ)
     raise HTTPException(404, "没有这个段落")
 
 
@@ -363,7 +364,7 @@ def routes(app, services, codec) -> None:
         sig = render_key(pipe)
         rounds = store.rounds()
         history = tuple((r.get("submitted_at"), r.get("snapshot_sha"), r.get("commit_sha")) for r in rounds)
-        key = (para, tuple(sorted(mark.items())), gitinfo.resolve(cfg.repo, "HEAD"), history, sig)
+        key = (para, tuple(sorted((k, json.dumps(v, sort_keys=True)) for k, v in mark.items())), gitinfo.resolve(cfg.repo, "HEAD"), history, sig)
         result = cache.lookup(cache.reads, key)
         if result is None:
             result = find_read_base(pipe, cache, sig, paper, para, mark, rounds)
@@ -371,7 +372,7 @@ def routes(app, services, codec) -> None:
         return result
 
     def find_read_base(pipe, cache, sig, paper, para, mark, rounds):
-        want = {lang: mark.get(f"{lang}_sha") for lang in ("zh", "en") if mark.get(f"{lang}_sha")}
+        want = mark.get("shas") or {}
 
         def matches(commit):
             try:

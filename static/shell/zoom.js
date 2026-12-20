@@ -107,7 +107,9 @@
     const fig = wrap.closest('figure.float');
     const cell = wrap.closest('.cell');
     const box = document.createElement('div');
-    box.className = 'zoom-doc ' + (cell && cell.classList.contains('zh') ? 'cell zh' : 'cell en');
+    box.className = 'zoom-doc ' + (cell ? [...cell.classList].filter((c) => c !== 'alt').join(' ') : 'cell');
+    if (cell && cell.dataset.lang) box.dataset.lang = cell.dataset.lang;
+    if (cell && cell.getAttribute('lang')) box.setAttribute('lang', cell.getAttribute('lang'));
     const cap = fig && fig.querySelector('.caption');
     if (cap) box.appendChild(cap.cloneNode(true));
     box.appendChild(wrap.cloneNode(true));

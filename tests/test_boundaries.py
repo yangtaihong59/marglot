@@ -144,6 +144,7 @@ NAME_EXCEPTIONS = [
     ("marglot/cli.py", "--base zh-en-sync/6", "同上（--help 的 epilog；zh-en-sync/6 是 Git tag 示例）"),
     ("marglot/config.py", '"figures", "sections"', "SKIP_DIRS 里的 figures 是论文目录下的图片目录名，与插件无关"),
     ("marglot/document.py", '"toc"', "/document 响应的字段名（目录数据，属于段落模型），须与 62aaa4a 逐字节一致"),
+    ("marglot/migrate_langs.py", '".toc"', "LaTeX 编译产物的扩展名（.toc 文件），迁移时挪进 build/，与目录插件无关"),
     ("marglot/briefs_md.py", '"toc": outline', "简报 /document 响应的目录字段名，与核心 document.py 保持一致"),
     ("marglot/document.py", '"figures": sum', "stats 的字段名（kind=figure 的块数），须与 62aaa4a 逐字节一致"),
     ("static/shell/shell.js", "'evidence'（{ pid }", "壳内事件名的说明：证据应用改了数据时发出，壳只转发"),

@@ -27,9 +27,9 @@
     function readState(row) {
       const mark = store().readsOf(win.doc)[pidOf(row)];
       if (!mark) return 'unread';
-      const okZh = !row.zh || mark.zh_sha === row.zh.sha || !row.zh.sha;
-      const okEn = !row.en || mark.en_sha === row.en.sha || !row.en.sha;
-      return okZh && okEn ? 'read' : 'stale';
+      const shas = mark.shas || {};
+      const ok = Object.entries(row.cells || {}).every(([l, c]) => !c || !c.sha || shas[l] === c.sha);
+      return ok ? 'read' : 'stale';
     }
     const isRead = (row) => readState(row) === 'read';
     const isStale = (row) => readState(row) === 'stale';

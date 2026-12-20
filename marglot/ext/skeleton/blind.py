@@ -94,8 +94,12 @@ def _heading(num: str, sec: Section) -> str:
     return f"{'#' * (max(sec.level, 1) + 2)} §{num} {_title(sec)}\n"
 
 
+def _name(lang: str) -> str:
+    return {"en": "英文", "es": "西班牙文"}.get(lang, lang)
+
+
 def _doc(doc: str, body: str, template: dict, note: str = "", lang: str = "zh") -> str:
-    head, note = (f"{doc}，英文稿", EN_NOTE + note) if lang == "en" else (doc, note)
+    head, note = (f"{doc}，{_name(lang)}稿", EN_NOTE + note) if lang != "zh" else (doc, note)
     return (f"# 盲读阅读包（{head}）\n\n{INSTRUCTIONS}{note}\n## 正文\n\n{body}" +
             "\n## 作答模板（reader.json）\n\n```json\n" + json.dumps(template, ensure_ascii=False, indent=1) + "\n```\n")
 
@@ -251,7 +255,7 @@ def report(res: dict) -> str:
     """对照报告 Markdown，按全文 → 节间 → 段间 → 段内排列。"""
     t = res["thesis"]
     reference = f"story.md 一句话主旨：{t['story']}" if "story" in t else f"骨架 thesis：{t['skeleton'] or '—'}"
-    lines = [f"# 盲读对照（{res['doc']}{'，英文稿' if res.get('lang') == 'en' else ''}）", "",
+    lines = [f"# 盲读对照（{res['doc']}{'，' + _name(res['lang']) + '稿' if res.get('lang') not in (None, 'zh') else ''}）", "",
              "读者没看过骨架。下面把读者读出的与骨架写的并排，由人判断是否一致；“重叠”是字符二元组重叠，只作排序参考。", "",
              "## 全文", "", f"- 读者：{t['reader'] or '—'}", f"- {reference}", f"- 重叠：{t['overlap']}", "",
              "## 节间", ""]

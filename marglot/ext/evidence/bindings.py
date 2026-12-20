@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, ROUND_HALF_UP
 
+from ...langs import cells_of
 from .data import Graph, decimal, digest
 from .evidence import EvidenceError, _Flatten, content_hash, quote_key
 
@@ -46,9 +47,9 @@ class Numbers(_Flatten):
 def positions(rows, doc, lang, para=None):
     """一个位置一项。分量从 1 计，手写行与 TD 行可以在同一表混排。"""
     for row in rows:
-        if row.get("type") != "block" or row.get("deleted") or not row.get(lang) or (para and row["id"] != para):
+        if row.get("type") != "block" or row.get("deleted") or not cells_of(row).get(lang) or (para and row["id"] != para):
             continue
-        src = row[lang]
+        src = cells_of(row)[lang]
         p = Numbers()
         p.feed(src.get("html", ""))
         p.close()

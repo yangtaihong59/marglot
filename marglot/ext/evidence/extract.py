@@ -21,9 +21,11 @@ from pathlib import Path
 import shutil
 
 from ... import tools
+from ...langs import cells_of
 from .bindings import positions
 from .evidence import _loose, cite_commands, flatten_html, quote_key
 
+LANG_LABEL = {"en": "英文", "zh": "中文", "es": "西班牙文"}
 SENTENCE_END = {"zh": "。！？；", "en": ""}  # 分号也切：前后两半常引不同文献
 DEVNUM = re.compile(r'<span class="devnum"[^>]*>(.*?)</span>', re.S)
 IMG_ALT = re.compile(r'<img[^>]*\balt="([^"]+)"')
@@ -40,7 +42,7 @@ def sentences(text: str, lang: str) -> list[tuple[int, int]]:
                 spans.append((start, i + 1))
                 start = i + 1
     else:
-        for m in re.finditer(r"(?<=[.!?])\s+(?=[A-Z\"(])", text):
+        for m in re.finditer(r"(?<=[.!?])\s+(?=[A-Z¿¡\"(])", text):
             spans.append((start, m.start()))
             start = m.end()
     if start < len(text):
@@ -128,14 +130,14 @@ def extract(rows: list[dict], lang: str, ledger: Path | None, scripts_dir: Path 
     script_text = {p: p.read_text(encoding="utf-8", errors="replace") for p in scripts}
     out: list[dict] = []
     for row in rows:
-        if row.get("type") != "block" or row.get("deleted") or not row.get(lang):
+        if row.get("type") != "block" or row.get("deleted") or not cells_of(row).get(lang):
             continue
         pid = row["id"]
         if paras and pid not in paras:
             continue
-        html = row[lang]["html"]
+        html = cells_of(row)[lang]["html"]
         text, cites = flatten_html(html)
-        source = {"file": row[lang].get("file"), "line": row[lang].get("line")}
+        source = {"file": cells_of(row)[lang].get("file"), "line": cells_of(row)[lang].get("line")}
         if row.get("kind") in ("figure", "table"):
             files = IMG_ALT.findall(html)
             hits = []
@@ -161,7 +163,7 @@ def extract(rows: list[dict], lang: str, ledger: Path | None, scripts_dir: Path 
             span = next(((s, e) for s, e in sentences(text, lang) if s <= pos <= e), (0, len(text)))
             out.append({"type": "data", "doc": doc, "value": value,
                         "anchor": {"para": pid, "quote": {lang: text[span[0]:span[1]]}},
-                        "ledger_matches": ledger_matches(value, ledger_rows, row[lang].get("file", "")),
+                        "ledger_matches": ledger_matches(value, ledger_rows, cells_of(row)[lang].get("file", "")),
                         "source": source})
     return out
 
@@ -258,14 +260,14 @@ def cite_claims(rows: list[dict], doc: str, lang: str = "zh", other: str = "en")
     """每个 \\cite 命令一条文献主张（未去重）。"""
     out: list[dict] = []
     for row in rows:
-        if row.get("type") != "block" or row.get("deleted") or not row.get(lang):
+        if row.get("type") != "block" or row.get("deleted") or not cells_of(row).get(lang):
             continue
-        html = row[lang]["html"]
+        html = cells_of(row)[lang]["html"]
         text, cmds, cells = cite_commands(html)
         if not cmds:
             continue
         trs = _table_rows(html, cells)
-        o_html = row[other]["html"] if row.get(other) else ""
+        o_html = cells_of(row)[other]["html"] if cells_of(row).get(other) else ""
         o_text, o_cmds, o_cells = cite_commands(o_html)
         o_trs = _table_rows(o_html, o_cells)
         o_used: set[int] = set()
@@ -281,14 +283,14 @@ def cite_claims(rows: list[dict], doc: str, lang: str = "zh", other: str = "en")
                 o_used.add(match)
                 os_, oe, _ = _anchor_span(o_text, other, o_cmds[match][0], o_cmds[match][1], o_cells, o_trs)
                 quote[other] = o_text[os_:oe].strip()
-            elif row.get(other):
-                notes.append(f"{'英文' if other == 'en' else '中文'}段落里没有同一组引文（可能未同步），{other} 引文留空")
+            elif cells_of(row).get(other):
+                notes.append(f"{LANG_LABEL.get(other, other)}段落里没有同一组引文（可能未同步），{other} 引文留空")
             else:
-                notes.append(f"{'英文' if other == 'en' else '中文'}稿没有这一段（可能未同步），{other} 引文留空")
+                notes.append(f"{LANG_LABEL.get(other, other)}稿没有这一段（可能未同步），{other} 引文留空")
             claim = {"type": "literature", "doc": doc,
                      "anchor": {"para": row["id"], "quote": quote, "cite": list(keys)},
                      "statement": "", "evidence": [],
-                     "source_tex": {"file": row[lang].get("file"), "line": row[lang].get("line")}}
+                     "source_tex": {"file": cells_of(row)[lang].get("file"), "line": cells_of(row)[lang].get("line")}}
             if notes:
                 claim["notes"] = "；".join(notes)
             out.append(claim)

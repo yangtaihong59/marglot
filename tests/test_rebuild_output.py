@@ -46,7 +46,7 @@ def test_batch_and_cache(project, capsys):
                 assert counts == cli.render_counts(stats["render"][lang])
             report = json.loads(Path(row["cache"]["report"]).read_text())
             assert "figures" in report and "ref" in report["base"]
-            assert "zh_only" in stats
+            assert "missing" in stats
 
 
 def test_failures_and_single_emit(project, capsys, monkeypatch):

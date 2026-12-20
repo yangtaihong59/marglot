@@ -40,7 +40,7 @@ HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 Marglot 文档的“论证
 # 选填承接：节 takes / gives（接过什么 / 交出什么）、takes_from（接自哪节或哪个问题，默认上一个非旁支节）、branch: true（旁支）；段 from（与上一段的关系：{"、".join(FROM_RELS)}）、
 #   link（接住上一段的什么）、supports（支撑本节 answer 的哪一部分）；句 link（接住前文的哪个东西）
 # 选填支撑链：全文 parts 用 frame（F/F1…）或 questions（Q1…）的编号；节的 parts 与 supports 可用自由文本或编号
-# 句级骨架按需写；sentences_zh 记录写句级时的段指纹
+# 句级骨架按需写；sentences_sha 记录写句级时的段指纹
 # 选填要点：段 points（本段要写的几个要点），句 point（要点序号或文字）；段 planned: true 为骨架里先写、尚无正文的段
 """
 
@@ -61,7 +61,7 @@ class _Loader(yaml.SafeLoader):
 
 def _mapping(loader: _Loader, node: yaml.MappingNode) -> dict:
     for key, value in node.value:
-        if key.value in ("zh", "sentences_zh", "story_zh") and isinstance(value, yaml.ScalarNode):
+        if key.value in ("zh", "sha", "sentences_zh", "sentences_sha", "story_zh", "story") and isinstance(value, yaml.ScalarNode):
             value.tag = "tag:yaml.org,2002:str"
     return loader.construct_mapping(node)
 
@@ -69,8 +69,50 @@ def _mapping(loader: _Loader, node: yaml.MappingNode) -> dict:
 _Loader.add_constructor("tag:yaml.org,2002:map", _mapping)
 
 
+# 旧键 → 新键（段指纹 zh→sha、句级指纹 sentences_zh→sentences_sha、主旨指纹 story_zh→story）。
+# sentences 已是句计划列表，句级指纹不能再叫 sentences，故用 sentences_sha。
+OLD_PARA_KEYS = {"zh": "sha", "sentences_zh": "sentences_sha"}
+
+
+def _renamed(mapping: dict, renames: dict[str, str]) -> dict:
+    """按原位置换键名；新旧并存时保留新键。"""
+    if not any(old in mapping for old in renames):
+        return mapping
+    out = {}
+    for k, v in mapping.items():
+        new = renames.get(k)
+        if new is None:
+            out[k] = v
+        elif new not in mapping:
+            out[new] = v
+    return out
+
+
+def normalize(data: dict) -> dict:
+    """读入时把旧键换成新键（只改内存；写回只写新键）。"""
+    data = _renamed(data, {"story_zh": "story"})
+    for sec in data.get("sections") or []:
+        if isinstance(sec, dict) and isinstance(sec.get("paras"), list):
+            sec["paras"] = [_renamed(p, OLD_PARA_KEYS) if isinstance(p, dict) else p for p in sec["paras"]]
+    return data
+
+
+def para_sha(p: dict) -> str | None:
+    """段指纹：新键 sha，旧键 zh 仍可读。"""
+    return p.get("sha") or p.get("zh")
+
+
+def para_sentences_sha(p: dict) -> str | None:
+    return p.get("sentences_sha") or p.get("sentences_zh")
+
+
+def skeleton_lang(skel: dict | None) -> str:
+    """骨架用哪种语言写；缺省 zh。"""
+    return str((skel or {}).get("lang") or "zh")
+
+
 def parse_yaml(source: str) -> dict:
-    return yaml.load(source, Loader=_Loader) or {}
+    return normalize(yaml.load(source, Loader=_Loader) or {})
 
 
 def load(path: Path) -> dict | None:
@@ -99,7 +141,7 @@ def _dump(data) -> str:
 
 
 def extract(sections: list[Section], doc: str, only: str | None = None, sentences: bool = False,
-            para: str | None = None) -> str:
+            para: str | None = None, lang: str = "zh") -> str:
     """空骨架 YAML：节结构与层级、段编号与指纹（跳过图表块）；sentences 时每句给原文前 20 字作提示（hint，check 不读）。"""
     out = []
     for sec in sections:
@@ -109,9 +151,9 @@ def extract(sections: list[Section], doc: str, only: str | None = None, sentence
         for p in sec.paras:
             if p.is_float or (para and p.id != para):
                 continue
-            item = {"id": p.id, "zh": p.sha, "role": "", "claim": ""}
+            item = {"id": p.id, "sha": p.sha, "role": "", "claim": ""}
             if sentences:
-                item.update(sentences_zh=p.sha, sentences=sentence_template(p))
+                item.update(sentences_sha=p.sha, sentences=sentence_template(p))
             paras.append(item)
         if para and not paras:
             continue
@@ -121,7 +163,7 @@ def extract(sections: list[Section], doc: str, only: str | None = None, sentence
         raise KeyError(f"所选正文里没有段 {para}")
     if only and not out:
         raise KeyError(f"正文里没有节 {only}")
-    data = {"schema": SCHEMA, "doc": doc, "thesis": "", "questions": {"Q1": ""}, "sections": out}
+    data = {"schema": SCHEMA, "doc": doc, "lang": lang, "thesis": "", "questions": {"Q1": ""}, "sections": out}
     return HEADER + _dump(data)
 
 
@@ -140,7 +182,7 @@ def refresh(path: Path, real: Para, write: bool) -> str:
         raise KeyError(f"骨架里没有段 {real.id}")
 
     old, current = p.get("sentences") or [], sentence_template(real)
-    rows = [(f"现有句级骨架（{p.get('sentences_zh') or '无指纹'}）", f"当前正文切句（{real.sha}）")]
+    rows = [(f"现有句级骨架（{para_sentences_sha(p) or '无指纹'}）", f"当前正文切句（{real.sha}）")]
     for before, after in zip_longest(old or [{}], current or [{}]):
         left = _dump([before] if before else []).splitlines() if before is not None else []
         right = _dump([after] if after else []).splitlines() if after is not None else []
@@ -152,10 +194,10 @@ def refresh(path: Path, real: Para, write: bool) -> str:
     width = max(columns(a) for a, _ in rows)
     preview = "".join(f"{a}{' ' * (width - columns(a))} │ {b}\n" for a, b in rows)
     if write and not old:
-        p["zh"] = real.sha  # 没有句级计划的段只换段指纹，不新建空句块
+        p["sha"] = real.sha  # 没有句级计划的段只换段指纹，不新建空句块
         _write_para(path, source, sec_index, para_index, p)
     elif write:
-        p.update(zh=real.sha, sentences_zh=real.sha)
+        p.update(sha=real.sha, sentences_sha=real.sha)
         if len(old) != len(current):
             by_hint = defaultdict(deque)
             for s in old:
@@ -413,12 +455,12 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
             real = actual.get(pid)
             if p.get("planned"):  # 先写骨架、尚无正文的段：不比对正文
                 if real is not None:
-                    add("info", "planned_written", "正文已有此段：可去掉 planned 并补上指纹 zh")
+                    add("info", "planned_written", "正文已有此段：可去掉 planned 并补上指纹 sha")
                 real = None
             elif real is None:
                 add("error", "unknown_para", "骨架里的段在正文中不存在")
-            elif p.get("zh") != real.sha:
-                add("warn", "stale", f"骨架过期：段指纹 {p.get('zh') or '（无）'}，正文现为 {real.sha}")
+            elif para_sha(p) != real.sha:
+                add("warn", "stale", f"骨架过期：段指纹 {para_sha(p) or '（无）'}，正文现为 {real.sha}")
             if real and counts[pid] == 1 and p.get("role") not in NO_CLAIM and not real.is_float:
                 owner = owners[pid]
                 pair = (ref, owner)
@@ -431,10 +473,10 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
                 add("error", "missing_claim", "段缺 claim（一句话主张）")
             if p.get("from") and p["from"] not in FROM_RELS:
                 add("error", "unknown_rel", f"段 from “{p['from']}”不在词表内")
-            stale = bool(real and "sentences" in p and p.get("sentences_zh") != real.sha)
+            stale = bool(real and "sentences" in p and para_sentences_sha(p) != real.sha)
             if stale:
                 stale_sents.add(pid)
-                add("info", "sentences_stale", f"句级骨架写于旧稿（指纹 {p.get('sentences_zh') or '无'}），正文已改，改这段前先刷新")
+                add("info", "sentences_stale", f"句级骨架写于旧稿（指纹 {para_sentences_sha(p) or '无'}），正文已改，改这段前先刷新")
             current = real.sentences() if real else None
             _check_sentences(p, current, add, stale)
             _check_points(p, current, add, stale)
@@ -795,13 +837,13 @@ def trace(skel: dict, sections: list[Section], pid: str, merged: dict[str, list[
         plan = []
     else:
         sha = real.sha
-        if para.get("zh") != sha:
+        if para_sha(para) != sha:
             lines.append("\n（段计划待核）")
         if not plan:
             lines.append(f"- 段正文引用：{_trace_refs(real.body)}")
         else:
             raw = real.sentences()
-            if para.get("sentences_zh") != sha or len(plan) != len(raw):
+            if para_sentences_sha(para) != sha or len(plan) != len(raw):
                 lines.append("\n（句级计划与现稿未配对）")
                 plan = []
 
@@ -945,9 +987,9 @@ def show(skel: dict, mode: str = "tree", section: str | None = None, para: str |
 
 
 def parse_doc(doc, lang: str = "zh") -> list[Section]:
-    """文档的中文主稿（lang="en" 时为英文稿）→ 节列表（主文件所在目录找不到的 \\input 再到文档根目录找）。"""
+    """文档的 lang 语言稿（默认 zh）→ 节列表（主文件所在目录找不到的 \\input 再到文档根目录找）。"""
     if not doc.main(lang):
-        raise ValueError(f"文档 {doc.id} 没有{'中文主稿' if lang == 'zh' else '英文稿'}")
+        raise ValueError(f"文档 {doc.id} 没有{ {'zh': '中文主稿', 'en': '英文稿'}.get(lang, lang + ' 稿') }")
     return parse(doc.root / doc.main(lang), [doc.root], lang)
 
 

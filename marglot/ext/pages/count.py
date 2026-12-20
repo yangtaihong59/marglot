@@ -27,50 +27,41 @@ def pdf_pages(path: Path) -> int | None:
     return _CACHE[key]
 
 
-def current_pages(manuscript: Path, build_dir: str) -> dict:
-    """{"zh": {"main": n, "supp": n}, "en": {...}}；PDF 不存在时为 None。"""
-    result = {}
-    for lang, root in (("zh", manuscript / "zh"), ("en", manuscript)):
-        result[lang] = {"main": pdf_pages(root / build_dir / "main.pdf"),
-                        "supp": pdf_pages(root / build_dir / "supplementary.pdf")}
-    return result
-
-
-def page_summary(manuscript: Path, build_dir: str, limit: int, previous: dict | None) -> dict:
-    now = current_pages(manuscript, build_dir)
-    en_main = now["en"]["main"]
-    summary = {"current": now, "limit": limit, "previous": previous,
-               "margin": (limit - en_main) if en_main is not None else None, "delta": {}}
-    if previous:
-        for lang in ("zh", "en"):
-            for part in ("main", "supp"):
-                a, b = now[lang][part], (previous.get(lang) or {}).get(part)
-                if a is not None and b is not None:
-                    summary["delta"][f"{lang}.{part}"] = a - b
-    return summary
+def page_langs(doc) -> list[str]:
+    """页数表里的语言：文档自己的语言。"""
+    return list(doc.langs())
 
 
 def doc_pages(doc) -> dict:
-    """某个文档的当前页数：{"zh": {"main": n, "supp": n}, "en": {...}}。正文（id=main）另带补充材料页数。"""
+    """某个文档的当前页数：{语言: {"main": n, "supp": n}}。正文（id=main）另带补充材料页数。PDF 不存在时为 None。"""
     result = {}
-    for lang in ("zh", "en"):
-        pdf = doc.pdf(lang)
-        supp = None
-        if doc.id == "main" and pdf is not None:
-            supp = pdf_pages(pdf.parent / "supplementary.pdf")
-        result[lang] = {"main": pdf_pages(pdf) if pdf else None, "supp": supp}
+    for lang in page_langs(doc):
+        directory = doc.lang_dir(lang) / doc.build_dir
+        stem = doc.stem(lang) if doc.main(lang) else "main"
+        main = pdf_pages(directory / f"{stem}.pdf")
+        supp = pdf_pages(directory / "supplementary.pdf") if doc.id == "main" else None
+        result[lang] = {"main": main, "supp": supp}
     return result
 
 
-def doc_page_summary(doc, previous: dict | None) -> dict:
+def primary_lang(doc) -> str:
+    """页数上限与余量按哪种语言算：有英文取英文（沿用既有口径），否则文档的第一种语言。"""
+    return "en" if doc.main("en") else (doc.langs() or ["zh"])[0]
+
+
+def page_summary(doc, limit, previous: dict | None, with_lang: bool = False) -> dict:
+    """limit 为整数或 {语言: 整数}；margin 取 primary_lang 的页数。"""
     now = doc_pages(doc)
-    limit = doc.page_limit
-    lang = "en" if doc.main("en") else "zh"
+    lang = primary_lang(doc)
+    cap = limit.get(lang) if isinstance(limit, dict) else limit
     count = now[lang]["main"]
-    summary = {"current": now, "limit": limit, "previous": previous, "lang": lang,
-               "margin": (limit - count) if (limit is not None and count is not None) else None, "delta": {}}
+    summary = {"current": now, "limit": limit, "previous": previous}
+    if with_lang:
+        summary["lang"] = lang
+    summary["margin"] = (cap - count) if (cap is not None and count is not None) else None
+    summary["delta"] = {}
     if previous:
-        for lg in ("zh", "en"):
+        for lg in now:
             for part in ("main", "supp"):
                 a, b = now[lg][part], (previous.get(lg) or {}).get(part)
                 if a is not None and b is not None:
@@ -104,5 +95,5 @@ def record_pages(paper, submitted: dict, store) -> None:
 def payload_pages(paper, doc, store) -> dict:
     """/document 响应里的 pages 字段。"""
     if doc.id == "main":
-        return page_summary(doc.root, doc.build_dir, doc.page_limit or paper.page_limit, previous_pages(store, "main"))
-    return doc_page_summary(doc, previous_pages(store, doc.id))
+        return page_summary(doc, doc.page_limit or paper.page_limit, previous_pages(store, "main"), with_lang=True)
+    return page_summary(doc, doc.page_limit, previous_pages(store, doc.id), with_lang=True)

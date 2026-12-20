@@ -46,7 +46,8 @@
     }
     return { out, map };
   }
-  // 句子：在 。！？；或 .!?; 后接空白处断开；公式（$…$）内不断。
+  // 句子：在 。！？；或 .!?; 后接空白处断开；公式（$…$）内不断。西班牙语：.!? 后紧跟 ¿ ¡ 也断开；
+  // Sr./Sra./Dr./Dra./pág. 等缩写不断；小数逗号（3,5）本就不是断句符。
   function sentences(text) {
     const out = [];
     let start = 0;
@@ -56,8 +57,8 @@
       if (ch === '$') { inMath = !inMath; continue; }
       if (inMath) continue;
       const cjk = '。！？；'.includes(ch);
-      const west = '.!?;'.includes(ch) && (i + 1 >= text.length || /\s/.test(text[i + 1])) &&
-        !/(?:\b(?:e\.g|i\.e|et al|Fig|Figs|Eq|Eqs|Sec|Ref|Refs|vs|cf|No)\.)$/.test(text.slice(Math.max(0, i - 6), i + 1));
+      const west = '.!?;'.includes(ch) && (i + 1 >= text.length || /\s/.test(text[i + 1]) || '¿¡'.includes(text[i + 1])) &&
+        !/(?:\b(?:e\.g|i\.e|et al|Fig|Figs|Eq|Eqs|Sec|Ref|Refs|vs|cf|No|Sr|Sra|Dr|Dra|pág|págs|etc|Ud|Uds)\.)$/.test(text.slice(Math.max(0, i - 6), i + 1));
       if (cjk || west) { out.push({ start, end: i + 1 }); start = i + 1; }
     }
     if (text.slice(start).trim()) out.push({ start, end: text.length });
@@ -142,8 +143,15 @@
   }
   // 要高亮的几处：hit（lang 一侧找到的句子，没有为 null）与另一种语言里对应的句子（按句对齐，可能是相邻两句）；
   // 对不上（或 hit 为空）时那一侧只标整段。
-  function pairMarks(row, lang, hit) {
-    const other = lang === 'zh' ? 'en' : 'zh';
+  // 另一侧语言：段落里（DOM 顺序）第一个不同于 lang 的语言格；prefer 为当前视图的语言列表时优先取其中的。
+  function otherLang(row, lang, prefer) {
+    const have = Array.from(row.querySelectorAll('.cell[data-lang], .heading-cells > [data-lang]'))
+      .map((n) => n.dataset.lang).filter((l) => l !== lang);
+    const pick = (prefer || []).find((l) => l !== lang && have.includes(l));
+    return pick || have[0] || (lang === 'zh' ? 'en' : 'zh');
+  }
+  function pairMarks(row, lang, hit, prefer) {
+    const other = otherLang(row, lang, prefer);
     const mine = cellOf(row, lang);
     const theirs = cellOf(row, other);
     const marks = [hit ? { lang, flat: hit.flat, ...hit.s } : { lang, el: mine || row }];
@@ -202,9 +210,10 @@
   // （不用滚动时为 null）与要高亮的几处。先画高亮（覆盖层随正文滚动），再由调用方滚动一次：两种语言的高亮都在窗口中部
   // （双栏上下堆叠时两句可能相隔较远；放不下时以 found 那一句为准）。
   function highlight(win, el, lang, found) {
+    const prefer = win.viewState ? win.viewState.langs : null;
     const row = win.reveal(el);
     win.renderMath(row);   // 公式平时进入视口附近才排版，排版会改行宽、换行：先排好再量
-    const marks = pairMarks(row, lang, found);
+    const marks = pairMarks(row, lang, found, prefer);
     const rects = flashDoc(win.root, row, marks);
     if (!rects.length) rects.push(row.getBoundingClientRect());
     const box = win.scroller;
@@ -221,5 +230,5 @@
   }
 
   window.Sentence = Object.freeze({ FLASH_MS, SETTLE_MS, flatten, norm, sentences, caretAt, sentenceAt, cellOf, match, nth,
-    pairMarks, flashDoc, highlight, scrollTo });
+    pairMarks, otherLang, flashDoc, highlight, scrollTo });
 })();

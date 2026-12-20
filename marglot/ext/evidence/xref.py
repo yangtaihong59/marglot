@@ -10,6 +10,7 @@ import html
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from ...langs import cells_of
 from ...model import SECTION_LEVELS
 
 _CAP_LABEL = re.compile(r'<span\s+class="cap-label">([^<]+)</span>')
@@ -63,7 +64,7 @@ class DocIndex:
         self.nodes: dict[str, dict] = {}
         sec_stack: list[tuple[int, dict]] = []
         for row in built_doc.get("rows") or []:
-            pref = None if row.get("deleted") else (row.get("zh") or row.get("en"))
+            pref = None if row.get("deleted") else next((c for c in cells_of(row).values() if c), None)
             rtype = row.get("type")
             if not pref or rtype not in ("heading", "block"):
                 continue
@@ -75,13 +76,13 @@ class DocIndex:
                 if pid:
                     self.by_para.setdefault(pid, base)
             added: list[dict] = []
-            for lang in ("zh", "en"):
-                if not (side := row.get(lang)):
+            for lang, side in cells_of(row).items():
+                if not side:
                     continue
                 lbls = [side["anchor"]] if is_head and side.get("anchor") else ([] if is_head else (side.get("labels") or []))
                 for lbl in lbls:
                     if lbl not in self.by_label:
-                        disp = base["display"] if is_head else _block_display(row, row.get("zh") or side, lbl)
+                        disp = base["display"] if is_head else _block_display(row, next((c for c in cells_of(row).values() if c), None) or side, lbl)
                         self.by_label[lbl] = {**base, "label": lbl, "anchor": f"L-{lang}-{lbl}", "display": disp}
                         added.append(self.by_label[lbl])
             node = None
@@ -145,8 +146,8 @@ def referenced_labels(from_doc: dict, target_id: str) -> set[str]:
     refs: set[str] = set()
     for row in from_doc.get("rows") or []:
         if not row.get("deleted"):
-            for lang in ("zh", "en"):
-                for raw in _XREF_HREF.findall((row.get(lang) or {}).get("html") or ""):
+            for side in cells_of(row).values():
+                for raw in _XREF_HREF.findall((side or {}).get("html") or ""):
                     parsed = urlsplit(html.unescape(raw))
                     doc = parse_qs(parsed.query).get("doc", ["main"])[0] if parsed.query else from_id
                     if doc == target_id:

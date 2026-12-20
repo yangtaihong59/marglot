@@ -1,4 +1,4 @@
-"""外部命令边界：Marglot 里所有外部命令（git、pdfinfo、pdftoppm、pdftotext、latexmk、zh_en_sync.py…）都经这里执行。
+"""外部命令边界：Marglot 里所有外部命令（git、pdfinfo、pdftoppm、pdftotext、latexmk、lang_sync.py…）都经这里执行。
 
 规则（DESIGN-plugins.md 第 6 节）：
 - 只执行调用方（核心或某个插件）在 ``capabilities`` 里用 ``exec:`` 声明过的可执行文件；未声明即拒绝（``ToolDenied``）；

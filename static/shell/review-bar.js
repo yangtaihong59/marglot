@@ -120,7 +120,7 @@
     const where = new Map();
     let section = '';
     rows.forEach((row, i) => {
-      if (row.type === 'heading') { const c = row.zh || row.en; section = c ? `${c.number || ''} ${c.text || ''}`.trim() : ''; }
+      if (row.type === 'heading') { const c = Object.values(row.cells || {})[0]; section = c ? `${c.number || ''} ${c.text || ''}`.trim() : ''; }
       if (row.deleted) return;
       where.set(pidOf(row), { index: i, label: row.unmarked ? '未编号' : pidOf(row), section, dom: window.DocRender.rowDomId(row, i) });
     });

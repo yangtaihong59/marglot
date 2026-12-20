@@ -385,7 +385,7 @@ def test_render_rule_api_writes_declaration_and_rerenders(tmp_path):
     assert text.startswith("# 声明\n[[docs]]") and text.endswith('[render]\nwrap = ["mystery"]\n')
     after = client.get("/api/papers/2030-thesis/document").json()
     assert after["stats"]["render"]["en"]["unknown_envs"] == {}
-    assert any("Inside." in (r["en"] or {}).get("html", "") for r in after["rows"] if r["type"] == "block")
+    assert any("Inside." in (r["cells"].get("en") or {}).get("html", "") for r in after["rows"] if r["type"] == "block")
 
 
 # ---------------------------------------------------------------------------
@@ -521,7 +521,7 @@ def test_render_cache_follows_input_files_in_any_directory(tmp_path):
 
     def text() -> str:
         rows = client.get("/api/papers/2030-book/document").json()["rows"]
-        return "\n".join((r["en"] or {}).get("html", "") for r in rows if r["type"] == "block")
+        return "\n".join((r["cells"].get("en") or {}).get("html", "") for r in rows if r["type"] == "block")
 
     assert "Old words." in text()
     chapter.write_text("\\chapter{One}\nNew words here.\n", encoding="utf-8")

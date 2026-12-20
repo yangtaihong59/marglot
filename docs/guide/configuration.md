@@ -26,7 +26,6 @@ host = "127.0.0.1"          # 只能是 127.0.0.1 / localhost / ::1
 port = 8790
 
 [defaults]                  # 对全部论文生效，单篇可覆盖
-# sync_tool = "tools/zh_en_sync.py"   # 相对 repo 的路径，留空默认使用随包脚本
 # floats = "source"                   # 图表按 LaTeX 源码位置显示，关闭逻辑排版
 # float_prefix_rule = false           # 只关闭“段号前缀错位”这条规则
 
@@ -43,8 +42,6 @@ page_limit = 12             # 英文正文页数上限，顶栏显示余量
 # enable = []               # 去掉注释切到最小预设
 disable = ["drafts"]        # 关掉默认开启的插件
 
-[plugins.zh-en-sync]        # 每个插件自己的配置命名空间
-# tool = "tools/zh_en_sync.py"
 ```
 
 ## 论文：`[[papers]]`
@@ -59,7 +56,6 @@ disable = ["drafts"]        # 关掉默认开启的插件
 | `default_base` | 默认对比基准：`last-round`、任意 Git ref，或不写（自动） |
 | `page_limit` | 正文页数上限，默认 12 |
 | `build_dir` | 编译产物目录，默认 `build` |
-| `sync_tool` | 本篇单独使用的同步脚本 |
 | `floats`、`float_prefix_rule` | 图表位置规则，见[稿件组织](./manuscript#floats) |
 
 工具拒绝越出这些目录的路径。
@@ -76,7 +72,7 @@ disable = ["drafts"]        # 关掉默认开启的插件
 
 ```toml
 [plugins]
-enable  = ["builds", "zh-en-sync"]   # 仅加开编译和同步检查
+enable  = ["builds", "lang-sync"]   # 仅加开编译和同步检查
 disable = ["drafts"]                 # 关闭：默认开启的插件
 ```
 
@@ -93,7 +89,6 @@ disable = ["drafts"]                 # 关闭：默认开启的插件
 
 | 表 | 键 | 说明 |
 |---|---|---|
-| `[plugins.zh-en-sync]` | `tool` | 脚本路径，优先于论文和 `[defaults]` 的 `sync_tool`。都未指定时双语稿自动使用随包脚本 |
 | `[plugins.builds]` | `tools` | 编译命令额外允许的可执行文件，例如 `["make"]`；默认只允许 latexmk、xelatex、pdflatex、lualatex、bibtex、biber |
 
 ## 命令行通用参数

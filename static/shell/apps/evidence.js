@@ -23,6 +23,7 @@
   ];
   const env = window.Tiling.env;
   const esc = (s) => env.esc(s);
+  const firstText = (m) => { for (const v of Object.values(m || {})) if (v) return v; return ''; };
 
   // ---------------------------------------------------------------- 数据（每次现取：作者确认后、重新载入后都要新的）
   async function fetchEvidence(pid, doc) {
@@ -111,7 +112,7 @@
       const head = rowEl.querySelector('.row-head .badges');
       for (const claim of list) {
         let placed = false;
-        for (const lang of ['zh', 'en']) {
+        for (const lang of Object.keys(claim.anchor.quote || {})) {
           const quote = (claim.anchor.quote || {})[lang];
           const root = rowEl.querySelector(`.cells > .cell[data-lang="${lang}"] > .content`);
           if (!quote || !root || root.querySelector(`[data-claim="${claim.id}"]`)) continue;
@@ -307,7 +308,7 @@
     function placeOf() {
       const out = new Map();
       const heads = new Map((data.toc || []).map((t) => [t.index, t]));
-      const label = (t) => (t ? [t.number, t.zh || t.en].filter(Boolean).join(' ') : '');
+      const label = (t) => (t ? [t.number, firstText(t.texts)].filter(Boolean).join(' ') : '');
       let sec = null;
       let sub = null;
       data.rows.forEach((row, i) => {
@@ -342,7 +343,7 @@
           `<td class="ev-col-para" title="${esc(w.sub || w.sec)}">${esc(c.anchor.para)}</td>` +
           `<td class="ev-col-cite" title="${esc(colTitle)}">${esc(colText)}</td>` +
           `<td class="num ev-col-pdf${local < srcs.length ? ' missing' : ''}" title="被引文献中有本地 PDF 的篇数">${srcs.length ? `${local}/${srcs.length}` : ''}</td>` +
-          `<td class="ev-q">${esc(c.anchor.quote.zh || c.anchor.quote.en || '')}</td><td class="num ev-col-ai">${Object.keys(c.check.ai_latest || {}).length}</td></tr>`;
+          `<td class="ev-q">${esc(firstText(c.anchor.quote))}</td><td class="num ev-col-ai">${Object.keys(c.check.ai_latest || {}).length}</td></tr>`;
       };
       let body = '';
       for (const g of groups.values()) {
@@ -492,6 +493,7 @@
       return `<section><h5>核实（${ck.ai.length} 条 AI 签名）</h5><ul class="ev-sigs">${ai || '<li class="ev-meta">还没有 AI 签名</li>'}${tool}${stale}</ul></section>`;
     }
     function claimHtml(claim) {
+      const shortOf = (l) => (data.profiles?.[l]?.short) || ({ zh: '中', en: '英' }[l]) || l;
       const ck = claim.check;
       const q = claim.anchor.quote || {};
       const anchors = ck.anchors || {};
@@ -515,7 +517,7 @@
         (ck.data?.ok && env.mode() !== 'phone' ? '<button class="link" data-act="locate">定位原文</button>' : '') +
         (ck.data?.reason ? `<div class="ev-note" role="alert">${esc(ck.data.reason)}</div>` : '') +
         (ck.xref?.reason ? `<div class="ev-note" role="alert">${esc(ck.xref.reason)}</div>` : '') +
-        quoteLine('zh', '中') + quoteLine('en', '英') +
+        Object.keys(q).map((l) => quoteLine(l, shortOf(l))).join('') +
         ((claim.anchor.cite || []).length ? `<div class="ev-line"><span class="ev-k">引用</span>${claim.anchor.cite.map(esc).join('，')}</div>` : '') +
         (claim.notes ? `<div class="ev-note">${esc(claim.notes)}</div>` : '') + '</section>' +
         sourcesHtml(claim) + (claim.evidence || []).map((item, i) => itemHtml(claim, item, i + 1)).join('') + signaturesHtml(ck) +

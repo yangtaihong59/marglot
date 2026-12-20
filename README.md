@@ -77,13 +77,17 @@ marglot reply --config config.toml --paper example --id 1 --status replied --rep
 
 已按上文安装可直接使用。若跳过示例，运行 `pipx install "git+https://github.com/yangtaihong59/marglot.git"`。
 
-如果你的论文在 Git 仓库里，可以先从一对主文件开始。在[中文稿](examples/demo-paper/manuscript/zh/sections/introduction.tex)与[英文稿](examples/demo-paper/manuscript/sections/introduction.tex)对应的段落前写相同的编号，例如 `%%¶ intro-02`。移动段落时保留编号，批注就能跟着它走。
+如果你的论文在 Git 仓库里，可以先从一对主文件开始。在[中文稿](examples/demo-paper/manuscript/langs/zh/sections/introduction.tex)与[英文稿](examples/demo-paper/manuscript/langs/en/sections/introduction.tex)对应的段落前写相同的编号，例如 `%%¶ intro-02`。移动段落时保留编号，批注就能跟着它走。
+
+升级前先读[旧稿迁移指南](docs/guide/migration.md)。新稿参照[示例清单](examples/demo-paper/paper-review.toml)配置语言。
 
 ```text
 my-papers/
-└── my-paper/manuscript/
-    ├── zh/main.tex
-    └── main.tex
+└── my-paper/
+    ├── paper-review.toml
+    └── manuscript/langs/
+        ├── zh/main.tex
+        └── en/main.tex
 ```
 
 按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 停止示例服务。进入论文仓库根目录 `my-papers/`，预览并确认配置后启动。

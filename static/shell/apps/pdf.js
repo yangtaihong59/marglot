@@ -16,7 +16,7 @@
 (function () {
   window.WmKeys.registerApp('KeyF', '打开 PDF 窗口（已开着则转到它）', { plugin: 'pdf-view' });
   const PDFJS = new URL('../../vendor/pdfjs/', document.currentScript.src).href;
-  const LANG_NAME = { zh: '中文', en: '英文' };
+  const LANG_NAME = new Proxy({}, { get: (_, l) => (typeof DocRender !== 'undefined' ? DocRender.labelOf({}, String(l)) : String(l)) });
   const ICON = {
     download: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2.5v8M4.75 7.5 8 10.75 11.25 7.5M3 13.25h10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     sync: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6.5 3.5v13M6.5 16.5 4 14M6.5 16.5 9 14M13.5 16.5v-13M13.5 3.5 11 6M13.5 3.5 16 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -603,7 +603,7 @@
     async function render() {
       const langs = [...new Set(P.files.map((f) => f.lang))];
       const doc = followed();
-      if (!langs.includes(P.lang)) P.lang = doc && langs.includes(doc.win.view) ? doc.win.view : langs[0] || null;
+      if (!langs.includes(P.lang)) P.lang = doc && langs.includes(doc.win.viewState.langs[0]) ? doc.win.viewState.langs[0] : langs[0] || null;
       const docs = P.files.filter((f) => f.lang === P.lang).map((f) => f.doc);
       if (!docs.includes(P.doc)) P.doc = docs.includes(followedDoc()) ? followedDoc() : docs[0] || null;
       fillFilePicker();

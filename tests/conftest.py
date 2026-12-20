@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -130,15 +129,10 @@ def built(cfg, state_root):
 
 
 @pytest.fixture(scope="session")
-def sync_tool(cfg):
-    from marglot.ext.zh_en_sync import tool_path
+def sync_tool():
+    from marglot.ext.lang_sync import lang_sync
 
-    path = tool_path(cfg.papers[0], cfg.repo)
-    spec = importlib.util.spec_from_file_location("zh_en_sync_for_tests", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclass 需要在 sys.modules 中找到所在模块
-    spec.loader.exec_module(module)
-    return module
+    return lang_sync
 
 
 # ---- 浏览器端测试共用的夹具与函数
@@ -262,9 +256,9 @@ def sentence_quotes(url: str, need: int, exclude: set[str]) -> tuple[str, list[s
     notes = json.loads(urllib.request.urlopen(url + "api/papers/example/annotations", timeout=60).read())["annotations"]
     used = exclude | {n["para_id"] for n in notes}
     for row in doc["rows"]:
-        if row.get("type") != "block" or row.get("kind") != "para" or not row.get("zh") or row["id"] in used:
+        if row.get("type") != "block" or row.get("kind") != "para" or not row.get("cells", {}).get("zh") or row["id"] in used:
             continue
-        html = row["zh"]["html"]
+        html = row["cells"]["zh"]["html"]
         plain = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", html))
         quotes = []
         for part in html.split("。"):

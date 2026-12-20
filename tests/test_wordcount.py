@@ -40,12 +40,11 @@ def test_empty_and_punctuation():
     assert run("W.countText('')") == {"words": 0, "chars": 0, "hasCjk": False}
     assert run("W.countText('   \\n\\t  ')") == {"words": 0, "chars": 0, "hasCjk": False}
     assert run("W.countText('，。！？()[]')") == {"words": 0, "chars": 8, "hasCjk": False}
+    zero = {"words": 0, "chars": 0}
     assert run("W.countRows([], 'dual')") == {
-        "view": "dual",
-        "zh": {"words": 0, "chars": 0},
-        "en": {"words": 0, "chars": 0},
+        "view": "dual", "langs": ["zh", "en"], "by": {"zh": zero, "en": zero}, "zh": zero, "en": zero,
     }
-    assert run("W.countRows([], 'en')") == {"view": "en", "zh": None, "en": {"words": 0, "chars": 0}}
+    assert run("W.countRows([], 'en')") == {"view": "en", "langs": ["en"], "by": {"en": zero}, "zh": None, "en": zero}
 
 
 def test_formula_and_ui_exclusion():
@@ -67,31 +66,27 @@ def test_formula_and_ui_exclusion():
 
 def test_count_rows_views_captions_and_deleted():
     rows = [
-        {"type": "heading", "zh": {"html": "引言"}, "en": {"html": "Introduction"}},
+        {"type": "heading", "cells": {"zh": {"html": "引言"}, "en": {"html": "Introduction"}}},
         {
             "type": "block",
             "kind": "para",
-            "zh": {"html": '<p>中文正文含 <span class="math" data-tex="a+b">a+b</span> 公式。</p>'},
-            "en": {"html": '<p>English body with <span class="math" data-tex="a+b">a+b</span> math.</p>'},
+            "cells": {"zh": {"html": '<p>中文正文含 <span class="math" data-tex="a+b">a+b</span> 公式。</p>'}, "en": {"html": '<p>English body with <span class="math" data-tex="a+b">a+b</span> math.</p>'}},
         },
         {
             "type": "block",
             "kind": "figure",
-            "zh": {"html": '<figure><div class="caption"><span class="cap-label">图 1</span> 系统框架</div></figure>'},
-            "en": {"html": '<figure><div class="caption"><span class="cap-label">Fig. 1</span> System overview</div></figure>'},
+            "cells": {"zh": {"html": '<figure><div class="caption"><span class="cap-label">图 1</span> 系统框架</div></figure>'}, "en": {"html": '<figure><div class="caption"><span class="cap-label">Fig. 1</span> System overview</div></figure>'}},
         },
         {
             "type": "block",
             "kind": "para",
             "deleted": True,
-            "zh": {"html": "<p>已删除的旧文字</p>"},
-            "en": {"html": "<p>Deleted old text</p>"},
+            "cells": {"zh": {"html": "<p>已删除的旧文字</p>"}, "en": {"html": "<p>Deleted old text</p>"}},
         },
         {
             "type": "block",
             "kind": "para",
-            "zh": None,
-            "en": {"html": "<p>English only.</p>"},
+            "cells": {"zh": None, "en": {"html": "<p>English only.</p>"}},
         },
     ]
     zh = run(f"W.countRows({json.dumps(rows)}, 'zh')")

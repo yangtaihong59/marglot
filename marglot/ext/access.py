@@ -53,14 +53,14 @@ def _setup_access(ctx: PluginContext) -> None:
 
 
 def _setup_store(ctx: PluginContext) -> None:
-    from ..store import Store
+    from ..store import Store, paper_langs
 
     from ..notes import document_action
 
     ctx.add_note_source("doc", actions=("create", "edit", "followup", "close", "reopen"),
                         scan=Store.scan_notes, dispatch=document_action, decisions=Store.waiting_notes)
     ctx.add_hook("store.lookup", Store.lookup)
-    ctx.add_hook("store.open", lambda paper, path: Store(path, paper.name))
+    ctx.add_hook("store.open", lambda paper, path: Store(path, paper.name, langs=lambda: paper_langs(paper)))
 
 
 ACCESS_LOOPBACK = Plugin(

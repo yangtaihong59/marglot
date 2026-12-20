@@ -34,7 +34,7 @@ python -m marglot note show --paper P --id ID
    - `--print md` 或 `--print json` 在写完文件后打印。超过 32,768 字节时，终端和管道收到空 stdout，退出码为 3。直接按 stderr 中的路径读文件，不要重复导出。
    - Markdown 按文档、按段落分组：所在章节、中英文件与行号、引文、批注内容、已有回复。批注编号 `#12` 就是回复时的 `--id`。
 
-2. 先读 `skeleton story`，核对骨架。**改稿**：改中文主稿（`zh/…`）为准，英文同步：数字、引用、公式照源头核对；英文编号行的 `zh=<指纹>` 由同步脚本维护，不要手改（`docs/guide/manuscript.md` 的“同步英文”）。小改动也可在页面“源码”里按块编辑（需启用 `block-edit` 插件）。
+2. 先读主旨和骨架，按批注改稿。核对译文、数字、引用和公式后，用 `marglot sync align` 逐段记录，详见 docs/guide/migration.md。
    - 改段前看 `skeleton check --para P` 的 `merged_para`、`many_points`、`reread`。命中的段和批注说“乱、读不顺”的段都从骨架要点出发整段重写，不在原句上加限定语。
 
 3. **重建并编译**：

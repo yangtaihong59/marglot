@@ -2,14 +2,14 @@
 
   python -m marglot ui clients                                   # 已连接的页面（最近活跃的在前）
   python -m marglot ui layout   [--client ID]                    # 页面当前的工作区、窗口、各窗口的论文 / 文档 / 视图、焦点
-  python -m marglot ui open     --app doc [--paper P] [--doc D] [--lang zh|en] [--workspace N]
+  python -m marglot ui open     --app doc [--paper P] [--doc D] [--lang CODE] [--workspace N]
   python -m marglot ui open     --app notes [--round focus|cur|all|28] [--status replied|any]
-  python -m marglot ui goto     --paper P [--doc D] --para ID [--sentence N | --quote "…"] [--lang zh|en] [--pdf]
+  python -m marglot ui goto     --paper P [--doc D] --para ID [--sentence N | --quote "…"] [--lang CODE] [--pdf]
   python -m marglot ui workspace N [--paper P]
   python -m marglot ui focus    --window w3
   python -m marglot ui close    --window w3
   python -m marglot ui close-workspace N
-  python -m marglot ui view     --window w3 zh|both|en
+  python -m marglot ui view     --window w3 LANG|both|LANG1|LANG2
   python -m marglot ui briefs   [--workspace N]
   python -m marglot reads list   --paper P [--doc D] [--para ID …]
   python -m marglot reads mark   --paper P [--doc D] (--all | --para ID [--para ID …])
@@ -52,7 +52,7 @@ def add_ui(sub, add_common) -> None:
     p.add_argument("--app", required=True, help="应用 ID，如 doc（阅读）、notes（批注列表）、help（帮助）、pdf（PDF）。可用 ID 见 ui layout 的 apps")
     p.add_argument("--paper", default=None, help="论文（默认当前工作区的论文）")
     p.add_argument("--doc", default=None, help="文档 id（阅读窗口默认 main）")
-    p.add_argument("--lang", default=None, choices=("zh", "en"), help="语言：阅读窗口的单语视图、PDF 的语言")
+    p.add_argument("--lang", default=None, help="语言（取自论文配置的 langs）：阅读窗口的单语视图、PDF 的语言")
     p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="先切到工作区 N")
     p.add_argument("--round", default=None, help="批注列表窗口的轮次筛选：focus（本轮 + 待处理）、cur、all 或轮次号，如 28")
     p.add_argument("--status", default=None, choices=(*storemod.STATUSES, "any"),
@@ -64,7 +64,7 @@ def add_ui(sub, add_common) -> None:
     which = p.add_mutually_exclusive_group()
     which.add_argument("--sentence", type=int, default=None, help="段内第 N 句（从 1 数，按 --lang 一侧分句，默认中文）")
     which.add_argument("--quote", default=None, help="句中的一段文字（不给 --lang 时先找中文、再找英文）")
-    p.add_argument("--lang", default=None, choices=("zh", "en"), help="--sentence / --quote 按哪种语言")
+    p.add_argument("--lang", default=None, help="--sentence / --quote 按哪种语言")
     p.add_argument("--pdf", action="store_true", help="PDF 窗口也跳到这一句（没有 PDF 窗口时在旁边新开）")
     p = _leaf(actions, "workspace", "切换工作区，给了论文时绑定（空工作区按首次打开的版面开文档）", add_common)
     p.add_argument("n", type=int, choices=range(1, 10), help="工作区 1–9")
@@ -73,9 +73,9 @@ def add_ui(sub, add_common) -> None:
     p.add_argument("n", type=int, choices=range(1, 10), help="工作区 1–9")
     for name, text in (("focus", "聚焦窗口（在别的工作区时先切过去）"), ("close", "关闭窗口")):
         _leaf(actions, name, text, add_common).add_argument("--window", required=True, help="窗口编号，如 w3（ui layout 列出）")
-    p = _leaf(actions, "view", "阅读窗口的视图：中文、中英双栏、英文", add_common)
+    p = _leaf(actions, "view", "阅读窗口的视图：单语言（语言代码）、双栏（both，或 LANG1|LANG2 指定左右）", add_common)
     p.add_argument("--window", required=True, help="窗口编号")
-    p.add_argument("view", choices=("zh", "both", "en"))
+    p.add_argument("view", help="语言代码（zh、en、es…）；both = 前两种语言双栏；LANG1|LANG2 = 指定左右两栏")
     p = _leaf(actions, "briefs", "打开简报（左简报列表，右首条等用户决定的简报）", add_common)
     p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="指定工作区 1–9（默认复用已有简报工作区或空工作区）")
 
@@ -147,15 +147,24 @@ def add_reads(sub, add_common) -> None:
         target.add_argument("--para", dest="paras", action="append", required=name == "unmark",
                             help="段落编号（可重复，list 按段返回时间与版本指纹）")
         if name == "mark":
-            target.add_argument("--all", action="store_true", help="标记当前文档中所有未读或读后有改动的正文段（中英任一侧存在）")
+            target.add_argument("--all", action="store_true", help="标记当前文档中所有未读或读后有改动的正文段（任一语言存在）")
+
+
+def row_shas(row: dict) -> dict:
+    """行里各语言段落的内容摘要 {语言: sha}（缺段的语言不出现）。"""
+    cells = row.get("cells") or {}
+    return {lang: cell["sha"] for lang, cell in cells.items() if cell and cell.get("sha")}
 
 
 def needs_read(row: dict, mark: dict | None) -> bool:
-    """与阅读窗口双栏视图的 countable 和 readState 一致。"""
-    if row["type"] != "block" or row.get("deleted") or not (row.get("zh") or row.get("en")):
+    """与阅读窗口视图的 countable 和 readState 一致：任一语言存在该段，且未读或读后有改动。"""
+    shas = row_shas(row)
+    if row["type"] != "block" or row.get("deleted") or not shas:
         return False
-    return not mark or any(sha != mark.get(f"{lang}_sha")
-                           for lang in ("zh", "en") if (sha := (row.get(lang) or {}).get("sha")))
+    if not mark:
+        return True
+    read = mark.get("shas") or {lang: mark.get(f"{lang}_sha") for lang in ("zh", "en")}
+    return any(sha != read.get(lang) for lang, sha in shas.items())
 
 
 def run_reads(cfg, paper, args) -> int:
@@ -163,7 +172,7 @@ def run_reads(cfg, paper, args) -> int:
     did = paper.doc(args.doc).id
     paras = args.paras
     if args.action == "mark":
-        # 与网页相同：记下段落两种语言的内容摘要（读后有改动据此判断）与读时的稿件版本。
+        # 与网页相同：记下段落各语言的内容摘要（读后有改动据此判断）与读时的稿件版本。
         _, built = build_doc(cfg, paper, args.state_dir, doc=did)
         rows = {r.get("id") or r.get("key"): r for r in built.doc["rows"]}
         if args.all:
@@ -173,8 +182,7 @@ def run_reads(cfg, paper, args) -> int:
         if missing:
             raise KeyError(f"{paper.name}/{did} 里没有段落：{', '.join(missing)}")
         if paras:
-            items = [{"para_id": pid, "zh_sha": (rows[pid].get("zh") or {}).get("sha"),
-                      "en_sha": (rows[pid].get("en") or {}).get("sha")} for pid in paras]
+            items = [{"para_id": pid, "shas": row_shas(rows[pid])} for pid in paras]
             commit = gitinfo.read_snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo), f"refs/paper-review/{paper.name}/reads")
             store.set_reads(items, doc=did, commit_sha=commit)
     elif args.action == "unmark":

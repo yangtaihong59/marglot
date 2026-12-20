@@ -66,8 +66,8 @@ def _paper(registry, link):
             raise ValueError(f"文档 {paper.id}/{doc.id} 暂时无法解析") from None
         if link.get("label"):
             lang = link.get("lang", "zh")
-            if lang not in ("zh", "en"):
-                raise ValueError("语言必须是 zh 或 en")
+            if lang not in doc.langs():
+                raise ValueError("语言必须是 " + " 或 ".join(doc.langs()))
             label = link["label"]
             languages = labels.get(label)
             if not languages:

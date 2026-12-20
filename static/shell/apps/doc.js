@@ -10,8 +10,9 @@
 // 段落 DOM id 在同一文档的多个窗口里会重复，所以一律在本窗口的 root 内查找，不用 document.getElementById。
 'use strict';
 (function () {
-  const VIEWS = [['zh', '中'], ['dual', '双'], ['en', '英']];
+  const VIEWS = [['zh', '中'], ['dual', '双'], ['en', '英']];   // 只含中英的稿件用这三个按钮（与以前一致）；其余稿件按语言列表生成
   const R = window.DocRender;
+  const VS = window.ViewState;
 
   window.Tiling.app('doc', {
     label: '阅读',
@@ -33,7 +34,8 @@
     const st = {
       pid: host.state.pid,
       doc: host.state.doc || 'main',
-      view: host.state.view || env.prefs.get('view', env.mode() === 'phone' ? 'zh' : 'dual'),  // 手机默认中文单语（双栏在手机上是上下堆叠）
+      // 视图以短写法保存：语言代码 / dual（文档前两种语言并排）/ a|b；旧值 zh、en、dual、both 在这里一次性转换，不认识的退回默认。
+      view: viewToken(host.state.view) || viewToken(env.prefs.get('view', null)) || (env.mode() === 'phone' ? 'zh' : 'dual'),  // 手机默认中文单语（双栏在手机上是上下堆叠）
       base: host.state.base || '',
       anchor: host.state.anchor || null,
     };
@@ -47,7 +49,9 @@
     const issuesBar = scroller.querySelector('.doc-issues');
     host.tools.innerHTML = '<span class="picker doc-picker"><span class="picker-label win-current"></span><select class="picker-native" aria-label="切换文档"></select></span>' +
       `<div class="seg" role="group" aria-label="语言视图">${VIEWS.map(([v, t]) => `<button type="button" data-view="${v}">${t}</button>`).join('')}</div>`;
-    const viewCtx = () => ({ pid: st.pid, doc: st.doc, data, view: st.view, root, scroller });
+    const docLangs = () => (data && data.langs && data.langs.length ? data.langs : ['zh', 'en']);
+    const viewState = () => VS.normalize(st.view, docLangs()) || VS.normalize('dual', docLangs());
+    const viewCtx = () => ({ pid: st.pid, doc: st.doc, data, view: st.view, vs: viewState(), root, scroller });
 
     // ---------------------------------------------------------------- 窗口上下文（给各部分用）
     const win = {
@@ -57,8 +61,10 @@
       get pid() { return st.pid; },
       get doc() { return st.doc; },
       get view() { return st.view; },
-      get base() { return st.base; },
+      get viewState() { return viewState(); },
+      get scoped() { return !legacyDoc(); },
       get data() { return data; },
+      get base() { return st.base; },
       rowEls: () => [...root.querySelectorAll(':scope > .row')],
       rowOf: (el) => data.rows[+el.dataset.index],
       rowElOf: (pid) => root.querySelector(`:scope > .row[data-pid="${CSS.escape(pid)}"]`),
@@ -295,6 +301,8 @@
     function render() {
       const mono = data.document && data.document.monolingual;
       if (mono) st.view = mono;
+      else { const t = VS.token(st.view, docLangs()); if (t !== st.view) st.view = t; }   // 文档没有的语言退回默认
+      buildViewBar();
       applyView();
       root.innerHTML = R.documentHtml(viewCtx(), parts);
       for (const x of parts) if (x.decorate) x.decorate(viewCtx());
@@ -316,12 +324,59 @@
     }
 
     function applyView() {
-      root.className = `doc-root view-${st.view}${isBrief ? ' is-brief' : ''}`;
+      const vs = viewState();
+      // 中英稿件沿用 view-zh / view-en / view-dual（由样式切换两栏）；其余稿件只画当前视图的语言，加 scoped 与 sv-<语言>。
+      const cls = legacyDoc() ? `view-${st.view}` : `scoped view-${vs.mode === 'pair' ? 'dual' : 'single'} ${vs.langs.map((l) => 'sv-' + l).join(' ')}`;
+      root.className = `doc-root ${cls}${isBrief ? ' is-brief' : ''}`;
       const mono = data && data.document && data.document.monolingual;
       host.tools.querySelectorAll('button[data-view]').forEach((b) => {
-        b.setAttribute('aria-pressed', String(b.dataset.view === st.view));
+        const on = b.dataset.view === st.view || (!legacyDoc() && b.dataset.view === 'dual' && vs.mode === 'pair');
+        b.setAttribute('aria-pressed', String(on));
         b.disabled = !!mono && b.dataset.view !== mono;
       });
+      host.tools.querySelectorAll('select[data-pair]').forEach((sel, i) => { sel.value = vs.langs[i] || vs.langs[0]; });
+      host.tools.querySelector('.view-pair')?.toggleAttribute('hidden', vs.mode !== 'pair');
+      const fold = vs.mode === 'pair' && docLangs().length > 2 && !legacyDoc();
+      host.tools.querySelectorAll('button.v-lang').forEach((b) => { b.hidden = fold; });
+      const back = host.tools.querySelector('button.v-single');
+      if (back) { back.hidden = !fold; back.dataset.view = vs.langs[0]; back.setAttribute('aria-pressed', 'false'); }
+    }
+
+    function viewToken(raw) {
+      if (raw == null || raw === '') return null;
+      const v = VS.normalize(raw, null);
+      return v ? VS.token(v, null) : null;
+    }
+    const legacyDoc = () => docLangs().every((l) => l === 'zh' || l === 'en');
+    // 标题栏的语言选择：中英稿件是 中/双/英；其余稿件按文档语言生成按钮（语言名取自 profile），多于两种语言时并排视图可分别选左右。
+    function buildViewBar() {
+      const seg = host.tools.querySelector('.seg');
+      const pair = host.tools.querySelector('.view-pair');
+      const key = legacyDoc() ? 'legacy' : docLangs().join(',');
+      if (!seg || seg.dataset.built === key) return;
+      seg.dataset.built = key;
+      if (pair) pair.remove();
+      if (key === 'legacy') { seg.innerHTML = VIEWS.map(([v, t]) => `<button type="button" data-view="${v}">${t}</button>`).join(''); return; }
+      const langs = docLangs();
+      const short = (l) => (data.profiles && data.profiles[l] && (data.profiles[l].short || data.profiles[l].native)) || l;
+      const full = (l) => R.labelOf(data, l);
+      const btn = (v, t, title) => `<button type="button" data-view="${env.esc(v)}" title="${env.esc(title)}" aria-label="${env.esc(title)}">${env.esc(t)}</button>`;
+      // 语言多于两种时：单栏只用分段按钮选语言；选“双”后分段按钮收成“单 | 双”，左右语言改由两个下拉框选（同一件事只有一个控件）。
+      seg.innerHTML = langs.map((l) => btn(l, short(l), full(l)).replace('<button ', '<button class="v-lang" ')).join('') +
+        (langs.length > 2 ? btn(langs[0], '单', '回到单栏').replace('<button ', '<button class="v-single" hidden ') : '') +
+        (langs.length > 1 ? btn('dual', '双', '并排') : '');
+      if (langs.length > 2) {
+        const opts = langs.map((l) => `<option value="${env.esc(l)}">${env.esc(full(l))}</option>`).join('');
+        seg.insertAdjacentHTML('afterend', `<span class="view-pair" hidden><select data-pair="0" aria-label="左栏语言">${opts}</select><select data-pair="1" aria-label="右栏语言">${opts}</select></span>`);
+        host.tools.querySelector('.view-pair').addEventListener('change', (ev) => {
+          const a = host.tools.querySelector('select[data-pair="0"]');
+          const b = host.tools.querySelector('select[data-pair="1"]');
+          const changed = ev.target === a ? 0 : 1;
+          const pick = [a.value, b.value];
+          if (pick[0] === pick[1]) pick[1 - changed] = langs.find((l) => l !== pick[changed]);   // 左右不能同语言：另一侧换成别的
+          setView({ mode: 'pair', langs: pick });
+        });
+      }
     }
 
     // 公式：行进入滚动区附近时才排（长稿件也能快速打开）；排版引擎未就绪时稍后再试。
@@ -338,7 +393,7 @@
       rowEl.querySelectorAll('.math:not([data-done])').forEach((m) => {
         const holder = m.closest('[data-lang]');
         const display = m.classList.contains('display');
-        if (eng) eng.render(m, m.dataset.tex, { display, lang: holder ? holder.dataset.lang : 'en', view: viewCtx() });
+        if (eng) eng.render(m, m.dataset.tex, { display, lang: holder ? holder.dataset.lang : (docLangs()[1] || docLangs()[0]), view: viewCtx() });
         else { m.textContent = display ? m.dataset.tex : `$${m.dataset.tex}$`; m.classList.add('math-source'); }
         m.dataset.done = '1';
       });
@@ -432,14 +487,14 @@
     // 跳到锚点（L-zh-… / L-en-… / 段落 id）：锚点语言跟随本窗口视图；目标在折叠的单侧段里时先展开。
     function jump(id) {
       let want = id;
-      if (st.view === 'en') want = want.replace(/^L-zh-/, 'L-en-');
-      if (st.view === 'zh') want = want.replace(/^L-en-/, 'L-zh-');
+      const vl = viewState();
+      if (vl.mode === 'single') want = want.replace(/^L-[a-z]{2,3}(?:-[A-Za-z0-9]+)?-(?=[^-])/, `L-${vl.langs[0]}-`);
       const el = root.querySelector(`[id="${CSS.escape(want)}"]`) || root.querySelector(`[id="${CSS.escape(id)}"]`) || win.rowElOf(id) ||
         (id.startsWith('p-') && win.rowElOf(id.slice(2)));
       if (!el) { env.toast(`没有找到 ${id}`, true); return; }
       const row = el.closest('.row');
       selectRow(row);
-      shareLabel = /^L-(zh|en)-(.+)$/.exec(id);
+      shareLabel = /^L-([a-z]{2,3})-(.+)$/.exec(id);
       if (row) revealRow(row);
       // 目标所在段放得下时从段首显示（图表的锚点在图注末尾），否则对准锚点本身。
       const fits = row && row.offsetHeight < scroller.clientHeight - 32;
@@ -538,7 +593,7 @@
     });
     function showCite(el, open = null) {
       const holder = el.closest('[data-lang]');
-      const lang = holder ? holder.dataset.lang : 'en';
+      const lang = holder ? holder.dataset.lang : (docLangs()[1] || docLangs()[0]);
       const rowEl = el.closest('.row');
       const row = rowEl ? data.rows[+rowEl.dataset.index] : null;
       const keys = el.dataset.cites ? el.dataset.cites.split(',') : [el.dataset.cite];
@@ -587,13 +642,23 @@
       if (b) setView(b.dataset.view);
     });
     // 换视图（标题栏按钮、遥控 ui view）：保持阅读位置；单语文档不换。
-    function setView(view) {
+    function setView(raw) {
       const mono = data && data.document && data.document.monolingual;
+      const v = VS.normalize(raw, docLangs());
+      if (!v) return;
+      let view = VS.token(v, docLangs());
+      // 并排按钮：沿用当前的左右语言（单语时取前两种或当前语言加另一种）。
+      if (raw === 'dual' && !legacyDoc()) {
+        const cur = viewState();
+        const lg = cur.mode === 'pair' ? cur.langs : [cur.langs[0], docLangs().find((l) => l !== cur.langs[0])];
+        view = VS.token({ mode: 'pair', langs: lg }, docLangs());
+      }
       if (view === st.view || (mono && view !== mono)) return;
       releasePosition();
       saveAnchor();
       st.view = view;
       env.prefs.set('view', st.view);  // 新开的窗口沿用最近一次选的视图
+      if (data && !legacyDoc()) { render(); host.save(); env.emit('doc', { id: host.id, kind: 'view' }); return; }   // 只画当前语言：整体重画
       applyView();
       each('viewChanged');
       if (data) filter.apply();
@@ -617,7 +682,7 @@
     return {
       serialize: () => ({ pid: st.pid, doc: st.doc, view: st.view, base: st.base, anchor: st.anchor }),
       open(id) {
-        host.setSub('→ ' + id.replace(/^L-(zh|en)-/, ''));
+        host.setSub('→ ' + id.replace(/^L-[a-z]{2,3}-/, ''));
         if (data) jump(id); else target = id;
       },
       resized: () => { each('resized'); restoreAnchor(); },

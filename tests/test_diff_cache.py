@@ -106,7 +106,7 @@ def test_read_cache_and_batch(demo_cfg, tmp_path, monkeypatch):
     client = client_for(demo_cfg, tmp_path)
     store = client.app.state.registry.store("demo")
     rows = client.get(API + "document").json()["rows"]
-    sha = next(r["zh"]["sha"] for r in rows if r.get("id") == "intro-01")
+    sha = next(r["cells"]["zh"]["sha"] for r in rows if r.get("id") == "intro-01")
     head = gitinfo.resolve(demo_cfg.repo, "HEAD")
     calls = []
     run = tools.run
@@ -120,12 +120,12 @@ def test_read_cache_and_batch(demo_cfg, tmp_path, monkeypatch):
     assert diff_rounds.read_candidates(demo_cfg.repo, ".", {"commit_sha": head}, rounds) == [(head, None)]
     assert calls == ["cat-file", "log"]
     calls.clear()
-    store.set_read("intro-01", True, sha, commit_sha=head)
+    store.set_read("intro-01", True, shas={"zh": sha}, commit_sha=head)
     exact = client.get(READ).json()
     assert exact["base"] == head and exact["exact"]
     assert client.get(READ).json() == exact
     assert "log" not in calls
-    store.set_read("intro-01", True, "bad", commit_sha=head)
+    store.set_read("intro-01", True, shas={"zh": "bad"}, commit_sha=head)
     fallback = client.get(READ).json()
     assert not fallback["exact"] and fallback["base"] == head
     assert client.get(READ).json() == fallback

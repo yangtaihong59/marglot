@@ -347,9 +347,9 @@ def test_tablet_reading_bar(live_url, browser):
         page.evaluate("""state => {
           const {env} = Tiling, {win} = env.focusedDoc().inst, reading = win.part('reading');
           const rows = win.data.rows.filter(reading.countable), marks = {};
-          for (const r of rows) marks[r.id || r.key] = {zh_sha: r.zh?.sha, en_sha: r.en?.sha};
-          const row = rows.find(r => r.zh?.sha && !win.rowElOf(r.id || r.key).querySelector('.note'));
-          if (state === 'stale') marks[row.id || row.key].zh_sha = 'changed';
+          for (const r of rows) marks[r.id || r.key] = {shas: Object.fromEntries(Object.entries(r.cells || {}).map(([l, c]) => [l, c?.sha ?? null]))};
+          const row = rows.find(r => r.cells?.zh?.sha && !win.rowElOf(r.id || r.key).querySelector('.note'));
+          if (state === 'stale') marks[row.id || row.key].shas.zh = 'changed';
           env.review(win.pid).reads.set(win.doc, marks);
           env.emit('review', {pid:win.pid, kind:'reads', doc:win.doc});
         }""", state)

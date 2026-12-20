@@ -29,7 +29,7 @@ def test_no_subprocess_outside_tools():
     offenders = []
     for path in sorted((TOOL / "marglot").rglob("*.py")):
         # 随包分发、作为独立进程运行的同步检查脚本不经宿主
-        if path.name == "tools.py" or path == TOOL / "marglot" / "ext" / "zh_en_sync" / "zh_en_sync.py":
+        if path.name == "tools.py" or path == TOOL / "marglot" / "ext" / "lang_sync" / "lang_sync.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -46,7 +46,7 @@ def test_no_subprocess_outside_tools():
 def test_builtin_declarations_cover_calls():
     declared = tools.declared()
     assert declared["core"] == ["git", "python"]
-    assert declared["figures"] == [] and declared["zh-en-sync"] == ["python"]
+    assert declared["figures"] == [] and declared["lang-sync"] == ["python"]
     assert declared["pdf-view"] == []  # PDF 由浏览器里的 pdf.js 渲染，不再调用外部程序
     assert declared["pages"] == ["pdfinfo", "pdftotext"] and declared["evidence"] == ["pdftoppm", "pdftotext"]
     assert "latexmk" in declared["builds"] and "python3" not in tools.exec_names(
@@ -85,7 +85,7 @@ def test_build_command_must_be_whitelisted(tmp_path):
         id = "x"
 
     (tmp_path / "m").mkdir()
-    doc = DocConfig("main", "正文", "manuscript", tmp_path / "m", en="main.tex",
+    doc = DocConfig("main", "正文", "manuscript", tmp_path / "m", files={"en": "main.tex"},
                     build={"en": ["python3", "-c", "print(1)"]})
     res = builds.compile_doc(P(), doc, tmp_path / "state")
     assert not res["ok"] and "没有声明外部命令 python3" in res["langs"]["en"]["tail"]

@@ -95,7 +95,7 @@
       return readsLoad.get(doc);
     };
     store.readsOf = (doc) => store.reads.get(doc) || {};
-    const readItem = (row, read) => ({ para_id: row.id || row.key, read, zh_sha: row.zh?.sha ?? null, en_sha: row.en?.sha ?? null });
+    const readItem = (row, read) => ({ para_id: row.id || row.key, read, shas: Object.fromEntries(Object.entries(row.cells || {}).map(([l, c]) => [l, c?.sha ?? null])) });
     async function putReads(doc, body) {
       const data = await env.api(`papers/${pid}/reads?${docQuery(doc)}`, { method: 'PUT', body });
       store.reads.set(doc, data.reads);

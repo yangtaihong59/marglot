@@ -11,8 +11,8 @@ ACTIONS = {
     "show": McpAction("show([scope,id])", "默认论文优先的完整提醒。scope 和 id 一起给出可查单条依据。"),
     "sources": McpAction("批注依据 sources([round/id])", "按轮看统计，再按号核对原文和回复。优先已接受、未再改且已采纳的独立串。"
                          "id 与 round、doc、para 互斥。", {"round": "latest"}),
-    "add": McpAction("写需 rev、作者同意，除提升外需 scope。add*确认(text,sources,by)",
-                     "新增未锁定条目。先核实来源，全局需明确同意跨稿使用。",
+    "add": McpAction("add*确认(text,sources,by)",
+                     "写需 rev、作者同意，除提升外需 scope。新增未锁定条目。先核实来源，全局需明确同意跨稿使用。",
                      {"text": "比较时写明基线和差值。", "sources": [12, 23], "by": "M", "rev": 0}),
     "edit": McpAction("edit*确认(id,by)", "修改文字或整组替换来源。更新前核对原文。全局写入需跨稿授权。",
                       {"text": "比较时先给差值。", "by": "M"}),

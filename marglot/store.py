@@ -20,8 +20,13 @@ from typing import Protocol, runtime_checkable
 
 CATEGORIES = ("措辞", "内容", "数字", "图表", "引用", "删改", "其他")
 # 新批注不再选语言与类别：lang 记为 auto、category 记为“其他”；旧批注保留原值。
-LANGS = ("zh", "en", "both", "auto")
-DEFAULT_LANG = "auto"
+# lang 是自由文本：论文语言代码（按该论文的 langs 校验）、all（对所有语言说）或 auto。旧值 both 迁移为 all。
+LANG_ALL = "all"
+LANG_AUTO = "auto"
+LEGACY_LANGS = ("zh", "en")  # 没有论文语言信息时（如简报库、单元测试）允许的语言代码
+LANGS = (*LEGACY_LANGS, LANG_ALL, LANG_AUTO)  # 兼容旧导入；校验不再用它
+DEFAULT_LANG = LANG_AUTO
+SHA_LEN = 16
 DEFAULT_CATEGORY = "其他"
 STATUSES = ("open", "replied", "closed")  # closed：用户接受统筹的处理
 NOTE_KINDS = ("note", "decision")
@@ -41,7 +46,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     paper TEXT NOT NULL,
     doc TEXT NOT NULL DEFAULT 'main',
     para_id TEXT NOT NULL,
-    lang TEXT NOT NULL DEFAULT 'auto' CHECK (lang IN ('zh', 'en', 'both', 'auto')),
+    lang TEXT NOT NULL DEFAULT 'auto',
     category TEXT NOT NULL DEFAULT '其他' CHECK (category IN ('措辞', '内容', '数字', '图表', '引用', '删改', '其他')),
     quote TEXT,
     text TEXT NOT NULL,
@@ -52,8 +57,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT 'user',
-    zh_sha TEXT,
-    en_sha TEXT,
+    shas TEXT,
     replied_at TEXT,
     client_request_id TEXT,
     parent_id INTEGER,
@@ -64,8 +68,8 @@ CREATE TABLE IF NOT EXISTS annotations (
     meta TEXT
 );
 """
-COPY_COLUMNS = ("id, paper, doc, para_id, lang, category, quote, text, reply, round, created_at, updated_at, author, "
-           "zh_sha, en_sha, replied_at, client_request_id, parent_id, tags, para_ids, reply_by, kind, meta")
+COPY_COLUMNS = ("id, paper, doc, para_id, category, quote, text, reply, round, created_at, updated_at, author, "
+                "replied_at, client_request_id, parent_id, tags, para_ids, reply_by, kind, meta")
 
 SELECT_NOTES = """
 SELECT note.*, CASE WHEN note.parent_id IS NULL THEN
@@ -82,8 +86,7 @@ CREATE TABLE IF NOT EXISTS reads (
     paper TEXT NOT NULL,
     doc TEXT NOT NULL DEFAULT 'main',
     para_id TEXT NOT NULL,
-    zh_sha TEXT,
-    en_sha TEXT,
+    shas TEXT,
     read_at TEXT NOT NULL,
     commit_sha TEXT,
     PRIMARY KEY (paper, doc, para_id)
@@ -119,6 +122,30 @@ class StoreError(ValueError):
         self.status = status
 
 
+def parse_shas(raw) -> dict[str, str]:
+    """shas 列（JSON 文本 {语言: 指纹}）→ 字典；坏值当作空。"""
+    if isinstance(raw, dict):
+        value = raw
+    else:
+        try:
+            value = json.loads(raw or "{}")
+        except ValueError:
+            value = {}
+    return {str(k): str(v) for k, v in value.items() if v} if isinstance(value, dict) else {}
+
+
+def dump_shas(shas: dict | None) -> str | None:
+    clean = {str(k): str(v)[:SHA_LEN] for k, v in (shas or {}).items() if v}
+    return json.dumps(clean, ensure_ascii=False, sort_keys=True) if clean else None
+
+
+def shas_from_fields(fields: dict) -> dict[str, str] | None:
+    """请求或调用方给的指纹字典 shas；没给返回 None。"""
+    if "shas" not in fields:
+        return None
+    return {k: str(v)[:SHA_LEN] for k, v in parse_shas(fields.get("shas")).items()}
+
+
 def note_from_row(row) -> dict:
     """行 → 批注字典：tags / para_ids 存成 JSON 文本，读出时还原成列表（para_ids 含 para_id 自己）。"""
     note = dict(row)
@@ -135,6 +162,7 @@ def note_from_row(row) -> dict:
     if note["para_id"] not in note["para_ids"]:
         note["para_ids"] = [note["para_id"], *note["para_ids"]]
     note["kind"] = note.get("kind") or "note"
+    note["shas"] = parse_shas(note.get("shas"))
     raw_meta = note.get("meta")
     if isinstance(raw_meta, str) and raw_meta:
         try:
@@ -147,14 +175,28 @@ def note_from_row(row) -> dict:
     return note
 
 
+def _read_record(row) -> dict:
+    """已读记录：shas = {语言: 读时指纹}。"""
+    shas = parse_shas(row["shas"])
+    record = {"shas": shas, "read_at": row["read_at"], "commit_sha": row["commit_sha"]}
+    return record
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def sha_columns(old_cols: set[str]) -> str:
+    """旧表的 zh_sha / en_sha 列 → shas 列的 SQL 表达式（缺列按空）。"""
+    return f"marglot_shas({'zh_sha' if 'zh_sha' in old_cols else 'NULL'}, {'en_sha' if 'en_sha' in old_cols else 'NULL'})"
+
+
 class Store:
-    def __init__(self, path: Path, paper: str):
+    def __init__(self, path: Path, paper: str, langs=None):
+        """langs：该论文的语言代码（序列，或返回序列的函数，每次写入时取，声明文件改了无需重启）；缺省只认 zh / en。"""
         self.path = path
         self.paper = paper
+        self.langs = langs
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             self._migrate(conn)
@@ -185,8 +227,9 @@ class Store:
                 raise
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
-        """旧库先备份再迁移：缺列（含 doc）、lang 约束不含 auto 或 status 约束不含 replied 的，在一个事务内重建表
-        （旧回复归入 replied，未采纳单独标记；缺 doc 时记为 main）；reads 缺 doc 列的同样重建，主键改为 (paper, doc, para_id)。"""
+        """旧库先备份再迁移：缺列（含 doc、shas）、带 lang 约束或 status 约束不含 replied 的，在一个事务内重建表
+        （旧回复归入 replied，未采纳单独标记；缺 doc 时记为 main；lang=both 记为 all；zh_sha / en_sha 合并为 shas JSON）；
+        reads 缺 doc 或 shas 列的同样重建，主键为 (paper, doc, para_id)。迁移完成后再跑一遍不做任何改动。"""
         def table_sql(name: str) -> str | None:
             row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
             return row[0] if row else None
@@ -195,12 +238,13 @@ class Store:
             sql = table_sql("annotations")
             if not sql:
                 return False
-            return "'auto'" not in sql or "'replied'" not in sql or any(
-                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids", "doc TEXT", "declined INTEGER"))
+            return "CHECK (lang" in sql or "'replied'" not in sql or any(
+                col not in sql for col in ("client_request_id", "parent_id", "tags", "para_ids", "doc TEXT", "declined INTEGER",
+                                           "shas TEXT"))
 
         def reads_outdated() -> bool:
             sql = table_sql("reads")
-            return bool(sql) and "doc TEXT" not in sql
+            return bool(sql) and ("doc TEXT" not in sql or "shas TEXT" not in sql)
 
         def outdated() -> bool:
             return annotations_outdated() or reads_outdated()
@@ -230,6 +274,7 @@ class Store:
             conn.backup(dest)
         finally:
             dest.close()
+        conn.create_function("marglot_shas", 2, lambda zh, en: dump_shas({"zh": zh, "en": en}), deterministic=True)
         conn.execute("BEGIN IMMEDIATE")
         try:
             if annotations_outdated():  # 其他进程可能已经迁移过
@@ -238,15 +283,21 @@ class Store:
                 conn.execute("ALTER TABLE annotations RENAME TO annotations_old")
                 conn.execute(ANNOTATIONS_TABLE)
                 declined = "declined" if "declined" in old_cols else "status = 'declined'"
-                conn.execute(f"INSERT INTO annotations ({common}, status, declined) "
-                             f"SELECT {common}, CASE WHEN status IN ('addressed', 'declined') THEN 'replied' ELSE status END, "
+                shas = "shas" if "shas" in old_cols else sha_columns(old_cols)
+                conn.execute(f"INSERT INTO annotations ({common}, lang, shas, status, declined) "
+                             f"SELECT {common}, CASE WHEN lang = 'both' THEN 'all' ELSE lang END, {shas}, "
+                             f"CASE WHEN status IN ('addressed', 'declined') THEN 'replied' ELSE status END, "
                              f"{declined} FROM annotations_old")
                 conn.execute("DROP TABLE annotations_old")
             if reads_outdated():
+                old_cols = {r[1] for r in conn.execute("PRAGMA table_info(reads)")}
+                shas = "shas" if "shas" in old_cols else sha_columns(old_cols)
+                doc = "doc" if "doc" in old_cols else "'main'"
+                commit = "commit_sha" if "commit_sha" in old_cols else "NULL"
                 conn.execute("ALTER TABLE reads RENAME TO reads_old")
                 conn.execute(READS_TABLE)
-                conn.execute("INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at) "
-                             "SELECT paper, 'main', para_id, zh_sha, en_sha, read_at FROM reads_old")
+                conn.execute("INSERT INTO reads (paper, doc, para_id, shas, read_at, commit_sha) "
+                             f"SELECT paper, {doc}, para_id, {shas}, read_at, {commit} FROM reads_old")
                 conn.execute("DROP TABLE reads_old")
             conn.execute("COMMIT")
         except BaseException:
@@ -420,8 +471,12 @@ class Store:
             return row[0]
 
     # -- 批注 ----------------------------------------------------------------
-    @staticmethod
-    def _validate(fields: dict, partial: bool = False) -> dict:
+    def lang_choices(self) -> tuple[str, ...]:
+        """lang 字段允许的取值：论文语言代码 + all + auto。没有论文语言信息时只认 zh / en。"""
+        langs = self.langs() if callable(self.langs) else self.langs
+        return (*(langs or LEGACY_LANGS), LANG_ALL, LANG_AUTO)
+
+    def _validate(self, fields: dict, partial: bool = False) -> dict:
         clean = {}
         if "doc" in fields or not partial:
             doc = str(fields.get("doc") or DEFAULT_DOC).strip()
@@ -434,8 +489,9 @@ class Store:
             clean["para_id"] = pid
         if "lang" in fields or not partial:
             lang = fields.get("lang") or DEFAULT_LANG
-            if lang not in LANGS:
-                raise StoreError(f"lang 必须是 {'/'.join(LANGS)}")
+            choices = self.lang_choices()
+            if lang not in choices:
+                raise StoreError(f"lang 必须是 {'/'.join(choices)}")
             clean["lang"] = lang
         if "category" in fields or not partial:
             category = fields.get("category") or DEFAULT_CATEGORY
@@ -466,10 +522,9 @@ class Store:
                     not isinstance(p, str) or not p.strip() or len(p) > 200 for p in extra):
                 raise StoreError("para_ids 必须是段落编号列表（不超过 %d 个）" % MAX_PARAS)
             clean["para_ids"] = json.dumps(list(dict.fromkeys(p.strip() for p in extra)), ensure_ascii=False)
-        for key in ("zh_sha", "en_sha"):
-            if key in fields:
-                value = fields.get(key)
-                clean[key] = str(value)[:16] if value else None
+        shas = shas_from_fields(fields)
+        if shas is not None:
+            clean["shas"] = dump_shas(shas)
         if "kind" in fields:
             kind = fields.get("kind") or "note"
             if kind not in NOTE_KINDS:
@@ -556,12 +611,11 @@ class Store:
             stamp = now()
             cur = conn.execute(
                 """INSERT INTO annotations (paper, doc, para_id, lang, category, quote, text, status, round, created_at,
-                                            updated_at, author, zh_sha, en_sha, client_request_id, parent_id,
+                                            updated_at, author, shas, client_request_id, parent_id,
                                             tags, para_ids, kind, meta)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (self.paper, clean["doc"], clean["para_id"], clean["lang"], clean["category"], quote, clean["text"],
-                 current["round"], stamp, stamp, author, clean.get("zh_sha"),
-                 clean.get("en_sha"), rid, parent_id, clean.get("tags"), clean.get("para_ids"),
+                 current["round"], stamp, stamp, author, clean.get("shas"), rid, parent_id, clean.get("tags"), clean.get("para_ids"),
                  clean["kind"], clean.get("meta")),
             )
             new_id = cur.lastrowid
@@ -767,8 +821,7 @@ class Store:
         with self.connect() as conn:
             root = self._root(conn, self._get(conn, annotation_id))
         note, created = self.create_idempotent(doc=root["doc"], para_id=root["para_id"], text=text, parent_id=root["id"],
-                                               client_request_id=client_request_id, zh_sha=root.get("zh_sha"),
-                                               en_sha=root.get("en_sha"))
+                                               client_request_id=client_request_id, shas=root.get("shas"))
         if created:
             with self.transaction() as conn:
                 conn.execute("UPDATE annotations SET status = 'open', updated_at = ? WHERE paper = ? AND id = ?",
@@ -821,12 +874,11 @@ class Store:
     def reads(self, doc: str = DEFAULT_DOC) -> dict[str, dict]:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM reads WHERE paper = ? AND doc = ?", (self.paper, doc)).fetchall()
-            return {row["para_id"]: {"zh_sha": row["zh_sha"], "en_sha": row["en_sha"], "read_at": row["read_at"],
-                                     "commit_sha": row["commit_sha"]} for row in rows}
+            return {row["para_id"]: _read_record(row) for row in rows}
 
-    def set_read(self, para_id: str, read: bool, zh_sha: str | None = None, en_sha: str | None = None,
-                 doc: str = DEFAULT_DOC, commit_sha: str | None = None) -> None:
-        self.set_reads([dict(para_id=para_id, read=read, zh_sha=zh_sha, en_sha=en_sha)], doc, commit_sha)
+    def set_read(self, para_id: str, read: bool, doc: str = DEFAULT_DOC, commit_sha: str | None = None,
+                 shas: dict | None = None) -> None:
+        self.set_reads([dict(para_id=para_id, read=read, shas=shas)], doc, commit_sha)
 
     def set_reads(self, items: list[dict], doc: str = DEFAULT_DOC, commit_sha: str | None = None) -> dict:
         """整批在同一事务写入，返回标记前被覆盖的记录，供撤销恢复读时版本。"""
@@ -849,16 +901,16 @@ class Store:
                         raise StoreError("缺少原已读记录的 read_at")
                     read_at, commit = mark["read_at"], mark.get("commit_sha")
                 else:
-                    old = conn.execute("SELECT zh_sha, en_sha, read_at, commit_sha FROM reads "
+                    old = conn.execute("SELECT shas, read_at, commit_sha FROM reads "
                                        "WHERE paper = ? AND doc = ? AND para_id = ?", key).fetchone()
                     if old:
-                        previous[para_id] = dict(old)
+                        previous[para_id] = _read_record(old)
                     mark, read_at, commit = item, stamp, commit_sha
                 conn.execute(
-                    "INSERT INTO reads (paper, doc, para_id, zh_sha, en_sha, read_at, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT (paper, doc, para_id) DO UPDATE SET zh_sha = excluded.zh_sha, "
-                    "en_sha = excluded.en_sha, read_at = excluded.read_at, commit_sha = excluded.commit_sha",
-                    (*key, mark.get("zh_sha") or None, mark.get("en_sha") or None, read_at, commit or None),
+                    "INSERT INTO reads (paper, doc, para_id, shas, read_at, commit_sha) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (paper, doc, para_id) DO UPDATE SET shas = excluded.shas, "
+                    "read_at = excluded.read_at, commit_sha = excluded.commit_sha",
+                    (*key, dump_shas(shas_from_fields(mark)), read_at, commit or None),
                 )
         return previous
 
@@ -880,10 +932,24 @@ class Store:
 CLI_OPENER = None
 
 
+def paper_langs(paper) -> list[str]:
+    """论文各文档语言的并集（按出现顺序）；读不到文档声明时返回空，Store 退回只认 zh / en。"""
+    try:
+        docs, _ = paper.docs()
+    except Exception:
+        return []
+    found: list[str] = []
+    for doc in docs:
+        for lang in doc.langs():
+            if lang not in found:
+                found.append(lang)
+    return found
+
+
 def open_store(paper, state_dir: Path | None) -> "AnnotationStore":
     """命令行用：打开某篇论文的批注库（<state>/annotations.sqlite），经存储插件（钩子 store.open）。"""
     path = paper.state_dir(state_dir) / "annotations.sqlite"
-    return CLI_OPENER(paper, path) if CLI_OPENER else Store(path, paper.name)
+    return CLI_OPENER(paper, path) if CLI_OPENER else Store(path, paper.name, langs=lambda: paper_langs(paper))
 
 
 @runtime_checkable
@@ -915,8 +981,8 @@ class AnnotationStore(Protocol):
     def reply_many(self, items: list[dict], default_by=None) -> list[dict]: ...
     def reads(self, doc: str = DEFAULT_DOC) -> dict: ...
     def set_reads(self, items: list[dict], doc: str = DEFAULT_DOC, commit_sha=None) -> dict: ...
-    def set_read(self, para_id: str, read: bool, zh_sha=None, en_sha=None, doc: str = DEFAULT_DOC,
-                 commit_sha=None) -> None: ...
+    def set_read(self, para_id: str, read: bool, doc: str = DEFAULT_DOC,
+                 commit_sha=None, shas=None) -> None: ...
     def doc_counts(self) -> dict: ...
     def backup(self) -> Path: ...
     def duplicate_groups(self) -> list[list[dict]]: ...

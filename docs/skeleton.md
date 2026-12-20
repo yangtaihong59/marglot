@@ -17,7 +17,7 @@ Markdown 必填标题是 `## 一句话主旨`，取其下第一段非空文字�
 
 用 `skeleton story --paper P [--doc main]` 读全文，缺文件时退出码为 2。作者可以加 `--init` 创建模板，或在网页骨架应用的“主旨”视图点击“新建”。“主旨”与“文本”“导图”并列，显示全文；骨架待对齐时标签上有橙点。点击“编辑”后保存会立即刷新。还没有骨架文件时没有视图切换，主旨直接显示在提示上方。
 
-作者改了主旨后，先对照 `story.md` 核对并更新骨架的 `thesis`、`frame`、`questions`，再运行 `skeleton story --paper P --ack`。该命令把当前主旨文件的指纹写到骨架顶层 `story_zh`。文件缺失、未写一句话主旨、指纹待确认和词面差异分别由下表的四个 `story_*` 检查项提示。指纹待确认时，网页也显示“骨架待对齐”。
+作者改了主旨后，先对照 `story.md` 核对并更新骨架的 `thesis`、`frame`、`questions`，再运行 `skeleton story --paper P --ack`。该命令把当前主旨文件的指纹写到骨架顶层 `story`。文件缺失、未写一句话主旨、指纹待确认和词面差异分别由下表的四个 `story_*` 检查项提示。指纹待确认时，网页也显示“骨架待对齐”。
 
 接口 `GET /api/papers/{pid}/skeleton/story?doc=main` 返回 `text`、`thesis`、`fingerprint`、`acked`，缺文件时 `text` 为 `null`。同路径 `PUT` 接收 `{text}`，保存后返回同样的字段。`POST` 创建模板，文件存在时返回 409。
 
@@ -49,7 +49,7 @@ sections:
   supports: F               # 可选（支撑链）：本节挂到父节（顶层节为全文）parts 的哪一部分
   paras:
   - id: intro-01            # 段落编号
-    zh: 1a2b3c4d            # 中文段指纹
+    sha: 1a2b3c4d           # 段指纹（旧键 zh 仍可读）
     role: 动机              # 段作用（词表见下）
     claim: 一句话主张
     home: cost              # 可选：本段是这个主张的主场；一段多个主张时写列表 [cost, speed]
@@ -60,7 +60,7 @@ sections:
     supports: 确定测量条件   # 可选（支撑链）：支撑本节 answer 的哪一部分（可写列表）
     points: [记录室温, 确定基准] # 可选（要点）：本段要写的几个要点
     planned: true           # 可选：骨架里先写、尚无正文的段（无指纹，不比对正文）
-    sentences_zh: 1a2b3c4d  # 可选：写句级计划时的中文段指纹
+    sentences_sha: 1a2b3c4d  # 可选：写句级计划时的中文段指纹
     sentences:              # 可选：按需写句级计划
     - role: 主张
       gist: 短概括
@@ -76,11 +76,11 @@ sections:
 
 | 字段 | 格式 |
 |---|---|
-| `story_zh` | 骨架已对齐的主旨文件指纹，由 `skeleton story --ack` 更新 |
+| `story` | 骨架已对齐的主旨文件指纹，由 `skeleton story --ack` 更新 |
 | `frame` | 全文框架或方法的编号与文字，编号以 F 开头，可用 F、F1、F2 等 |
 | `questions` | 问题编号与问题文字，可写成 `{q: 问题, a: 全文答案}`，其中 `a` 选填 |
 | `parts` / `supports` | 全文 `parts` 只用已定义的 F / Q 编号。所有节（含 `summary: true`）的 `parts` 与 `supports` 可用局部分点文字或全局编号 |
-| `sentences_zh` | 句级计划所依据的中文段指纹，算法同 `zh`。只在需要细排句间逻辑时生成句级计划 |
+| `sentences_sha` | 句级计划所依据的中文段指纹，算法同 `zh`。只在需要细排句间逻辑时生成句级计划 |
 | `objects` | 顶层可选对象清单，见下方“对象清单” |
 | `kind` | 节级可选章节类型，见下方“章节类型” |
 
@@ -110,7 +110,7 @@ sections:
 
 **图表块与元信息**：以 `figure` / `table` 环境开头的编号块不是论证段落：`extract` 不写出，`check` 不报它未覆盖；若写进骨架，段 role 可用“图表”。标题、作者、关键词等段用“元信息”。这两种 role 不要求 claim。只有直接含论证段的节要求 question，只含子节的父节不要求。
 
-**段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。段级 `zh` 与正文不一致时，`check` 仍报 `stale`。有句级计划且 `sentences_zh` 缺失或与正文不同时，`check` 报 `sentences_stale`，跳过该计划的 warn / info，词表和引用等 error 继续检查。网页文本给每条过期句子加“过期”小标，文本和导图都把句子变淡。
+**段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。段级 `zh` 与正文不一致时，`check` 仍报 `stale`。有句级计划且 `sentences_sha` 缺失或与正文不同时，`check` 报 `sentences_stale`，跳过该计划的 warn / info，词表和引用等 error 继续检查。网页文本给每条过期句子加“过期”小标，文本和导图都把句子变淡。
 
 ## 对象清单
 
@@ -220,8 +220,8 @@ python -m marglot skeleton show --paper my-paper --by-question
 # 主张索引：每个 home key 的主场段（编号、所在节、claim）与全部引用处（段 / 句编号与所在节）
 python -m marglot skeleton show --paper my-paper --claims
 # 金字塔逐级审读：--level 0 列节块、1 一节、2 一段、3 一段原文；不给 --block 时列出该层全部块的编号与字数
-python -m marglot skeleton zoom --paper my-paper --level 1 [--block sec:q2]
-# 并排看段的现有句级计划和当前切句；--write 更新 zh 和 sentences_zh，句数变动时重建句级计划
+python -m marglot skeleton zoom --paper example --level 1 [--block sec:q2]
+# 并排看段的现有句级计划和当前切句；--write 更新 sha 和 sentences_sha，句数变动时重建句级计划
 python -m marglot skeleton refresh --paper example --para intro-01 [--write]
 # 对象清单：列每个对象在各类节里的首次出现位置与出现次数；--suggest 从表首列和带 label 的节标题列候选（只读）
 python -m marglot skeleton inventory --paper example [--doc main] [--suggest] [--json]
@@ -274,7 +274,7 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | info | `story_stale` | 主旨已改：对照 story.md 核对 thesis、frame、questions，改完运行 skeleton story --ack |
 | info | `story_thesis_drift` | 一句话主旨与骨架 `thesis` 的字符二元组重叠小于 0.2，提示核对两者 |
 | info | `section_ref_drift` | 成文论证段在骨架与正文中的所属节 ref 不一致时，按骨架节与正文节的组合定位首段，供核对节标签 |
-| info | `sentences_stale` | 有句级计划，`sentences_zh` 缺失或与正文指纹不符。改写本段前先刷新 |
+| info | `sentences_stale` | 有句级计划，`sentences_sha` 缺失或与正文指纹不符。改写本段前先刷新 |
 | info | `part_alias` | 节的 `parts` / `supports` 自由文本与某个全局编号的框架、答案或问题文字的字符二元组重叠 ≥ 0.6，可考虑改用编号 |
 | warn | `missing_question` | 直接含段落的节缺 question |
 | warn / info | `blind_loose` | 最近一次中文盲读中读着散的段，附读者理由。正文指纹已变时降为 info，等重新盲读 |

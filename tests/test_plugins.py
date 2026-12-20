@@ -73,7 +73,7 @@ def test_event_handler_failure_is_isolated():
 def test_builtin_default_set_and_listing(cfg, tmp_path):
     client = TestClient(create_app(cfg, "example", tmp_path), base_url="http://127.0.0.1")
     data = client.get("/api/plugins").json()
-    assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "katex", "figures", "floats", "zh-en-sync", "diff-rounds",
+    assert data["enabled"] == ["access-loopback", "store-sqlite", "source-latex", "render-latex", "lang-profiles", "katex", "figures", "floats", "lang-sync", "diff-rounds",
                                "builds", "pages", "pdf-view", "export-md", "init-docs", "evidence", "evidence-ui", "round-events",
                                "diff-view", "sync-badges", "reading-progress", "word-count", "toc", "rail", "drafts", "skeleton", "block-edit", "style-memory", "search"]
     html = client.get("/").text
@@ -169,7 +169,7 @@ def test_fresh_paper_without_plugins_section(tmp_path, monkeypatch, bilingual):
     if bilingual:
         (repo / "marglot.toml").write_text('repo = "."\n')
     cfg = config.load(repo=repo)
-    expected = ("builds", "skeleton", "zh-en-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search")
+    expected = ("builds", "skeleton", "lang-sync", "sync-badges", "evidence", "evidence-ui", "round-events", "block-edit", "style-memory", "search")
     assert PRESETS["default"] == expected
     original = tools.run
 
@@ -203,7 +203,7 @@ def test_fresh_paper_without_plugins_section(tmp_path, monkeypatch, bilingual):
         assert not (state / "sample/events").exists()
         preview = client.get(url + "docs/declaration").json()["toml"]
         assert "默认启用 builds 和 block-edit" in preview and "写回 .tex" in preview
-    assert "builds" not in calls and ("zh-en-sync" in calls) is bilingual
+    assert "builds" not in calls and ("lang-sync" in calls) is bilingual
     assert (ms / "main.tex").read_text() == source
     assert not (ms.parent / "paper-session").exists()
 

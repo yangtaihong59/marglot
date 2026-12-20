@@ -142,7 +142,7 @@ def run_doctor(args, cfg: config.Config, compiler: str, host) -> int:
     rows = run_checks()
     hints = document_hints(cfg, compiler, host.hook("doc.compile") is not None)
     sync = ("双语稿默认使用随包脚本，插件的 tool 优先于论文或 [defaults] 的 sync_tool。单语稿跳过检查。"
-            if host.hook("doc.sync") else "同步检查插件已关闭。")
+            if host.hooks("doc.sync") else "同步检查插件已关闭。")
     path = plugin_settings.settings_path(cfg)
     settings = {"path": str(path), "overrides": plugin_settings.read(path),
                 "priority": "网页或 CLI 覆盖 > 主配置 [plugins] > 默认预设"}

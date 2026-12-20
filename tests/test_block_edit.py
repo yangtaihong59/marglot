@@ -28,8 +28,8 @@ def row_of(client, pid):
 
 
 def block(client, row, lang):
-    return client.get("/api/papers/demo/blocks", params={"lang": lang, "file": row[lang]["file"],
-                                                         "line": row[lang]["line"]}).json()
+    return client.get("/api/papers/demo/blocks", params={"lang": lang, "file": row["cells"][lang]["file"],
+                                                         "line": row["cells"][lang]["line"]}).json()
 
 
 def git_diff(root) -> str:
@@ -71,7 +71,7 @@ def test_edit_one_block_only(demo):
                        "+Reviewers read the Chinese and English versions together."]
     assert "%%¶ intro-01" in (root / "sections/intro.tex").read_text()
     after = row_of(client, "intro-01")
-    assert "together" in after["en"]["html"] and after["changed"]["en"] == "modified"
+    assert "together" in after["cells"]["en"]["html"] and after["changed"]["en"] == "modified"
 
 
 def test_zh_side_and_heading(demo):
@@ -144,7 +144,7 @@ def test_preamble_and_shared_file(demo):
     res = client.put("/api/papers/demo/blocks", headers=H,
                      json={"unit": defs, "base": defs["text"], "text": "\\newcommand{\\demoword}{omega}\n"})
     assert res.status_code == 200 and res.json()["shared"]
-    assert "omega" in row_of(client, "intro-01")["en"]["html"]
+    assert "omega" in row_of(client, "intro-01")["cells"]["en"]["html"]
     main = en[0]
     res = client.put("/api/papers/demo/blocks", headers=H,
                      json={"unit": main, "base": main["text"], "text": main["text"] + "\\newcommand{\\x}{y}\n"})
@@ -171,7 +171,7 @@ def test_ids_and_shas_unchanged(cfg, tmp_path):
     def shas(table, doc):
         app = create_app(cfg, "example", tmp_path / str(len(table.get("disable", []))), plugin_table=table)
         rows = TestClient(app, base_url="http://127.0.0.1").get("/api/papers/example/document", params={"doc": doc}).json()["rows"]
-        return [(r.get("key"), r.get("id"), *((r.get(lang) or {}).get("sha") for lang in ("zh", "en"))) for r in rows]
+        return [(r.get("key"), r.get("id"), *(((r.get("cells") or {}).get(lang) or {}).get("sha") for lang in ("zh", "en"))) for r in rows]
 
     assert shas(tbl(), "main") == shas(tbl(disable=["block-edit"]), "main")
 

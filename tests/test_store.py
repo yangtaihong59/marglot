@@ -89,7 +89,7 @@ def test_rounds_submit_and_lock(store):
     assert exc.value.status == 409
     with pytest.raises(StoreError):
         store.delete(a["id"])
-    b = store.create(para_id="intro-02", lang="both", category="其他", text="第二轮")
+    b = store.create(para_id="intro-02", lang="all", category="其他", text="第二轮")
     assert b["round"] == 2
     with pytest.raises(StoreError):
         # 空轮不能提交
@@ -99,20 +99,20 @@ def test_rounds_submit_and_lock(store):
 
 
 def test_reads(store):
-    store.set_read("res-01", True, "aaaa1111", "bbbb2222")
-    assert store.reads()["res-01"]["zh_sha"] == "aaaa1111"
+    store.set_read("res-01", True, shas={"zh": "aaaa1111", "en": "bbbb2222"})
+    assert store.reads()["res-01"]["shas"] == {"zh": "aaaa1111", "en": "bbbb2222"}
     store.set_read("res-01", False)
     assert "res-01" not in store.reads()
 
 
 def test_export_deleted_and_partial_anchors(store):
     gone = store.create(para_id="h:subsubsection:exp-58", para_ids=["exp-57"], text="删掉小节")
-    kept = store.create(para_id="exp-57", para_ids=["exp-58"], text="合并段落", zh_sha="old")
+    kept = store.create(para_id="exp-57", para_ids=["exp-58"], text="合并段落", shas={"zh": "old"})
     store.submit_round()
     store.reply(gone["id"], "replied", "已删")
     store.followup(gone["id"], "还需要合并图吗？")
     doc = {"rows": [{"type": "block", "id": "exp-57", "deleted": True},
-                    {"type": "block", "id": "exp-58", "zh": {"file": "exp.tex", "line": 3, "sha": "other"}}]}
+                    {"type": "block", "id": "exp-58", "cells": {"zh": {"file": "exp.tex", "line": 3, "sha": "other"}}}]}
     payload, md = export(store, doc, 1)
     first, last = payload["annotations"]
     assert first["id"] == kept["id"] and first["anchor_id"] == "exp-58"
@@ -126,7 +126,7 @@ def test_export_deleted_and_partial_anchors(store):
 
 
 def test_export_reply_round_trip(store, tmp_path):
-    n1 = store.create(para_id="res-02", lang="en", category="数字", quote="13.77", text="与表中不一致", en_sha="1234abcd")
+    n1 = store.create(para_id="res-02", lang="en", category="数字", quote="13.77", text="与表中不一致", shas={"en": "1234abcd"})
     n2 = store.create(para_id="intro-01", lang="zh", category="措辞", text="句子太长\n建议拆成两句")
     n3 = store.create(para_id="res-02", lang="zh", category="图表", text="表头单位")
     store.submit_round(commit="c0ffee", sync_tag="zh-en-sync/7")
@@ -134,11 +134,11 @@ def test_export_reply_round_trip(store, tmp_path):
         "header": {"commit": {"short": "c0ffee"}, "sync": {"tag": "zh-en-sync/7"}},
         "rows": [
             {"type": "heading", "key": "h:section:intro-01", "level": "section", "id": None,
-             "zh": {"number": "I", "text": "引言"}, "en": {"number": "I", "text": "Introduction"}},
-            {"type": "block", "id": "intro-01", "zh": {"file": "zh/sections/01.tex", "line": 4, "html": "<p>引言段</p>", "sha": "z1"},
-             "en": {"file": "sections/01.tex", "line": 4, "html": "<p>Intro</p>", "sha": "e1"}},
-            {"type": "block", "id": "res-02", "zh": {"file": "zh/sections/05.tex", "line": 30, "html": "<p>表</p>", "sha": "z2"},
-             "en": {"file": "sections/05.tex", "line": 31, "html": "<p>Table</p>", "sha": "e2-changed"}},
+             "cells": {"zh": {"number": "I", "text": "引言"}, "en": {"number": "I", "text": "Introduction"}}},
+            {"type": "block", "id": "intro-01", "cells": {"zh": {"file": "zh/sections/01.tex", "line": 4, "html": "<p>引言段</p>", "sha": "z1"},
+             "en": {"file": "sections/01.tex", "line": 4, "html": "<p>Intro</p>", "sha": "e1"}}},
+            {"type": "block", "id": "res-02", "cells": {"zh": {"file": "zh/sections/05.tex", "line": 30, "html": "<p>表</p>", "sha": "z2"},
+             "en": {"file": "sections/05.tex", "line": 31, "html": "<p>Table</p>", "sha": "e2-changed"}}},
         ],
     }
     payload, md = export(store, doc, "latest", "open")

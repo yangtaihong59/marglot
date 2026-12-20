@@ -4,7 +4,8 @@
 // “展开改动对比”与筛选“本轮修改”；批注卡片的“改前 / 改后”。对比基准是窗口状态（base），各窗口独立。
 'use strict';
 (function () {
-  const LANG_NAME = { zh: '中文', en: '英文' };
+  const labelOf = (data, l) => window.DocRender.labelOf(data, l);
+  const shortOf = (data, l) => ((data.profiles || {})[l] || {}).short || (l === 'zh' ? '中' : l === 'en' ? '英' : l);
   const DIFF_BTN = '<button class="btn ghost act-diff" type="button" aria-pressed="false" title="显示相对对比基准的改动">对比</button>';
   const READ_DIFF_BTN = '<button class="btn ghost act-diff" type="button" data-readdiff="1" aria-pressed="false" title="显示标为已读时 → 现在的改动">对比</button>';
   const isChanged = (row) => window.DocRender.isChanged(row);
@@ -13,11 +14,11 @@
     const esc = window.Tiling.env.esc;
     if (row.deleted) return '<span class="badge del" title="对比基准中有、当前稿件已删除">本轮删除</span>';
     const ch = row.changed || {};
-    const langs = ['zh', 'en'].filter((l) => ch[l]);
+    const langs = Object.keys(ch).filter((l) => ch[l]);
     if (!langs.length) return '';
     const added = langs.every((l) => ch[l] === 'added');
     const removed = langs.every((l) => ch[l] === 'deleted');
-    const which = langs.length === 2 ? '中英' : (langs[0] === 'zh' ? '中' : '英');
+    const which = langs.map((l) => shortOf(view.data, l)).join('');
     const label = added ? '本轮新增' : (removed ? '本轮删除' : '本轮修改');
     return `<span class="badge chg" title="相对对比基准 ${esc(view.data.header.base.ref)}">${label} · ${which}</span>`;
   }
@@ -44,7 +45,8 @@
       const row = win.rowOf(el);
       for (const cell of el.querySelectorAll('.cells > .cell')) {
         const lang = cell.dataset.lang;
-        if (!row[lang]) continue;
+        const rcell = row.cells && row.cells[lang];
+        if (!rcell) continue;
         let div = cell.querySelector(`:scope > .diff[data-key="${key}"]`);
         if (!div) {
           div = document.createElement('div');
@@ -55,7 +57,7 @@
         }
         const d = diff && diff[lang];
         const note = d ? legend : (legend || (diff ? '无改动' : ''));
-        div.innerHTML = (note ? `<div class="diff-legend">${note}</div>` : '') + (d || row[lang].html);
+        div.innerHTML = (note ? `<div class="diff-legend">${note}</div>` : '') + (d || rcell.html);
       }
       win.renderMath(el);
       const figs = env.exts.find((x) => x.figuresIn);
@@ -153,8 +155,8 @@
       const base = noteBase(note);
       try {
         const d = await paraDiff(note.para_id, base);
-        const parts = ['zh', 'en'].filter((l) => d.diff && d.diff[l]).map((l) =>
-          `<div class="nd-lang">${LANG_NAME[l]}</div><div class="diff">${d.diff[l]}</div>`);
+        const parts = Object.keys(d.diff || {}).filter((l) => d.diff[l]).map((l) =>
+          `<div class="nd-lang">${esc(labelOf(win.data, l))}</div><div class="diff">${d.diff[l]}</div>`);
         box.innerHTML = parts.join('') || '<div class="muted">该段自那一轮提交以来没有改动。</div>';
       } catch (err) {
         box.innerHTML = `<span class="warn">${esc(err.message)}</span>`;
@@ -252,9 +254,10 @@
       noteClicks: { '.act-ndiff': toggleNoteDiff },
       filters: [{
         key: 'changed', order: 20,
-        control: { type: 'select', label: '本轮修改', options: [['', '全部段落'], ['any', '中英任一侧'], ['zh', '中文有改动'], ['en', '英文有改动']] },
-        test: (row, v) => (v === 'zh' || v === 'en' ? !!(row.changed && row.changed[v]) : isChanged(row)),
-        chip: (v) => '本轮修改' + (v === 'zh' || v === 'en' ? `（${LANG_NAME[v]}）` : ''),
+        control: { type: 'select', label: '本轮修改', options: () => [['', '全部段落'], ['any', window.DocRender.isLegacy(win.data) ? '中英任一侧' : '任一语言'],
+          ...window.DocRender.docLangs(win.data).map((l) => [l, `${labelOf(win.data, l)}有改动`])] },
+        test: (row, v) => (v && v !== 'any' ? !!(row.changed && row.changed[v]) : isChanged(row)),
+        chip: (v) => '本轮修改' + (v && v !== 'any' ? `（${labelOf(win.data, v)}）` : ''),
       }],
       displayOptions,
       afterFilter,

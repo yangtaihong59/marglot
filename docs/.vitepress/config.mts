@@ -5,6 +5,7 @@ const sidebar = [
     text: '使用',
     items: [
       { text: '快速开始', link: '/guide/quick-start' },
+      { text: '旧稿升级', link: '/guide/migration' },
       { text: '稿件组织', link: '/guide/manuscript' },
       { text: '渲染规则', link: '/guide/render-rules' },
       { text: '一轮审阅', link: '/guide/workflow' },

@@ -31,11 +31,11 @@ marglot plugins enable builds --yes
 
 ```toml
 [plugins]
-enable  = ["zh-en-sync"]   # 在基础插件上只加开同步检查
+enable  = ["lang-sync"]   # 在基础插件上只加开同步检查
 disable = ["drafts"]       # 关掉默认开启的插件
 ```
 
-手写配置时依赖要一起处理：关掉 `evidence` 时也要关掉 `evidence-ui`，打开 `sync-badges` 时也要打开 `zh-en-sync`。名字写错或依赖缺失时，服务在启动时直接报错。完整规则见[配置 → 插件](../guide/configuration#plugins)。运行中的服务可用 `GET /api/plugins` 查看全部插件及其 `source`、`tier`、`category`、钩子与外部命令声明。
+手写配置时依赖要一起处理：关掉 `evidence` 时也要关掉 `evidence-ui`，打开 `sync-badges` 时也要打开 `lang-sync`。名字写错或依赖缺失时，服务在启动时直接报错。完整规则见[配置 → 插件](../guide/configuration#plugins)。运行中的服务可用 `GET /api/plugins` 查看全部插件及其 `source`、`tier`、`category`、钩子与外部命令声明。
 
 ## 官方插件
 

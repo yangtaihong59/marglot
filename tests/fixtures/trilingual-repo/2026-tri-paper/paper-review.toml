@@ -1,0 +1,7 @@
+langs = ["zh", "en", "es"]
+
+[[docs]]
+id = "main"
+kind = "manuscript"
+root = "manuscript"
+main = "main.tex"

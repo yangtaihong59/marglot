@@ -28,7 +28,7 @@ from .source import merges
 
 def blind_file(state_dir, doc_id: str, lang: str = "zh"):
     """最近一次盲读对照的数据：<state_dir>/skeleton/blind-<doc>.json，英文稿为 blind-<doc>-en.json（在 paper-session 下，不入库）。"""
-    return state_dir / "skeleton" / f"blind-{doc_id}{'-en' if lang == 'en' else ''}.json"
+    return state_dir / "skeleton" / f"blind-{doc_id}{'' if lang == 'zh' else '-' + lang}.json"
 
 
 def read_blind(state_dir: Path, doc_id: str, lang: str = "zh") -> dict | None:
@@ -49,9 +49,9 @@ def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str, section
     if skel is None:
         return {"skeleton": None, "file": path.name, "paras": {}, "issues": [], "views": None}
     if sections is None:
-        sections = sk.parse_doc(doc)
+        sections = sk.parse_doc(doc, sk.skeleton_lang(skel))
     rounds = Store.submitted_rounds(state_dir / "annotations.sqlite", paper)
-    issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if doc.en else None,
+    issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if "en" in doc.langs() and sk.skeleton_lang(skel) != "en" else None,
                       blind=read_blind(state_dir, doc.id), merged=merges(doc), churn=churn(doc, repo, rounds))
     issues += story.check(skel, story.payload(story.read(path.with_name("story.md")), skel))
     issues.sort(key=lambda i: sk.LEVELS.index(i["level"]))
@@ -81,7 +81,7 @@ def add_parser(sub, add_common) -> None:
     p.add_argument("--reread", action="store_true", help="blind-pack：只导出含需重读段或有合并来源段的节")
     p.add_argument("--reader", action="append", default=None,
                    help="blind-compare：传 reader.json 合并作答并覆盖报告，可重复；省略只读已存报告")
-    p.add_argument("--lang", choices=("zh", "en"), default="zh",
+    p.add_argument("--lang", default="zh",
                    help="blind-pack / blind-compare：读哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
     p.add_argument("--sentences", action="store_true", help="extract：每段切句，每句给原文前 20 字作提示")
     p.add_argument("--para", help="段编号，show 按段读句级计划；dismiss：读着散用段编号，断裂用段编号/后一句编号")
@@ -219,7 +219,7 @@ def setup(ctx: PluginContext) -> None:
             raise FileNotFoundError(f"没有主旨文件 {target}；先用 skeleton story --init 新建")
         if args.ack:
             story.ack(path, text)
-            return emit(f"已更新 {path} 的 story_zh\n")
+            return emit(f"已更新 {path} 的 story\n")
         return emit(text)
 
     def run_blind_pack(doc, cfg, paper, args) -> int:
@@ -387,4 +387,4 @@ def setup(ctx: PluginContext) -> None:
 
 
 SKELETON = Plugin(name="skeleton", display_name="论证骨架", category="写作质量", version="1", default=False, summary="论证骨架：全文 → 节 → 段 → 句的主张与关系（命令行、接口、应用“骨架”与段头徽标）",
-                  setup=setup, capabilities=("write:<稿件目录>/story.md", "write:骨架中的目标段或 story_zh（仅命令行）"))
+                  setup=setup, capabilities=("write:<稿件目录>/story.md", "write:骨架中的目标段或 story（仅命令行）"))

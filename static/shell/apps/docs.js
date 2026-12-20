@@ -5,7 +5,7 @@
 // 顶栏页数胶囊（pages）也在这里：跟随焦点阅读窗口。
 'use strict';
 (function () {
-  const LANG_NAME = { zh: '中文', en: '英文' };
+  const labelOf = (data, l) => (window.DocRender && window.DocRender.labelOf ? window.DocRender.labelOf(data, l) : l);
   const BUILD_STATE = { ok: ['已构建', 'ok'], stale: ['PDF 比源文件旧', 'warn'], missing: ['无 PDF', 'warn'],
     failed: ['编译失败', 'bad'], building: ['编译中', 'warn'], 'parse-error': ['解析失败', 'bad'] };
   const env = window.Tiling.env;
@@ -22,16 +22,18 @@
   // ---------------------------------------------------------------- 页数（插件 pages：/document 带 pages 字段）
   function pagesLine(data, docId) {
     const pg = data.pages;
+    const lang = pg && (pg.lang || Object.keys(pg.current)[0]);
+    const cur = pg && pg.current[lang];
     if (pg && docId !== 'main') {
-      const n = pg.current[pg.lang || 'en'].main;
+      const n = cur && cur.main;
       return n == null ? '页数 –' : `页数 ${n}` + (pg.limit ? `/${pg.limit}` : '');
     }
-    if (!pg || pg.current.en.main == null) return '页数 –';
-    const d = pg.delta && pg.delta['en.main'];
-    return `页数 正文 ${pg.current.en.main}/${pg.limit}（余量 ${pg.margin}）` + (d === undefined ? '' : ` · 较上轮 ${d > 0 ? '+' : ''}${d}`) +
-      (pg.current.en.supp != null ? ` · 补充 ${pg.current.en.supp}` : '');
+    if (!pg || !cur || cur.main == null) return '页数 –';
+    const d = pg.delta && pg.delta[lang + '.main'];
+    return `页数 正文 ${cur.main}/${pg.limit}（余量 ${pg.margin}）` + (d === undefined ? '' : ` · 较上轮 ${d > 0 ? '+' : ''}${d}`) +
+      (cur.supp != null ? ` · 补充 ${cur.supp}` : '');
   }
-  // 顶栏胶囊：正文为“英文正文页数 / 上限”，悬停写补充材料与中文稿；其他文档为该文档自己的页数。
+  // 顶栏胶囊：正文为“主语言正文页数 / 上限”，悬停写补充材料与其他语言稿；其他文档为该文档自己的页数。
   function renderPagesChip() {
     const chip = document.getElementById('pages-chip');
     const i = focusedData();
@@ -41,19 +43,24 @@
       const d = pg.delta && pg.delta[key];
       return d === undefined ? '' : (d === 0 ? '（与上轮持平）' : `（较上轮 ${d > 0 ? '+' : ''}${d}）`);
     };
-    const lang = pg && i.doc !== 'main' ? pg.lang || 'en' : 'en';
-    const n = pg && pg.current[lang].main;
+    const lang = pg && (pg.lang || Object.keys(pg.current)[0]);
+    const n = pg && pg.current[lang] && pg.current[lang].main;
     chip.hidden = n == null;
     if (n == null) return;
     chip.textContent = pg.limit ? `${n}/${pg.limit} 页` : `${n} 页`;
     chip.classList.toggle('over', pg.margin != null && pg.margin < 0);
     chip.classList.toggle('tight', pg.margin != null && pg.margin >= 0 && pg.margin <= 0.5);
-    const { en, zh } = pg.current;
-    chip.title = i.doc !== 'main'
-      ? `${LANG_NAME[lang] || lang}稿 ${n} 页` + (pg.limit ? `，上限 ${pg.limit} 页` : '') + delta(lang + '.main') + (lang === 'en' && zh.main != null ? `\n中文稿 ${zh.main} 页` : '')
-      : `英文稿正文 ${en.main} 页，上限 ${pg.limit} 页，` + (pg.margin >= 0 ? `余量 ${pg.margin} 页` : `超出 ${-pg.margin} 页`) + `${delta('en.main')}\n` +
-        `英文补充材料 ${fmt(en.supp)} 页${delta('en.supp')}\n中文稿正文 ${fmt(zh.main)} 页${delta('zh.main')}，补充 ${fmt(zh.supp)} 页${delta('zh.supp')}\n` +
-        (pg.previous ? '“上轮”为上一轮提交时的 PDF 页数' : '尚无上一轮的页数记录（提交下一轮时开始记录）');
+    const others = Object.keys(pg.current).filter((l) => l !== lang);
+    if (i.doc !== 'main') {
+      chip.title = `${labelOf(i.data, lang)}稿 ${n} 页` + (pg.limit ? `，上限 ${pg.limit} 页` : '') + delta(lang + '.main') +
+        others.map((l) => (pg.current[l].main != null ? `\n${labelOf(i.data, l)}稿 ${pg.current[l].main} 页` : '')).join('');
+      return;
+    }
+    const cur = pg.current[lang];
+    chip.title = `${labelOf(i.data, lang)}稿正文 ${cur.main} 页，上限 ${pg.limit} 页，` + (pg.margin >= 0 ? `余量 ${pg.margin} 页` : `超出 ${-pg.margin} 页`) + `${delta(lang + '.main')}\n` +
+      `${labelOf(i.data, lang)}补充材料 ${fmt(cur.supp)} 页${delta(lang + '.supp')}\n` +
+      others.map((l) => `${labelOf(i.data, l)}稿正文 ${fmt(pg.current[l].main)} 页${delta(l + '.main')}，补充 ${fmt(pg.current[l].supp)} 页${delta(l + '.supp')}\n`).join('') +
+      (pg.previous ? '“上轮”为上一轮提交时的 PDF 页数' : '尚无上一轮的页数记录（提交下一轮时开始记录）');
   }
   if (has('pages')) {
     env.on('focus', renderPagesChip);
@@ -63,7 +70,7 @@
   // ---------------------------------------------------------------- 信息（焦点阅读窗口的文档）
   function infoHtml(i) {
     const h = i.data.header;
-    const dirty = [...h.dirty.zh, ...h.dirty.en];
+    const dirty = Object.values(h.dirty || {}).flat();
     const lines = [`提交 <code title="${esc(h.commit.subject)}">${esc(h.commit.short)}</code>` +
       (dirty.length ? ` <span class="warn" title="未提交的改动：\n${esc(dirty.join('\n'))}">+${dirty.length} 未提交</span>` : '')];
     const s = h.sync;
@@ -71,13 +78,13 @@
       let line = s.tag ? `同步点 <code title="${esc(s.utc || '')}">${esc(s.tag)}</code>` : '尚未同步';
       if (s.tag && s.exists === false) line += ' <span class="warn">本地无此 tag</span>';
       if (s.check_ok === false) line += ` <span class="warn" title="${esc(s.check_error || '')}">同步检查不可用</span>`;
-      else if (s.warnings) line += ` <span class="warn" title="zh_en_sync check --json 的告警数">告警 ${s.warnings}</span>`;
+      else if (s.warnings) line += ` <span class="warn" title="marglot sync check 的告警数">告警 ${s.warnings}</span>`;
       lines.push(line);
     }
     if (has('diff-view') && !h.base.disabled) lines.push(`对比基准 <code>${esc(h.base.ref)}</code>${h.base.short ? `（${esc(h.base.short)}）` : ''}`);
     if (has('pages')) lines.push(esc(pagesLine(i.data, i.doc)));
     lines.push(`渲染 ${env.fmtTime(h.build.rendered_at)}，耗时 ${h.build.seconds}s`,
-      `PDF 中 ${env.fmtTime(h.build.pdf.zh)} · 英 ${env.fmtTime(h.build.pdf.en)}（编号取自 .aux）`);
+      `PDF ${Object.entries(h.build.pdf).map(([l, t]) => `${(window.DocRender && window.DocRender.profOf ? (window.DocRender.profOf(i.data, l).short || l) : l)} ${env.fmtTime(t)}`).join(' · ')}（编号取自 .aux）`);
     const name = (i.data.document && i.data.document.name) || i.doc;
     return `<h4>信息 · ${esc(name)}</h4><div class="meta">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`;
   }
@@ -105,7 +112,7 @@
     const parts = [...b.parts, countText(d)].filter(Boolean);
     return `<div class="doc-item${d.id === current ? ' current' : ''}" data-doc="${esc(d.id)}">` +
       `<div class="doc-line"><button class="link doc-open" type="button" data-act="open">${esc(d.name)}</button>` +
-      `<span class="muted small">${esc(d.kind_name)} · ${esc(d.langs.map((l) => LANG_NAME[l] || l).join(' / '))}${has('sync-badges') && d.sync ? ' · 同步检查' : ''}</span>${b.badge}</div>` +
+      `<span class="muted small">${esc(d.kind_name)} · ${esc(d.langs.map((l) => labelOf(d, l)).join(' / '))}${has('sync-badges') && d.sync ? ' · 同步检查' : ''}</span>${b.badge}</div>` +
       (parts.length ? `<div class="doc-line muted small">${parts.map(esc).join(' · ')}</div>` : '') + b.extra +
       `<div class="doc-line"><button class="link" type="button" data-act="rebuild">重新解析</button>${b.button}</div></div>`;
   }

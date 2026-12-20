@@ -8,7 +8,6 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import threading
 from functools import lru_cache
-from typing import Literal
 
 from fastapi import HTTPException
 
@@ -21,17 +20,20 @@ from .references import lookup, registered_keys
 
 ROUTE = "/api/papers/{pid}/pdf/reference/evidence"
 ANNOTATIONS = "/api/papers/{pid}/pdf/{lang}/annotations"
-Lang = Literal["zh", "en"]
+Lang = str  # 取自论文配置的 langs
 
 
 def manuscript(paper, doc, lang):
     """仅从登记的论文文档选择构建文件。键含斜线，与旧文献键互斥。"""
-    if not isinstance(paper, PaperConfig) or not doc or lang not in ("zh", "en"):
+    if not isinstance(paper, PaperConfig) or not doc or not lang:
         raise HTTPException(400, "需要已登记的论文文档与语言")
     try:
-        path = paper.doc(doc).pdf(lang)
+        dcfg = paper.doc(doc)
     except KeyError:
-        path = None
+        dcfg = None
+    if lang not in {x for d in paper.docs()[0] for x in d.langs()}:
+        raise HTTPException(422, "论文没有这种语言")
+    path = dcfg.pdf(lang) if dcfg is not None else None
     if path is None or not path.is_file():
         raise HTTPException(404, "没有这份 PDF（尚未构建？）")
     root = paper.dir.resolve()
@@ -60,7 +62,7 @@ def parser(sub, add_common):
     p.add_argument("--paper", required=True)
     target = p.add_mutually_exclusive_group()
     target.add_argument(
-        "--lang", choices=("zh", "en"), help="论文构建 PDF 的语言，与 --doc 配合使用"
+        "--lang", help="论文构建 PDF 的语言（取自论文配置的 langs），与 --doc 配合使用"
     )
     target.add_argument("--bib", help="本地文献键，tasks 可省略以列全篇待办")
     p.add_argument("--doc", default="main")
@@ -218,7 +220,7 @@ def setup(ctx, version):
         paper = registry.paper(link["paper"])
         doc = registry.doc(paper.id, link["doc"])
         lang = link.get("lang")
-        if lang is not None and lang not in ("en", "zh"):
+        if lang is not None and lang not in doc.langs():
             raise ValueError("PDF 语言不合法")
         bib = link.get("bib")
         if bib:

@@ -115,12 +115,18 @@ def read_snapshot(repo: Path, prefix: str, refdir: str) -> str | None:
     return commit
 
 
-def dirty(repo: Path, prefix: str, zh_root: str = "zh") -> dict:
-    """稿件目录下未提交的改动：按中文目录（默认 zh/）与其余（英文、共享）分开计数。"""
+def dirty_by_lang(repo: Path, prefix: str, roots: dict[str, str]) -> dict:
+    """含任意语言的稿件：按各语言目录（roots：语言 → 相对稿件根的目录）分开计数，目录之外的归入 shared。"""
     out = git(repo, "status", "--porcelain", "--untracked-files=no", "--", prefix, check=False)
-    zh, en = [], []
+    result: dict[str, list] = {lang: [] for lang in roots}
+    result["shared"] = []
     for line in out.splitlines():
         path = line[3:].strip()
         rel = path[len(prefix) :].lstrip("/") if path.startswith(prefix) else path
-        (zh if rel.startswith(zh_root.rstrip("/") + "/") else en).append(rel)
-    return {"zh": zh, "en": en}
+        for lang, root in roots.items():
+            if root and rel.startswith(root.rstrip("/") + "/"):
+                result[lang].append(rel)
+                break
+        else:
+            result["shared"].append(rel)
+    return result

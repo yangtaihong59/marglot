@@ -75,8 +75,8 @@ def test_allowlist_and_figures(client, cfg):
 
 
 def test_reads_and_rounds(client):
-    assert client.put("/api/papers/example/reads", json={"para_id": "res-01", "read": True, "zh_sha": "a", "en_sha": "b"},
-                      headers=HEADERS).json()["reads"]["res-01"]["zh_sha"] == "a"
+    assert client.put("/api/papers/example/reads", json={"para_id": "res-01", "read": True, "shas": {"zh": "a", "en": "b"}},
+                      headers=HEADERS).json()["reads"]["res-01"]["shas"]["zh"] == "a"
     client.post("/api/papers/example/annotations", json={"para_id": "res-02", "text": "z"}, headers=HEADERS)
     submitted = client.post("/api/papers/example/rounds/submit", json={}, headers=HEADERS).json()
     assert submitted["submitted"]["round"] < submitted["current"]["round"]
@@ -86,19 +86,19 @@ def test_batch_reads_and_undo(demo_cfg, tmp_path, monkeypatch):
     app = create_app(demo_cfg, "demo", tmp_path / "state")
     client = TestClient(app, base_url="http://127.0.0.1")
     store = app.state.registry.store("demo")
-    store.set_read("stale", True, "old-zh", "old-en", commit_sha="a" * 40)
-    store.set_read("keep", True, "keep")
+    store.set_read("stale", True, shas={"zh": "old-zh", "en": "old-en"}, commit_sha="a" * 40)
+    store.set_read("keep", True, shas={"zh": "keep"})
     before = store.reads()
     snapshots = []
     monkeypatch.setattr(gitinfo, "read_snapshot", lambda *args: snapshots.append(args) or "b" * 40)
     monkeypatch.setattr("marglot.store.now", lambda: "2030-01-01T00:00:00+00:00")
     path = "/api/papers/demo/reads"
-    items = [{"para_id": pid, "zh_sha": "zh", "en_sha": "en"} for pid in ("new", "stale")]
+    items = [{"para_id": pid, "shas": {"zh": "zh", "en": "en"}} for pid in ("new", "stale")]
     result = client.put(path, headers=HEADERS, json={"items": items}).json()
     assert result["previous"] == {"stale": before["stale"]}
     assert result["reads"]["keep"] == before["keep"]
     assert result["reads"]["new"] == result["reads"]["stale"] == {
-        "zh_sha": "zh", "en_sha": "en", "commit_sha": "b" * 40, "read_at": "2030-01-01T00:00:00+00:00"}
+        "shas": {"zh": "zh", "en": "en"}, "commit_sha": "b" * 40, "read_at": "2030-01-01T00:00:00+00:00"}
     undo = [{"para_id": "new", "read": False}, {"para_id": "stale", "restore": result["previous"]["stale"]}]
     assert client.put(path, headers=HEADERS, json={"items": undo}).json()["reads"] == before
     assert len(snapshots) == 1
@@ -107,9 +107,9 @@ def test_batch_reads_and_undo(demo_cfg, tmp_path, monkeypatch):
 def test_large_reads_batch_is_atomic(demo_cfg, tmp_path):
     client = TestClient(create_app(demo_cfg, "demo", tmp_path / "state"), base_url="http://127.0.0.1")
     path = "/api/papers/demo/reads"
-    items = [{"para_id": f"p{i}", "zh_sha": str(i)} for i in range(3001)]
+    items = [{"para_id": f"p{i}", "shas": {"zh": str(i)}} for i in range(3001)]
     reads = client.put(path, headers=HEADERS, json={"items": items}).json()["reads"]
-    assert len(reads) == len(items) and reads["p3000"]["zh_sha"] == "3000"
+    assert len(reads) == len(items) and reads["p3000"]["shas"] == {"zh": "3000"}
     undo = [{"para_id": item["para_id"], "read": False} for item in items]
     assert client.put(path, headers=HEADERS, json={"items": [*undo, {"para_id": ""}]}).status_code == 400
     assert client.get(path).json()["reads"] == reads

@@ -55,13 +55,14 @@ class ObjectCatalog:
             return dict(title=brief["title"], preview=brief.get("summary", ""))
         if kind in ("paper", "doc", "label"):
             pid, doc = link["paper"], link["doc"]
-            title = self.registry.doc(pid, doc).name
+            dcfg = self.registry.doc(pid, doc)
+            title = dcfg.name
             key = link.get("para") or link.get("label")
             if not key:
                 return dict(preview=title)
             state = self.registry.state(pid, doc)
             lookup = state.link_previews
-            return dict(title=title, preview=lookup.get((link.get("lang", "zh"), key)) or lookup.get(("en", key)) or key)
+            return dict(title=title, preview=next((v for lang in dict.fromkeys([link.get("lang", "zh"), *dcfg.langs()]) if (v := lookup.get((lang, key)))), key))
         if kind == "note":
             source = self.registry.plugins.note_sources.get("doc")
             if source:

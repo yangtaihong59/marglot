@@ -31,6 +31,9 @@ LOCAL_CONFIG = "marglot.toml"  # 论文仓库根的配置（marglot init-config 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 DECLARATION = "paper-review.toml"
 DOC_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+LANG_RE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")  # 语言代码（zh / en / es / pt-BR）
+LANG_DIR = "langs"  # 新布局：<root>/langs/<lang>/<main>
+LEGACY_LANG_ORDER = ("zh", "en")  # 旧写法 zh= / en= 的语言顺序
 DOC_KINDS = ("manuscript", "supplement", "cover-letter", "response", "attachment", "other")
 # 配置只传递安全的名称，能否显示由客户端当前的内置图标表决定。
 DOC_ICON_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
@@ -51,35 +54,47 @@ class ConfigError(ValueError):
     pass
 
 
+def _legacy_files(zh: str | None, en: str | None) -> dict[str, str]:
+    """猜测发现只认中英：按 zh、en 的顺序组成 files。"""
+    return {lang: rel for lang, rel in (("zh", zh), ("en", en)) if rel}
+
+
 @dataclass
 class DocConfig:
-    """一篇论文下的一个 LaTeX 文档。zh/en 为相对 root 的主文件路径，至少有一个。"""
+    """一篇论文下的一个 LaTeX 文档。files 为 语言 → 相对 root 的主文件路径（至少一种语言，顺序即语言顺序，第一个为主语言）。
+
+    """
 
     id: str
     name: str
     kind: str
     root: Path
-    zh: str | None = None
-    en: str | None = None
     build_dir: str = "build"
     build: dict[str, list[str]] = field(default_factory=dict)  # 语言 → 编译命令（在主文件所在目录运行）
     sync: bool = False
-    page_limit: int | None = None
+    page_limit: int | dict | None = None  # 整数（各语言共用）或 {语言: 整数}
     source: str = "declared"  # declared / guessed
     order: int = 0
     icon: str | None = None
+    files: dict[str, str] = field(default_factory=dict)
 
     def main(self, lang: str) -> str | None:
-        return self.zh if lang == "zh" else self.en
+        return self.files.get(lang)
 
     def langs(self) -> list[str]:
-        return [lang for lang in ("zh", "en") if self.main(lang)]
+        return list(self.files)
+
+    def limit_for(self, lang: str) -> int | None:
+        """该语言的页数上限；page_limit 为整数时各语言相同。"""
+        if isinstance(self.page_limit, dict):
+            return self.page_limit.get(lang)
+        return self.page_limit
 
     def lang_root(self, lang: str) -> str:
-        """主文件所在目录（相对 root）：zh/main.tex → zh，main.tex → ""。"""
+        """主文件所在目录（相对 root）：zh/main.tex → zh，main.tex → ""，langs/es/main.tex → langs/es。"""
         rel = self.main(lang)
         if not rel:
-            return "zh" if lang == "zh" else ""
+            return "zh" if lang == "zh" else ("" if lang == "en" else f"{LANG_DIR}/{lang}")
         parent = Path(rel).parent.as_posix()
         return "" if parent == "." else parent
 
@@ -100,7 +115,8 @@ class DocConfig:
         root = self.root.relative_to(base).as_posix() if base and self.root.is_relative_to(base) else str(self.root)
         return {"id": self.id, "name": self.name, "kind": self.kind, "kind_name": KIND_NAMES.get(self.kind, self.kind),
                 **({"icon": self.icon} if self.icon else {}),
-                "root": root or ".", "zh": self.zh, "en": self.en, "langs": self.langs(), "build_dir": self.build_dir,
+                "root": root or ".", "files": dict(self.files),
+                "langs": self.langs(), "build_dir": self.build_dir,
                 "build": {k: " ".join(shlex.quote(a) for a in v) for k, v in self.build.items()},
                 "sync": self.sync, "page_limit": self.page_limit, "source": self.source}
 
@@ -195,8 +211,66 @@ def _command(value, where: str) -> list[str]:
     return parts
 
 
+def _lang_list(value, where: str) -> list[str]:
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{where} 的 langs 须为非空字符串数组")
+    for lang in value:
+        if not LANG_RE.fullmatch(lang):
+            raise ConfigError(f"{where} 的语言代码不合法：{lang!r}")
+    if len(set(value)) != len(value):
+        raise ConfigError(f"{where} 的 langs 有重复")
+    return list(value)
+
+
+def _doc_files(item: dict, did: str, root: Path, paper_langs: list[str] | None) -> dict[str, str]:
+    """主文件表（语言 → 相对 root 的路径）。来源：显式 files 表 > main 模板（langs/<lang>/<main>）> 旧写法 zh= / en=。
+
+    语言顺序：文档 langs > files 表的写法顺序 > 论文 langs（模板）> 旧写法的 zh、en。"""
+    files: dict[str, str] = {}
+    doc_langs = _lang_list(item["langs"], f"文档 {did}") if "langs" in item else None
+    table = item.get("files")
+    if table is not None:
+        if not isinstance(table, dict):
+            raise ConfigError(f"文档 {did} 的 files 须为 {{语言 = 路径}} 表")
+        for lang, rel in table.items():
+            if not LANG_RE.fullmatch(lang):
+                raise ConfigError(f"文档 {did} 的语言代码不合法：{lang!r}")
+            files[lang] = str(rel)
+    template = item.get("main")
+    if template:
+        langs = doc_langs or paper_langs
+        if langs is None:  # 都没写：看 <root>/langs/ 下有哪些语言目录含这个主文件
+            base = root / LANG_DIR
+            langs = sorted(d.name for d in base.iterdir() if d.is_dir() and (d / str(template)).is_file()) \
+                if base.is_dir() else []
+        for lang in langs:
+            files.setdefault(lang, f"{LANG_DIR}/{lang}/{template}")
+    for lang in LEGACY_LANG_ORDER:
+        if item.get(lang):
+            files.setdefault(lang, str(item[lang]))
+    if doc_langs:
+        files = {lang: files[lang] for lang in doc_langs if lang in files}
+    for lang, rel in files.items():
+        _inside(root / rel, root, f"文档 {did} 的 {lang}")
+        if not rel.endswith(".tex"):
+            raise ConfigError(f"文档 {did} 的 {lang} 须为 .tex 文件")
+        files[lang] = Path(rel).as_posix()
+    if table is None and not template and not doc_langs:  # 纯旧写法：顺序固定为 zh、en
+        files = {lang: files[lang] for lang in LEGACY_LANG_ORDER if lang in files}
+    return files
+
+
+def _page_limit(value, did: str):
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return {str(k): int(v) for k, v in value.items()}
+    return int(value)
+
+
 def load_declaration(paper: PaperConfig, path: Path) -> list[DocConfig]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
+    paper_langs = _lang_list(data["langs"], DECLARATION) if "langs" in data else None
     docs: list[DocConfig] = []
     seen: set[str] = set()
     for index, item in enumerate(data.get("docs", [])):
@@ -208,33 +282,28 @@ def load_declaration(paper: PaperConfig, path: Path) -> list[DocConfig]:
         if kind not in DOC_KINDS:
             raise ConfigError(f"文档 {did} 的 kind 须为 {'/'.join(DOC_KINDS)}")
         root = _inside(paper.dir / item.get("root", "."), paper.dir, f"文档 {did} 的 root")
-        mains = {}
-        for lang in ("zh", "en"):
-            rel = item.get(lang)
-            if rel:
-                _inside(root / rel, root, f"文档 {did} 的 {lang}")
-                if not str(rel).endswith(".tex"):
-                    raise ConfigError(f"文档 {did} 的 {lang} 须为 .tex 文件")
-                mains[lang] = Path(rel).as_posix()
+        mains = _doc_files(item, did, root, paper_langs)
         if not mains:
-            raise ConfigError(f"文档 {did} 至少要有 zh 或 en 主文件")
+            raise ConfigError(f"文档 {did} 至少要有一种语言的主文件")
         build: dict[str, list[str]] = {}
         raw = item.get("build")
-        if isinstance(raw, dict):
-            for lang, cmd in raw.items():
-                if lang in mains:
-                    build[lang] = _command(cmd, f"文档 {did}.{lang}")
+        if isinstance(raw, dict):  # {default = 命令, <语言> = 命令}：default 给没有单独写的语言
+            default = _command(raw["default"], f"文档 {did}.default") if "default" in raw else None
+            for lang in mains:
+                if lang in raw:
+                    build[lang] = _command(raw[lang], f"文档 {did}.{lang}")
+                elif default:
+                    build[lang] = list(default)
         elif raw is not None:
             cmd = _command(raw, f"文档 {did}")
             build = {lang: list(cmd) for lang in mains}
         icon = item.get("icon")
-        limit = item.get("page_limit")
         docs.append(DocConfig(
             icon=icon if isinstance(icon, str) and DOC_ICON_RE.fullmatch(icon) else None,
             id=did, name=str(item.get("name") or KIND_NAMES.get(kind, did)), kind=kind, root=root,
-            zh=mains.get("zh"), en=mains.get("en"), build_dir=str(item.get("build_dir", "build")), build=build,
-            sync=bool(item.get("sync", True)) and len(mains) == 2,
-            page_limit=int(limit) if limit is not None else None, source="declared", order=index))
+            files=mains, build_dir=str(item.get("build_dir", "build")), build=build,
+            sync=bool(item.get("sync", True)) and len(mains) >= 2,
+            page_limit=_page_limit(item.get("page_limit"), did), source="declared", order=index))
     return docs
 
 
@@ -256,7 +325,7 @@ def guess_docs(paper: PaperConfig) -> list[DocConfig]:
         zh = f"zh/{stem}.tex" if (ms / "zh" / f"{stem}.tex").is_file() else None
         if en or zh:
             docs.append(DocConfig(
-                id=did, name=KIND_NAMES[kind], kind=kind, root=ms, zh=zh, en=en, build_dir=paper.build_dir,
+                id=did, name=KIND_NAMES[kind], kind=kind, root=ms, files=_legacy_files(zh, en), build_dir=paper.build_dir,
                 sync=bool(zh and en),
                 page_limit=paper.page_limit if did == "main" else None, source="guessed", order=len(docs)))
     known = {(ms / d.main(lang)).resolve() for d in docs for lang in d.langs()}
@@ -299,8 +368,9 @@ def guess_docs(paper: PaperConfig) -> list[DocConfig]:
             did = f"{did}-{len(docs)}"
         docs.append(DocConfig(
             id=did, name=f"{KIND_NAMES[kind]}（{stem}）" if kind == "other" else KIND_NAMES[kind], kind=kind,
-            root=base, zh=zh_path.relative_to(base).as_posix() if zh_path else None,
-            en=en_path.relative_to(base).as_posix() if en_path else None, source="guessed", order=len(docs)))
+            root=base, files=_legacy_files(
+                zh_path.relative_to(base).as_posix() if zh_path else None,
+                en_path.relative_to(base).as_posix() if en_path else None), source="guessed", order=len(docs)))
     return docs
 
 
@@ -342,20 +412,25 @@ def declaration_toml(paper: PaperConfig) -> str:
     docs, _ = paper.docs()
     lines = [f"# {paper.name} 的Marglot 审阅文档清单。路径相对本论文目录。",
              "# id 是批注库的 doc 维度，定下后不要改；kind 取 " + " / ".join(DOC_KINDS) + "；",
-             "# zh / en 为主文件（相对 root，可只有一侧）；build 为可选的按语言编译命令（在主文件所在目录运行，",
-             "# 不经 shell）；sync 表示参与 zh_en_sync 同步检查；page_limit 可选。", ""]
+             "# main 指定各语言同名主文件，files 按语言指定相对 root 的路径；build 为可选的按语言编译命令（在主文件所在目录运行，",
+             "# 不经 shell）；sync 表示参与多语言同步检查；page_limit 可选。", ""]
     for doc in docs:
         root = doc.root.relative_to(paper.dir).as_posix() if doc.root != paper.dir else "."
         directory = doc.build_dir if doc.build else detected_build_dir(doc)
+        legacy = set(doc.langs()) <= set(LEGACY_LANG_ORDER)
         fields = {"id": doc.id, "name": doc.name, "kind": doc.kind, "root": root,
-                  **{lang: doc.main(lang) for lang in doc.langs()}, "build_dir": directory}
+                  **({lang: doc.main(lang) for lang in doc.langs()} if legacy else {}), "build_dir": directory}
         if doc.icon:
             fields["icon"] = doc.icon
         lines.append("[[docs]]")
         lines.extend(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in fields.items())
+        if not legacy:  # 新布局 / 多语言：写成 files 表（语言 → 主文件）
+            lines.append("files = { " + ", ".join(f"{lang} = {json.dumps(doc.main(lang))}" for lang in doc.langs()) + " }")
         lines.append(build_toml(doc, directory))
         lines.append(f"sync = {'true' if doc.sync else 'false'}")
-        if doc.page_limit is not None:
+        if isinstance(doc.page_limit, dict):
+            lines.append("page_limit = { " + ", ".join(f"{k} = {v}" for k, v in doc.page_limit.items()) + " }")
+        elif doc.page_limit is not None:
             lines.append(f"page_limit = {doc.page_limit}")
         lines.append("")
     return "\n".join(lines)

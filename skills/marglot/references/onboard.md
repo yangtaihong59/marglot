@@ -18,29 +18,13 @@ onboard inspect <论文> [--json]
 
 输出：含 `\begin{document}` 的主文件、沿 `\input/\include` 的文件树、每个文件的中文字符占比、已有 `%%¶` 编号数、可编号块数、git 状态，以及与 Marglot 约定（`docs/guide/manuscript.md`）的差距。检查点：
 
-- 主文件找对了吗？中英是否配成一份文档（`zh/main.tex` 与上一级 `main.tex`）？
+- 主文件找对了吗？各语言主文件是否属于同一份文档？
 - 语言放反了（zh 一侧中文占比很低）要先改布局。
 - 差距里提到的 git、`paper-review.toml`、`.aux` 在后面步骤处理。
 
-### 1. 布局（需要时才做，手工）
+### 1. 布局
 
-Marglot 的约定布局：
-
-```text
-<论文>/
-├── paper-review.toml            # 文档清单（步骤 5 生成）
-└── manuscript/                  # 稿件目录；名字任意（自动发现只认 manuscript/、manuscript-ieee/）
-    ├── main.tex  sections/*.tex # 英文稿（有英文时）
-    ├── zh/main.tex  zh/sections/*.tex   # 中文主稿：源头，英文逐段跟随
-    ├── shared/  figures/  build/
-```
-
-何时需要挪文件：
-
-- **已经单语、主文件名任意**：不用挪。`paper-review.toml` 的 `zh = "…"` 或 `en = "…"` 可指向任意相对路径（只写一侧即单语）。各章节放在 `sections/` 下最省事（Marglot 把 `sections/`、`supp/` 下的文件和含 `%%¶` 或章节命令的文件当作正文）。
-- **已经双语但中文稿不在 `zh/` 下，或两份稿件目录结构不一致**：把中文稿挪到英文主文件同级的 `zh/`，目录结构镜像（`zh/sections/x.tex` 对应 `sections/x.tex`）；脚本只在对应文件路径一致时给中英配对编号。
-
-脚本不自动挪文件。**挪完以后必须在挪动之后再 snapshot 一次**：先 `git mv`（或普通移动）、提交，再 snapshot，这样 tag 记录的是最终布局的原稿。挪动本身是改动，不要与编号放在同一步。
+旧版中英稿按 docs/guide/migration.md 迁移。新稿使用平级的 langs/<语言>/，自定义目录或单语稿用 files 指定入口，详见 docs/guide/manuscript.md。旧编号脚本按中英目录配对，其他布局请人工核对并插入相同编号，勿为编号而搬动原稿。
 
 文件不是 UTF-8（如 GBK）：先转码并单独提交，脚本遇到非 UTF-8 文件会拒绝。
 

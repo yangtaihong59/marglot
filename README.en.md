@@ -69,7 +69,7 @@ This reply leaves the equation unchanged. If you edit the `.tex` files, run `mar
 
 ## Use your own manuscript
 
-Marglot pairs paragraphs in the Chinese original and the English translation by ID. For example, put `%%¶ intro-02` on its own line above the corresponding paragraph in [Chinese](examples/demo-paper/manuscript/zh/sections/introduction.tex) and [English](examples/demo-paper/manuscript/sections/introduction.tex). Keep the ID when moving a paragraph so its comments follow it. Edited paragraphs return to unread.
+Marglot pairs paragraphs in different language versions by ID. For example, put `%%¶ intro-02` on its own line above the corresponding paragraph in [Chinese](examples/demo-paper/manuscript/langs/zh/sections/introduction.tex) and [English](examples/demo-paper/manuscript/langs/en/sections/introduction.tex). Keep the ID when moving a paragraph so its comments follow it. Edited paragraphs return to unread.
 
 Click **读后有改动** to compare a paragraph with the version you last read. Press `r` or `→`, or click **重新标为已读** at the top right of the paragraph to mark it as read again. When focus is in a reader window (outside editable fields, menus, and dialogs), you can also use `↓` / `u` and `↑` / `p` for next/previous unread paragraph, `←` / `d` to toggle the current paragraph’s diff, and `→` / `r` to toggle read status. To mark all unread paragraphs in the current language view, choose **⋯ → 全部标为已读** and confirm. This includes paragraphs hidden by filters. Click **撤销** in the notification to undo.
 
@@ -77,11 +77,15 @@ If you delete a paragraph or heading with comments, open **批注列表** or cli
 
 Marglot can discover `my-paper` automatically in a Git repository with this layout.
 
+See the [example manifest](examples/demo-paper/paper-review.toml). Before upgrading, back up your papers and review database, remove the old sync plugin from your configuration and follow the [migration guide](docs/guide/migration.md).
+
 ```text
 my-papers/
-└── my-paper/manuscript/
-    ├── zh/main.tex    # Chinese
-    └── main.tex       # English
+└── my-paper/
+    ├── paper-review.toml
+    └── manuscript/langs/
+        ├── zh/main.tex    # Chinese
+        └── en/main.tex       # English
 ```
 
 <details>

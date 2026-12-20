@@ -32,7 +32,7 @@ def test_figure_route_sends_registered_sources(demo_cfg, tmp_path):
     rows = {r.get("id"): r for r in client.get("/api/papers/demo/document").json()["rows"]}
     vec, dot = rows["fig-01"]["media"][0], rows["fig-02"]["media"][0]
     assert vec["pdf"] is True and ".pdf?" in vec["url"] and dot["pdf"] is False and ".png?" in dot["url"]
-    assert 'class="fig-img fig-pdf"' in rows["fig-01"]["en"]["html"] and "<img" in rows["fig-02"]["en"]["html"]
+    assert 'class="fig-img fig-pdf"' in rows["fig-01"]["cells"]["en"]["html"] and "<img" in rows["fig-02"]["cells"]["en"]["html"]
     got = client.get("/" + vec["url"])
     assert got.status_code == 200 and got.headers["content-type"] == "application/pdf" and got.content == (ms / "figures" / "vec.pdf").read_bytes()
     assert client.get("/" + dot["url"]).headers["content-type"] == "image/png"

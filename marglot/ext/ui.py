@@ -24,7 +24,7 @@ WORD_COUNT = Plugin(name="word-count", display_name="字数统计", category="�
                     setup=_frontend_only)
 RAIL = Plugin(name="rail", display_name="批注列表", category="阅读与导航", version="1", summary="应用“批注列表”：本论文全部批注按文档分组，点一条跳到该段（前端）",
               setup=_frontend_only)
-SYNC_BADGES = Plugin(name="sync-badges", display_name="同步徽标", category="中英同步", version="1", default=False, requires=("zh-en-sync",),
+SYNC_BADGES = Plugin(name="sync-badges", display_name="同步徽标", category="多语言同步", version="1", default=False,
                      summary="同步徽标：逐段同步状态、缺段折叠条的状态、“已同步”标记开关与文档管理里的同步点（前端）",
                      setup=_frontend_only)
 DIFF_VIEW = Plugin(name="diff-view", display_name="对比界面", category="批注与协作轮次", version="1", requires=("diff-rounds",),

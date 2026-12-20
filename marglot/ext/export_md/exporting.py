@@ -9,7 +9,12 @@ from pathlib import Path
 
 from ...store import STATUSES, Store, StoreError
 
-LANG_NAME = {"zh": "中文", "en": "英文", "both": "中英", "auto": "自动"}
+# 中文展示名；没登记的语言直接用语言代码（见 lang_name）
+LANG_NAME = {"zh": "中文", "en": "英文", "es": "西班牙文", "all": "全部语言", "both": "中英", "auto": "自动"}
+
+
+def lang_name(code: str) -> str:
+    return LANG_NAME.get(code, code)
 STATUS_NAME = {"open": "待处理", "replied": "待确认", "closed": "已完结"}
 UTC8 = timezone(timedelta(hours=8))
 
@@ -51,7 +56,7 @@ def row_context(doc: dict | None) -> tuple[dict, list[str]]:
         if row.get("deleted"):
             continue
         if row["type"] == "heading":
-            cell = row.get("zh") or row.get("en") or {}
+            cell = next((c for c in (row.get("cells") or {}).values() if c), None) or {}
             if row.get("level") in ("chapter", "section", "subsection", "subsubsection"):
                 section = f"{cell.get('number', '')} {cell.get('text', '')}".strip()
             pid = row.get("id") or row["key"]
@@ -60,8 +65,7 @@ def row_context(doc: dict | None) -> tuple[dict, list[str]]:
         if not pid:
             continue
         info = {"section": section, "location": {}, "excerpt": {}, "sha": {}}
-        for lang in ("zh", "en"):
-            cell = row.get(lang)
+        for lang, cell in (row.get("cells") or {}).items():
             if not cell:
                 continue
             if cell.get("file"):
@@ -129,8 +133,8 @@ def export(store: Store, doc: dict | None, round_selector=None, status: str | No
         where = position(note)
         info = context.get(where, {})
         changed = {}
-        for lang in ("zh", "en"):
-            then = note.get(f"{lang}_sha")
+        for lang in (info.get("sha") or {}):
+            then = (note.get("shas") or {}).get(lang) or note.get(f"{lang}_sha")
             current = info.get("sha", {}).get(lang)
             if then and current and where[1] == note["para_id"]:
                 changed[lang] = then != current
@@ -220,9 +224,9 @@ def markdown(payload: dict) -> str:
             lines += ["", f"## {label}{anchor}{section}", ""]
             loc = root.get("location") or {}
             parts = []
-            for lang in ("zh", "en"):
+            for lang in loc:
                 if lang in loc:
-                    parts.append(f"{LANG_NAME[lang]} `{loc[lang]['file']}:{loc[lang]['line']}`")
+                    parts.append(f"{lang_name(lang)} `{loc[lang]['file']}:{loc[lang]['line']}`")
             if parts:
                 lines.append("位置：" + " · ".join(parts))
                 lines.append("")
@@ -246,7 +250,7 @@ def note_lines(note: dict, followup: bool = False, context: bool = False) -> lis
         flags.append("原段落已删除")
     changed = note.get("changed_since_note") or {}
     if any(changed.values()):
-        flags.append("批注后段落已改：" + "、".join(LANG_NAME[k] for k, v in changed.items() if v))
+        flags.append("批注后段落已改：" + "、".join(lang_name(k) for k, v in changed.items() if v))
     status = STATUS_NAME.get(note["status"], note["status"])
     head = f"**#{note['id']}** {status} · 第 {note['round']} 轮 · {local_time(note['created_at'])}"
     if followup:
@@ -257,7 +261,7 @@ def note_lines(note: dict, followup: bool = False, context: bool = False) -> lis
     if note.get("category") and note["category"] != "其他":
         head += f" · 类别 {note['category']}"
     if note.get("lang") and note["lang"] != "auto":
-        head += f" · 针对{LANG_NAME.get(note['lang'], note['lang'])}"
+        head += f" · 针对{lang_name(note['lang'])}"
     if note.get("tags"):
         head += " · 标签 " + "、".join(note["tags"])
     indent = "  " if not followup else "    "

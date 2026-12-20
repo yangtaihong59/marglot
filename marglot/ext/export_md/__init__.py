@@ -152,12 +152,12 @@ def _setup(ctx: PluginContext) -> None:
         "export": McpAction("export*(paper) 写双文件，默认跳过待确认 AI 串",
                             "默认最近提交轮，无提交取当前轮。print_format 仅控制额外打印，写后按路径核对。")})
     ctx.add_command("reply", add_reply, reply, order=30, group="note", actions={
-        "reply": McpAction("reply*(paper,id,status=replied,reply 或 batch) 署名 by",
-                           "单条需 id、status=replied 和回复，或用 batch JSON 数组。declined 表示未采纳。"
+        "reply": McpAction("reply*(paper,id,status=replied,reply|batch)",
+                           "单条需 id、status=replied 和回复，或用 batch JSON 数组，by 署名。declined 表示未采纳。"
                            "批量条目 by 优先于命令 by，其后依次取论文/defaults、插件、顶层 reply_by，最后留空。",
                            {"id": 1, "status": "replied", "reply": "已修改", "by": "MODEL"})})
     ctx.add_command("dedupe", add_dedupe, dedupe, order=50, group="note", actions={
-        "dedupe": McpAction("dedupe(paper) apply+yes*确认 备份后合并删除")})
+        "dedupe": McpAction("dedupe(paper) apply+yes*确认 合并删除")})
 
 
 EXPORT_MD = Plugin(

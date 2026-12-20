@@ -51,8 +51,8 @@ def manuscripts(registry, pid):
         for row in built['rows']:
             if row.get('deleted'):
                 continue
-            for lang in ('zh', 'en'):
-                cell = row.get(lang) or {}
+            for lang, cell in (row.get('cells') or {}).items():
+                cell = cell or {}
                 text = cell.get('text') or plain_html(cell.get('html', ''))
                 if text:
                     yield dict(key=[doc.id, row['id'], lang], type='manuscript', title=f'{doc.name} · {row["id"]} · {lang}',

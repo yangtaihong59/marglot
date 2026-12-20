@@ -208,7 +208,7 @@ def test_settings_browser(browser, demo_cfg, tmp_path):
         assert page.locator('.plugin-tier.is-third-party[data-source="third-party"]').is_visible()
         assert "只选择可信插件" in page.locator(".plugin-trust-note").inner_text()
         assert page.locator('.plugin-tier[data-tier="base"] .plugin-cat[data-category="稿件解析与渲染"]').is_visible()
-        assert page.locator('.plugin-tier[data-tier="extension"] .plugin-cat[data-category="中英同步"]').is_visible()
+        assert page.locator('.plugin-tier[data-tier="extension"] .plugin-cat[data-category="多语言同步"]').is_visible()
         plugin_box = page.evaluate(measure, ".plugin-pane")
         for box in (general_box, plugin_box):
             assert box["left"] > 0 and box["left"] == pytest.approx(box["right"], abs=1), box

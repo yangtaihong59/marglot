@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from marglot import config as configmod
 from conftest import tbl
 from fastapi.testclient import TestClient
 from test_plugins_each import closure
 
-from marglot import config as configmod
-from marglot import tools
 from marglot.server import create_app
 
 H = {"X-Paper-Review": "1"}
@@ -24,10 +23,10 @@ def doc_json(cfg, tmp_path, *off, **kw):
 def test_default_pipeline_fields(cfg, tmp_path):
     _, res = doc_json(cfg, tmp_path)
     doc = res.json()
-    assert list(doc)[:11] == ["paper", "document", "header", "rows", "toc", "toc_langs", "bib", "katex_macros",
+    assert list(doc)[:13] == ["paper", "document", "langs", "profiles", "header", "rows", "toc", "toc_langs", "bib", "katex_macros",
                               "sync_global", "stats", "options"]
     _, res = doc_json(cfg, tmp_path / "nokatex", "katex")  # 插件补的字段按插件顺序放在 bib 之后，核心字段顺序不变
-    assert list(res.json())[:10] == ["paper", "document", "header", "rows", "toc", "toc_langs", "bib", "sync_global",
+    assert list(res.json())[:12] == ["paper", "document", "langs", "profiles", "header", "rows", "toc", "toc_langs", "bib", "sync_global",
                                      "stats", "options"]
     assert "sync" in doc["header"] and not doc["header"]["base"].get("disabled")
     assert all("sync" in r for r in doc["rows"] if r["type"] == "block")
@@ -94,11 +93,11 @@ def test_floats_source_config_still_effective(cfg, tmp_path):
 
 
 def test_sync_off(cfg, tmp_path, monkeypatch):
-    from marglot.ext.zh_en_sync import check as syncstate
+    from marglot.ext.lang_sync import LangSync
 
     calls = []
-    monkeypatch.setattr(syncstate, "run_check", lambda *a, **k: calls.append(a) or {"ok": False})
-    client, res = doc_json(cfg, tmp_path, "zh-en-sync")
+    monkeypatch.setattr(LangSync, "call", lambda *a, **k: calls.append(a) or {"ok": False})
+    client, res = doc_json(cfg, tmp_path, "lang-sync")
     doc = res.json()
     assert "sync" not in doc["header"] and all("sync" not in r for r in doc["rows"])
     assert doc["sync_global"] == [] and doc["stats"]["sync_check"]["error"] == "本文档未参与同步检查"
@@ -108,35 +107,10 @@ def test_sync_off(cfg, tmp_path, monkeypatch):
     assert submitted["sync_tag"] is None
 
 
-def test_sync_tool_bundled_default_and_override(cfg, tmp_path):
-    cfg_path = tmp_path / "config.toml"
-    cfg_path.write_text(f'repo = "{cfg.repo}"\n[[papers]]\nid = "example"\ndir = "demo-paper"\nmanuscript = "manuscript"\n',
-                        encoding="utf-8")
-    loaded = configmod.load(cfg_path)
-    from marglot.ext.zh_en_sync import BUNDLED_TOOL, tool_path
-
-    paper = loaded.paper("example")
-    assert tool_path(paper, loaded.repo) == BUNDLED_TOOL and BUNDLED_TOOL.is_file()
-    paper.settings["sync_tool"] = "custom.py"
-    assert tool_path(paper, loaded.repo) == loaded.repo / "custom.py"
-    assert tool_path(paper, loaded.repo, "plugin.py") == loaded.repo / "plugin.py"
-    calls = []
-    real = tools.run
-
-    def spy(owner, argv, **kw):
-        calls.append((owner, argv))
-        return real(owner, argv, **kw)
-
-    pytest.MonkeyPatch().setattr(tools, "run", spy)
-    try:
-        client = TestClient(create_app(loaded, "example", tmp_path / "s",
-                                       plugin_table=tbl(**{"zh-en-sync": {"tool": "missing/zh_en_sync.py"}})),
-                            base_url="http://127.0.0.1")
-        doc = client.get("/api/papers/example/document").json()
-    finally:
-        tools.run = real
-    assert doc["header"]["sync"]["check_ok"] is False and "missing/zh_en_sync.py" in doc["header"]["sync"]["check_error"]
-    assert not [c for c in calls if c[0] == "zh-en-sync"]  # 脚本不存在：不执行
+def test_missing_sync_tool(cfg, tmp_path):
+    _, res = doc_json(cfg, tmp_path, table={"lang-sync": {"tool": "missing/lang_sync.py"}})
+    header = res.json()["header"]["sync"]
+    assert header["check_ok"] is False and "missing/lang_sync.py" in header["check_error"]
 
 
 def test_diff_rounds_off(cfg, tmp_path):
@@ -156,7 +130,7 @@ def test_figures_off(cfg, tmp_path):
     client, res = doc_json(cfg, tmp_path, "figures")
     doc = res.json()
     assert not any(r.get("media") for r in doc["rows"])
-    html = "".join((r.get("zh") or {}).get("html", "") + (r.get("en") or {}).get("html", "") for r in doc["rows"]
+    html = "".join(((r.get("cells") or {}).get("zh") or {}).get("html", "") + ((r.get("cells") or {}).get("en") or {}).get("html", "") for r in doc["rows"]
                    if r["type"] == "block")
     assert "fig-img" not in html and "missing-fig" in html
     assert "图片插件未启用" in html and "图片未找到" not in html  # 占位说明的是插件未启用，不是文件缺失

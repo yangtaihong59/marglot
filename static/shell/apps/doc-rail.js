@@ -43,7 +43,7 @@
       if (env.mode() !== 'desk') return false;
       const cs = getComputedStyle(root);
       const fs = parseFloat(cs.getPropertyValue('--fs')) || 16.5;
-      const text = win.view === 'dual' ? 2 * 28 * fs + 40 : 30 * fs;
+      const text = win.viewState.mode === 'pair' ? 2 * 28 * fs + 40 : 30 * fs;
       const room = scroller.clientWidth - 2 * parseFloat(cs.paddingLeft);
       return room >= text + parseFloat(cs.getPropertyValue('--rail-w')) + parseFloat(cs.getPropertyValue('--rail-gap'));
     }

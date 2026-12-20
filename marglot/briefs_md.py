@@ -241,7 +241,7 @@ def parse_markdown_rows(detail: str, filename: str = "brief.json", *,
         pid = base_id if seen[base_id] == 1 else f"{base_id}-{seen[base_id]}"
         sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
         zh = {"html": body_html, "file": filename, "line": line, "sha": sha, "labels": [], "visible": True}
-        row = {"key": f"b:{pid}", "id": pid, "zh": zh, "en": None, "changed": {}}
+        row = {"key": f"b:{pid}", "id": pid, "cells": {"zh": zh}, "changed": {}}
         if level:
             zh.update({"text": plain, "anchor": pid, "number": ""})
             row.update({"type": "heading", "level": level})
@@ -329,7 +329,7 @@ def render_field_rows(brief: dict, filename: str = "brief.json", *, resolver=Non
         zh = {"html": body_html, "file": filename, "line": 0, "sha": sha, "labels": [], "visible": True}
         rows.append({
             "key": f"b:{pid}", "id": pid, "type": "block", "kind": "field",
-            "field": key, "field_label": label, "zh": zh, "en": None, "changed": {},
+            "field": key, "field_label": label, "cells": {"zh": zh}, "changed": {},
         })
     return rows
 
@@ -345,7 +345,7 @@ def render_decision_rows(brief: dict, filename: str = "brief.json") -> list[dict
         zh = {"html": "", "file": filename, "line": 0, "sha": sha, "labels": [], "visible": True}
         rows.append({
             "key": f"b:{pid}", "id": pid, "type": "block", "kind": "decision",
-            "decision": dec, "zh": zh, "en": None, "changed": {},
+            "decision": dec, "cells": {"zh": zh}, "changed": {},
         })
     return rows
 
@@ -367,7 +367,7 @@ def render_brief_document(brief: dict, current_round: dict, *,
     bid = brief["id"]
     rows = render_brief_rows(brief, filename=f"{bid}.json", resolver=resolver)
     outline = [
-        {"key": r["key"], "id": r["id"], "level": r["level"], "title": r["zh"]["text"], "number": "", "pair": None}
+        {"key": r["key"], "id": r["id"], "level": r["level"], "title": r["cells"]["zh"]["text"], "number": "", "pair": None}
         for r in rows if r["type"] == "heading"
     ]
     meta = {k: brief[k] for k in ("id", "session", "area", "title", "state", "summary", "next", "eta",

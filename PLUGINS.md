@@ -73,17 +73,18 @@ greeting = "你好"
 | `doc.source` (one) | `(pipe, provider|None, lang) -> env` | 文档源 |
 | `doc.render` (one) | `(pipe, env, lang, assets, base=False) -> Rendered` | 渲染。合同见 `marglot/model.py`：`items`（`Item` 列表）、`title`、`aux_info`、`stats()`、`bib_tables(lang)`、`classify(zh, en) -> (kind, wide)`、`differ`（`same`、`whole`、`html`）；源环境须有 `files` 与 `warnings` |
 | `doc.assets` (one) | `(pipe, envs) -> assets|None` | 渲染前准备图片等资源；插件跨构建的状态放在 `pipe.ext[<插件名>]`（即 `PaperState.ext`） |
-| `doc.sync` (one) | `(pipe) -> {check, per_id, global, header}` 或 `None` | 中英同步状态，跳过检查时返回 `None` |
+| `doc.sync` (many，第一个非 None 生效) | `(pipe) -> {check, per_id, global, header}` 或 `None` | 逐段同步状态；`SYNC.json` 不是自己认的版本（lang-sync 使用 v2）或跳过检查时返回 `None`，保证同一文档只有一个同步插件生效 |
 | `doc.base` (one) | `(pipe) -> {name, commit, note, error, rendered}` | 对比基准；`pipe.render_at(provider)` 用同一组插件渲染另一个版本 |
 | `doc.rows` (many) | `(pipe, rows, item_of) -> (rows, warnings)` | 行变换 |
 | `doc.finish` (many) | `(pipe, envs, payload) -> None` | 给 `/document` 响应补字段（按插件顺序排在核心字段 `bib` 之后、`sync_global` 之前） |
+| `lang.profile` (many) | `() -> {语言: 档案}` | 语言档案（字数口径、断句、分词、数字写法、术语匹配、引擎偏好等声明性字段，见 `ext/lang_profiles.py`）；核心合并后随 `/document` 的 `profiles` 下发 |
 | `doc.signature` (many) | `(paper, repo, state_dir, ext) -> [str]` | 页面版本指纹的附加部分（如图片源文件的修改时间） |
 | `cli.receipt` (many) | `(command, paper, args, round_info) -> dict` | 默认导出路径和重建回执的附加字段。`nextSteps` 按加载顺序追加，其他字段用独立名称。重建的 `round_info` 为 None |
 | `doc.rebuilt` (many) | `(state, built, args) -> {fields, lines}` | `rebuild` 将 fields 存到 `cache.report` 指向的 JSON 文件，文字模式附加 lines |
 | `doc.status` (many) | `(paper, doc, state_dir, parsed) -> dict` | 文档清单项的附加字段 |
 | `doc.compile` (one) | `(paper, doc, state_dir) -> dict` | 编译 |
 | `document.payload` (many) | `(paper, doc, store, payload) -> dict` | `/document` 的附加字段 |
-| `round.sync_tag` (one) | `(paper) -> str|None` | 提交一轮时记下的同步点 |
+| `round.sync_tag` (many，第一个非 None 生效) | `(paper) -> str|None` | 提交一轮时记下的同步点 |
 | `store.open` (one) | `(paper, path) -> AnnotationStore` | 批注库后端，必须有一个提供者 |
 | `http.guard` (many) | `(request) -> Response|None` | 访问守卫。第一个守卫必须来自 essential 插件（内置的 `access-loopback`）；别的守卫只能追加在它之后 |
 
@@ -153,7 +154,7 @@ window.Tiling.docExt('hello-x', {
 
 ## 7. 默认集合
 
-`Plugin.default` 标记基础插件。省略 `[plugins] enable` 时，组合根 `PRESETS["default"]` 在基础插件上加开 `builds`、`zh-en-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`、`style-memory`。显式 `enable` 只加开列出的插件，`minimal` 写入 `enable = []`。设置 → 插件与 `marglot plugins enable/disable` 共用独立覆盖文件，优先于主配置。仅使用手写列表时要关闭某项，直接移除该项。省略列表时可以用 `disable` 关闭指定插件。两种方式都要同时处理依赖。
+`Plugin.default` 标记基础插件。省略 `[plugins] enable` 时，组合根 `PRESETS["default"]` 在基础插件上加开 `builds`、`lang-sync`、`sync-badges`、`evidence`、`evidence-ui`、`round-events`、`block-edit`、`style-memory`。显式 `enable` 只加开列出的插件，`minimal` 写入 `enable = []`。设置 → 插件与 `marglot plugins enable/disable` 共用独立覆盖文件，优先于主配置。仅使用手写列表时要关闭某项，直接移除该项。省略列表时可以用 `disable` 关闭指定插件。两种方式都要同时处理依赖。
 
 `builds` 仅执行论文清单里声明的编译命令。`block-edit` 保存时会写回原 `.tex`，有编译命令时默认自动重编。双语稿默认使用随包脚本，单语稿不运行检查、不显示同步徽标。
 

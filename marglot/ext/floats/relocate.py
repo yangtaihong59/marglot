@@ -3,7 +3,7 @@
 LaTeX 与 PDF 不受影响：这里只调整页面数据中各行的顺序。规则（按优先级）：
 
 1. 显式锚点：中文主稿编号行写 ``%%¶ meth-03 after=meth-15``（英文可省；两侧不一致以中文为准），
-   放到该段之后；``after=source`` 固定在源码位置。zh_en_sync 解析并在 stamp 时保留编号行的
+   放到该段之后；``after=source`` 固定在源码位置。lang_sync 解析并在 stamp 时保留编号行的
    ``key=value`` 元数据，且元数据不进指纹。
 2. 段号前缀错位（可在 config.toml 用 ``float_prefix_rule = false`` 关闭）：编号形如 ``<前缀>-<数字>``，
    且与前后最近的普通段落的前缀都不同（如 meth-03 夹在 intro-02 与 intro-10 之间）→ 移到第一个同前缀、引用了它的段落之后。
@@ -17,6 +17,8 @@ LaTeX 与 PDF 不受影响：这里只调整页面数据中各行的顺序。规
 from __future__ import annotations
 
 import re
+
+from ...langs import cells_of
 
 FLOAT_ENVS = {"figure", "figure*", "table", "table*"}
 FLOAT_KINDS = {"figure", "table", "float-part"}
@@ -50,7 +52,11 @@ def relocate(rows: list[dict], item_of, master_lang: str, prefix_rule: bool = Tr
     def item(row: dict):
         if row.get("deleted"):
             return None
-        return item_of(row, master_lang) or item_of(row, "en" if master_lang == "zh" else "zh")
+        for lang in dict.fromkeys([master_lang, *cells_of(row)]):
+            found = item_of(row, lang)
+            if found:
+                return found
+        return None
 
     def master(row: dict):
         return None if row.get("deleted") else item_of(row, master_lang)
@@ -128,7 +134,7 @@ def relocate(rows: list[dict], item_of, master_lang: str, prefix_rule: bool = Tr
 
     def anchor_meta(row: dict) -> str | None:
         values = {}
-        for lang in ("zh", "en"):
+        for lang in cells_of(row):
             it = None if row.get("deleted") else item_of(row, lang)
             value = (getattr(it, "metadata", None) or {}).get("after") if it is not None else None
             if value:
@@ -232,7 +238,7 @@ def relocate(rows: list[dict], item_of, master_lang: str, prefix_rule: bool = Tr
 
 def _row_label(row: dict) -> str | None:
     if row["type"] == "heading":
-        info = row.get("zh") or row.get("en") or {}
+        info = next((c for c in cells_of(row).values() if c), {})
         text = " ".join(x for x in (info.get("number", ""), info.get("text", "")) if x)
         return f"标题“{text[:24]}”" if text else row.get("key")
     return row.get("id") or row.get("key")

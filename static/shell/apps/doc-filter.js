@@ -76,7 +76,7 @@
     function controlHtml(f) {
       const c = f.control;
       if (c.type === 'check') return `<label class="check set-row"><span>${esc(c.label)}</span><input type="checkbox" data-f="${esc(f.key)}"></label>`;
-      const opts = c.options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+      const opts = (typeof c.options === 'function' ? c.options() : c.options).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
       return `<div class="set-row"><span class="set-label">${esc(c.label)}</span><select data-f="${esc(f.key)}" aria-label="${esc(c.label)}">${opts}</select></div>`;
     }
     function syncMenu(box) {

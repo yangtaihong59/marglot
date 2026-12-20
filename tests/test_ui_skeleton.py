@@ -104,7 +104,7 @@ def blind_demo(demo_cfg, tmp_path, browser, request):
         skeleton.update(frame={"F": "统一测量"}, questions={"Q1": {"q": "怎样复测", "a": "同一设置"}, "Q2": "怎样比较"},
                         parts=["F", "Q1", "Q2"])
         section.update(parts=["Q1"], supports="F")
-        section["paras"][1].update(supports="Q1", sentences_zh="00000000")
+        section["paras"][1].update(supports="Q1", sentences_sha="00000000")
     sk.skeleton_path(doc, "skeleton.yaml").write_text(yaml.safe_dump(skeleton, allow_unicode=True), encoding="utf-8")
     state_root = tmp_path / "state"
     output = blind_file(paper.state_dir(state_root), doc.id)

@@ -9,7 +9,8 @@
   const C = window.WmCore;
   const S = window.Sentence;
   const ID = 'p' + Math.random().toString(36).slice(2, 8);
-  const VIEWS = { zh: 'zh', both: 'dual', en: 'en' };
+  // view 参数：任意语言码、'a|b'（双栏左右语言）、dual / 旧值 both（文档前两种语言双栏）。
+  const viewToken = (v) => (v === 'both' ? 'dual' : String(v || ''));
 
   // ---------------------------------------------------------------- 指令
   const wsOf = (id) => C.workspaceOf(T.state, id);
@@ -67,13 +68,13 @@
     const win = inst.win;
     const el = win.rowElOf(para);
     if (!el) throw new Error(`${doc} 里没有段落 ${para}`);
-    let side = lang || 'zh';
+    let side = lang || (win.viewState ? win.viewState.langs[0] : 'zh');
     let found = null;
     if (sentence) {
       found = S.nth(el, side, sentence - 1);
-      if (!found) throw new Error(`段落 ${para} 的${side === 'zh' ? '中文' : '英文'}没有第 ${sentence} 句`);
+      if (!found) throw new Error(`段落 ${para} 的${(win.data && win.data.profiles && win.data.profiles[side] && win.data.profiles[side].label) || side}没有第 ${sentence} 句`);
     } else if (quote) {
-      for (const l of lang ? [lang] : ['zh', 'en']) {
+      for (const l of lang ? [lang] : (win.viewState ? win.viewState.langs : ['zh', 'en'])) {
         found = S.match(el, l, S.norm(quote).out);
         if (found) { side = l; break; }
       }
@@ -116,8 +117,11 @@
   function view({ window: id, view: v }) {
     const inst = env.instance(needWindow(id));
     if (!inst || !inst.setView) throw new Error(`窗口 ${id} 不是打开过的阅读窗口`);
-    inst.setView(VIEWS[v]);
-    return { window: id, view: inst.serialize().view };
+    const want = viewToken(v);
+    inst.setView(want);
+    const got = inst.serialize().view;
+    if (want !== 'dual' && !want.includes('|') && got !== want) throw new Error(`窗口 ${id} 的文档没有语言 ${want}`);
+    return { window: id, view: got };
   }
 
   function briefs({ workspace }) {

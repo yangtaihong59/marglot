@@ -11,8 +11,7 @@ from .document import manuscript_prefix
 def submit(cfg, paper, store, host, note: str | None, state_dir: Path) -> dict:
     """记下 HEAD、同步点（钩子 round.sync_tag）与稿件快照，结束当前轮，发出事件 round.submitted。"""
     head = gitinfo.head(cfg.repo)
-    sync_tag = host.hook("round.sync_tag")  # 稿件当前的同步点（没有提供者时不记）
-    tag = sync_tag(paper) if sync_tag else None
+    tag = host.first("round.sync_tag", paper)  # 稿件当前的同步点（没有提供者时不记）
     # 记下此刻的稿件（工作区，含未提交改动），作为下一轮“和上一轮对比”的基准。
     number = store.current_round()["round"]
     snap = gitinfo.snapshot(cfg.repo, manuscript_prefix(paper, cfg.repo),

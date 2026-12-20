@@ -84,7 +84,10 @@
       return ok && (!NV.status || displayStatus(n) === NV.status);
     }
     const noteVisible = (n) => NV.reveal.has(n.id) || noteMatches(n);
-    const noteStale = (note, row) => ['zh', 'en'].some((l) => note[l + '_sha'] && row[l] && row[l].sha && note[l + '_sha'] !== row[l].sha);
+    const noteStale = (note, row) => Object.entries(note.shas || {}).some(([l, sha]) => sha && row.cells && row.cells[l] && row.cells[l].sha && sha !== row.cells[l].sha);
+    const shasOf = (row) => Object.fromEntries(Object.entries(row.cells || {}).map(([l, c]) => [l, c && c.sha]).filter(([, v]) => v));
+    // 批注卡片落在并排视图的右栏：中英稿件是英文，其余稿件是当前视图的第二种语言。
+    const rightLang = () => (win.scoped ? (win.viewState.mode === 'pair' ? win.viewState.langs[1] : null) : 'en');
     const findNote = (id) => roots.find((n) => n.id === +id);
     const rowElOfNote = (n) => n.anchor ? win.rowElOf(n.anchor) : root.querySelector('.orphan-notes');
     const noteEl = (id) => root.querySelector(`.note[data-id="${id}"]`);
@@ -154,12 +157,12 @@
       const card = el.querySelector(':scope > .dec-card');
       if (!d || !card) return;
       const ans = list.filter((n) => n.kind === 'decision').at(-1) || null;
-      const stale = Boolean(ans && ans.zh_sha && row.zh && row.zh.sha && ans.zh_sha !== row.zh.sha);
+      const stale = Boolean(ans && noteStale(ans, row));
       const draft = decDrafts.get(d.id) || null;
       const showForm = !ans || Boolean(draft && draft.editing);
       const sig = JSON.stringify({
         id: ans?.id || 0, st: ans?.status || '', rep: ans?.reply || '', repBy: ans?.reply_by || '',
-        dec: Boolean(ans?.declined), sha: row.zh?.sha || '', edit: showForm,
+        dec: Boolean(ans?.declined), sha: Object.values(shasOf(row)).join('|'), edit: showForm,
       });
       if (card.dataset.renderSig === sig && card.contains(document.activeElement)) return;
       card.dataset.renderSig = sig;
@@ -263,7 +266,7 @@
           body: {
             doc: win.doc, para_id: pidOf(row), kind: 'decision',
             meta: { decision_id: d.id, question: d.question, choices, comment },
-            text, zh_sha: row.zh && row.zh.sha, client_request_id: draft.rid,
+            text, shas: shasOf(row), client_request_id: draft.rid,
           },
         });
         decDrafts.delete(d.id);
@@ -386,7 +389,8 @@
 
     // ---------------------------------------------------------------- 引文高亮
     function quoteRoots(rowEl, lang) {
-      const langs = lang === 'zh' || lang === 'en' ? [lang] : ['zh', 'en'];
+      const all = [...rowEl.querySelectorAll('.cells > .cell[data-lang], .heading-cells > [data-lang]')].map((e) => e.dataset.lang);
+      const langs = all.includes(lang) ? [lang] : [...new Set(all)];
       return langs.map((l) => rowEl.querySelector(`.cells > .cell[data-lang="${l}"] > .content, .heading-cells > [data-lang="${l}"]`)).filter(Boolean);
     }
     const contentRoots = (rowEl) => rowEl.querySelectorAll('.cells > .cell > .content, .heading-cells > [data-lang]');
@@ -408,12 +412,12 @@
         const art = rowEl.querySelector(`.note[data-id="${note.id}"]`);
         if (art) {
           art.classList.toggle('no-quote-match', !found);
-          art.classList.toggle('q-en', found === 'en' || (!found && note.lang === 'en'));
+          art.classList.toggle('q-en', (found || note.lang) === rightLang());
         }
       }
       for (const note of list) {
         const art = !note.quote && rowEl.querySelector(`.note[data-id="${note.id}"]`);
-        if (art) art.classList.toggle('q-en', note.lang === 'en');
+        if (art) art.classList.toggle('q-en', note.lang === rightLang());
       }
     }
     function markLive(rowEl, lang, quote) {
@@ -599,7 +603,7 @@
       if (note) form.dataset.noteId = note.id;
       form.dataset.quote = captured;
       form.dataset.paras = JSON.stringify(note ? [] : paras);
-      form.classList.toggle('q-en', (note ? note.lang : lang) === 'en');
+      form.classList.toggle('q-en', (note ? note.lang : lang) === rightLang());
       mountEditor(box, form);
       el.classList.add('has-editor');
       const text = cards.editor(form, {
@@ -630,8 +634,7 @@
           // 同一内容的重试沿用同一个请求 ID；内容改了才换新 ID。
           if (!form.dataset.rid || form.dataset.ridText !== text) { form.dataset.rid = newRequestId(); form.dataset.ridText = text; }
           const row = win.rowOf(el);
-          const body = { doc: win.doc, text, quote: form.dataset.quote || null, para_id: pidOf(row), zh_sha: row.zh && row.zh.sha,
-                         en_sha: row.en && row.en.sha, client_request_id: form.dataset.rid };
+          const body = { doc: win.doc, text, quote: form.dataset.quote || null, para_id: pidOf(row), shas: shasOf(row), client_request_id: form.dataset.rid };
           const paras = JSON.parse(form.dataset.paras || '[]');
           if (paras.length > 1) body.para_ids = paras;
           try {

@@ -36,7 +36,7 @@ export const pluginCategories: PluginCategory[] = [
   { id: '稿件解析与渲染', title: '稿件解析与渲染', wiring: '文档流水线钩子：`doc.source`、`doc.render`、`doc.assets`、`doc.rows`、`doc.finish`' },
   { id: '阅读与导航', title: '阅读与导航', wiring: '前端应用与文档扩展：`Tiling.app()`、`Tiling.docExt()`、`document.payload`、路由' },
   { id: '批注与协作轮次', title: '批注与协作轮次', wiring: '基准与轮次钩子：`doc.base`、事件 `round.submitted`、路由与离线暂存' },
-  { id: '中英同步', title: '中英同步', wiring: '同步钩子 `doc.sync`、`round.sync_tag` 与前端同步徽标' },
+  { id: '多语言同步', title: '多语言同步', wiring: '同步钩子 `doc.sync`、`round.sync_tag` 与前端同步徽标' },
   { id: '写作质量', title: '写作质量', wiring: '路由、命令行 / MCP 子命令、`mcp.instructions`、`cli.receipt` 与前端应用' },
   { id: '编译与导出', title: '编译与导出', wiring: '钩子 `doc.status`、`doc.compile`，命令行 / MCP 子命令与 `run_tool` 白名单' },
   { id: '存储与访问', title: '存储与访问', wiring: '基座钩子 `http.guard`、`store.open`；服务必需，不可关闭' },
@@ -126,14 +126,14 @@ export const plugins: PluginInfo[] = [
     summary: '正文块、导言块与共享文件在页面原位编辑、即时预览，乐观锁写回 `.tex`（不提交 Git）。',
     hooks: ['路由 /api/papers/{pid}/blocks…', '前端'],
   },
-  // 中英同步
+  // 多语言同步
   {
-    name: 'zh-en-sync', displayName: '中英同步', tier: 'extension', category: '中英同步', default: 'optional', requires: ['source-latex'],
-    summary: '中英同步检查：逐段同步状态、同步点与告警；双语稿默认用随包脚本运行 `check --json`。',
+    name: 'lang-sync', displayName: '多语言同步', tier: 'extension', category: '多语言同步', default: 'optional', requires: ['source-latex'],
+    summary: '按语言显示段落状态，记录对齐和同步点。',
     hooks: ['doc.sync', 'round.sync_tag'],
   },
   {
-    name: 'sync-badges', displayName: '同步徽标', tier: 'extension', category: '中英同步', default: 'optional', requires: ['zh-en-sync'],
+    name: 'sync-badges', displayName: '同步徽标', tier: 'extension', category: '多语言同步', default: 'optional', requires: [],
     summary: '逐段同步徽标、缺段折叠条状态、“已同步”标记开关与文档管理同步点。',
     hooks: ['前端'],
   },

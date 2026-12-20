@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Literal
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
@@ -27,7 +26,7 @@ from ...plugins import Plugin, PluginContext
 from . import synctex
 from .references import reference_pdf
 
-Lang = Literal["zh", "en"]
+Lang = str  # 取自论文配置的 langs
 _LOCK = threading.Lock()
 
 
@@ -79,7 +78,7 @@ def sync_map(state, lang: str) -> dict:
             return hit[1]
     blocks: dict[str, list[tuple[Path, int]]] = {}
     for row in built.doc["rows"]:
-        cell = row.get(lang)
+        cell = (row.get("cells") or {}).get(lang)
         pid = row.get("id") or row.get("key")
         if not cell or not pid or not cell.get("file") or not str(cell.get("line", "")).isdigit():
             continue

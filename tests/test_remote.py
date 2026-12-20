@@ -280,7 +280,7 @@ def test_reads_list_mark_unmark(demo_cfg, tmp_path, capsys):
     assert selected["count"] == 2 and list(selected["reads"]) == ["intro-01"]
     first = selected["reads"]["intro-01"]
     assert first["read_at"]
-    assert first["zh_sha"] and first["en_sha"] and first["commit_sha"]   # 与网页相同：内容摘要与读时版本
+    assert first["shas"]["zh"] and first["shas"]["en"] and first["commit_sha"]   # 与网页相同：内容摘要与读时版本
     assert cli.main(["reads", "unmark", "--para", "intro-02", *common]) == 0
     assert json.loads(capsys.readouterr().out)["paras"] == ["intro-02"]
     assert cli.main(["reads", "list", "--para", "intro-02", *common]) == 0
@@ -305,17 +305,17 @@ def test_reads_mark_all(demo_cfg, tmp_path, capsys, monkeypatch):
     _, built = build_doc(demo_cfg, paper, state, doc="main")
     rows = {r["id"]: r for r in built.doc["rows"] if r["type"] == "block" and not r.get("deleted")}
     store = Store(paper.state_dir(state) / "annotations.sqlite", paper.name)
-    store.set_read("intro-01", True, rows["intro-01"]["zh"]["sha"], rows["intro-01"]["en"]["sha"], commit_sha="keep")
-    store.set_read("intro-02", True, rows["intro-02"]["zh"]["sha"], "old")
+    store.set_read("intro-01", True, shas={"zh": rows["intro-01"]["cells"]["zh"]["sha"], "en": rows["intro-01"]["cells"]["en"]["sha"]}, commit_sha="keep")
+    store.set_read("intro-02", True, shas={"zh": rows["intro-02"]["cells"]["zh"]["sha"], "en": "old"})
     snapshots = []
     monkeypatch.setattr(gitinfo, "read_snapshot", lambda *args: snapshots.append(args) or "new")
     assert cli.main([*cmd, "--all"]) == 0
     assert json.loads(capsys.readouterr().out)["marked"] == len(rows) - 1
     reads = store.reads()
     assert reads.keys() == rows.keys() and "intro-00" not in reads
-    assert reads["en-only"]["zh_sha"] is None and reads["en-only"]["en_sha"]
+    assert "zh" not in reads["en-only"]["shas"] and reads["en-only"]["shas"]["en"]
     assert reads["intro-01"]["commit_sha"] == "keep"
-    assert reads["intro-02"]["en_sha"] == rows["intro-02"]["en"]["sha"]
+    assert reads["intro-02"]["shas"]["en"] == rows["intro-02"]["cells"]["en"]["sha"]
     assert cli.main([*cmd, "--all"]) == 0
     assert json.loads(capsys.readouterr().out)["marked"] == 0
     assert len(snapshots) == 1 and store.reads() == reads

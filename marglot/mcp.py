@@ -219,13 +219,13 @@ class Toolbox:
     def instructions(self, owners=None) -> str:
         parts = [
             "先用 paper.list 确认论文与文档，多篇时请用户指定目标。note 查批注，round 查轮次，reads 查已读，"
-            "brief 读写简报与查本会话批注(inbox，回复批注用 note(paper='_briefs'))，ui 遥控页面，system 查环境与插件。其他领域见清单。",
-            "先查索引再按号读，已知目标可直达。nextSteps 各项可直接作 tools/call 参数。"
-            "局部、摘要和首屏不能证明不存在。陌生动作先用 action=help，topic 指定动作。清单是并集，按动作传参。",
-            "* 表示写入或界面变更，*确认 先征得用户明确同意。写前核对目标和权限，写后只读复查。"
+            "brief 读写简报与查本会话批注(inbox，回复批注用 note(paper='_briefs'))，ui 遥控页面，system 查环境与插件。",
+            "先查索引再按号读。nextSteps 各项可直接作 tools/call 参数。"
+            "局部、摘要和首屏不能证明不存在。陌生动作先 action=help，topic 指定。清单是并集，按动作传参。",
+            "* 表示写入或界面变更，*确认 先征得用户同意。写前核对目标和权限，写后只读复查。"
             "看 isError 和 stderr，超限可能已写入，勿自动重试。",
             "当前用户要求优先于一般规则，作者规则优先于 Agent 记忆，论文倾向优先于全局。"
-            "遵守权限与确认要求，未经同意不更新，作者锁定项不可改，提议写回须有来源批注。"]
+            "遵守权限与确认，未经同意不更新，锁定项不可改，写回须有来源批注。"]
         parts.extend(text for owner, text in self.host.mcp_fragments().items()
                      if text and (owners is None or owner in owners))
         if owners is None:

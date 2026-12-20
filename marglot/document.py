@@ -16,12 +16,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import gitinfo, plugin_settings
+from . import langs as langs_mod
 from .config import DECLARATION, DocConfig, PaperConfig
 from .model import SECTION_LEVELS, Item
 from .outline import language_outlines
 from .providers import WorktreeProvider
 
-LANGS = ("zh", "en")
+LANGS = ("zh", "en")  # 旧稿件（只含中英）的渲染顺序；含其他语言的文档用 doc.langs()，见 render_langs
+
+
+def render_langs(doc: DocConfig) -> tuple[str, ...]:
+    """本文档要渲染的语言。只含中英（含单语）的旧稿件仍补齐为 (zh, en)，缺的一侧源为空，输出与改造前一致；
+    含其他语言时按文档自己的语言列表。"""
+    langs = tuple(doc.langs())
+    return LANGS if set(langs) <= set(LANGS) else langs
+
+
+def lang_file(doc: DocConfig | None, lang: str, file: str) -> str:
+    """条目文件相对稿件根的路径：补上该语言的目录前缀（旧布局中文为 zh/，英文无前缀；新布局为 langs/<语言>/）。"""
+    prefix = doc.lang_root(lang) if doc is not None else ("zh" if lang == "zh" else "")
+    if not prefix or file.startswith(prefix + "/"):
+        return file
+    return f"{prefix}/{file}"
 
 
 # ---------------------------------------------------------------------------
@@ -52,20 +68,26 @@ def item_keys(items: list[Item]) -> list[str]:
     return result
 
 
-def merge(zh_keys: list[str], en_keys: list[str]) -> list[str]:
-    """以中文顺序为主；仅英文的条目插在其前一个共同条目之后。"""
-    zh_set = set(zh_keys)
-    anchored: dict[str | None, list[str]] = {}
-    previous: str | None = None
-    for key in en_keys:
-        if key in zh_set:
-            previous = key
-        else:
-            anchored.setdefault(previous, []).append(key)
-    order = list(anchored.get(None, []))
-    for key in zh_keys:
-        order.append(key)
-        order.extend(anchored.get(key, []))
+def merge(*key_lists: list[str]) -> list[str]:
+    """合并若干语言的行顺序：以第一个列表为骨架（只为显示顺序稳定）；
+    其余语言独有的条目插在它在本语言里前一个已在总序中的条目之后。两种语言时与原先“以中文为主”的合并一致。"""
+    if not key_lists:
+        return []
+    order = list(key_lists[0])
+    for keys in key_lists[1:]:
+        known = set(order)
+        anchored: dict[str | None, list[str]] = {}
+        previous: str | None = None
+        for key in keys:
+            if key in known:
+                previous = key
+            else:
+                anchored.setdefault(previous, []).append(key)
+        merged = list(anchored.get(None, []))
+        for key in order:
+            merged.append(key)
+            merged.extend(anchored.get(key, []))
+        order = merged
     return order
 
 
@@ -93,7 +115,7 @@ NO_SYNC = {"ok": False, "result": None, "error": "本文档未参与同步检查
 NO_BASE = {"ref": "", "commit": None, "short": "", "note": "", "requested": None, "disabled": True}
 # /document 响应的字段顺序：核心字段在前（PAYLOAD_HEAD），插件在 doc.finish 里补的字段按插件顺序跟在其后，
 # 最后是 PAYLOAD_TAIL。默认集合下与插件化之前的响应逐字节相同。
-PAYLOAD_HEAD = ("paper", "document", "header", "rows", "toc", "toc_langs", "bib")
+PAYLOAD_HEAD = ("paper", "document", "langs", "profiles", "header", "rows", "toc", "toc_langs", "bib")
 PAYLOAD_TAIL = ("sync_global", "stats", "options")
 
 
@@ -127,11 +149,12 @@ class Pipeline:
 
         # 1. 源。
         provider = WorktreeProvider(doc.root)
-        envs = {lang: source(self, provider if doc.main(lang) else None, lang) for lang in LANGS}
+        langs = render_langs(doc)
+        envs = {lang: source(self, provider if doc.main(lang) else None, lang) for lang in langs}
         # 2. 渲染（渲染前由钩子 doc.assets 准备图片等资源；没有提供者时不登记资源）。
         attach = self.hook("doc.assets")
         assets = attach(self, envs) if attach else None
-        rendered = {lang: render(self, envs[lang], lang, assets) for lang in LANGS}
+        rendered = {lang: render(self, envs[lang], lang, assets) for lang in langs}
         self.current = rendered
         self.deps = sorted(map(str, provider.reads))
         return envs, rendered
@@ -186,11 +209,10 @@ def build(paper: PaperConfig, repo: Path, base_ref: str | None = None, include_s
     include_supp = include_supp and doc.id == "main"  # 旧用法：正文后接补充材料
     pipe = Pipeline(paper, repo, doc, include_supp, state_dir, base_ref, host, ext=ext if ext is not None else {})
     envs, rendered = pipe.render_current()
-    aux_info = {lang: rendered[lang].aux_info for lang in LANGS}
+    aux_info = {lang: rendered[lang].aux_info for lang in render_langs(doc)}
 
     # 3. 同步状态（钩子 doc.sync；没有提供者时各行不带同步状态）。
-    syncer = host.hook("doc.sync")
-    sync = syncer(pipe) if syncer else None
+    sync = host.first("doc.sync", pipe)  # 多个同步插件时第一个非 None 生效
     check = sync["check"] if sync else dict(NO_SYNC)
 
     # 4. 对比基准（钩子 doc.base；没有提供者时不标改动）。
@@ -220,10 +242,10 @@ def build(paper: PaperConfig, repo: Path, base_ref: str | None = None, include_s
     return Built(doc_payload, "", started, doc_payload["stats"], files, pipe.deps)
 
 
-def block_payload(item: Item, lang: str) -> dict:
+def block_payload(item: Item, lang: str, doc: DocConfig | None = None) -> dict:
     return {
         "html": item.html,
-        "file": ("zh/" if lang == "zh" else "") + item.file if not item.file.startswith("zh/") else item.file,
+        "file": lang_file(doc, lang, item.file),
         "line": item.line,
         "sha": item.sha,
         "labels": item.labels,
@@ -234,19 +256,21 @@ def block_payload(item: Item, lang: str) -> dict:
 def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocConfig | None = None, pipe=None) -> dict:
     """sync：钩子 doc.sync 的结果（{"per_id", "global", "header"}）；为 None 时各行不带同步状态。
 
-    rendered 的 classify 与 differ 决定块类型与改动对比（合同见 marglot.model）。"""
+    rendered 的 classify 与 differ 决定块类型与改动对比（合同见 marglot.model）。行以 cells = {语言: 块|None} 表示，
+    各语言对等；None 表示该语言没有这一段。"""
     doc = doc or paper.doc()
+    langs = render_langs(doc)
     per_id = sync["per_id"] if sync else None
     global_sync = sync["global"] if sync else []
-    model = rendered[LANGS[0]]
-    entries = {lang: rendered[lang].items for lang in LANGS}
-    keys = {lang: item_keys(entries[lang]) for lang in LANGS}
-    by_key = {lang: dict(zip(keys[lang], entries[lang])) for lang in LANGS}
-    order = merge(keys["zh"], keys["en"])
+    model = rendered[langs[0]]
+    entries = {lang: rendered[lang].items for lang in langs}
+    keys = {lang: item_keys(entries[lang]) for lang in langs}
+    by_key = {lang: dict(zip(keys[lang], entries[lang])) for lang in langs}
+    order = merge(*(keys[lang] for lang in langs))
 
     base_by_key: dict[str, dict] = {}
     base_order: list[str] = []
-    for lang in LANGS:
+    for lang in langs:
         if lang in base_rendered:
             bkeys = item_keys(base_rendered[lang].items)
             base_by_key[lang] = dict(zip(bkeys, base_rendered[lang].items))
@@ -258,14 +282,13 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
     rows: list[dict] = []
     section_index = -1
     for key in order:
-        zh = by_key["zh"].get(key)
-        en = by_key["en"].get(key)
-        if zh and en and zh.type != en.type:
+        cells = {lang: by_key[lang].get(key) for lang in langs}
+        if len({e.type for e in cells.values() if e is not None}) > 1:
             # 同一编号在一种语言是独立编号的标题、另一种是正文块（结构尚未同步）：标题按行内标题块显示。
-            zh, en = [e.as_block() if e.type == "heading" else e for e in (zh, en)]
-        first = zh or en
+            cells = {lang: (e.as_block() if e is not None and e.type == "heading" else e) for lang, e in cells.items()}
+        first = next(e for e in cells.values() if e is not None)
         if first.type == "heading":
-            row = heading_row(key, zh, en, base_by_key, has_base, per_id or {}, model.differ)
+            row = heading_row(key, cells, base_by_key, has_base, per_id or {}, model.differ, doc)
             if per_id is None:
                 row.pop("sync", None)
             elif len(doc.langs()) < 2 and "sync" in row:
@@ -274,7 +297,7 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
                 section_index = len(rows)
             rows.append(row)
             continue
-        row = block_row(key, zh, en, base_by_key, has_base, per_id or {}, model)
+        row = block_row(key, cells, base_by_key, has_base, per_id or {}, model, doc)
         if per_id is None:
             del row["sync"]
         elif len(doc.langs()) < 2:
@@ -289,12 +312,12 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
         positions = {row["key"]: i for i, row in enumerate(rows)}
         inserts: dict[int, list[dict]] = {}
         previous_present = None
-        lang_keys = {lang: set(keys[lang]) for lang in LANGS}
-        previous_in: dict[str, str | None] = {lang: None for lang in LANGS}
+        lang_keys = {lang: set(keys[lang]) for lang in langs}
+        previous_in: dict[str, str | None] = {lang: None for lang in langs}
         for key in base_order:
             if key in present:
                 previous_present = key
-                for lang in LANGS:
+                for lang in langs:
                     if key in lang_keys[lang]:
                         previous_in[lang] = key
                 continue
@@ -302,11 +325,12 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
                 continue
             ghosts.append((key, dict(previous_in)))
             ghost = {"type": "block", "key": key, "id": key[2:], "deleted": True, "kind": "deleted",
-                     "zh": None, "en": None, "diff": {}, "changed": {}, "sync": {"state": "deleted", "warnings": []},
+                     "cells": {lang: None for lang in langs},
+                     "diff": {}, "changed": {}, "sync": {"state": "deleted", "warnings": []},
                      "media": [], "media_shared": False, "wide": False, "unmarked": key.startswith("b:~")}
             if per_id is None:
                 del ghost["sync"]
-            for lang in LANGS:
+            for lang in langs:
                 old = base_by_key.get(lang, {}).get(key)
                 if old:
                     ghost["diff"][lang] = model.differ.whole(old.tokens, "deleted")
@@ -329,7 +353,7 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
     # 行变换（钩子 doc.rows，如图表浮动体移到段落逻辑位置；LaTeX/PDF 不变）。没有行变换时各行按源码顺序。
     # item_of(row, lang) 给出该行在某语言的文档源原始条目（Item.source）。
     def item_of(row: dict, lang: str):
-        item = by_key[lang].get(row["key"])
+        item = by_key[lang].get(row["key"]) if lang in by_key else None
         return item.source if item else None
 
     float_warnings: list[dict] = []
@@ -344,21 +368,21 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
     # 统计。
     ids = {lang: [e.id for e in entries[lang] if e.type == "block" and not e.unmarked]
            + [e.id for e in entries[lang] if e.type == "heading" and e.id]
-           for lang in LANGS}
-    zh_ids, en_ids = set(ids["zh"]), set(ids["en"])
-    renderer_stats = {lang: rendered[lang].stats() for lang in LANGS}
+           for lang in langs}
+    id_sets = {lang: set(ids[lang]) for lang in langs}
+    all_ids = set().union(*id_sets.values())
+    aligned = set.intersection(*id_sets.values())
+    renderer_stats = {lang: rendered[lang].stats() for lang in langs}
     block_rows = [r for r in rows if r["type"] == "block" and not r.get("deleted")]
     doc_stats = {
-        "zh_blocks": len(zh_ids),
-        "en_blocks": len(en_ids),
-        "aligned": len(zh_ids & en_ids),
-        "zh_only": sorted(zh_ids - en_ids),
-        "en_only": sorted(en_ids - zh_ids),
+        "blocks": {lang: len(id_sets[lang]) for lang in langs},
+        "aligned": len(aligned),  # 各语言都有的段落数
+        "missing": {lang: sorted(all_ids - id_sets[lang]) for lang in langs},  # 某语言缺的段落编号
         "unmarked": {lang: sum(1 for e in entries[lang] if e.type == "block" and e.unmarked
-                               and e.part == "main") for lang in LANGS},
+                               and e.part == "main") for lang in langs},
         "supplement_blocks": {lang: sum(1 for e in entries[lang] if e.type == "block" and e.part == "supp")
-                              for lang in LANGS},
-        "headings": {lang: sum(1 for e in entries[lang] if e.type == "heading") for lang in LANGS},
+                              for lang in langs},
+        "headings": {lang: sum(1 for e in entries[lang] if e.type == "heading") for lang in langs},
         "figures": sum(1 for r in block_rows if r["kind"] == "figure"),
         "tables": sum(1 for r in block_rows if r["kind"] == "table"),
         "changed": sum(1 for r in rows if r.get("changed") and any(r["changed"].values())),
@@ -366,32 +390,35 @@ def assemble(paper, repo, envs, rendered, base_rendered, sync, check, doc: DocCo
         "floats_relocated": [{"id": r.get("id"), **r["relocated"]} for r in rows if r.get("relocated")],
         "float_warnings": float_warnings,
         "render": renderer_stats,
-        "walk_warnings": {lang: envs[lang].warnings[:50] for lang in LANGS},
+        "walk_warnings": {lang: envs[lang].warnings[:50] for lang in langs},
         "sync_check": {
             "ok": check.get("ok"),
             "exit": check.get("exit"),
             "error": check.get("error"),
-            "zh_paragraphs": (check.get("result") or {}).get("zh_paragraphs"),
-            "en_paragraphs": (check.get("result") or {}).get("en_paragraphs"),
             "warnings": Counter(w.get("code") for w in (check.get("result") or {}).get("warnings", [])),
         },
     }
     header = header_info(paper, repo, rendered, sync, doc)
-    outline = [  # 目录：节级标题
-        {"index": i, "key": r["key"], "level": r["level"], "starred": r.get("starred", False),
-         "number": (r["zh"] or r["en"] or {}).get("number", ""),
-         "zh": (r["zh"] or {}).get("text", ""), "en": (r["en"] or {}).get("text", "")}
-        for i, r in enumerate(rows)
-        if r["type"] == "heading" and r["level"] in SECTION_LEVELS
-    ]
+    outline = []  # 目录：节级标题
+    for i, r in enumerate(rows):
+        if not (r["type"] == "heading" and r["level"] in SECTION_LEVELS):
+            continue
+        cells = r["cells"]
+        outline.append({
+            "index": i, "key": r["key"], "level": r["level"], "starred": r.get("starred", False),
+            "number": next((c.get("number", "") for c in cells.values() if c), ""),
+            "texts": {lang: (c or {}).get("text", "") for lang, c in cells.items()},
+        })
     # 按语言的标题序列（目录按一种语言的标题建；上面的 outline 字段保持不变，向后兼容）。
     by_lang = language_outlines(entries, keys, ghosts)
     bib = {}
-    for lang in LANGS:
+    for lang in langs:
         bib.update(rendered[lang].bib_tables(lang))
     return {
         "paper": {"id": paper.id, "dir": paper.name, "name": paper.display_name},
         "document": {**doc.as_dict(paper.dir), "monolingual": doc.langs()[0] if len(doc.langs()) == 1 else None},
+        "langs": list(doc.langs()),
+        "profiles": langs_mod.frontend(langs_mod.profiles(pipe.host if pipe is not None else None, doc.langs())),
         "header": header,
         "rows": rows,
         "toc": outline,
@@ -414,11 +441,12 @@ def changed_state(key: str, entry: Item | None, lang: str, base_by_key: dict, ha
     return None if differ.same(base.tokens, entry.tokens) else "modified"
 
 
-def sync_for(pid: str | None, zh: dict | None, en: dict | None, per_id: dict, unmarked: bool, part: str) -> dict:
-    """逐段同步状态：取自 zh_en_sync check --json；本视图（正文）中只有一侧时以单侧为准。
+def sync_for(pid: str | None, cells: dict, per_id: dict, unmarked: bool, part: str) -> dict:
+    """逐段同步状态：取自同步工具的逐段结果；本视图（正文）中有语言缺这一段时以实际有的语言为准。
 
-    同步工具在建立了中文补充材料的稿件上会把补充材料一并检查，某编号可能只在正文的一侧、
-    却在另一语言的补充材料里出现；此时状态记为仅中文/仅英文，工具给出的告警码保留在 codes 中。
+    只剩一种语言有这段：记为“<语言>-only”（旧的 zh-only / en-only 即此）；多语言中部分缺失：记为 missing，
+    并在 missing 里列出缺的语言。工具可能把补充材料一并检查，某编号只在正文的一侧、却在另一语言的补充材料里出现；
+    此时仍按实际有无记，工具给出的告警码保留在 codes 中。
     """
     if part == "supp":
         return {"state": "monolingual", "warnings": []}
@@ -426,60 +454,66 @@ def sync_for(pid: str | None, zh: dict | None, en: dict | None, per_id: dict, un
         return {"state": "unmarked", "warnings": []}
     entry = per_id.get(pid) or {}
     state = entry.get("state", "aligned")
-    if zh is None:
-        state = "en-only"
-    elif en is None:
-        state = "zh-only"
-    elif state in ("zh-only", "en-only"):
+    have = [lang for lang, cell in cells.items() if cell is not None]
+    absent = [lang for lang, cell in cells.items() if cell is None]
+    out = {}
+    if entry.get("v2"):  # N 种语言平等，状态原样采用，逐语言状态随行下发
+        if absent:
+            out["missing"] = absent
+        return {"state": state, "warnings": entry.get("warnings", []), "codes": entry.get("codes", []),
+                "langs": entry.get("langs", {}), **out}
+    if absent and len(have) == 1:
+        state = f"{have[0]}-only"
+    elif absent:
+        state = "missing"
+        out["missing"] = absent
+    elif state.endswith("-only"):
         state = "aligned"
-    return {"state": state, "warnings": entry.get("warnings", []), "codes": entry.get("codes", [])}
+    return {"state": state, "warnings": entry.get("warnings", []), "codes": entry.get("codes", []), **out}
 
 
-def heading_row(key, zh: Item | None, en: Item | None, base_by_key, has_base, per_id, differ) -> dict:
-    first = zh or en
+def heading_row(key, cells: dict, base_by_key, has_base, per_id, differ, doc: DocConfig | None = None) -> dict:
+    first = next(e for e in cells.values() if e is not None)
     out = {"type": "heading", "key": key, "id": first.id, "level": first.level, "starred": first.starred}
-    for lang, entry in (("zh", zh), ("en", en)):
-        if entry is None:
-            out[lang] = None
-            continue
-        out[lang] = {"html": entry.html, "text": entry.text, "number": entry.number,
-                     "anchor": entry.anchor, "file": ("zh/" if lang == "zh" else "") + entry.file, "line": entry.line}
-    out["changed"] = {lang: changed_state(key, e, lang, base_by_key, has_base, differ)
-                      for lang, e in (("zh", zh), ("en", en))}
+    payload = {}
+    for lang, entry in cells.items():
+        payload[lang] = None if entry is None else {
+            "html": entry.html, "text": entry.text, "number": entry.number,
+            "anchor": entry.anchor, "file": lang_file(doc, lang, entry.file), "line": entry.line}
+    out["cells"] = payload
+    out["changed"] = {lang: changed_state(key, e, lang, base_by_key, has_base, differ) for lang, e in cells.items()}
     if first.id:
-        out["sync"] = sync_for(first.id, zh, en, per_id, False, "main")
+        out["sync"] = sync_for(first.id, cells, per_id, False, "main")
     return out
 
 
-def block_row(key, zh: Item | None, en: Item | None, base_by_key, has_base, per_id, model) -> dict:
-    """model：渲染结果（classify 给出块类型与是否通栏，differ 做改动对比）。"""
-    item = zh or en
-    kind, wide = model.classify(zh, en)
+def block_row(key, cells: dict, base_by_key, has_base, per_id, model, doc: DocConfig | None = None) -> dict:
+    """cells：{语言: 条目|None}。model：渲染结果（classify 给出块类型与是否通栏，differ 做改动对比）。"""
+    item = next(e for e in cells.values() if e is not None)
+    kind, wide = model.classify(cells)
     differ = model.differ
     row = {"type": "block", "key": key, "id": item.id, "kind": kind, "wide": wide, "unmarked": item.unmarked,
            "part": item.part}
-    media: dict[str, list] = {}
-    for lang, entry in (("zh", zh), ("en", en)):
-        row[lang] = block_payload(entry, lang) if entry else None
-        media[lang] = entry.media if entry else []
-    zh_media = [m["id"] for m in media["zh"]]
-    en_media = [m["id"] for m in media["en"]]
-    row["media"] = media["en"] or media["zh"]
-    row["media_shared"] = bool(row["media"]) and (zh_media == en_media or not zh_media or not en_media)
+    payload = {lang: (block_payload(entry, lang, doc) if entry else None) for lang, entry in cells.items()}
+    row["cells"] = payload
+    media = {lang: (entry.media if entry else []) for lang, entry in cells.items()}
+    # 取最后一种语言有的图（旧顺序下是英文优先于中文）；各语言有图时编号须一致才共用。
+    row["media"] = next((media[lang] for lang in reversed(list(cells)) if media[lang]), [])
+    id_lists = [[m["id"] for m in media[lang]] for lang in cells if media[lang]]
+    row["media_shared"] = bool(row["media"]) and all(ids == id_lists[0] for ids in id_lists)
     if not row["media_shared"]:
         row["media"] = []
-    row.update(block_diff(key, zh, en, base_by_key, has_base, differ))
-    row["sync"] = sync_for(item.id, zh, en, per_id, item.unmarked, item.part)
+    row.update(block_diff(key, cells, base_by_key, has_base, differ))
+    row["sync"] = sync_for(item.id, cells, per_id, item.unmarked, item.part)
     return row
 
 
-def block_diff(key, zh, en, base_by_key, has_base, differ) -> dict:
+def block_diff(key, cells: dict, base_by_key, has_base, differ) -> dict:
     """整页与单段接口共用，含单侧语言新增和删除。"""
     row = {}
-    row["changed"] = {lang: changed_state(key, e, lang, base_by_key, has_base, differ)
-                      for lang, e in (("zh", zh), ("en", en))}
+    row["changed"] = {lang: changed_state(key, e, lang, base_by_key, has_base, differ) for lang, e in cells.items()}
     row["diff"] = {}
-    for lang, entry in (("zh", zh), ("en", en)):
+    for lang, entry in cells.items():
         state = row["changed"][lang]
         base = base_by_key.get(lang, {}).get(key)
         if state == "deleted" and base is not None:
@@ -498,14 +532,15 @@ def header_info(paper: PaperConfig, repo: Path, rendered: dict, sync: dict | Non
     """sync 为 None（没有插件提供同步状态）时 header 不带 sync 字段。"""
     doc = doc or paper.doc()
     prefix = doc.root.relative_to(repo).as_posix()
+    langs = render_langs(doc)
     pdfs = {}
-    for lang in LANGS:
+    for lang in langs:
         pdf = doc.pdf(lang)
         pdfs[lang] = pdf.stat().st_mtime if pdf and pdf.is_file() else None
     header = {
-        "title": {lang: rendered[lang].title for lang in LANGS},
+        "title": {lang: rendered[lang].title for lang in langs},
         "commit": gitinfo.head(repo),
-        "dirty": gitinfo.dirty(repo, prefix, doc.lang_root("zh") or "zh"),
+        "dirty": gitinfo.dirty_by_lang(repo, prefix, {lang: doc.lang_root(lang) for lang in langs}),
     }
     if sync is not None:
         header["sync"] = sync["header"]

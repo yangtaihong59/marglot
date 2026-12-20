@@ -589,8 +589,8 @@ def test_far_note_jump_lands_on_quote_after_lazy_render(live, browser):
     url, *_, store = live
     doc = json.loads(urllib.request.urlopen(url + "api/papers/example/document", timeout=60).read())
     for r in reversed(doc["rows"]):
-        if r.get("type") == "block" and r.get("kind") == "para" and r.get("zh") and 'class="math' not in r["zh"]["html"]:
-            text = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", r["zh"]["html"]))
+        if r.get("type") == "block" and r.get("kind") == "para" and r["cells"].get("zh") and 'class="math' not in r["cells"]["zh"]["html"]:
+            text = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", r["cells"]["zh"]["html"]))
             if len(text) > 30:
                 break
     note = store.create(para_id=r["id"], lang="zh", quote=text[:10], text="远处的批注")

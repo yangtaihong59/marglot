@@ -112,11 +112,13 @@ def language_outlines(items: dict[str, list[Item]], keys: dict[str, list[str]],
     for lang in items:
         entries, order = language_entries(items[lang], keys[lang])
         out[lang] = {"entries": entries, "order": order}
-    zh, en = out.get("zh"), out.get("en")
-    if zh and en and zh["entries"] and en["entries"]:
-        pair_entries(zh["entries"], en["entries"])
-        structure_diff(zh["entries"], en["entries"])
-        structure_diff(en["entries"], zh["entries"])
+    names = [lang for lang in out if out[lang]["entries"]]
+    if len(names) >= 2:  # 以第一种语言为主干，其余各自与它配对（两种语言时与旧行为一致）
+        head = out[names[0]]
+        for other in names[1:]:
+            pair_entries(head["entries"], out[other]["entries"])
+            structure_diff(head["entries"], out[other]["entries"])
+            structure_diff(out[other]["entries"], head["entries"])
     for lang, data in out.items():
         inserted: dict[str | None, list[str]] = {}
         for key, after in ghosts:

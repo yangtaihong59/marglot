@@ -588,7 +588,7 @@ def test_short_reply_rail(demo_cfg, tmp_path, browser):
     app = create_app(demo_cfg, "demo", tmp_path / "state", plugin_table=tbl())
     store = app.state.registry.store("demo")
     nid = store.create(para_id="intro-04", lang="zh", quote="三个条件", text="这里的三个条件指的是什么？",
-                       zh_sha="old")["id"]
+                       shas={"zh": "old"})["id"]
     store.reply(nid, "replied", "已核实，三个条件分别是样本独立、编号稳定、结果可复查。" * 50, "示例论文写作")
     server, thread, url = serve(app)
     try:

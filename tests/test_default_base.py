@@ -197,9 +197,9 @@ def _entry(pid: str, text: str) -> Item:
 def test_paragraph_deleted_in_one_language_is_marked():
     """回归：中文删掉、英文还在的段（尚未同步）原先不标改动，属于漏报。"""
     base = {"zh": {"b:ana-05": _entry("ana-05", "冲击响应")}, "en": {"b:ana-05": _entry("ana-05", "Shock")}}
-    row = document.block_row("b:ana-05", None, _entry("ana-05", "Shock"), base, True, {}, Rendered)
+    row = document.block_row("b:ana-05", {"zh": None, "en": _entry("ana-05", "Shock")}, base, True, {}, Rendered)
     assert row["changed"] == {"zh": "deleted", "en": None}
     assert row["diff"]["zh"] == '<del class="d">冲击响应</del>' and "en" not in row["diff"]
     # 两侧都没有基准（新段）或基准也没有该语言时不误标删除
-    row = document.block_row("b:new", None, _entry("new", "x"), {"zh": {}, "en": {}}, True, {}, Rendered)
+    row = document.block_row("b:new", {"zh": None, "en": _entry("new", "x")}, {"zh": {}, "en": {}}, True, {}, Rendered)
     assert row["changed"] == {"zh": None, "en": "added"}

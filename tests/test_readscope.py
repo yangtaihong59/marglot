@@ -15,12 +15,12 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="需要 nod
 
 def run(expr: str):
     code = f"const R=require({json.dumps(str(JS))});const rows=[" \
-           "{type:'heading',zh:{},en:{}}," \
-           "{type:'block',zh:{},en:{},id:'a'}," \
-           "{type:'block',zh:{},en:null,id:'b'}," \
-           "{type:'block',zh:null,en:{},id:'c'}," \
-           "{type:'block',zh:{},en:{},deleted:true,id:'d'}," \
-           "{type:'block',zh:{},en:{},id:'e'}];" \
+           "{type:'heading',cells:{zh:{},en:{}}}," \
+           "{type:'block',cells:{zh:{},en:{}},id:'a'}," \
+           "{type:'block',cells:{zh:{}},id:'b'}," \
+           "{type:'block',cells:{en:{}},id:'c'}," \
+           "{type:'block',cells:{zh:{},en:{}},deleted:true,id:'d'}," \
+           "{type:'block',cells:{zh:{},en:{}},id:'e'}];" \
            "const read=new Set(['a']);const isRead=r=>read.has(r.id);" \
            f"console.log(JSON.stringify({expr}));"
     return json.loads(subprocess.run(["node", "-e", code], check=True, capture_output=True, text=True).stdout)

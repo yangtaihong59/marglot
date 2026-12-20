@@ -151,7 +151,7 @@ def test_extract_full_and_section(paper, capsys):
     data = yaml.safe_load(out)
     (sec,) = data["sections"]
     sents = sec["paras"][1]["sentences"]
-    assert sec["paras"][1]["sentences_zh"] == sec["paras"][1]["zh"]
+    assert sec["paras"][1]["sentences_sha"] == sec["paras"][1]["sha"]
     assert [s["hint"] for s in sents] == ["我们提出新方法；", "它更快！", "见\\ref{sec:intro}。"]
     assert "rel" not in sents[0] and sents[1]["rel"] == ""
     for pid in ("intro-03", "fig-01"):
@@ -623,16 +623,16 @@ def test_story_ack_changes_one_yaml_line(paper, capsys, tmp_path):
     args = ("skeleton", "story", "--paper", "x", "--config", str(config), "--state-dir", str(tmp_path / "state"), "--ack")
     assert run(capsys, *args)[0] == 2  # 缺骨架
     prefix = b"# heading\r\nschema: marglot.skeleton.v1\r\n# prose\r\n"
-    suffix = b"thesis: |-\r\n  one sentence\r\ndoc: main\r\nsections:\r\n- story_zh: 00000000\r\n  thesis: local"
+    suffix = b"thesis: |-\r\n  one sentence\r\ndoc: main\r\nsections:\r\n- story: 00000000\r\n  thesis: local"
     path.write_bytes(prefix + suffix)
     assert run(capsys, *args)[0] == 0
-    assert path.read_bytes() == prefix + b"story_zh: '09882314'\r\n" + suffix
-    assert sk.load(path)["story_zh"] == yaml.safe_load(path.read_bytes())["story_zh"] == "09882314"
+    assert path.read_bytes() == prefix + b"story: '09882314'\r\n" + suffix
+    assert sk.load(path)["story"] == yaml.safe_load(path.read_bytes())["story"] == "09882314"
 
-    path.write_bytes(prefix + suffix + b"\r\n\r\nstory_zh: 01234567")
-    assert sk.load(path)["story_zh"] == "01234567"
+    path.write_bytes(prefix + suffix + b"\r\n\r\nstory: 01234567")
+    assert sk.load(path)["story"] == "01234567"
     assert run(capsys, *args)[0] == 0
-    assert path.read_bytes() == prefix + suffix + b"\r\n\r\nstory_zh: '09882314'"
+    assert path.read_bytes() == prefix + suffix + b"\r\n\r\nstory: '09882314'"
     assert target.read_text(encoding="utf-8") == source
 
 
@@ -1186,7 +1186,7 @@ def test_planned_para(paper, capsys):
     assert out.endswith("（intro-new） ｛要点：1 一 · 2 二｝ 〔待写〕\n（待写，尚无正文）\n")
     intro["paras"][0]["planned"] = True                          # 正文已经写了：提示去掉 planned
     assert found(skel, ms, "planned_written", "stale") == [
-        ("info", "planned_written", "intro-01", None, "正文已有此段：可去掉 planned 并补上指纹 zh")]
+        ("info", "planned_written", "intro-01", None, "正文已有此段：可去掉 planned 并补上指纹 sha")]
 
 
 def test_show_and_zoom_outline(paper, capsys):
@@ -1453,7 +1453,7 @@ def test_refresh_previews_and_writes_only_requested_paragraph(paper, capsys):
     boundary = "\n# 保留两节之间的注释"
     assert after.split(boundary)[1] == before.split(boundary)[1]
     result = sk.load(path)["sections"][1]["paras"][1]
-    assert result["zh"] == result["sentences_zh"] == old["zh"]
+    assert result["sha"] == result["sentences_sha"] == old["zh"]
     assert len(result["sentences"]) == 3
     assert result["sentences"][0] == {"hint": "我们提出新方法；", "role": "", "gist": ""}
     assert result["sentences"][1] == old["sentences"][0]  # 匹配上的旧句整条保留（含 point、answers）
@@ -1462,7 +1462,7 @@ def test_refresh_previews_and_writes_only_requested_paragraph(paper, capsys):
     source.write_text(source.read_text(encoding="utf-8").replace("它更快！", "它更稳！"), encoding="utf-8")
     code, _ = run(capsys, *args, "--write")
     same_count = sk.load(path)["sections"][1]["paras"][1]
-    assert code == 0 and same_count["zh"] == same_count["sentences_zh"] != result["zh"]
+    assert code == 0 and same_count["sha"] == same_count["sentences_sha"] != result["sha"]
     assert same_count["sentences"] == result["sentences"]
 
 
@@ -1539,7 +1539,7 @@ def test_refresh_preserves_yaml_boundaries(tmp_path, tail):
     source = path.read_text(encoding="utf-8")
     assert source.startswith(prefix) and source.endswith(suffix)
     first, second = sk.load(path)["sections"][0]["paras"]
-    assert first == {**old, "zh": real.sha}  # 没有句级计划：只换段指纹，不新建句块
+    assert first == {**old, "sha": real.sha}  # 没有句级计划：只换段指纹，不新建句块
     assert second == {"id": "demo-02"}
     if "cites" in old:
         assert tail in source
@@ -1549,10 +1549,10 @@ def test_refresh_preserves_yaml_boundaries(tmp_path, tail):
 @pytest.mark.parametrize("sha", ["12345678", "01234567"])
 def test_numeric_fingerprint_is_read_verbatim(tmp_path, sha):
     path = tmp_path / "skeleton.yaml"
-    path.write_text(f"sections:\n- ref: s\n  paras:\n  - id: p\n    zh: {sha}\n    sentences_zh: {sha}\n    sentences:\n    - point: 1\n",
+    path.write_text(f"sections:\n- ref: s\n  paras:\n  - id: p\n    sha: {sha}\n    sentences_sha: {sha}\n    sentences:\n    - point: 1\n",
                     encoding="utf-8")
     p = sk.load(path)["sections"][0]["paras"][0]
-    assert p["zh"] == p["sentences_zh"] == sha
+    assert p["sha"] == p["sentences_sha"] == sha
     assert p["sentences"][0]["point"] == 1
 
 
@@ -1753,7 +1753,7 @@ def test_skeleton_stdio_artifacts_and_views(paper, tmp_path):
         selected = yaml.safe_load(call("extract", section="sec:intro", para="intro-02", sentences=True))
         (sec,) = selected["sections"]
         (para,) = sec["paras"]
-        assert para["id"] == "intro-02" and para["sentences_zh"] == para["zh"] == filled(ms)["sections"][1]["paras"][1]["zh"]
+        assert para["id"] == "intro-02" and para["sentences_sha"] == para["sha"] == filled(ms)["sections"][1]["paras"][1]["zh"]
         assert para["sentences"][1]["hint"] == "它更快！"
         skel = filled(ms)
         skel["thesis"] = "不可透露的主旨"
@@ -2501,3 +2501,35 @@ Example 在全部场景中误差最低。同一 GPU 上并行计时 200 条轨�
     for pid, it in by_para.items():
         assert it["level"] == "info" and "sentence" not in it
         assert "第 2 句" in it["message"]
+
+
+
+
+
+def test_old_skeleton_keys_are_renamed_on_read():
+    old = {"story_zh": "x", "sections": [{"paras": [{"id": "p1", "zh": "aaaa1111", "sentences_zh": "bbbb2222"}]}]}
+    got = sk.normalize(old)
+    para = got["sections"][0]["paras"][0]
+    assert para["sha"] == "aaaa1111" and para["sentences_sha"] == "bbbb2222"
+    assert got["story"] == "x" and "story_zh" not in got and "zh" not in para
+
+
+def test_old_skeleton_keys_renamed_on_read():
+    from marglot.ext.skeleton import skeleton as sk
+
+    old = sk.parse_yaml("story_zh: 主线\nsections:\n- id: s1\n  paras:\n  - id: p1\n    zh: abc123\n    sentences_zh: def456\n")
+    para = old["sections"][0]["paras"][0]
+    assert old["story"] == "主线" and "story_zh" not in old
+    assert para["sha"] == "abc123" and para["sentences_sha"] == "def456"
+    assert "zh" not in para and "sentences_zh" not in para
+    assert sk.skeleton_lang(old) == "zh"
+    new = sk.parse_yaml("lang: es\nstory: x\nsections:\n- id: s1\n  paras:\n  - id: p1\n    sha: aa\n")
+    assert sk.skeleton_lang(new) == "es" and new["sections"][0]["paras"][0]["sha"] == "aa"
+
+
+def test_split_sentences_spanish_marks_and_decimal_comma():
+    from marglot.ext.skeleton.source import split_sentences
+
+    text = "La tasa fue 3,5 por ciento. ¿Cada idioma es igual? ¡Sí! El Dr. Pérez lo confirmó."
+    assert split_sentences(text, "es") == ["La tasa fue 3,5 por ciento.", "¿Cada idioma es igual?", "¡Sí!", "El Dr. Pérez lo confirmó."]
+    assert split_sentences("Fin.¿Otra? Sí.", "es") == ["Fin.", "¿Otra?", "Sí."]

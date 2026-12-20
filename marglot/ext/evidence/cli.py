@@ -96,11 +96,11 @@ def mcp_actions():
                        ("pdf", "page", "out")),
         "extract": action("extract*(paper) 写候选", "doc para lang per_cite pdf_search",
                           "写候选文件。para 可逗号分隔，per_cite 按引文去重，配合 pdf_search 可复制 PDF。"),
-        "sources": action("sources(paper) write* 更新，pdf_search* 可复制", "claim by write pdf_search",
-                          "跨文档按引用键补齐来源，by 署名。预览单条只传 claim，省略 write 与 pdf_search。"),
-        "refnote": action("refnote*(paper,非 list 需 key，append 需 file) show 缺篇建模板",
+        "sources": action("sources(paper) write* 更新", "claim by write pdf_search",
+                          "跨文档按引用键补齐来源，by 署名，pdf_search 可复制 PDF。预览单条只传 claim，省略 write 与 pdf_search。"),
+        "refnote": action("refnote*(paper,op[,key,file])",
                           "op key status json file by force pdf_search",
-                          "只读查询用 op=list，可按 status 或 key 筛选。默认 show，缺篇建模板。init 建模板，"
+                          "只读查询用 op=list，可按 status 或 key 筛选；非 list 需 key，append 需 file。默认 show，缺篇建模板。init 建模板，"
                           "start 开读，force 接手，append 追加 Markdown 文件，done 读完，by 署名。"
                           "建模板时 pdf_search 可复制 PDF。", {"op": "list", "json": True}),
         "data-list": action("data-list", "doc para lang status limit offset",
@@ -133,7 +133,7 @@ def add_parser(sub, add_common) -> None:
     ev.add_argument("--used-by", action="store_true", help="反查直接或间接引用此项的主张")
     ev.add_argument("--claim", default=None, help="主张 ID，list 可用逗号分隔多个")
     ev.add_argument("--para", default=None, help="段 ID，list 或 extract 可用逗号分隔多个")
-    ev.add_argument("--lang", default="zh", choices=("zh", "en"))
+    ev.add_argument("--lang", default="zh", help="语言代码（须是论文声明的语言之一）")
     ev.add_argument("--status", default=None, help="list 按主张状态筛选，refnote list 按 empty、reading、done 筛选")
     ev.add_argument("--blind", action="store_true", help="隐藏其他模型的结论与作者确认（独立交叉核验用）")
     ev.add_argument("--unsigned-by", default=None, help="只列出该模型尚未对当前内容签名的主张")

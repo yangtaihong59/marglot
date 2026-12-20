@@ -11,7 +11,9 @@
 'use strict';
 (function () {
   window.WmKeys.registerApp('KeyS', '编辑源码（当前段：最近跳到或点击的段，否则窗口顶部那一块）', { plugin: 'block-edit' });
-  const LANG_NAME = { zh: '中文', en: '英文' };
+  const LANG_NAME = new Proxy({}, { get: (_, l) => (window.DocRender && window.DocRender.labelOf ? window.DocRender.labelOf(winData(), String(l)) : String(l)) });
+  let curWin = null;
+  function winData() { return curWin && curWin.data ? curWin.data : null; }
   const EDIT_BTN = '<button class="btn ghost act-source" type="button" title="编辑这一块的 LaTeX 源码（s）">源码</button>';
   const DEBOUNCE_MS = 300;
   const POLL_MS = 1000;
@@ -177,7 +179,7 @@
         box.querySelectorAll('.bedit-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.tab === i)));
         $('.bedit-where').textContent = where(t.unit);
         $('.bedit-note').textContent = '保存会直接写回原 .tex 文件。' +
-          (t.unit.shared ? '此文件由中英两稿共用，改动同时影响两种语言。' : '');
+          (t.unit.shared ? '此文件由多种语言的稿件共用，改动同时影响各语言。' : '');
         $('.bedit-conflict').hidden = true;
         status('');
         preview();
@@ -195,7 +197,7 @@
         try {
           const d = await env.api(`papers/${at.pid}/blocks/preview${docQuery(at)}`, { method: 'POST', body: { lang: t.unit.lang, file: t.unit.file, start: t.unit.start, end: t.unit.end, text: text() } });
           if (mine !== seq) return;
-          const L = t.unit.lang === 'zh' ? 'zh-CN' : 'en';
+          const L = window.DocRender && window.DocRender.htmlLang ? window.DocRender.htmlLang(win.data, t.unit.lang) : (t.unit.lang === 'zh' ? 'zh-CN' : t.unit.lang);
           pv.innerHTML = `<div class="bedit-plabel">预览</div><div class="cell ${t.unit.lang}" data-lang="${t.unit.lang}" lang="${L}">` + (d.items.map((it) => (it.type === 'heading'
             ? `<div class="inline-heading ${esc(it.level)}">${it.number ? `<span class="hnum">${esc(it.number)} </span>` : ''}${it.html}</div>`
             : `<div class="content">${it.html}</div>`)).join('') || '<div class="muted">（这一块渲染后没有可见内容）</div>') + '</div>';
@@ -314,7 +316,8 @@
       if (!el || el.querySelector(':scope > .bedit')) { if (el) el.querySelector('.bedit .cm-content')?.focus(); return; }
       const row = win.rowOf(el);
       if (row.deleted) return;
-      const langs = ['zh', 'en'].filter((l) => row[l]);
+      curWin = win;
+      const langs = Object.keys(row.cells || {});
       if (!langs.length) return;
       const box = document.createElement('div');
       box.className = 'bedit';
@@ -325,7 +328,7 @@
       const pid = el.dataset.pid;
       try {
         const got = await Promise.all(langs.map((l) => env.api(`papers/${win.pid}/blocks?` + new URLSearchParams({
-          lang: l, file: row[l].file, line: row[l].line, ...(win.doc !== 'main' ? { doc: win.doc } : {}) }))));
+          lang: l, file: row.cells[l].file, line: row.cells[l].line, ...(win.doc !== 'main' ? { doc: win.doc } : {}) }))));
         const tabs = got.map((g, i) => ({ label: `${LANG_NAME[langs[i]]}源码`, unit: g.unit, preview: true }));
         const seen = new Set();
         for (const g of got) {
@@ -335,7 +338,7 @@
             tabs.push({ label: u.file.split('/').pop() + (u.shared ? '（共用）' : ''), unit: u, preview: false });
           }
         }
-        const want = win.view === 'en' ? 'en' : (win.view === 'zh' ? 'zh' : (row.zh ? 'zh' : 'en'));
+        const want = ((win.viewState && win.viewState.langs) || []).find((l) => langs.includes(l)) || langs[0];
         const handle = await openEditor(box, tabs, Math.max(0, langs.indexOf(want)), (saved, wide) => {
           rows.delete(pid);
           afterSave(at, saved, wide);
@@ -383,12 +386,13 @@
         const d = await env.api(`papers/${win.pid}/blocks/preamble${docQuery(win)}`);
         box.dataset.loaded = '1';
         const langs = Object.keys(d.langs);
-        let lang = win.view === 'en' && d.langs.en ? 'en' : langs[0];
+        curWin = win;
+        let lang = ((win.viewState && win.viewState.langs) || []).find((l) => d.langs[l]) || langs[0];
         const draw = () => {
           const units = d.langs[lang];
           body.innerHTML = (langs.length > 1 ? `<div class="seg pre-langs">${langs.map((l) => `<button type="button" data-lang="${l}" aria-pressed="${l === lang}">${LANG_NAME[l]}稿</button>`).join('')}</div>` : '') +
             units.map((u, i) => `<div class="pre-unit" data-i="${i}"><div class="pre-head"><code>${esc(where(u))}</code>` +
-              `${u.shared ? '<span class="badge plain">中英两稿共用</span>' : ''}<button class="btn ghost small pre-edit" type="button">编辑</button></div>` +
+              `${u.shared ? '<span class="badge plain">多语言共用</span>' : ''}<button class="btn ghost small pre-edit" type="button">编辑</button></div>` +
               `<pre class="pre-src">${esc(u.text)}</pre></div>`).join('');
         };
         draw();

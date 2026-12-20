@@ -13,7 +13,6 @@
   const body = document.body;
   const isTouch = () => T.mode !== 'desk';
   const isPhone = () => T.mode === 'phone';
-  const VIEWS = ['zh', 'dual', 'en'];
   const ICON = {
     note: '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M4 4.5h12a1.25 1.25 0 0 1 1.25 1.25v7.5A1.25 1.25 0 0 1 16 14.5H9.5L6 17.25V14.5H4a1.25 1.25 0 0 1-1.25-1.25v-7.5A1.25 1.25 0 0 1 4 4.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 7.25v4.5M7.75 9.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     read: '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.75 10.25l2.25 2.25 4.25-4.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -177,7 +176,10 @@
   function fillBar() {
     const inst = instOf(sel);
     const view = inst.win.view;
-    const other = view === 'zh' ? 'en' : (view === 'en' ? 'zh' : null);
+    // 对照另一语言：只用于中英稿件（其余稿件只画当前视图的语言，换语言走标题栏）。
+    const lg = (inst.win.viewState && inst.win.viewState.langs) || [];
+    const legacy = !inst.win.scoped;
+    const other = legacy && lg.length === 1 ? (lg[0] === 'zh' ? 'en' : 'zh') : null;
     const row = inst.win.rowOf(sel);
     const btn = (act, icon, label, extra = '') => `<button type="button" data-act="${act}"${extra}>${icon}<span class="pbar-label">${label}</span></button>`;
     let html = '';
@@ -185,8 +187,8 @@
       const orig = $(`:scope > .row-head .row-actions ${selector}`, sel);
       if (orig) html += btn(selector, icon, label(orig), orig.hasAttribute('aria-pressed') ? ` aria-pressed="${orig.getAttribute('aria-pressed')}"` : '');
     }
-    if (other && row.type === 'block' && row[other]) {
-      html += btn('peek', ICON.peek, other === 'en' ? '看英文' : '看中文', ` aria-pressed="${sel.classList.contains('peek')}"`);
+    if (other && row.type === 'block' && row.cells && row.cells[other]) {
+      html += btn('peek', ICON.peek, '看' + DocRender.labelOf(inst.win.data || {}, other), ` aria-pressed="${sel.classList.contains('peek')}"`);
     }
     if (env.plugins.has('pdf-view') && row.type === 'block' && !row.deleted) html += btn('pdf', ICON.pdf, 'PDF 定位');
     bar.innerHTML = html;
@@ -204,7 +206,7 @@
         sel.classList.toggle('peek');
         if (sel.classList.contains('peek')) inst.win.renderMath(sel);
       } else if (act === 'pdf') {
-        const lang = inst.win.view === 'en' ? 'en' : 'zh';
+        const lang = ((inst.win.viewState && inst.win.viewState.langs) || ['zh'])[0];
         env.showApp('pdf', {}, { para: sel.dataset.pid, doc: inst.win.doc, lang, text: '' }, winOf(sel).dataset.id);
       } else {
         if (act === '.act-note') inst.win.scrollTo(sel, 8);  // 编辑框从底部滑出前，把这一段放到窗口顶部
@@ -303,12 +305,13 @@
       const quick = Date.now() - s.t < 600;
       s = null;
       if (!quick || Math.abs(dx) < 70 || Math.abs(dx) < 2.2 * Math.abs(dy) || !window.getSelection().isCollapsed) return;
-      const cur = VIEWS.indexOf(env.instance(win.dataset.id).win.view);
-      const next = $(`.win-tools .seg [data-view="${VIEWS[cur + (dx < 0 ? 1 : -1)]}"]`, win);
+      const btns = [...win.querySelectorAll('.win-tools .seg [data-view]')];
+      const cur = btns.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
+      const next = cur < 0 ? null : btns[cur + (dx < 0 ? 1 : -1)];
       if (!next || next.disabled) return;
       quiet();
       next.click();
-      env.toast(next.title || { zh: '中文', dual: '双栏', en: '英文' }[next.dataset.view]);
+      env.toast(next.title || next.textContent);
     }, { passive: true });
   }
 

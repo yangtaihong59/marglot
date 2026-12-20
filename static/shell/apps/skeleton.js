@@ -48,8 +48,6 @@
     }
     return cache.get(key);
   }
-  const BLIND_LANG = { zh: '中文', en: '英文' };
-  const OTHER = { zh: 'en', en: 'zh' };
   const BLIND_PREF = 'plugin:skeleton:blind';
   async function fetchBlind(pid, doc, lang) {
     const q = `papers/${encodeURIComponent(pid)}/skeleton/blind?doc=${encodeURIComponent(doc)}&lang=${lang}`;
@@ -198,6 +196,12 @@
     let story = null;
     let blindReports = {};
     let blindLang;
+    // 盲读可选的语言 = 文档的语言（名称取自 profile）；骨架本身用哪种语言写，看骨架文件的 lang。
+    const winData = () => (src && src.win && src.win.data) || null;
+    const blindLangs = () => (winData() ? DocRender.docLangs(winData()) : ['zh', 'en']);
+    const BLIND_LANG = new Proxy({}, { get: (_, l) => DocRender.labelOf(winData() || {}, String(l)) });
+    const otherOf = (l) => { const ls = blindLangs(); return ls[(ls.indexOf(l) + 1) % ls.length]; };
+    const skelLang = () => (data && data.skeleton && data.skeleton.lang) || 'zh';
     let blindOn = env.prefs.get(BLIND_PREF, false);
     let loadId = 0;
     let claimsByKey = new Map();
@@ -247,8 +251,7 @@
       if (!src || !previous || docKey() !== foldsFor) {
         data = story = null;
         blindReports = {};
-        const view = src?.win?.view ?? env.prefs.get('view', 'dual');
-        blindLang = view === 'en' ? 'en' : 'zh';
+        blindLang = (src?.win?.viewState?.langs || [])[0] || 'zh';
         clearStory();
         legend.replaceChildren();
         host.tools.replaceChildren();
@@ -273,13 +276,13 @@
         story = result;
         if (data) renderStory();
       });
-      for (const lang of Object.keys(BLIND_LANG)) {
+      for (const lang of blindLangs()) {
         fetchBlind(pid, doc, lang).then((report) => {
           if (id !== loadId) return;
           const before = blindReport();
           blindReports[lang] = report;
           // 首选报告还在请求时是 undefined，确认缺失（null）才改用另一份。
-          const other = OTHER[blindLang];
+          const other = otherOf(blindLang);
           if (blindReports[blindLang] === null && blindReports[other]) blindLang = other;
           if (data?.skeleton && before !== blindReport() && tab !== 'story') render();
         });
@@ -420,7 +423,7 @@
         app.classList.toggle('ann', showAnn);
       });
       if (!blindReports[blindLang]) {
-        items.push({ info: Object.keys(blindReports).length < 2 ? '正在载入盲读报告…' : '暂无盲读报告。可用 skeleton blind-compare --reader reader.json 生成后重新载入。' });
+        items.push({ info: Object.keys(blindReports).length < blindLangs().length ? '正在载入盲读报告…' : '暂无盲读报告。可用 skeleton blind-compare --reader reader.json 生成后重新载入。' });
       } else {
         toggle('盲读对照 · ' + BLIND_LANG[blindLang], blindOn, () => {
           blindOn = !blindOn;
@@ -428,8 +431,8 @@
           if (onlyIssues) mindView = null;
           render();
         });
-        const other = OTHER[blindLang];
-        if (blindReports[other]) {
+        const other = otherOf(blindLang);
+        if (other !== blindLang && blindReports[other]) {
           items.push({ label: '切换到' + BLIND_LANG[other] + '盲读', run() { blindLang = other; render(); } });
         }
       }
@@ -437,7 +440,7 @@
     }
 
     function blindLegend() {
-      const overlapHelp = blindLang === 'en' ? ' title="英文作答与中文骨架的词面重叠通常较低，请按原意核对"' : '';
+      const overlapHelp = blindLang !== skelLang() ? ` title="${BLIND_LANG[blindLang]}作答与${BLIND_LANG[skelLang()]}骨架的词面重叠通常较低，请按原意核对"` : '';
       return `<span class="skel-blind-legend">${BLIND_LANG[blindLang]}盲读<span class="skel-blind-low"${overlapHelp}>◇ 可能读偏</span>` +
         (tab === 'mind' ? '<span class="skel-blind-match">蓝框 较高重叠</span>' : '') +
         '<span class="skel-blind-loose">□ 读着散</span><span class="skel-blind-break">× 有断裂</span></span>';
@@ -457,7 +460,7 @@
     // 断裂记的是后一句。英文报告只有句数对齐时才带骨架 rel / link。
     function alignedBreak(p, b) {
       return !sentencesStale(p.id) && b.sentence >= 2 && b.sentence <= (p.sentences || []).length && b.prev && b.cur &&
-        (blindLang === 'en' ? b.rel || b.link : !paraIssues(p.id).some((i) => i.code === 'sentence_count'));
+        (blindLang !== skelLang() ? b.rel || b.link : !paraIssues(p.id).some((i) => i.code === 'sentence_count'));
     }
 
     function introHtml() {

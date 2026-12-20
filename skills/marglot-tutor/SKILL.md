@@ -30,7 +30,7 @@ description: 用户要安装 Marglot（朱批）、选择起步预设或学习�
 
 | 需求 | 插件 | 演示 |
 |---|---|---|
-| 英文跟上了吗 | `zh-en-sync` + `sync-badges` | 双语稿默认用随包脚本检查，查看“英文过期”等段头徽标 |
+| 哪些段落还没同步 | `lang-sync` + `sync-badges` | 用 `marglot sync status --paper P` 查看待跟进、分歧和缺段 |
 | 看最新 PDF | `builds` | 配好 `paper-review.toml` 的 `build` 后用 `rebuild --paper P --compile` 或“文档管理”里的“编译并解析” |
 | 原位改稿 | `block-edit` | 点段头“源码”或按 `s`，保存写回 `.tex` |
 | 核对出处 | `evidence` + `evidence-ui` | 点证据徽标看主张、摘录、AI 签名与作者确认 |

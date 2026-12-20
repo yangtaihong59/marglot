@@ -267,7 +267,7 @@ def test_json_decimal_and_duplicate_binding(tmp_path, monkeypatch):
     with pytest.raises(ev.EvidenceError, match="差值"):
         Graph(store).put(item, None, True)
     Graph(store).put(dict(item, atol="0.0001"), None, True)
-    rows = [{"type": "block", "id": "p", "zh": {"html": '比例为 <span class="devnum">73.1</span>%。'}}]
+    rows = [{"type": "block", "id": "p", "cells": {"zh": {"html": '比例为 <span class="devnum">73.1</span>%。'}}}]
     bindings = Bindings(store, rows, "main")
     (pos,) = bindings.scan("zh")
     spec = {"bindings": [{"ref": "score", "position": pos}]}

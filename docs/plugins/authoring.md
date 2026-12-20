@@ -98,7 +98,7 @@ python -m marglot hello --paper example
 | `doc.source` (one) | `(pipe, provider \| None, lang) -> env` | 文档源 |
 | `doc.render` (one) | `(pipe, env, lang, assets, base=False) -> Rendered` | 渲染。合同见 `marglot/model.py`：`items`（`Item` 列表）、`title`、`aux_info`、`stats()`、`bib_tables(lang)`、`classify(zh, en) -> (kind, wide)`、`differ`（`same`、`whole`、`html`）；源环境须有 `files` 与 `warnings` |
 | `doc.assets` (one) | `(pipe, envs) -> assets \| None` | 渲染前准备图片等资源；插件跨构建的状态放在 `pipe.ext[<插件名>]` |
-| `doc.sync` (one) | `(pipe) -> {check, per_id, global, header}` 或 `None` | 中英同步状态，跳过检查时返回 `None` |
+| `doc.sync` (many，第一个非 None 生效) | `(pipe) -> {check, per_id, global, header}` 或 `None` | 逐段同步状态；`SYNC.json` 不是自己认的版本（lang-sync 使用 v2）或跳过检查时返回 `None`，保证同一文档只有一个同步插件生效 |
 | `doc.base` (one) | `(pipe) -> {name, commit, note, error, rendered}` | 对比基准；`pipe.render_at(provider)` 用同一组插件渲染另一个版本 |
 | `doc.rows` (many) | `(pipe, rows, item_of) -> (rows, warnings)` | 行变换 |
 | `doc.finish` (many) | `(pipe, envs, payload) -> None` | 给 `/document` 响应补字段 |
@@ -108,7 +108,7 @@ python -m marglot hello --paper example
 | `doc.status` (many) | `(paper, doc, state_dir, parsed) -> dict` | 文档清单每项的附加字段 |
 | `doc.compile` (one) | `(paper, doc, state_dir) -> dict` | 编译 |
 | `document.payload` (many) | `(paper, doc, store, payload) -> dict` | `/document` 响应的附加字段 |
-| `round.sync_tag` (one) | `(paper) -> str \| None` | 提交一轮时记下的同步点 |
+| `round.sync_tag` (many，第一个非 None 生效) | `(paper) -> str \| None` | 提交一轮时记下的同步点 |
 | `store.open` (one) | `(paper, path) -> AnnotationStore` | 批注库后端，必须有一个提供者 |
 | `http.guard` (many) | `(request) -> Response \| None` | 访问守卫。第一个守卫必须来自 essential 插件（内置的 `access-loopback`），别的守卫只能追加在它之后 |
 

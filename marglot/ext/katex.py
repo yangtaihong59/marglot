@@ -8,12 +8,9 @@ from __future__ import annotations
 
 from ..plugins import Plugin, PluginContext
 
-LANGS = ("zh", "en")
-
-
 def finish(pipe, envs, payload, katex_macros) -> None:
-    katex = {lang: katex_macros(envs[lang].macros) for lang in LANGS}
-    for lang in LANGS:
+    katex = {lang: katex_macros(envs[lang].macros) for lang in envs}
+    for lang in katex:
         katex[lang]["\\devnum"] = "\\htmlClass{devnum}{#1}"
         katex[lang]["\\todo"] = "\\htmlClass{todo}{\\text{TODO }#1}"
         for name in ("revadd", "revdel", "revdelblk"):

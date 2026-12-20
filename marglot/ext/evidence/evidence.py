@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+from ...langs import cells_of
+
 SCHEMA = "paper_review.claim.v1"
 TYPES = ("literature", "data", "figure", "other")
 TYPE_NAMES = {"literature": "文献主张", "data": "数据", "figure": "图表", "other": "其他"}
@@ -142,7 +144,10 @@ def primary_quote(claim: dict) -> dict:
     quote = (claim.get("anchor") or {}).get("quote") or {}
     if quote.get("zh"):
         return {"zh": quote["zh"]}
-    return {"en": quote["en"]} if quote.get("en") else {}
+    if quote.get("en"):
+        return {"en": quote["en"]}
+    other = next(((k, v) for k, v in quote.items() if v and isinstance(v, str)), None)  # 论文的其他语言
+    return {other[0]: other[1]} if other else {}
 
 
 def hash_payload(claim: dict, version: int = HASH_VERSION) -> dict:
@@ -394,8 +399,7 @@ def para_texts(rows: list[dict]) -> dict[str, dict[str, str]]:
     for row in rows:
         if row.get("type") != "block" or row.get("deleted"):
             continue
-        for lang in ("zh", "en"):
-            payload = row.get(lang)
+        for lang, payload in cells_of(row).items():
             if payload:
                 out.setdefault(row["id"], {})[lang] = flatten_html(payload.get("html", ""))[0]
     return out
@@ -652,8 +656,8 @@ def validate_claim(claim: dict) -> None:
     if not isinstance(anchor, dict) or not anchor.get("para"):
         raise EvidenceError("anchor.para 必填")
     quote = anchor.get("quote") or {}
-    if not isinstance(quote, dict) or not any((quote.get("zh"), quote.get("en"))):
-        raise EvidenceError("anchor.quote 至少要有 zh 或 en 之一")
+    if not isinstance(quote, dict) or not any(isinstance(v, str) and v for v in quote.values()):
+        raise EvidenceError("anchor.quote 至少要有一种语言的引文（键为论文声明的语言代码，如 zh、en）")
     if not isinstance(anchor.get("cite", []), list):
         raise EvidenceError("anchor.cite 必须是列表")
     if claim.get("retracted") is not None:

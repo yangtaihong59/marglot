@@ -4,13 +4,18 @@
 
   // 当前语言视图下，这一段能不能被读到。判定与 static/shell/doc-render.js 的渲染一致：
   //  - 只有标题以外的正文段（type === 'block'）才计入；标题、已删除段（对比基准里的旧文）不计。
-  //  - 中文视图：row.zh 存在；英文视图：row.en 存在（缺失侧渲染为“稿中没有这个编号”占位，且被 CSS 隐藏）；
-  //  - 双栏视图：中英至少一侧存在（只有一侧的段落折叠成“某语言缺 N 段”条，仍可展开阅读存在的那一侧）。
+  //  - 单语视图：该语言的 row.cells[lang] 存在（缺失侧渲染为“稿中没有这个编号”占位，且被 CSS 隐藏）；
+  //  - 并排视图：两种语言至少一侧存在（只有一侧的段落折叠成“某语言缺 N 段”条，仍可展开阅读存在的那一侧）。
+  //  view 可以是 {mode, langs}，也可以是旧短写法 zh / en / dual（dual 即 zh|en）。
+  const LEGACY = ['zh', 'en'];
+  function langsOf(view) {
+    if (view && typeof view === 'object' && Array.isArray(view.langs)) return view.langs;
+    if (typeof view === 'string' && view !== 'dual' && view !== 'both') return view.indexOf('|') >= 0 ? view.split('|') : [view];
+    return LEGACY;
+  }
   function readable(row, view) {
     if (!row || row.type !== 'block' || row.deleted) return false;
-    if (view === 'zh') return !!row.zh;
-    if (view === 'en') return !!row.en;
-    return !!(row.zh || row.en);
+    return langsOf(view).some((l) => !!(row.cells && row.cells[l]));
   }
 
   // 进度：分母 = 当前视图下可阅读的段；分子 = 其中 isRead 为真的段。

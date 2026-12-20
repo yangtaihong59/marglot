@@ -23,7 +23,7 @@ from collections import Counter
 from . import rounds as roundsmod
 from . import store as storemod
 from .output import add_page_args, compact, continuation, emit, next_step, page, paper_instructions, read_step
-from .store import CATEGORIES, LANGS, STATUSES, TAGS
+from .store import CATEGORIES, STATUSES, TAGS
 
 
 def _paper(p: argparse.ArgumentParser, add_common) -> argparse.ArgumentParser:
@@ -52,7 +52,7 @@ def add_note(sub, add_common) -> None:
     p.add_argument("--para", required=True, help="段落编号")
     p.add_argument("--text", required=True, help="批注内容")
     p.add_argument("--doc", default="main", help="文档 id（默认 main）")
-    p.add_argument("--lang", default=None, choices=LANGS)
+    p.add_argument("--lang", default=None, help="语言代码（论文声明的语言）、all 或 auto")
     p.add_argument("--category", default=None, choices=CATEGORIES)
     p.add_argument("--quote", default=None, help="引文（选中的文字）")
     p.add_argument("--by", metavar="NAME", help="AI 模型名（最多 40 字；省略时为 user，即人写的批注）")
@@ -62,7 +62,7 @@ def add_note(sub, add_common) -> None:
     _note_id(p)
     p.add_argument("--text", default=None)
     p.add_argument("--quote", default=None)
-    p.add_argument("--lang", default=None, choices=LANGS)
+    p.add_argument("--lang", default=None, help="语言代码（论文声明的语言）、all 或 auto")
     p.add_argument("--category", default=None, choices=CATEGORIES)
     p.add_argument("--tag", dest="tags", action="append", choices=TAGS, help="标签（可重复；给出时整体替换）")
     _note_id(_paper(actions.add_parser("delete", help="删除本轮未提交的批注"), add_common))

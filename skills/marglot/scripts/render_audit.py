@@ -150,7 +150,7 @@ def audit(args: argparse.Namespace) -> int:
         root = base_repo / doc["root"]
         entry: dict = {"doc": doc["id"], "langs": {}}
         for lang in doc["langs"]:
-            lang_dir = (root / doc[lang]).parent
+            lang_dir = (root / doc["files"][lang]).parent
             skip = root / "zh" if lang == "en" and lang_dir == root else None
             files = tex_files(lang_dir, skip) + (tex_files(root / "shared") if lang == "zh" and lang_dir != root else [])
             report["missing_templates"] = sorted(set(report["missing_templates"]) | set(missing_templates(paper_dir, files)))

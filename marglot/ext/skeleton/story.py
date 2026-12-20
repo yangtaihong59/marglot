@@ -56,7 +56,7 @@ def thesis(text: str) -> str | None:
 def payload(text: str | None, skel: dict | None) -> dict:
     sha = fingerprint(text) if text is not None else None
     return {"text": text, "thesis": thesis(text) if text is not None else None, "fingerprint": sha,
-            "acked": sha is not None and skel is not None and skel.get("story_zh") == sha}
+            "acked": sha is not None and skel is not None and (skel.get("story") or skel.get("story_zh")) == sha}
 
 
 def check(skel: dict, data: dict) -> list[dict]:
@@ -73,17 +73,18 @@ def check(skel: dict, data: dict) -> list[dict]:
 
 
 def ack(path: Path, text: str) -> None:
-    """只替换 story_zh 所在行，或在顶层 thesis 前插入一行。"""
+    """只替换 story（旧文件为 story_zh）所在行，或在顶层 thesis 前插入一行；旧键写回时换成 story。"""
     source = path.read_bytes().decode("utf-8")
     keys = {k.value: k.start_mark for k, _ in yaml.compose(source).value}
-    if "story_zh" not in keys and "thesis" not in keys:
-        raise ValueError("骨架缺少顶层 thesis，无法写入 story_zh")
-    key = keys["story_zh"] if "story_zh" in keys else keys["thesis"]
+    old = next((k for k in ("story", "story_zh") if k in keys), None)
+    if old is None and "thesis" not in keys:
+        raise ValueError("骨架缺少顶层 thesis，无法写入 story")
+    key = keys[old] if old else keys["thesis"]
     lines = source.splitlines(keepends=True)
     line = lines[key.line]
     eol = line[len(line.rstrip("\r\n")):]
-    value = f"{' ' * key.column}story_zh: '{fingerprint(text)}'"
-    if "story_zh" in keys:
+    value = f"{' ' * key.column}story: '{fingerprint(text)}'"
+    if old:
         lines[key.line] = value + eol
     else:
         lines.insert(key.line, value + (eol or "\n"))
