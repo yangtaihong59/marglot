@@ -793,8 +793,10 @@ def test_menu_sections_across_apps(browser, live_url):
         assert win.locator(".win-head").get_attribute("aria-label") == label
         if app == "pdf":
             expect(win.locator(".pdf-status")).to_contain_text("还没有构建出的 PDF")
-        if app in ("help", "settings", "pdf", "briefs"):
+        if app in ("help", "settings", "pdf"):
             assert win.evaluate("w => Tiling.windowTitle(w)") == label
+        elif app == "briefs":   # 当前对象是会话筛选
+            assert win.evaluate("w => Tiling.windowTitle(w)") == f"{label} · 全部会话"
         else:
             obj = win.locator(".win-current:not(:empty)")
             expect(obj).to_have_text("DEMO" if app in ("notes", "docs", "style") else "正文")

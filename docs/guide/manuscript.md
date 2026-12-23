@@ -39,6 +39,10 @@ build = { default = "latexmk main.tex" }
 
 正文、补充材料和回复信各用一个 `[[docs]]`。文档 ID 关联批注，定下后不要改。编译命令可选，在对应主文件所在目录执行。无需参与同步的文档写 `sync = false`。
 
+每份文档可以用 `icon` 指定图标，如 `icon = "chart"`。可用的内置名称为 `doc`、`supplement`、`cover-letter`、`response`、`attachment`、`chart`、`toc`、`notes`、`briefs`、`docs`、`pdf`、`video`、`image`、`skeleton`、`evidence`、`style`、`search`、`history`、`settings`、`help`、`sdk-demo`、`plugin`。
+
+省略 `icon` 或名称无效时，补充材料、投稿信、审稿回复和附件沿用各自类型的图标，其余文档用 `doc`。仅支持内置名称，不加载图片路径、网址或自定义 SVG。
+
 ## 段落编号 `%%¶` {#paragraph-ids}
 
 在两份引言里分别写入同一个段号。
