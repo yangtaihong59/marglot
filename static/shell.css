@@ -357,10 +357,8 @@ body.wm-touch #update-pop button { min-height: var(--tap); }
 .win-more.filtered::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
 /* 拖动 */
-body.wm-dragging { user-select: none; }
-body.wm-dragging .win-body { pointer-events: none; }
-body.drag-h { cursor: col-resize; }
-body.drag-v { cursor: row-resize; }
+/* 拖动期间盖住整页的透明层：给出指针样式、挡住正文。不要改回 body 上的 cursor / pointer-events / user-select，它们会继承，整页要重算样式 */
+.drag-shield { position: fixed; inset: 0; z-index: 9999; user-select: none; -webkit-user-select: none; touch-action: none; }
 .win.dragging { opacity: .75; }
 .win.drop-target { outline: 2px dashed var(--accent); outline-offset: -6px; }
 

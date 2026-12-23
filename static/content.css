@@ -384,7 +384,7 @@ label.check.set-row > span { flex: 1; min-width: 0; }
 .toc-head .toc-lang button { min-height: 18px; padding: 0 6px; font: 500 var(--t-11)/1.2 var(--ui); }
 .toc a {
   display: grid;
-  grid-template-columns: 2.1em minmax(0, 1fr) auto;
+  grid-template-columns: minmax(2.1em, max-content) minmax(0, 1fr) auto;
   column-gap: 6px;
   align-items: baseline;
   padding: 5px var(--s-2);
@@ -400,8 +400,8 @@ label.check.set-row > span { flex: 1; min-width: 0; }
 .toc a.active .ttl { font-weight: 600; }
 .toc a.lvl-section, .toc a.lvl-part, .toc a.lvl-chapter, .toc a.lvl-front { color: var(--text); }
 .toc a.lvl-chapter .ttl { font-weight: 600; }
-.toc a.lvl-subsection { grid-template-columns: 1.3em minmax(0, 1fr) auto; padding-left: calc(var(--s-2) + 2.1em + 6px); }
-.toc a.lvl-subsubsection { grid-template-columns: 1.3em minmax(0, 1fr) auto; padding-left: calc(var(--s-2) + 3.4em + 12px); font-size: var(--t-12); }
+.toc a.lvl-subsection { grid-template-columns: minmax(1.3em, max-content) minmax(0, 1fr) auto; padding-left: calc(var(--s-2) + 2.1em + 6px); }
+.toc a.lvl-subsubsection { grid-template-columns: minmax(1.3em, max-content) minmax(0, 1fr) auto; padding-left: calc(var(--s-2) + 3.4em + 12px); font-size: var(--t-12); }
 .toc.has-chapters a.lvl-section { padding-left: calc(var(--s-2) + 1.2em); }
 .toc.has-chapters a.lvl-subsection { padding-left: calc(var(--s-2) + 3.3em + 6px); }
 .toc.has-chapters a.lvl-subsubsection { padding-left: calc(var(--s-2) + 4.6em + 12px); }

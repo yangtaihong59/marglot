@@ -207,28 +207,37 @@
     }
 
     // ---------------------------------------------------------------- 分隔条
+    const splitOf = new WeakMap();   // 分隔条元素 → 当前的版面数据
     function drawSplitters(layer, splitters) {
-      layer.querySelectorAll(':scope > .split').forEach((el) => el.remove());
-      for (const s of splitters) {
+      // 个数与方向没变时沿用原有元素（拖动中每帧都会走到这里）。
+      const old = [...layer.querySelectorAll(':scope > .split')];
+      const reuse = old.length === splitters.length && splitters.every((s, i) =>
+        old[i].classList.contains(s.split) && old[i].dataset.path === (s.tablet ? undefined : String(s.path)));
+      if (!reuse) old.forEach((el) => el.remove());
+      for (const [i, s] of splitters.entries()) {
+        if (reuse) {
+          splitOf.set(old[i], s);
+          Object.assign(old[i].style, { left: s.rect.x + 'px', top: s.rect.y + 'px', width: s.rect.w + 'px', height: s.rect.h + 'px' });
+          continue;
+        }
         const el = document.createElement('div');
+        splitOf.set(el, s);
         el.className = 'split ' + s.split;
         if (!s.tablet) el.dataset.path = s.path;
         Object.assign(el.style, { left: s.rect.x + 'px', top: s.rect.y + 'px', width: s.rect.w + 'px', height: s.rect.h + 'px' });
-        el.addEventListener('pointerdown', (ev) => dragSplit(ev, el, s));
-        el.addEventListener('dblclick', () => setRatio(s, 0.5));
+        el.addEventListener('pointerdown', (ev) => dragSplit(ev, splitOf.get(el)));
+        el.addEventListener('dblclick', () => setRatio(splitOf.get(el), 0.5));
         layer.appendChild(el);
       }
     }
-    // 拖分隔条：监听挂在 window 上（每次重画都会重建分隔条元素）。
+    // 拖分隔条：监听挂在 window 上。
     // 拖动中每帧只按最新比例重画本工作区（不改壳的布局状态、不保存）；松手时交给 setRatio 一次，再通知拖动中变过尺寸的窗口。
-    function dragSplit(ev, el, s) {
+    function dragSplit(ev, s) {
       const box = desk.getBoundingClientRect();
       const cls = s.split === 'h' ? 'drag-h' : 'drag-v';
       const resized = new Set();
       let ratio = null;
-      let frame = 0;
       const preview = () => {
-        frame = 0;
         if (s.tablet) liveTablet = Math.min(0.75, Math.max(0.25, ratio));
         const next = s.tablet ? state : C.updateWorkspace(state, state.active, (ws) => C.setRatio(ws, s.path, ratio));
         for (const id of render(next, { animate: false })) resized.add(id);
@@ -238,15 +247,14 @@
         const r = s.area;
         ratio = s.split === 'h' ? (e.clientX - box.left - r.x - GAP_IN / 2) / (r.w - GAP_IN)
           : (e.clientY - box.top - r.y - GAP_IN / 2) / (r.h - GAP_IN);
-        if (!frame) frame = requestAnimationFrame(preview);
+        preview();
       }, () => {
-        cancelAnimationFrame(frame);
         document.body.classList.remove(cls);
         liveTablet = null;
         if (ratio === null) return;
         setRatio(s, ratio);
         if (resized.size) handlers.onResized([...resized]);
-      });
+      }, s.split === 'h' ? 'col-resize' : 'row-resize');
     }
     function setRatio(s, ratio) {
       if (!s.tablet) { handlers.onRatio(s.path, ratio); return; }
@@ -272,24 +280,44 @@
 
     // 跟手拖动：移动超过 4 px 才算拖动（标题栏的单击、双击照常）；松手时 onUp(e, moved)。
     // 拖动期间不许选中文字（指针扫过正文时浏览器会拉出一大片选区），开始时清掉已有选区。
+    // onMove 每帧至多一次，松手前补上最后一次。拖动中的指针样式与“正文不响应指针”由一层透明遮罩承担：
+    // cursor、pointer-events、user-select 都会继承，写在 body 上会让全部窗口的元素重算样式，起手和松手各卡一下。
     const noSelect = (e) => e.preventDefault();
-    function track(ev, onMove, onUp) {
+    const shield = document.createElement('div');
+    shield.className = 'drag-shield';
+    function track(ev, onMove, onUp, cursor = '') {
       if (ev.pointerType === 'mouse') ev.preventDefault();
       const x0 = ev.clientX;
       const y0 = ev.clientY;
       let moved = false;
+      let latest = null;
+      let frame = 0;
+      const flush = () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        const e = latest;
+        latest = null;
+        if (e) onMove(e.clientX - x0, e.clientY - y0, e);
+      };
       window.getSelection().removeAllRanges();
       document.addEventListener('selectstart', noSelect);
       const move = (e) => {
         if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
-        if (!moved) document.body.classList.add('wm-dragging');
+        if (!moved) {
+          document.body.classList.add('wm-dragging');
+          shield.style.cursor = cursor;
+          document.body.appendChild(shield);
+        }
         moved = true;
-        onMove(e.clientX - x0, e.clientY - y0, e);
+        latest = e;
+        if (!frame) frame = requestAnimationFrame(flush);
       };
       const up = (e) => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         document.removeEventListener('selectstart', noSelect);
+        flush();
+        shield.remove();
         document.body.classList.remove('wm-dragging');
         onUp(e, moved);
       };
@@ -298,16 +326,26 @@
     }
     const rectOf = (el) => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
 
+    // 拖动开始时记下可停靠的平铺窗矩形（拖动期间不变），之后按坐标判断，不必逐帧对整篇正文做命中测试。
+    function dropTargets(win) {
+      return [...win.parentElement.querySelectorAll(':scope > .win:not(.behind):not(.floating):not(.win-leave)')]
+        .filter((el) => el !== win).map((el) => ({ el, r: rectOf(el) }));
+    }
+    const within = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+
     // 指针下的落点：工作区栏的编号、另一个平铺窗（含停靠方位）或空处。
-    function dropAt(e, win) {
-      const els = document.elementsFromPoint(e.clientX, e.clientY);
-      const ws = els.map((el) => el.closest('#ws-list [data-ws]')).find(Boolean);
-      if (ws) return { ws: +ws.dataset.ws, el: ws };
-      const target = els.map((el) => el.closest('.ws:not(.off) > .win')).find((w) => w && w !== win && !w.classList.contains('floating'));
-      if (!target) return { inside: els.some((el) => el === win || win.contains(el)) };
-      const r = target.getBoundingClientRect();
-      const dx = (e.clientX - r.left) / r.width - 0.5;
-      const dy = (e.clientY - r.top) / r.height - 0.5;
+    function dropAt(e, box, targets, own) {
+      const x = e.clientX - box.left;
+      const y = e.clientY - box.top;
+      if (!within({ x: 0, y: 0, w: box.width, h: box.height }, x, y)) {
+        const ws = document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest('#ws-list [data-ws]')).find(Boolean);
+        return ws ? { ws: +ws.dataset.ws, el: ws } : { inside: false };
+      }
+      const hit = targets.find((t) => within(t.r, x, y));
+      if (!hit) return { inside: within(own, x, y) };
+      const { el: target, r } = hit;
+      const dx = (x - r.x) / r.w - 0.5;
+      const dy = (y - r.y) / r.h - 0.5;
       const side = Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2 ? 'c' : (Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'l' : 'r') : (dy < 0 ? 'u' : 'd'));
       return { target, side };
     }
@@ -340,14 +378,16 @@
       const id = win.dataset.id;
       const r0 = rectOf(win);
       const box = desk.getBoundingClientRect();
+      const targets = dropTargets(win);
       let r = r0;
       let drop = null;
       track(ev, (dx, dy, e) => {
-        drop = dropAt(e, win);
+        if (floating) r = { ...r0, x: r0.x + dx, y: r0.y + dy };
+        drop = dropAt(e, box, targets, r);
         markWs(drop, id);
         if (floating) {
-          r = { ...r0, x: r0.x + dx, y: r0.y + dy };
-          Object.assign(win.style, { left: r.x + 'px', top: r.y + 'px' });
+          // 只移动合成层，松手才改位置，内容不重绘
+          Object.assign(win.style, { transition: 'none', willChange: 'transform', transform: `translate(${dx}px, ${dy}px)` });
         } else {
           win.classList.add('dragging');
           showPreview(drop);
@@ -357,6 +397,11 @@
         preview.remove();
         markWs(null);
         if (!moved) return;
+        if (floating) {
+          Object.assign(win.style, { left: r.x + 'px', top: r.y + 'px', transform: '', willChange: '' });
+          void win.offsetWidth;
+          win.style.transition = '';
+        }
         if (drop && drop.ws) { if (handlers.canMoveTo(id, drop.ws)) handlers.onMoveToWs(id, drop.ws); return; }
         if (floating) { commitFloat(win, r); return; }
         if (drop && drop.target) { handlers.onDock(id, drop.target.dataset.id, drop.side); return; }
@@ -371,14 +416,22 @@
     function startResize(ev, win, edge) {
       const r0 = rectOf(win);
       let r = r0;
+      // 与拖分隔条同样处理：拖动中只重排看得见的行，松手后通知窗口整篇重排。
+      const cls = /[ew]/.test(edge) ? 'drag-h' : 'drag-v';
       track(ev, (dx, dy) => {
+        document.body.classList.add(cls);
         r = { ...r0 };
         if (edge.includes('e')) r.w = Math.max(MIN_W, r0.w + dx);
         if (edge.includes('s')) r.h = Math.max(MIN_H, r0.h + dy);
         if (edge.includes('w')) { r.w = Math.max(MIN_W, r0.w - dx); r.x = r0.x + r0.w - r.w; }
         if (edge.includes('n')) { r.h = Math.max(MIN_H, r0.h - dy); r.y = r0.y + r0.h - r.h; }
         Object.assign(win.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
-      }, (e, moved) => { if (moved) commitFloat(win, r); });
+      }, (e, moved) => {
+        document.body.classList.remove(cls);
+        if (!moved) return;
+        commitFloat(win, r);
+        handlers.onResized([win.dataset.id]);
+      }, getComputedStyle(win.querySelector(`.win-edge[data-edge="${edge}"]`)).cursor);
     }
     function commitFloat(win, r) {
       last.set(win.dataset.id, r);
