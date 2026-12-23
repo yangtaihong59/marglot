@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import urllib.request
 import re
 
 import pytest
@@ -191,6 +192,11 @@ def test_notes_list_jumps_to_window_and_paragraph(live_url, browser):
 
 def test_settings_font_size_width_ids_synced(live_url, browser):
     """设置：字体、字号、版心、段落编号，“已同步”标记默认显示与开关；偏好记在本浏览器。"""
+    # 演示稿件没有登记过对齐，先把一段登记为已对齐，才有“已同步”标记可看。
+    request = urllib.request.Request(live_url + "api/papers/example/docs/main/sync/align", method="POST",
+                                     data=json.dumps({"ids": ["intro-03"]}).encode(),
+                                     headers={"X-Paper-Review": "1", "Content-Type": "application/json"})
+    urllib.request.urlopen(request, timeout=30).read()
     ctx, page, errors = open_shell(browser, live_url)
     assert page.locator(f"{W1} .badge.synced:visible").count() >= 1, "已同步标记默认显示"
     open_app(page, "设置")

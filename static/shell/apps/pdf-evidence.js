@@ -195,7 +195,8 @@
       root.classList.toggle('pe-narrow', narrow);
       deck.style.setProperty('--rail-frame-max', Math.max(180, scroll.clientHeight - 24) + 'px');
       rail.hidden = !show || !frames.length;
-      toggle.textContent = !rail.hidden ? (narrow ? '看 PDF' : '收起批注') : `批注 ${frames.length}`;
+      const label = !rail.hidden ? (narrow ? '看 PDF' : '收起批注') : `批注 ${frames.length}`;
+      if (toggle.textContent !== label) toggle.textContent = label;   // 拖动中每帧都会走到这里，没变就不弄脏布局
       toggle.setAttribute('aria-expanded', String(!rail.hidden));
       root.style.setProperty('--pe-head', bar.offsetHeight + 'px');
       const hadRail = content.classList.contains('pe-with-rail');

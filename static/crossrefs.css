@@ -1,0 +1,9 @@
+dialog.cr-dialog { width: min(44rem, 94vw); max-height: 90dvh; }
+.cr-dialog form { display: flex; gap: .5rem; }
+.cr-dialog form input { flex: 1; min-width: 0; }
+.cr-dialog [aria-pressed=true] { font-weight: 700; text-decoration: underline; text-underline-offset: .3em; }
+.cr-dialog [role=status] { font-size: .88em; padding: .4rem 0; }
+.cr-list { max-height: 54dvh; overflow: auto; overscroll-behavior: contain; }
+.cr-list article { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding: .75rem .2rem; overflow-wrap: anywhere; }
+.cr-list small { display: block; opacity: .75; margin-top: .3rem; }
+.cr-list p { margin: .35rem 0; line-height: 1.55; white-space: pre-wrap; }

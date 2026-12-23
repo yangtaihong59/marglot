@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from site import getsitepackages
 
 import pytest
 
@@ -150,6 +151,9 @@ def test_installed_cli_in_venv(repo, editable):
     venv = repo / ".venv"
     run(repo.parent, sys.executable, "-m", "venv", "--system-site-packages", "--without-pip", venv)
     python = venv / "bin/python"
+    # 测试本身也在虚拟环境里跑时，--system-site-packages 看不到它装的 pip 与依赖，这里显式接上。
+    site = next(venv.glob("lib/python*/site-packages"))
+    (site / "_outer.pth").write_text("".join(p + "\n" for p in getsitepackages()))
     spec = ["-e", repo] if editable else ["git+" + (repo.parent / "remote.git").as_uri() + "@main"]
     run(repo.parent, python, "-m", "pip", "install", *spec)
     cmd = [venv / "bin/marglot", "upgrade"]

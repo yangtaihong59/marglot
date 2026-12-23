@@ -29,7 +29,9 @@
 .pdf-scroll .pdfViewer .page { margin: var(--s-2) auto; border: 0; box-shadow: 0 0 0 .5px var(--sep-strong), 0 1px 3px rgb(0 0 0 / .08); border-radius: 2px; background: #fff; }
 /* 拖窗间分隔条期间：屏外的页不参与绘制，文字层（透明，只供选字）先拿掉，松手后恢复 */
 body:is(.drag-h, .drag-v) .pdf-scroll .pdfViewer .page { content-visibility: auto; }
-body:is(.drag-h, .drag-v) .pdf-scroll .textLayer { display: none; }
+/* 不用 display: none：恢复时全部文字块要重建样式，松手会卡一下 */
+body:is(.drag-h, .drag-v) .pdf-scroll .textLayer { content-visibility: hidden; }
+@supports not (content-visibility: hidden) { body:is(.drag-h, .drag-v) .pdf-scroll .textLayer { display: none; } }
 .pdf-status { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-6); pointer-events: none; font-size: var(--t-13); text-align: center; }
 .pdf-status[hidden] { display: none; }
 .pdf-build { position: absolute; right: var(--s-3); bottom: var(--s-3); padding: 2px var(--s-2); border-radius: 999px; font-size: var(--t-12); background: var(--fill-2); color: var(--muted); pointer-events: none; }

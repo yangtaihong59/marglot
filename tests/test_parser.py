@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from marglot import config as configmod
 from marglot.ext.figures import registry_of
 from marglot.ext.latex.render import BibResolver, RefResolver, Renderer, to_html
 from marglot.ext.latex.structure import Block, Heading, WorktreeProvider, walk_language
@@ -36,12 +37,21 @@ def our_paragraphs(paper, lang: str) -> list[tuple[str, str]]:
     return out
 
 
-@pytest.mark.parametrize("pid", PAPERS)
+def migrated_demo(tmp_path):
+    """demo_cfg 的稿件迁到同步工具使用的 langs/<语言>/ 布局后，重新载入的配置。"""
+    from marglot import cli
+
+    path = tmp_path / "config.toml"
+    assert cli.main(["migrate-langs", "--config", str(path), "--paper", "demo", "--write"]) == 0
+    return configmod.load(path)
+
+
 @pytest.mark.parametrize("lang", ["zh", "en"])
-def test_blocks_match_sync_tool(cfg, sync_tool, pid, lang):
-    paper = cfg.paper(pid)
+def test_blocks_match_sync_tool(demo_cfg, tmp_path, sync_tool, lang):
+    paper = migrated_demo(tmp_path).paper("demo")
     expected = tool_paragraphs(sync_tool, paper.manuscript, lang)
     ours = our_paragraphs(paper, lang)
+    assert expected, "应有编号块"
     assert [i for i, _ in ours] == [i for i, _ in expected], "编号与顺序应与同步工具一致"
     assert ours == expected, "块指纹（块边界）应与同步工具一致"
 
@@ -66,9 +76,9 @@ def test_document_builds_and_aligns(built, pid):
         if row["type"] != "block" or row.get("deleted") or row["unmarked"]:
             continue
         if row["id"] in stats["missing"]["en"]:
-            assert "en" not in row["cells"] and row["sync"]["state"] in ("zh-only", "en-pending", "aligned")
+            assert not row["cells"].get("en") and row["sync"]["langs"]["en"] == "missing"
         if row["id"] in stats["missing"]["zh"]:
-            assert "zh" not in row["cells"]
+            assert not row["cells"].get("zh") and row["sync"]["langs"]["zh"] == "missing"
     print(f"\n[{pid}] {json.dumps(summary(stats), ensure_ascii=False)}")
 
 
@@ -88,27 +98,28 @@ def summary(stats: dict) -> dict:
 
 @pytest.mark.parametrize("pid", PAPERS)
 def test_one_sided_ids_match_sync_check(built, pid):
-    """仅中文/仅英文的编号与 lang_sync check 的 missing_en_id / extra_en_id（限正文）一致。"""
+    """页面缺段统计应与逐语言同步状态一致。"""
     paper, _, result = built[pid]
     stats = result.stats
     check_codes = stats["sync_check"]
     assert check_codes["ok"], check_codes
     rows = {r["id"]: r for r in result.doc["rows"] if r.get("id")}
     for pid_ in stats["missing"]["en"]:
-        assert rows[pid_]["sync"]["state"] == "zh-only"
+        assert rows[pid_]["sync"]["langs"]["en"] == "missing"
     for pid_ in stats["missing"]["zh"]:
-        assert rows[pid_]["sync"]["state"] == "en-only"
+        assert rows[pid_]["sync"]["langs"]["zh"] == "missing"
 
 
 def test_demo_is_fully_aligned_after_sync(demo_cfg, tmp_path):
     """同步过的稿件（固定的虚构稿件，不受用户稿件状态影响）：中英编号完全对齐、同步检查零告警、零未识别宏。"""
     from marglot.document import PaperState
 
+    demo_cfg = migrated_demo(tmp_path)
     paper = demo_cfg.paper("demo")
     result = PaperState(paper, demo_cfg.repo, tmp_path / "state").get()
     stats = result.stats
     assert stats["blocks"]["zh"] == 7 and stats["sync_check"]["ok"] and not stats["sync_check"]["warnings"]
-    assert all(r["sync"]["state"] == "aligned" for r in result.doc["rows"] if r["type"] == "block")
+    assert all(r["sync"]["state"] == "synced" for r in result.doc["rows"] if r["type"] == "block")
     assert {r["kind"] for r in result.doc["rows"] if r["type"] == "block"} >= {"title", "abstract", "table", "para"}
     assert stats["missing"]["en"] == [] and stats["missing"]["zh"] == []
     assert stats["aligned"] == stats["blocks"]["zh"] == stats["blocks"]["en"]

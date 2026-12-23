@@ -141,7 +141,6 @@ NAME_EXCEPTIONS = [
     ("marglot/plugins.py", "search=[key for key, source", "开发者服务目录的公开能力字段，不判断插件身份"),
     ("marglot/cli.py", "init-docs", "模块文档字符串即 --help 的 epilog，验收要求帮助文本与 62aaa4a 逐字一致"),
     ("marglot/cli.py", "evidence <list|show", "同上（--help 的 epilog）"),
-    ("marglot/cli.py", "--base zh-en-sync/6", "同上（--help 的 epilog；zh-en-sync/6 是 Git tag 示例）"),
     ("marglot/config.py", '"figures", "sections"', "SKIP_DIRS 里的 figures 是论文目录下的图片目录名，与插件无关"),
     ("marglot/document.py", '"toc"', "/document 响应的字段名（目录数据，属于段落模型），须与 62aaa4a 逐字节一致"),
     ("marglot/migrate_langs.py", '".toc"', "LaTeX 编译产物的扩展名（.toc 文件），迁移时挪进 build/，与目录插件无关"),

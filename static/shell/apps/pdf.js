@@ -55,6 +55,16 @@
     return libLoad;
   }
 
+  // pdf.js 在阅读框高度变化时把 --viewer-container-height 写到根元素，只供它自带的侧栏和逐页滚动用，这里都没有。
+  // 往根元素写变量会让整页元素重算样式（上下拖缝、缩放浮动窗时每帧一次），所以不写。
+  function ignoreHeightVar() {
+    const style = document.documentElement.style;
+    if (Object.hasOwn(style, 'setProperty')) return;
+    style.setProperty = (name, ...rest) => {
+      if (name !== '--viewer-container-height') CSSStyleDeclaration.prototype.setProperty.call(style, name, ...rest);
+    };
+  }
+
   window.Tiling.app('pdf', {
     label: 'PDF',
     plugin: 'pdf-view',
@@ -509,6 +519,7 @@
       const eventBus = new mod.EventBus();
       const link = new mod.PDFLinkService({ eventBus, externalLinkTarget: mod.LinkTarget.BLANK, externalLinkRel: 'noopener noreferrer' });
       const find = new mod.PDFFindController({ eventBus, linkService: link });
+      ignoreHeightVar();
       const viewer = new mod.PDFViewer({ container: scroll, viewer: $('.pdfViewer'), eventBus, linkService: link, findController: find, textLayerMode: 1 });
       link.setViewer(viewer);
       eventBus.on('pagesinit', () => { fitWidth = scroll.clientWidth; applyZoom(viewer, P.zoom); pageInput.value = String(viewer.currentPageNumber); setStatus(''); });
