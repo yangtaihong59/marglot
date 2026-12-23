@@ -99,7 +99,7 @@ def test_video_brief_links(demo_cfg, tmp_path, browser):
         page.locator("a.brief-link", has_text="当前秒").click()
         pane = page.locator(".vr-pane")
         paused_at(1.25)
-        pane.locator(".vr-links summary").click()
+        page.locator(".win-tools .vr-share").click()
         assert copy("time", "short") == short + "?t=1.25"
         assert copy("time", "markdown").endswith(f"]({short}?t=1.25)")
         address = copy("time", "web")
