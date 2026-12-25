@@ -130,6 +130,7 @@
           lookup = new AbortController();
           if (!metadata) lastQuery = performance.now();
           const params = metadata ? { metadata: true } : { q: q.value.trim(), ...values };
+          if (env.prefs.get('showCrossrefs', false) !== true) params.exclude_source = 'crossrefs';
           const data = await env.api(path + '?' + new URLSearchParams(params), { signal: lookup.signal });
           if (request !== seq) return;
           if (data.index.status === 'building') return startBuild(data.index);

@@ -1,9 +1,9 @@
-"""lang-sync 的页面：N 语状态徽标、“对齐这一段”、“以 X 为准”（三语虚构稿，临时副本）。"""
+"""lang-sync 的页面：N 语状态徽标，不提供写操作（三语虚构稿，临时副本）。"""
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from conftest import serve, single_doc_layout, tbl, wait_until  # noqa: E402
+from conftest import serve, single_doc_layout, tbl  # noqa: E402
 from test_lang_sync_plugin import INTRO, edit, make_tri, sync  # noqa: E402
 
 from marglot.server import create_app  # noqa: E402
@@ -47,12 +47,7 @@ def same(text, head, *langs):
     return sorted(text[len(head):].split("、")) == sorted(langs)
 
 
-def click_action(page, pid, selector):
-    page.hover(ROW.format(pid))
-    page.click(ROW.format(pid) + " " + selector)
-
-
-def test_badges_for_ahead_diverged_missing_and_align_clears(live, browser):
+def test_badges_read_only(live, browser):
     url, root = live
     edit(root, "zh", "地位对等", "地位完全对等")
     ctx, page = open_page(browser, url)
@@ -60,25 +55,19 @@ def test_badges_for_ahead_diverged_missing_and_align_clears(live, browser):
         assert badge(page, "intro-02") == "缺此段（西班牙文）"
         assert badge(page, "intro-00") == "已同步"
         assert same(badge(page, "intro-01"), "待跟进 ", "en", "es")
-        assert page.query_selector(ROW.format("intro-01") + " .act-prefer") is None  # 非分歧段没有“以 X 为准”
-        click_action(page, "intro-01", ".act-align")
-        wait_until(page, f"document.querySelector('{ROW.format('intro-01')} .badge.sync').innerText.trim() === '已同步'")
-        assert page.query_selector(ROW.format("intro-01") + " .badge.warn") is None
+        assert page.locator(".act-align, .act-prefer").count() == 0
     finally:
         ctx.close()
 
 
-def test_diverged_prefer_button_marks_other_language(live, browser):
+def test_diverged_read_only(live, browser):
     url, root = live
     edit(root, "zh", "地位对等", "地位完全对等")
     edit(root, "en", "an equal", "an equal peer")
     ctx, page = open_page(browser, url)
     try:
         assert same(badge(page, "intro-01"), "分歧：", "zh", "en")
-        btn = page.query_selector(ROW.format("intro-01") + ' .act-prefer[data-lang="zh"]')
-        assert btn and btn.get_attribute("aria-label")
-        click_action(page, "intro-01", '.act-prefer[data-lang="zh"]')
-        wait_until(page, f"document.querySelector('{ROW.format('intro-01')} .badge.sync').innerText.trim().startsWith('待跟进')")
+        assert page.locator(".act-align, .act-prefer").count() == 0
     finally:
         ctx.close()
     assert "地位完全对等" in (root / "langs" / "zh" / INTRO).read_text(encoding="utf-8")

@@ -275,7 +275,7 @@ class SearchIndex:
                 for name, value in stamps.items()
                 if state.get("stamps", {}).get(name) != value
             }
-            eligible = [name for name in sources if name not in changed]
+            eligible = [name for name in sources if name not in changed and name != filters.get("exclude_source")]
             stale = (
                 self.dirty
                 or bool(changed)
@@ -475,12 +475,12 @@ class SearchEngine:
         else:
             for key in ("type", "status", "assignee"):
                 facets.setdefault(key, [])
-        facets["source"] = list(sources)
+        facets["source"] = [name for name in sources if name != filters.get("exclude_source")]
         return dict(
             items=items[:limit],
             total=len(items),
             has_more=len(rows) > 1000 or len(items) > limit,
-            sources=list(sources),
+            sources=facets["source"],
             filters=facets,
             index=state,
         )
@@ -495,6 +495,7 @@ def routes(app, engine):
         status: str = "",
         assignee: str = "",
         source: str = "",
+        exclude_source: str = "",
         limit: int = 30,
         metadata: bool = False,
     ):
@@ -508,6 +509,7 @@ def routes(app, engine):
                 status=status,
                 assignee=assignee,
                 source=source,
+                exclude_source=exclude_source,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None

@@ -178,6 +178,12 @@ def test_search_source(client):
     ).json()
     assert result["items"][0]["ref"]["identity"]["label"] == "fig:arch"
 
+    hidden = client.get(
+        search, params={"exclude_source": "crossrefs", "q": "architecture"}
+    ).json()
+    assert "crossrefs" not in hidden["filters"]["source"]
+    assert not any(item["source"] == "crossrefs" for item in hidden["items"])
+
 
 def test_reader(project, tmp_path, browser):
     server, thread, url = serve(
@@ -190,6 +196,13 @@ def test_reader(project, tmp_path, browser):
         page.set_default_timeout(5000)
         page.goto(url + "?paper=tri", wait_until="networkidle")
         row = page.locator('.doc-root .row[data-pid="intro-01"]').first
+        row.hover()
+        assert row.locator(".act-crossrefs").is_hidden()
+        page.keyboard.press("Alt+Enter")
+        page.click('#launcher-list li:has(.li-label:text-is("设置"))')
+        toggle = page.locator(".settings-pane [data-pref=showCrossrefs]")
+        assert not toggle.is_checked()
+        toggle.check()
         row.hover()
         row.locator(".act-crossrefs").click()
         modal = page.locator("dialog.cr-dialog")
@@ -206,6 +219,9 @@ def test_reader(project, tmp_path, browser):
         modal.get_by_text("System architecture", exact=True).wait_for()
         modal.get_by_text("打开定义").click()
         page.wait_for_selector('.row[data-pid="fig-01"].flash')
+        toggle.uncheck()
+        row.hover()
+        assert row.locator(".act-crossrefs").is_hidden()
     finally:
         context.close()
         server.should_exit = True
