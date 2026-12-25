@@ -138,7 +138,11 @@
     const t = ev.target instanceof Element ? ev.target : null;
     const row = t && t.closest('.doc-root > .row');
     if (!row) { select(null); return; }
-    if (t.closest(TAP_IGNORE) || !window.getSelection().isCollapsed) return;
+    // 平板上段号不跳转（doc.js 只复制编号），轻点它与轻点段落头一样选中这一段
+    const pidTap = T.mode === 'tablet' && t.closest('.row-head a.pid');
+    if ((!pidTap && t.closest(TAP_IGNORE)) || !window.getSelection().isCollapsed) return;
+    // 源码开着：轻点预览是定位到源码，操作条会挡住编辑器；点段头仍可选段
+    if (row.classList.contains('has-bedit') && t.closest('.cells, .heading-cells')) { select(null); return; }
     if (t.closest('.cells, .heading-cells, .row-head, .media')) select(sel === row ? null : row);
   }
 

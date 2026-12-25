@@ -39,6 +39,7 @@ static/
     composer.js          批注、追问和证据存疑说明的输入卡片（window.Composer，§9.5）
     quote.js             引文定位与高亮（window.Quote）
     sentence.js          按句定位与高亮（window.Sentence）：分句、中英对应句对齐、阅读窗口里的句子高亮（PDF 按句定位与遥控 goto 共用，§4.4）
+    source-map.js        正文里的一处 → 源码里的位置（window.SourceMap，随插件 block-edit 载入）：两边拆成字、公式、引用按顺序比对
     review-bar.js        顶栏的审阅部分：待处理 j / k、阅读进度与 u / p、“N 段读后有改动”与 i、“提交批注 (n)”与提交对话框
     drafts.js            离线草稿（插件 drafts）：网络失败的新批注暂存本浏览器，顶栏“待发送 n 条”，恢复后用原请求 ID 补发
     touch.js             触屏（手机、平板，§7）：底部栏、窗口与工作区面板、段落操作条、面板下拉关闭、键盘跟随、左右滑切视图、手机顶栏收起
@@ -277,6 +278,7 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 | `keys: { KeyJ: fn }` | 窗口单键（焦点窗口、无修饰键、非输入框时由壳分派） |
 | `filters: [{ key, order, control, chip(value), test(row, value) }]` | 段落筛选：菜单控件、标签条文字、判定 |
 | `displayOptions() → { order, html, bind(el) }` | ⋯ 下节「显示」内的一组控件。按 order 排序，bind 只在本组元素内绑定，扩展不写组标题 |
+| `beforeRender()` | 重新载入的数据已到、正文重画之前，可返回 Promise（源码编辑器等输入法组字结束，并记下焦点） |
 | `load() / rendered() / afterFilter() / viewChanged() / resized() / destroy()` | 生命周期（`resized`：窗口尺寸变了，拖分隔条时只在松手后） |
 | `notesChanged() / noteFocus(id, sticky)` | 批注部件发出：某段批注区重画、编辑框开合；悬停 / 点选的批注变了 |
 | `provides: { name: api }` | 给其他部件用（如 `paraDiff`、`reading`）；`noteActions / noteClicks` 往批注卡片加按钮 |
@@ -285,6 +287,13 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 各窗口同步重画。
 
 阅读的 `menuSettings(box)` 组合显示和筛选。只有 `filters` 参与段落判定、标签和清除。段落批注把有批注和各状态合成一个选择器。批注轮次、批注状态和骨架主张仅改变本窗显示，新窗沿用最近选择。批注位置与字数统计在设置窗口统一管理。
+
+#### 源码编辑的原位预览（`ext/block-edit.js` 的 `livePreview`）
+
+段落下方只展开源码，原位置直接当预览。已保存的单元格不改动，加 `.has-live` 藏起来，紧跟一份同样外壳的 `.live` 显示编辑中的内容，删掉 `.live` 就恢复原状。
+编辑区（含行号栏）只用一个底色 `--surface`，光标所在行不加底；CodeMirror 只给语法类名 `tok-*`，配色、光标、选区与括号匹配都在 `block-edit.css` 用 token 写，两种主题下对比度不低于 4.5。
+点预览定位到源码：`source-map.js` 求位置，高亮用正文同一套 `.sent-hit`；先滚编辑器再滚页面，页面只滚刚好够的距离，点中的句子与源码那一行尽量同屏。
+“对比”开着时 `.live` 里直接画修订标记（`ins.d` / `del.d`，服务端同一个 differ；基准由 diff-view 的服务 `editDiff.baseFor` 给出），关着时是干净正文。批注引文、证据都以已保存的单元格为准，部件在 `.cells` 里取格子时要排除 `.live`。上方高度变化时同步滚动，正在输入的那一行留在原处。
 
 #### 批注位置：旁注 / 段后（`doc-rail.js`）
 
@@ -516,7 +525,7 @@ body
 
 - 正文：桌面 `--fs` 16.5 px，手机 17 px（行高 1.78 / 1.56），平板 19 px（中文版心 39 字封顶）；小 / 大档各在此基础上调。
   在 35 cm 处平板 19 px 与手机 17 px（30 cm）、桌面 16.5 px（60 cm）的视角相当或略大。
-- 触屏上点按目标 ≥ 44 px（平板的批注计数、“历史批注”用负外边距撑开点按区，不改行高）；段落编号在触屏上不是链接（轻点段落头即选中这一段）。
+- 触屏上点按目标 ≥ 44 px（平板的批注计数、“历史批注”用负外边距撑开点按区，不改行高）；段号点一下只复制编号、不跳转，点按区用伪元素向上撑到 44 px；平板上轻点段号或段落头同时选中这一段。
 - iOS 不放大页面：触屏上 `input / textarea / select` 字号 ≥ 16 px。
 
 ## 8. 服务端与页面

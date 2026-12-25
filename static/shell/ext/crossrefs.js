@@ -86,7 +86,7 @@
       '<button type="button" class="btn ghost act-crossrefs" title="查看本段的引用与被引位置">引用</button>' : '';
     return {
       rowActions: action, headingActions: action,
-      menuItems: () => available() ? [{ label: '双向引用', run: () => show(win, {}) }] : [],
+      menuItems: () => available() && env.prefs.get('showCrossrefs', false) === true ? [{ label: '双向引用', run: () => show(win, {}) }] : [],
       clicks: { '.act-crossrefs': (el) => {
         const row = win.rowOf(el);
         const label = Object.values(row.cells || {}).find(c => c?.anchor)?.anchor;

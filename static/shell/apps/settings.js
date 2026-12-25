@@ -12,10 +12,11 @@
     size: (v) => { body.classList.remove('size-s', 'size-l'); if (v !== 'm') body.classList.add('size-' + v); },
     width: (v) => { body.classList.remove('width-s', 'width-l'); if (v !== 'm') body.classList.add('width-' + v); },
     ids: (on) => body.classList.toggle('hide-ids', !on),
+    showCrossrefs: (on) => body.classList.toggle('show-crossrefs', on === true),
     synced: (on) => body.classList.toggle('show-synced', on),
     hlUnread: (on) => body.classList.toggle('hl-unread', on),
   };
-  const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, notesPlace: 'side', wordCount: true, synced: true, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true, autoCompile: true };
+  const DEFAULTS = { font: 'serif', size: 'm', width: 'm', ids: true, notesPlace: 'side', wordCount: true, synced: true, showCrossrefs: false, hlUnread: true, autoNextUnread: false, floats: 'logical', swipe: true, autoCompile: true };
   for (const [key, fn] of Object.entries(APPLY)) fn(env.prefs.get(key, DEFAULTS[key]));
 
   function change(key, value, set = v => setPref(key, v)) {
@@ -55,6 +56,7 @@
       seg('width', '版心', [['s', '窄'], ['m', '标准'], ['l', '宽']]) + '</div>' +
       '<h4>文档显示</h4><div class="group">' + check('ids', '段落编号') +
       (has('word-count') ? check('wordCount', '显示字数统计') : '') +
+      (has('crossrefs') ? check('showCrossrefs', '显示双向引用') : '') +
       (has('sync-badges') ? check('synced', '“已同步”标记') : '') +
       seg('notesPlace', '批注位置', [['side', '旁注'], ['below', '段后']]) +
       '<p class="set-note">窄窗和触屏设备自动在段后显示批注。</p>' +

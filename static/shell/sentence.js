@@ -73,15 +73,30 @@
     const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
     return r ? { node: r.startContainer, offset: r.startOffset } : null;
   }
-  // 段落格子里，点击位置所在的句子：{ flat, s: { start, end }, text }。
-  function sentenceAt(cell, x, y) {
+  // 格子里点中的是展平文字的第几个字：{ flat, index, after }，after 为点在这个字的后半边；公式整体算一处。点不到文字时为 null。
+  function pointAt(cell, x, y) {
     const flat = flatten(cell);
     const caret = caretAt(x, y);
-    let index = 0;
-    if (caret) {
-      const part = flat.parts.find((p) => p.node === caret.node || (p.math && p.math.contains(caret.node)));
-      if (part) index = part.math ? part.start : part.start + Math.min(caret.offset, part.end - part.start);
-    }
+    const part = caret && flat.parts.find((p) => p.node === caret.node || (p.math && p.math.contains(caret.node)));
+    if (!part) return null;
+    if (part.math) return { flat, index: part.start, after: false };
+    // 光标位置在两个字之间：看点落在前一个字还是后一个字上（句号的后半边仍算这一句）。
+    const range = document.createRange();
+    const hit = (i) => {
+      if (i < 0 || i >= part.node.data.length) return false;
+      range.setStart(part.node, i);
+      range.setEnd(part.node, i + 1);
+      return [...range.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top - 2 && y <= r.bottom + 2);
+    };
+    const o = Math.min(caret.offset, part.node.data.length);
+    const after = o > 0 && !hit(o) && (hit(o - 1) || o === part.node.data.length);
+    return { flat, index: part.start + (after ? o - 1 : o), after };
+  }
+  // 段落格子里，点击位置所在的句子：{ flat, s: { start, end }, text }。
+  function sentenceAt(cell, x, y) {
+    const at = pointAt(cell, x, y);
+    const flat = at ? at.flat : flatten(cell);
+    const index = at ? at.index : 0;
     const all = sentences(flat.text);
     const s = all.find((it) => index >= it.start && index < it.end) || all[0];
     return s ? { flat, s, text: flat.text.slice(s.start, s.end) } : null;
@@ -173,6 +188,10 @@
     const range = document.createRange();
     if (startPart.math) range.setStartBefore(startPart.math); else range.setStart(startPart.node, start - startPart.start);
     if (endPart.math) range.setEndAfter(endPart.math); else range.setEnd(endPart.node, end - endPart.start);
+    return lineRects(range);
+  }
+  // 一段 Range 的矩形，每行一块。
+  function lineRects(range) {
     // 同一行里公式、链接等各自给出的矩形会叠在一起（叠处颜色加深）：按行并成一块。
     const lines = [];
     for (const r of range.getClientRects()) {
@@ -229,6 +248,6 @@
     box.scrollTo({ top: target, behavior: Math.abs(target - box.scrollTop) > 2 * box.clientHeight ? 'auto' : 'smooth' });
   }
 
-  window.Sentence = Object.freeze({ FLASH_MS, SETTLE_MS, flatten, norm, sentences, caretAt, sentenceAt, cellOf, match, nth,
-    pairMarks, otherLang, flashDoc, highlight, scrollTo });
+  window.Sentence = Object.freeze({ FLASH_MS, SETTLE_MS, flatten, norm, sentences, caretAt, pointAt, sentenceAt, cellOf, match, nth,
+    pairMarks, otherLang, lineRects, flashDoc, highlight, scrollTo });
 })();

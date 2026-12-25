@@ -1,3 +1,4 @@
+body:not(.show-crossrefs) .act-crossrefs { display: none; }
 dialog.cr-dialog { width: min(44rem, 94vw); max-height: 90dvh; }
 .cr-dialog form { display: flex; gap: .5rem; }
 .cr-dialog form input { flex: 1; min-width: 0; }

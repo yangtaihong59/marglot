@@ -33,24 +33,25 @@
   // 各部分给的段头徽标、按钮与说明行。
   const collect = (parts, hook, row, view) => parts.map((x) => (x[hook] ? x[hook](row, view) || '' : '')).join('');
 
-  function headingHtml(row, i, view, parts) {
+  function headingCell(row, lang, view, extra) {
     const tag = HEADING_TAG[row.level] || 'h4';
+    const c = cellOf(row, lang);
+    const x = langCls(view, lang) + (extra || '');
+    if (!c) return `<${tag} class="${lang}${x} missing" data-lang="${lang}">（${esc(labelOf(view.data, lang))}稿无此标题）</${tag}>`;
+    const id = c.anchor ? ` id="${esc(anchorId(lang, c.anchor))}"` : '';
+    const num = c.number ? `<span class="hnum">${esc(fmtNum(c.number))}</span>` : '';
+    return `<${tag} class="${lang}${x}" lang="${esc(htmlLang(view.data, lang))}" data-lang="${lang}"${id}>${num}${c.html}</${tag}>`;
+  }
+
+  function headingHtml(row, i, view, parts) {
     const scope = scopeOf(view);
     const alt = altLang(row, view);
-    const cell = (lang, extra) => {
-      const c = cellOf(row, lang);
-      const x = langCls(view, lang) + (extra || '');
-      if (!c) return `<${tag} class="${lang}${x} missing" data-lang="${lang}">（${esc(labelOf(view.data, lang))}稿无此标题）</${tag}>`;
-      const id = c.anchor ? ` id="${esc(anchorId(lang, c.anchor))}"` : '';
-      const num = c.number ? `<span class="hnum">${esc(fmtNum(c.number))}</span>` : '';
-      return `<${tag} class="${lang}${x}" lang="${esc(htmlLang(view.data, lang))}" data-lang="${lang}"${id}>${num}${c.html}</${tag}>`;
-    };
     const pidLink = row.id ? `<a class="pid" href="#${esc(rowDomId(row, i))}" data-copy="${esc(row.id)}" title="点击复制段号">${esc(row.id)}</a>` : '';
     const missing = scope.some((l) => !cellOf(row, l)) ? ' missing-side' : '';
     return `<section class="row heading lvl-${row.level}${missing}${isChanged(row) ? ' is-changed' : ''}" data-index="${i}" data-pid="${esc(pidOf(row))}" id="${esc(rowDomId(row, i))}">` +
       `<div class="row-head">${pidLink}<span class="badges">${collect(parts, 'rowBadges', row, view)}</span>` +
       `<span class="row-actions">${collect(parts, 'headingActions', row, view)}</span></div>` +
-      `<div class="heading-cells">${scope.map((l) => cell(l)).join('')}${alt ? cell(alt, ' alt') : ''}</div><div class="notes"></div></section>`;
+      `<div class="heading-cells">${scope.map((l) => headingCell(row, l, view)).join('')}${alt ? headingCell(row, alt, view, ' alt') : ''}</div><div class="notes"></div></section>`;
   }
 
   function cellHtml(row, lang, view, extra) {
@@ -94,7 +95,10 @@
     if (isChanged(row)) cls.push('is-changed');
     const where = docLangs(view.data).filter((l) => cellOf(row, l)).map((l) => `${labelOf(view.data, l)} ${cellOf(row, l).file}:${cellOf(row, l).line}`).join('\n');
     const label = row.unmarked ? '未编号' : pidOf(row);
-    const head = `<div class="row-head"><a class="pid" href="#${esc(rowDomId(row, i))}" title="${esc(where)}">${esc(label)}</a>` +
+    // 段号点击即复制纯编号（data-copy）；未编号段没有可复制的编号，不给 href，显示为不可点的普通文字。
+    const copy = row.unmarked ? '' : ` href="#${esc(rowDomId(row, i))}" data-copy="${esc(pidOf(row))}"`;
+    const tip = row.unmarked ? where : (where ? where + '\n' : '') + '点击复制段号';
+    const head = `<div class="row-head"><a class="pid"${copy} title="${esc(tip)}">${esc(label)}</a>` +
       `<span class="badges">${collect(parts, 'rowBadges', row, view)}</span>` +
       (row.deleted ? '' : `<span class="row-actions">${collect(parts, 'rowActions', row, view)}</span>`) + '</div>';
     return `<section class="${cls.join(' ')}" data-index="${i}" data-pid="${esc(pidOf(row))}" id="${esc(rowDomId(row, i))}">` +
@@ -173,5 +177,8 @@
     return briefHeadHtml(brief) + (body || '<p class="brief-empty muted">（暂无详细正文）</p>');
   }
 
-  window.DocRender = Object.freeze({ documentHtml, esc, isChanged, pidOf, anchorId, rowDomId, docLangs, profOf, labelOf, htmlLang, isLegacy, scopeOf });
+  // 一行里一种语言的单元格（按块编辑的原位预览用同一套外壳）。
+  const langCellHtml = (row, lang, view) => (row.type === 'heading' ? headingCell : cellHtml)(row, lang, view);
+
+  window.DocRender = Object.freeze({ documentHtml, langCellHtml, esc, isChanged, pidOf, anchorId, rowDomId, docLangs, profOf, labelOf, htmlLang, isLegacy, scopeOf });
 })();

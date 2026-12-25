@@ -98,7 +98,7 @@ def prepare_edit(page, pid, word, mode="middle"):
     if mode == "preamble":
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     else:
-        page.locator(".bedit-preview").get_by_text(word, exact=False).first.wait_for()
+        page.locator(".live").get_by_text(word, exact=False).first.wait_for()
     # 编辑器展开后把段首放在指定位置；导言保留焦点，滚到正文中部再保存。
     row.evaluate("""(el, top) => {
         const box = el.closest('.win-body');

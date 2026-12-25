@@ -141,7 +141,7 @@
         if (!row) return;
         ev.preventDefault();
         ev.stopPropagation();
-        const s = sentenceAt(cell, ev.clientX, ev.clientY);
+        const s = cell.classList.contains('live') ? null : sentenceAt(cell, ev.clientX, ev.clientY);  // 未保存的预览只定位到段
         window.getSelection().removeAllRanges();
         flashDoc(win.root, row, pairMarks(row, cell.dataset.lang, s));
         locate({ para: row.dataset.pid, lang: cell.dataset.lang, text: s ? s.text : '' });

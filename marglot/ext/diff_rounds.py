@@ -196,16 +196,16 @@ def pipeline(state):
 
 def base(pipe, codec) -> dict:
     cache = cache_for(pipe, codec)
-    if not pipe.include_supp:
+    if not pipe.include_supp and pipe.current:  # 只取基准（按块编辑的预览）时没有渲染工作区
         cache.remember(pipe)
     paper, repo, base_ref = pipe.paper, pipe.repo, pipe.base_ref
-    base_name, base_commit, base_note = default_base(paper, repo, pipe.state_dir)
-    if base_ref:
-        commit = gitinfo.resolve(repo, base_ref)
-        if commit is None:
+    commit = gitinfo.resolve(repo, base_ref) if base_ref else None
+    if commit:
+        base_name, base_commit, base_note = base_ref, commit, ""
+    else:
+        base_name, base_commit, base_note = default_base(paper, repo, pipe.state_dir)
+        if base_ref:
             base_note = f"无法解析基准 {base_ref}，改用默认基准 {base_name}"
-        else:
-            base_name, base_commit, base_note = base_ref, commit, ""
     rendered: dict = {}
     error = ""
     if base_commit:
