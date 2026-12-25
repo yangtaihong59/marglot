@@ -1,6 +1,6 @@
 /* 按块编辑（插件 block-edit，static/shell/ext/block-edit.js）：段内源码编辑器、原位预览、冲突说明与文档顶部的导言 */
 .row.has-bedit .row-actions { opacity: 1; }
-.bedit { margin: var(--s-2) 0 var(--s-3); padding: var(--s-2); border: 1px solid var(--sep-strong); border-radius: var(--r-md); background: var(--surface); font: var(--t-12)/1.5 var(--ui); }
+.bedit { --src-green: color-mix(in srgb, var(--green) 82%, var(--text)); margin: var(--s-2) 0 var(--s-3); padding: var(--s-2); border: 1px solid var(--sep-strong); border-radius: var(--r-md); background: var(--surface); font: var(--t-12)/1.5 var(--ui); }
 .bedit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); }
 .bedit-gap { flex: 1; }
 .bedit-where { font: var(--t-11)/18px var(--mono); color: var(--faint); }
@@ -9,6 +9,22 @@
 .bedit-cm .cm-editor { max-height: 60vh; font-size: 13px; }
 .bedit-cm .cm-scroller { font-family: var(--mono); }
 .bedit-cm .cm-editor.cm-focused { outline: none; }
+/* 整个编辑区（含行号栏）一个底色，光标所在行不另加底：长段落是一整行，加了就盖住整段。颜色都用 token，跟随深浅色；
+   选择器多写一层，压过 CodeMirror 自带的浅色主题。 */
+.bedit-cm .cm-editor, .bedit-cm .cm-editor .cm-gutters { background: var(--surface); color: var(--text); }
+.bedit-cm .cm-editor .cm-gutters { color: var(--muted); border-right: 1px solid var(--sep); }
+.bedit-cm .cm-editor .cm-content { caret-color: var(--text); box-shadow: none; }
+.bedit-cm .cm-editor .cm-cursor { border-left: 2px solid var(--text); margin-left: -1px; }
+.bedit-cm .cm-editor .cm-scroller > .cm-selectionLayer.cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.bedit-cm .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 36%, transparent); }
+.bedit-cm .cm-editor.cm-focused .cm-matchingBracket { background: var(--accent-soft); outline: 1px solid var(--accent); border-radius: 2px; }
+.bedit-cm .cm-editor.cm-focused .cm-nonmatchingBracket { background: var(--del-bg); outline: 1px solid var(--red); border-radius: 2px; }
+.bedit-cm :is(.tok-typeName, .tok-variableName2) { color: var(--link); }
+.bedit-cm :is(.tok-atom, .tok-string) { color: var(--src-green); }
+.bedit-cm .tok-keyword { color: var(--unk-fg); }
+.bedit-cm .tok-number { color: var(--orange); }
+.bedit-cm .tok-comment { color: var(--muted); }
+.bedit-cm .tok-invalid { color: var(--del-fg); }
 /* 原位预览：已保存的单元格藏起来，由同样外壳的 .live 顶替，左侧一条虚线表示还没保存 */
 .has-live { display: none !important; }
 .live { position: relative; }
@@ -24,8 +40,8 @@
 .bedit-conflict { margin-top: var(--s-2); }
 .bd-head { margin: var(--s-2) 0 var(--s-1); color: var(--muted); font-weight: 600; }
 pre.bd { margin: 0; max-height: 30vh; overflow: auto; padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); background: var(--fill-1); font: var(--t-11)/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
-.bd-add { color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); }
-.bd-del { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); text-decoration: line-through; }
+.bd-add { color: var(--src-green); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.bd-del { color: var(--del-fg); background: var(--del-bg); text-decoration: line-through; }
 .bd-same { color: var(--muted); }
 .bd-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
 
@@ -50,6 +66,6 @@ pre.pre-src { margin: var(--s-1) 0 0; max-height: 12em; overflow: auto; padding:
   .bedit-cm .cm-editor { max-height: 50vh; font-size: 14px; }
 }
 .bd-mod { color: var(--muted); }
-.bd-mod del { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
-.bd-mod ins { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); text-decoration: none; }
+.bd-mod del { color: var(--del-fg); background: var(--del-bg); }
+.bd-mod ins { color: var(--src-green); background: color-mix(in srgb, var(--green) 10%, transparent); text-decoration: none; }
 .bedit[data-orphan]::before { content: "原来的块已不在当前文档（" attr(data-orphan) "），草稿保留在这里"; display: block; flex-basis: 100%; font-size: 12px; color: var(--warn, #b45309); }

@@ -446,3 +446,39 @@ def test_preview_with_diff_and_reload(browser, demo):
     assert "试试" not in path.read_text() and "先存" in path.read_text() and page.locator(".live").count() == 0
     assert not errors
     ctx.close()
+
+
+# ---------------------------------------------------------------- 编辑区底色与语法颜色
+COLORS = """() => {
+  const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const px = (cols) => { cv.clearRect(0, 0, 1, 1); for (const c of cols) { cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); } return [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const bgs = (e) => { const a = []; for (; e; e = e.parentElement) a.unshift(getComputedStyle(e).backgroundColor); return a; };
+  const L = (p) => { const v = p.map((x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+  return [...document.querySelectorAll('.bedit .cm-gutterElement, .bedit .cm-line, .bedit .cm-line span')].filter((e) => e.textContent.trim())
+    .map((e) => { const b = bgs(e); const fg = px([...b, getComputedStyle(e).color]); const [x, y] = [L(fg), L(px(b))].sort((p, q) => q - p);
+      return { cls: e.className, bg: px(b).join(), contrast: (x + .05) / (y + .05) }; });
+}"""
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_editor_colors(browser, demo, scheme):
+    """整个编辑区（含行号栏、光标所在行）一个底色，语法颜色对比度不低于 4.5；选区与括号匹配看得见。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url, viewport={"width": 1400, "height": 900}, color_scheme=scheme)
+    open_source(page, "intro-02")
+    replace_all(page, "正文 $\\mu$ 12，见 \\cite{a}。\n% 注释\n\\begin{equation}x\\end{equation}")
+    page.keyboard.press("Control+End")  # 光标停在括号后：括号匹配
+    page.wait_for_selector(".cm-matchingBracket")
+    marked = [c for c in page.evaluate(COLORS) if "cm-matchingBracket" not in c["cls"]]
+    seen = {c["cls"] for c in marked}
+    assert {"tok-typeName", "tok-atom", "tok-keyword", "tok-comment"} <= seen
+    base = page.evaluate("getComputedStyle(document.querySelector('.bedit')).backgroundColor")
+    plain = [c for c in marked if "tok-punctuation" not in c["cls"]]
+    assert len({c["bg"] for c in plain}) == 1 and ", ".join(plain[0]["bg"].split(",")) in base
+    assert min(c["contrast"] for c in marked) >= 4.5, marked
+    page.keyboard.press("Control+a")
+    page.wait_for_selector(".cm-selectionBackground", state="attached")
+    sel = page.evaluate("getComputedStyle(document.querySelector('.cm-selectionBackground')).backgroundColor")
+    assert sel not in ("rgba(0, 0, 0, 0)", base)
+    assert not errors
+    ctx.close()
