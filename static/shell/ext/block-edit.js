@@ -281,6 +281,14 @@
       return {
         paint,
         active: () => lives.length > 0,
+        // 点中的地方（见 pointOf）对应第 i 页当前文本里的位置；不是这一块、或正文已经变了时为 null。
+        find(i, point, src) {
+          const list = unitRows(pid, tabs[i].unit.lang);
+          const which = list.findIndex(({ row }) => String(window.DocRender.pidOf(row)) === point.pid);
+          if (!here() || which < 0) return null;
+          const flats = list.map(({ el }) => { const r = rootOf(el, point.lang); return r ? window.Sentence.flatten(r) : { text: '', parts: [] }; });
+          return flats[which].text === point.text ? window.SourceMap.locate(flats, which, point.index, point.after, src) : null;
+        },
         clear() { for (const { t, list } of each()) list.forEach((r) => paintRow(r, t.unit.lang, null, false)); this.stop(); },
         // 已保存：预览原样留到文档重新载入，免得闪回旧内容。
         keep() { lives.forEach((x) => { x.classList.add('saved'); x.removeAttribute('title'); }); this.stop(); },
@@ -289,9 +297,10 @@
     }
 
     // ---------------------------------------------------------------- 编辑器（一组页：每页一个单元）
-    // tabs：[{ label, unit, preview }]；box 为放编辑器的元素；pid 为正文块所在的段（导言没有）；onDone(saved) 在关闭时调用。
+    // tabs：[{ label, unit, preview }]；box 为放编辑器的元素；pid 为正文块所在的段（导言没有）；onDone(saved) 在关闭时调用；
+    // point 为打开后要定位到的地方。
     // 返回的 recheck 在文档重新载入、编辑器挂回后核对磁盘（这一块变了就进入冲突对比）。
-    async function openEditor(box, tabs, active, onDone, pid = null) {
+    async function openEditor(box, tabs, active, onDone, pid = null, point = null) {
       const CM = await loadCM();
       const at = { pid: win.pid, doc: win.doc };  // 编辑器属于打开它时的论文与文档
       box.innerHTML = '<div class="bedit-bar">' +
@@ -312,7 +321,7 @@
         { key: 'Mod-s', preventDefault: true, run: () => { save(false); return true; } },
         { key: 'Escape', run: () => { cancel(); return true; } },
       ]);
-      const changed = CM.EditorView.updateListener.of((u) => { if (u.docChanged) arm(); });
+      const changed = CM.EditorView.updateListener.of((u) => { if (u.docChanged) { arm(); unflash(); } else if (lit && u.geometryChanged) requestAnimationFrame(drawFlash); });
       const makeState = (u) => CM.EditorState.create({ doc: u.text, extensions: [keys, changed, ...CM.extensions({ firstLine: u.start })] });
       const view = new CM.EditorView({ parent: $('.bedit-cm'), state: makeState(tabs[active].unit) });
       states[active].state = view.state;
@@ -335,10 +344,11 @@
         settle();
       }
 
-      function show(i) {
+      function show(i, focus = true) {
         if (timer) { clearTimeout(timer); timer = 0; preview(); }  // 离开的那一页还有没刷新的输入
         if (cur >= 0) states[cur].state = view.state;
         cur = i;
+        unflash();
         if (!states[i].state) states[i].state = makeState(tabs[i].unit);
         view.setState(states[i].state);
         const t = tabs[i];
@@ -348,7 +358,76 @@
         status('');
         paint();
         preview();
-        view.focus();
+        if (focus) view.focus();
+      }
+
+      // 移到正文里点中的那一处：换到那种语言的页、放光标、亮一下所在的句子。只改选区，不进撤销记录。组字期间不动。
+      // quiet：点的是链接、引用、批注等另有动作的地方，不抢焦点、不滚动页面。
+      function locate(point, quiet = false) {
+        const i = tabs.findIndex((t) => t.preview && t.unit.lang === point.lang);
+        if (i < 0 || view.composing) return false;
+        const hit = live.find(i, point, textOf(i));
+        if (!hit) return false;
+        if (i !== cur) show(i, !quiet);
+        view.dispatch({ selection: { anchor: hit.pos } });
+        bring(hit.pos, quiet);
+        flash(hit);
+        if (!quiet) view.focus();
+        return true;
+      }
+      // 让 pos 所在的那一行可见：先滚编辑器自己，尽量放进它露在窗口里的那一截；还不够才滚页面，只滚刚好够的距离，
+      // 上面点中的那一句就尽量留在屏幕上。
+      // 编辑器在窗口外时行高只是估计，滚进来才量准：滚一次、重量一次，到位置不变为止；页面的滚动量总从起点算，不会越滚越多。
+      function bring(pos, quiet) {
+        const margin = 12;
+        const inner = view.scrollDOM;
+        const start = win.scroller.scrollTop;
+        const over = (top, bottom, lo, hi) => (bottom > hi ? bottom - hi : (top < lo ? top - lo : 0));
+        for (let turn = 0; turn < 5; turn += 1) {
+          view.requestMeasure();  // 下一句 coordsAtPos 会先量
+          if (!view.coordsAtPos(pos)) view.dispatch({ effects: CM.EditorView.scrollIntoView(pos, { y: 'center' }) });
+          let at = view.coordsAtPos(pos);
+          if (!at) return;
+          const was = [inner.scrollTop, win.scroller.scrollTop];
+          const page = win.scroller.getBoundingClientRect();
+          const box = inner.getBoundingClientRect();
+          const row = at.bottom - at.top;
+          const [lo, hi] = [Math.max(box.top, page.top), Math.min(box.bottom, page.bottom)];
+          // 编辑器大半还在窗口外、页面免不了要滚：把这一行放到编辑器靠上处（上面留两行），页面就滚得最少。
+          if (hi - lo > 4 * row) inner.scrollTop += over(at.top, at.bottom, lo + margin, hi - margin);
+          else inner.scrollTop += at.top - box.top - 2 * row;
+          at = view.coordsAtPos(pos) || at;
+          const moved = win.scroller.scrollTop - start;
+          if (!quiet) win.scroller.scrollTop = start + over(at.top + moved, at.bottom + moved, page.top + margin, page.bottom - margin);
+          if (Math.abs(inner.scrollTop - was[0]) < 1 && Math.abs(win.scroller.scrollTop - was[1]) < 1) return;
+        }
+      }
+      // 亮一下源码里的这一句：与正文的句子高亮同一套（.sent-hit），画在编辑器的滚动层里，跟着滚；改动或换页就撤掉，
+      // 窗口变宽变窄、重新换行时按原来的进度重画。
+      let lit = null;
+      function unflash() { if (lit) clearTimeout(lit.timer); lit = null; view.scrollDOM.querySelectorAll('.sent-hit').forEach((n) => n.remove()); }
+      function flash({ from, to }) {
+        unflash();
+        lit = { from, to, start: performance.now(), timer: setTimeout(unflash, window.Sentence.FLASH_MS) };
+        drawFlash();
+      }
+      function drawFlash() {
+        view.scrollDOM.querySelectorAll('.sent-hit').forEach((n) => n.remove());
+        if (!lit || closed) return;
+        const [a, b] = [Math.max(lit.from, view.viewport.from), Math.min(lit.to, view.viewport.to)];  // 很长的源码只排版了一部分
+        if (a >= b) return;
+        const range = document.createRange();
+        const [s, e] = [view.domAtPos(a), view.domAtPos(b)];
+        range.setStart(s.node, s.offset);
+        range.setEnd(e.node, e.offset);
+        const host = view.scrollDOM;
+        const base = host.getBoundingClientRect();
+        for (const r of window.Sentence.lineRects(range)) {
+          const d = document.createElement('div');
+          d.className = 'sent-hit';
+          d.style.cssText = `left:${r.left - base.left + host.scrollLeft}px;top:${r.top - base.top + host.scrollTop}px;width:${r.width}px;height:${r.height}px;animation-delay:${lit.start - performance.now()}ms`;
+          host.appendChild(d);
+        }
       }
 
       async function preview(i = cur) {
@@ -448,6 +527,7 @@
       function close(saved, wide) {
         closed = true;
         clearTimeout(timer);
+        unflash();
         // 拆掉编辑器会改变段高（导言还会改变整篇正文的位置），先记下当前视口。
         if (box.isConnected) win.keepPosition(box.closest('.doc-root > .row'));
         if (saved) live.keep(); else live.clear();
@@ -488,13 +568,15 @@
         return !closed && view.hasFocus;
       }
       const edits = (u) => tabs.some((t) => t.preview && t.unit.file === u.file && t.unit.lang === u.lang && t.unit.id === u.id);
-      const handle = { dirty, recheck, repaint, settled, edits, focus: () => view.focus(), win, at };
+      const covers = (el, lang) => tabs.some((t) => t.preview && t.unit.lang === lang) && unitRows(pid, lang).some((r) => r.el === el);
+      const handle = { dirty, recheck, repaint, settled, edits, covers, locate, focus: () => view.focus(), win, at };
       LIVE.add(handle);
 
       $('.bedit-tabs').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-tab]'); if (b) show(+b.dataset.tab); });
       $('.bedit-save').addEventListener('click', () => save(false));
       $('.bedit-cancel').addEventListener('click', cancel);
       show(active);
+      if (point) locate(point);
       return handle;
     }
 
@@ -503,9 +585,69 @@
 
     const afterSave = (at, saved, wide) => { if (saved) env.reloadDoc(at.pid, wide ? '' : at.doc); };
 
+    // ---------------------------------------------------------------- 从正文点击处定位到源码
+    // 一格里现在显示的那份文字：预览优先；开着对比时是对比。
+    function rootOf(el, lang) {
+      const holder = el.querySelector(':scope > .cells, :scope > .heading-cells');
+      const cell = holder && (holder.querySelector(`:scope > [data-lang="${lang}"].live`) || holder.querySelector(`:scope > [data-lang="${lang}"]`));
+      return cell && ([...cell.querySelectorAll(':scope > .diff, :scope > .content')].find((x) => x.getClientRects().length) || cell);
+    }
+    // 最近一次点过或选过的地方：{ pid, lang, text（那一格的文字，变了就作废）, index, after, at, used }。
+    let picked = null;
+    const CELL = '.doc-root > .row > .cells > [data-lang], .doc-root > .row > .heading-cells > [data-lang]';
+    // 另有动作的地方：照常做原来的事，源码里只悄悄跟着定位。
+    const ACTIVE = 'a[href], .citegroup, .cite, .xref, mark.qmark, .qmark-math, .ev-mark, .ev-math, .unk-mark, img, .fig-pdf';
+    function pick(node, find) {
+      const cell = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(CELL);
+      if (!cell || !win.root.contains(cell)) return null;
+      const el = cell.closest('.row');
+      const root = rootOf(el, cell.dataset.lang);
+      const p = root && find(root);
+      return p && { pid: el.dataset.pid, lang: cell.dataset.lang, text: p.flat.text, index: p.index, after: p.after, at: `${win.pid}|${win.doc}`, used: false };
+    }
+    function use(handle, quiet) { picked.used = true; return handle.locate(picked, quiet); }
+    win.root.addEventListener('click', (ev) => {
+      const t = ev.target;
+      if (!(t instanceof Element) || t.closest('.bedit, .preamble-box') || !window.getSelection().isCollapsed) return;
+      const el = t.closest('.doc-root > .row');
+      if (!el || t.closest('button, input, select, textarea, summary, label')) return;
+      const inCell = t.closest(CELL);
+      if (!inCell) { if (picked && picked.pid !== el.dataset.pid) picked = null; return; }
+      picked = pick(t, (root) => window.Sentence.pointAt(root, ev.clientX, ev.clientY) || firstIn(root, t));
+      if (!picked) return;
+      const open = [...rows.values()].find(({ handle }) => handle.covers(el, picked.lang));
+      if (open) use(open.handle, !!t.closest(ACTIVE) || (env.mode() !== 'desk' && !!t.closest('.table-wrap')));
+    });
+    // 点到的是图这类没有文字的东西：取它里面或后面的第一处文字。
+    function firstIn(root, t) {
+      const flat = window.Sentence.flatten(root);
+      const part = flat.parts.find((p) => { const n = p.math || p.node; return t.contains(n) || (t.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING); });
+      return part ? { flat, index: part.start, after: false } : null;
+    }
+    // 选过的文字也记下（取开头），等按“源码”时用；不移动光标、不动选区。
+    function onSelect() {
+      const sel = window.getSelection();
+      if (sel.isCollapsed || !sel.rangeCount) return;
+      const r = sel.getRangeAt(0);
+      if (!win.root.contains(r.startContainer)) return;
+      const p = pick(r.startContainer, (root) => {
+        const flat = window.Sentence.flatten(root);
+        const part = flat.parts.find((x) => (x.math ? x.math.contains(r.startContainer) || r.comparePoint(x.math, 0) >= 0
+          : x.node === r.startContainer ? r.startOffset < x.node.data.length : r.comparePoint(x.node, 0) >= 0));
+        return part ? { flat, index: part.start + (part.node === r.startContainer ? r.startOffset : 0), after: false } : null;
+      });
+      if (p) picked = p;
+    }
+    document.addEventListener('selectionchange', onSelect);
+
     // ---------------------------------------------------------------- 正文块
     async function editRow(el) {
-      if (!el || el.querySelector(':scope > .bedit')) { if (el) el.querySelector('.bedit .cm-content')?.focus(); return; }
+      const point = el && picked && picked.pid === el.dataset.pid && picked.at === `${win.pid}|${win.doc}` ? picked : null;
+      if (!el || el.querySelector(':scope > .bedit')) {
+        const open = el && rows.get(el.dataset.pid);
+        if (el && !(open && point && !point.used && use(open.handle))) el.querySelector('.bedit .cm-content')?.focus();
+        return;
+      }
       const row = win.rowOf(el);
       if (row.deleted) return;
       curWin = win;
@@ -527,8 +669,10 @@
         if (other) {  // 标题与它前面那段常在同一块源码里
           el.classList.remove('has-bedit');
           box.remove();
-          win.goTo(other.box, win.scroller.clientHeight / 3);
-          other.handle.focus();
+          if (!(point && use(other.handle))) {
+            win.goTo(other.box, win.scroller.clientHeight / 3);
+            other.handle.focus();
+          }
           env.toast('这一处与已打开的源码是同一块');
           return;
         }
@@ -541,11 +685,13 @@
             tabs.push({ label: u.file.split('/').pop() + (u.shared ? '（共用）' : ''), unit: u, preview: false });
           }
         }
-        const want = ((win.viewState && win.viewState.langs) || []).find((l) => langs.includes(l)) || langs[0];
+        const want = point && langs.includes(point.lang) ? point.lang
+          : ((win.viewState && win.viewState.langs) || []).find((l) => langs.includes(l)) || langs[0];
+        if (point) point.used = true;
         const handle = await openEditor(box, tabs, Math.max(0, langs.indexOf(want)), (saved, wide) => {
           rows.delete(pid);
           afterSave(at, saved, wide);
-        }, pid);
+        }, pid, point);
         rows.set(pid, { box, handle });
       } catch (err) {
         box.innerHTML = `<div class="warn">打不开源码：${esc(err.message)}</div>`;
@@ -644,6 +790,7 @@
         }
       },
       viewChanged() { for (const { handle } of rows.values()) handle.repaint(false); },
+      destroy() { document.removeEventListener('selectionchange', onSelect); },
       rendered() {
         // 导言里有编辑器（同一文档）时沿用原来的导言框，草稿与展开状态都在；否则新建（内容按需重新载入）。
         const keep = preamble && preamble.dataset.at === `${win.pid}|${win.doc}` && [...preamble.querySelectorAll('.bedit')];

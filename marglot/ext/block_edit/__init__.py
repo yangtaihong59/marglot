@@ -460,6 +460,7 @@ def routes(app, services, auto: AutoCompile) -> None:
 def _setup(ctx: PluginContext) -> None:
     auto = AutoCompile(float(ctx.config.get("compile_delay", 3)))
     ctx.add_routes(lambda app, services: routes(app, services, auto))
+    ctx.add_script("static/shell/source-map.js")
     ctx.add_script("static/shell/ext/block-edit.js")
     ctx.add_style("static/block-edit.css")
 

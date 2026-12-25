@@ -482,3 +482,171 @@ def test_editor_colors(browser, demo, scheme):
     assert sel not in ("rgba(0, 0, 0, 0)", base)
     assert not errors
     ctx.close()
+
+
+# ---------------------------------------------------------------- 从正文点击处定位到源码
+LONG = ("甲句说明背景。同一句话出现两次。乙句给出 $a+b$ 与 $c$ 的关系。\\textbf{重点}在这里。同一句话出现两次。"
+        "丙句引用~\\cite{knuth1984}，见式~\\eqref{eq:none}。100\\% 的结果如此。\n% 注释。不算句子。\n末句收尾。\n")
+SPOT = """() => { const v = CodeMirror6.EditorView.findFromDOM(document.querySelector('.bedit .cm-editor'));
+  const src = v.state.doc.toString(); const hits = [...document.querySelectorAll('.bedit .sent-hit')].map((x) => x.getBoundingClientRect());
+  const at = (r, x) => v.posAtCoords({ x, y: (r.top + r.bottom) / 2 }, false);
+  return { src, pos: v.state.selection.main.head, focus: v.hasFocus,
+    lit: hits.length ? src.slice(at(hits[0], hits[0].left + 3), at(hits.at(-1), hits.at(-1).right - 3)) : '' }; }"""
+
+
+def click_text(page, pid, text, nth=0, lang="zh", offset=0):
+    """用鼠标点这一段看得见的那一格里第 nth 处 text 的第 offset 个字（落在字的前半边）。"""
+    at = page.evaluate("""([sel, text, nth, offset]) => { const cell = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length);
+        const flat = Sentence.flatten([...cell.querySelectorAll(':scope > .diff, :scope > .content')].find((x) => x.getClientRects().length) || cell);
+        let i = -1; for (let k = 0; k <= nth; k += 1) i = flat.text.indexOf(text, i + 1);
+        i += offset; const p = flat.parts.find((x) => i >= x.start && i < x.end); const r = document.createRange();
+        if (p.math) r.selectNode(p.math); else { r.setStart(p.node, i - p.start); r.setEnd(p.node, i - p.start + 1); }
+        const w = cell.closest('.doc-root').parentElement.getBoundingClientRect(); let b = r.getClientRects()[0];
+        if (b.top < w.top + 8 || b.bottom > w.bottom - 8) { cell.scrollIntoView({ block: 'center' }); b = r.getClientRects()[0]; }
+        return [b.left + b.width * .3, (b.top + b.bottom) / 2]; }""",
+                       [f"{ROOT} > .row[data-pid='{pid}'] :is(.cells, .heading-cells) > [data-lang={lang}]:not(.has-live)", text, nth, offset])
+    page.mouse.click(*at)
+    return page.evaluate(SPOT) if page.locator(".bedit .cm-editor").count() else None
+
+
+@pytest.fixture
+def long_demo(demo):
+    url, root = demo
+    path = root / "zh/sections/intro.tex"
+    path.write_text(path.read_text().replace("每一段都带一个稳定的编号。", LONG.rstrip("\n")))
+    assert "丙句引用" in path.read_text()
+    return demo
+
+
+def test_click_locates_source(browser, long_demo):
+    """点预览：光标到对应的字、亮起那一句、焦点进源码；重复的句子按次序区分；公式落到公式开头；不改内容、不产生撤销记录。"""
+    ctx, page, errors = open_doc(browser, long_demo[0])
+    open_source(page, "intro-04")
+    was = page.evaluate(SPOT)
+    first, second = (was["src"].index("同一句话"), was["src"].rindex("同一句话"))
+    for nth, start in ((0, first), (1, second)):
+        got = click_text(page, "intro-04", "同一句话出现两次", nth, offset=4)
+        assert got["pos"] == start + 4 and got["focus"] and got["lit"].startswith("同一句话出现两次")
+    got = click_text(page, "intro-04", "$a+b$")
+    assert got["src"][got["pos"]:].startswith("$a+b$") and got["lit"].startswith("乙句给出")
+    got = click_text(page, "intro-04", "重点", offset=1)
+    assert got["src"][got["pos"]:].startswith("点}在这里") and got["lit"].startswith("\\textbf{重点}在这里")
+    got = click_text(page, "intro-04", "的结果")
+    assert got["src"][got["pos"]:].startswith("的结果") and got["lit"].startswith("100\\%")
+    got = click_text(page, "intro-04", "末句")
+    assert got["src"][got["pos"]:].startswith("末句收尾") and got["lit"].startswith("末句")
+    page.keyboard.press("Control+z")  # 没有可撤销的
+    assert page.evaluate(SPOT)["src"] == was["src"] and page.locator(".live").count() == 0
+    page.wait_for_timeout(2000)
+    assert page.locator(".sent-hit").count() == 0
+    page.keyboard.type("新")  # 直接输入，落在光标处
+    assert "新末句收尾" in page.evaluate(SPOT)["src"]
+    assert not errors
+    ctx.close()
+
+
+def test_click_after_unsaved_edit(browser, long_demo):
+    """有未保存改动：按编辑器里现在的文本定位，预览还没刷新时点也对得上；拖选不动光标、选区还在；组字期间不动。"""
+    ctx, page, errors = open_doc(browser, long_demo[0])
+    open_source(page, "intro-04")
+    type_at_start(page, "新加的一句。同一句话出现两次。")
+    got = click_text(page, "intro-04", "同一句话出现两次", 1)  # 预览还是旧的
+    assert got["pos"] == got["src"].rindex("同一句话")
+    wait_live(page, "新加的一句")
+    for nth in range(3):
+        got = click_text(page, "intro-04", "同一句话出现两次", nth, offset=2)
+        at = -1
+        for _ in range(nth + 1):
+            at = got["src"].index("同一句话", at + 1)
+        assert got["pos"] == at + 2
+    box = page.locator(f"{ROOT} > .row[data-pid='intro-04'] .live p").first.bounding_box()
+    page.mouse.move(box["x"] + 5, box["y"] + 12)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 160, box["y"] + 12, steps=5)
+    page.mouse.up()
+    now = page.evaluate(SPOT)
+    assert now["pos"] == got["pos"] and not now["focus"] and page.evaluate("getSelection().toString().length") > 3
+    page.locator(".bedit .cm-content").click()
+    keep = page.evaluate(SPOT)["pos"]
+    cdp = ctx.new_cdp_session(page)
+    cdp.send("Input.imeSetComposition", {"text": "ni", "selectionStart": 2, "selectionEnd": 2})
+    page.evaluate("document.querySelector('.live p').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 60, clientY: 200 }))")
+    assert page.evaluate(SPOT)["pos"] == keep + 2
+    cdp.send("Input.insertText", {"text": "你"})
+    assert not errors
+    ctx.close()
+
+
+def test_click_reference_keeps_action(browser, long_demo):
+    """点引用照常弹出文献提示、不抢焦点，源码里光标落到引用命令开头；点按钮不定位。"""
+    ctx, page, errors = open_doc(browser, long_demo[0])
+    row = open_source(page, "intro-04")
+    page.evaluate("document.activeElement.blur()")
+    row.locator(".cell.zh .cite").first.click()
+    got = page.evaluate(SPOT)
+    assert got["src"][got["pos"]:].startswith("\\cite{") and not got["focus"] and got["lit"].startswith("丙句引用")
+    row.locator(".act-note").click()
+    assert page.evaluate(SPOT)["pos"] == got["pos"]
+    assert not errors
+    ctx.close()
+
+
+def test_click_switches_language(browser, demo):
+    """双语：点哪种语言就切到哪种源码再定位；另一页没保存的改动与撤销记录都在。"""
+    ctx, page, errors = open_doc(browser, demo[0])
+    open_source(page, "intro-01")
+    type_at_start(page, "草稿")
+    wait_live(page, "草稿审阅者")
+    got = click_text(page, "intro-01", "read", lang="en")
+    assert page.locator(".bedit-tabs button[aria-pressed=true]").inner_text() == "英文源码"
+    assert got["src"][got["pos"]:].startswith("read") and got["focus"]
+    got = click_text(page, "intro-01", "并排")
+    assert page.locator(".bedit-tabs button[aria-pressed=true]").inner_text() == "中文源码"
+    assert got["src"].startswith("草稿") and got["src"][got["pos"]:].startswith("并排")
+    page.keyboard.press("Control+z")
+    assert not page.evaluate(SPOT)["src"].startswith("草稿")
+    assert not errors
+    ctx.close()
+
+
+def test_open_at_clicked_place(browser, long_demo):
+    """先点或先选，再打开源码（按钮或 s）：直接到那里；没点过、或点的是别的段：光标在开头，不亮。"""
+    ctx, page, errors = open_doc(browser, long_demo[0])
+    open_source(page, "intro-01")
+    got = page.evaluate(SPOT)
+    assert got["pos"] == 0 and got["lit"] == ""
+    page.keyboard.press("Escape")
+    click_text(page, "intro-04", "同一句话出现两次", 1, offset=3)
+    page.keyboard.press("s")
+    page.wait_for_selector(".bedit .cm-content")
+    wait_until(page, "document.querySelector('.bedit .sent-hit')")
+    got = page.evaluate(SPOT)
+    assert got["pos"] == got["src"].rindex("同一句话") + 3 and got["focus"]
+    page.keyboard.press("Escape")
+    open_source(page, "intro-01")
+    assert page.evaluate(SPOT)["pos"] == 0 and page.locator(".sent-hit").count() == 0
+    page.keyboard.press("Escape")
+    click_text(page, "intro-04", "丙句")
+    page.evaluate("""(sel) => { const f = Sentence.flatten(document.querySelector(sel)); const i = f.text.indexOf('乙句'); const p = f.parts.find((x) => i >= x.start && i < x.end);
+        getSelection().setBaseAndExtent(p.node, i - p.start, p.node, i - p.start + 4); }""", f"{ROOT} > .row[data-pid='intro-04'] .cell.zh .content")
+    page.wait_for_timeout(100)
+    open_source(page, "intro-04")
+    got = page.evaluate(SPOT)
+    assert got["src"][got["pos"]:].startswith("乙句")
+    assert not errors
+    ctx.close()
+
+
+def test_click_scrolls_source_into_view(browser, long_demo):
+    """矮窗口：源码那一行滚进视野，页面只滚刚好够的距离；减少动态效果时照样亮、照样撤下。"""
+    ctx, page, errors = open_doc(browser, long_demo[0], viewport={"width": 1000, "height": 420}, reduced_motion="reduce")
+    open_source(page, "intro-04")
+    click_text(page, "intro-04", "末句")
+    page.wait_for_timeout(300)
+    inside = page.evaluate("""() => { const c = document.querySelector('.bedit .cm-cursor-primary').getBoundingClientRect();
+        const w = document.querySelector('.doc-root').parentElement.getBoundingClientRect(); return c.top >= w.top && c.bottom <= w.bottom; }""")
+    assert inside and page.evaluate("getComputedStyle(document.querySelector('.bedit .sent-hit')).opacity") == "1"
+    page.wait_for_timeout(2000)
+    assert page.locator(".sent-hit").count() == 0
+    assert not errors
+    ctx.close()
