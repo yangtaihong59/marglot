@@ -123,7 +123,7 @@ export const plugins: PluginInfo[] = [
   },
   {
     name: 'block-edit', displayName: '按块编辑', tier: 'extension', category: '批注与协作轮次', default: 'optional', requires: ['source-latex', 'render-latex'],
-    summary: '正文块、导言块与共享文件在页面原位编辑、即时预览，乐观锁写回 `.tex`（不提交 Git）。',
+    summary: '正文块、导言块与共享文件在页面原位编辑，段落原位置即时预览，点正文定位到源码，乐观锁写回 `.tex`（不提交 Git）。',
     hooks: ['路由 /api/papers/{pid}/blocks…', '前端'],
   },
   // 多语言同步
