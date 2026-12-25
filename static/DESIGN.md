@@ -277,6 +277,7 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 | `keys: { KeyJ: fn }` | 窗口单键（焦点窗口、无修饰键、非输入框时由壳分派） |
 | `filters: [{ key, order, control, chip(value), test(row, value) }]` | 段落筛选：菜单控件、标签条文字、判定 |
 | `displayOptions() → { order, html, bind(el) }` | ⋯ 下节「显示」内的一组控件。按 order 排序，bind 只在本组元素内绑定，扩展不写组标题 |
+| `beforeRender()` | 重新载入的数据已到、正文重画之前，可返回 Promise（源码编辑器等输入法组字结束，并记下焦点） |
 | `load() / rendered() / afterFilter() / viewChanged() / resized() / destroy()` | 生命周期（`resized`：窗口尺寸变了，拖分隔条时只在松手后） |
 | `notesChanged() / noteFocus(id, sticky)` | 批注部件发出：某段批注区重画、编辑框开合；悬停 / 点选的批注变了 |
 | `provides: { name: api }` | 给其他部件用（如 `paraDiff`、`reading`）；`noteActions / noteClicks` 往批注卡片加按钮 |
@@ -285,6 +286,11 @@ setBase(ref)、part(name)、parts()`。部件可选的钩子：
 各窗口同步重画。
 
 阅读的 `menuSettings(box)` 组合显示和筛选。只有 `filters` 参与段落判定、标签和清除。段落批注把有批注和各状态合成一个选择器。批注轮次、批注状态和骨架主张仅改变本窗显示，新窗沿用最近选择。批注位置与字数统计在设置窗口统一管理。
+
+#### 源码编辑的原位预览（`ext/block-edit.js` 的 `livePreview`）
+
+段落下方只展开源码，原位置直接当预览。已保存的单元格不改动，加 `.has-live` 藏起来，紧跟一份同样外壳的 `.live` 显示编辑中的内容，删掉 `.live` 就恢复原状。
+批注引文、证据与对比都以已保存的单元格为准，部件在 `.cells` 里取格子时要排除 `.live`。上方高度变化时同步滚动，正在输入的那一行留在原处。
 
 #### 批注位置：旁注 / 段后（`doc-rail.js`）
 

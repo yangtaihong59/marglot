@@ -376,13 +376,25 @@ def routes(app, services, auto: AutoCompile) -> None:
         if rel not in src.body[lang]:
             raise HTTPException(400, f"{rel} 不是本文档{lang}稿的正文文件")
         lines = src.lines(rel)
-        s, e = int(payload["start"]) - 1, int(payload["end"]) - 1
+        if payload.get("kind") == "body":  # 给了单元身份：按编号在磁盘上重新定位（别处插删行后行号会移）
+            _, span = locate(src, {**payload, "file": rel, "lang": lang})
+            if span is None:
+                raise HTTPException(409, "磁盘上已找不到这一块")
+            s, e = span
+        else:
+            s, e = int(payload["start"]) - 1, int(payload["end"]) - 1
         if not 0 <= s <= e <= len(lines):
             raise HTTPException(400, "区间不合法")
         new = text if not text or text.endswith("\n") else text + "\n"
         overlay = OverlayProvider(src.root, rel, "".join(lines[:s]) + new + "".join(lines[e:]))
-        env = pipe.hook("doc.source")(pipe, overlay, lang)
-        rendered = pipe.hook("doc.render")(pipe, env, lang, None)
+        source, attach = pipe.hook("doc.source"), pipe.hook("doc.assets")
+        env = source(pipe, overlay, lang)
+        # 图片照常显示：登记在本次请求自己的 pipe 上，不影响文档的登记表与版本指纹（新换的图保存后才能取到）。
+        envs = {code: env if code == lang else source(pipe, WorktreeProvider(src.root), code) for code in src.langs} if attach else {}
+        try:
+            rendered = pipe.hook("doc.render")(pipe, env, lang, attach(pipe, envs) if attach else None)
+        except Exception as exc:  # noqa: BLE001 - 源码写到一半（如花括号不平衡）是常态，把原因交给页面显示
+            raise HTTPException(422, str(exc) or type(exc).__name__) from exc
         lang_root = src.lang_roots[lang]
         local = rel.removeprefix(lang_root + "/") if lang_root else rel
         last = s + new.count("\n")  # 区间末行（1 起）

@@ -43,7 +43,7 @@
     // 没有提示时省去说明行。diff 为空时下面照常显示正文。
     function fillDiff(el, key, legend, diff) {
       const row = win.rowOf(el);
-      for (const cell of el.querySelectorAll('.cells > .cell')) {
+      for (const cell of el.querySelectorAll('.cells > .cell:not(.live)')) {
         const lang = cell.dataset.lang;
         const rcell = row.cells && row.cells[lang];
         if (!rcell) continue;

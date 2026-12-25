@@ -1,4 +1,4 @@
-/* 按块编辑（插件 block-edit，static/shell/ext/block-edit.js）：段内源码编辑器、预览、冲突说明与文档顶部的导言 */
+/* 按块编辑（插件 block-edit，static/shell/ext/block-edit.js）：段内源码编辑器、原位预览、冲突说明与文档顶部的导言 */
 .row.has-bedit .row-actions { opacity: 1; }
 .bedit { margin: var(--s-2) 0 var(--s-3); padding: var(--s-2); border: 1px solid var(--sep-strong); border-radius: var(--r-md); background: var(--surface); font: var(--t-12)/1.5 var(--ui); }
 .bedit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); }
@@ -9,8 +9,15 @@
 .bedit-cm .cm-editor { max-height: 60vh; font-size: 13px; }
 .bedit-cm .cm-scroller { font-family: var(--mono); }
 .bedit-cm .cm-editor.cm-focused { outline: none; }
-.bedit-preview { margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px dashed var(--sep-strong); font: inherit; }
-.bedit-plabel { color: var(--faint); margin-bottom: var(--s-1); }
+/* 原位预览：已保存的单元格藏起来，由同样外壳的 .live 顶替，左侧一条虚线表示还没保存 */
+.has-live { display: none !important; }
+.live { position: relative; }
+.live:not(.saved)::before { content: ""; position: absolute; left: -10px; top: 2px; bottom: 2px; border-left: 2px dashed var(--orange); pointer-events: none; }
+.row.view-diff .cell.live .content { display: block; }
+.row:has(.own-media) > .media { display: none !important; }
+/* 单语视图里编辑另一种语言：原位置暂时换成那种语言 */
+.row.bedit-swap > :is(.cells, .heading-cells) > :not(.bedit-on) { display: none; }
+.row.bedit-swap > :is(.cells, .heading-cells) > .bedit-on.bedit-on { display: block; }
 .bedit-status:empty { display: none; }
 .bedit-status { margin-top: var(--s-2); }
 .bedit .warn { color: var(--red); }
@@ -38,6 +45,7 @@ pre.pre-src { margin: var(--s-1) 0 0; max-height: 12em; overflow: auto; padding:
   .bedit { margin-left: calc(-1 * var(--s-2)); margin-right: calc(-1 * var(--s-2)); padding: var(--s-2) var(--s-1); }
   .bedit .btn, .preamble-box .btn { height: 36px; padding: 0 var(--s-4); font-size: var(--t-13); }
   .bedit-tabs button { min-height: 34px; }
+  .live:not(.saved)::before { left: -4px; border-left-width: 1px; }
   .bedit-where { order: 9; flex-basis: 100%; }
   .bedit-cm .cm-editor { max-height: 50vh; font-size: 14px; }
 }

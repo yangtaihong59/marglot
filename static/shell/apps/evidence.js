@@ -188,7 +188,7 @@
       const mark = win.root.querySelector(`.ev-mark[data-claim="${CSS.escape(id)}"], .ev-badge[data-claim="${CSS.escape(id)}"]`);
       const row = mark ? mark.closest('.row') : win.rowElOf(claim.anchor.para);
       if (row) win.reveal(row);
-      const el = mark || row;
+      const el = mark?.getClientRects().length ? mark : row;  // 标记所在原文可能正被源码预览替下
       if (el) win.scroller.scrollTop += el.getBoundingClientRect().top - win.scroller.getBoundingClientRect().top - win.scroller.clientHeight / 2;
       openClaim(id);
     }

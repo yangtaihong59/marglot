@@ -651,7 +651,7 @@ table.dtable .dc-mod { box-shadow: inset 2px 0 0 var(--ins-fg); }
 /* 插图 */
 .media { display: none; justify-content: center; gap: var(--s-3); flex-wrap: wrap; margin: var(--s-2) 0 var(--s-3); }
 .view-dual .row.media-shared .media { display: flex; }
-.view-dual .row.media-shared .cell .fig-img { display: none; }
+.view-dual .row.media-shared .cell:not(.own-media) .fig-img { display: none; }
 .media img, .fig-img {
   max-width: 100%;
   max-height: 78vh;

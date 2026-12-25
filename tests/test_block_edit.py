@@ -278,3 +278,19 @@ def test_auto_compile_retries_when_document_is_busy():
     while time.time() < end and auto.status(("p", "d"))["state"] != "idle":
         time.sleep(0.02)
     assert calls == [["zh"], ["zh"]] and auto.status(("p", "d"))["last"]["ok"]
+
+
+def test_preview_relocates_and_keeps_figures(demo):
+    """预览按编号重新定位（别处插行后不会渲染错块），图片与页面上一致，且不改文档的图片登记。"""
+    client, root = demo
+    (root / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    path = root / "sections/intro.tex"
+    path.write_text(path.read_text() + "%%¶ fig-01\n\\begin{figure}\\includegraphics{fig}\\caption{A}\\end{figure}\n")
+    row = row_of(client, "fig-01")
+    unit = block(client, row, "en")["unit"]
+    path.write_text(path.read_text().replace("%%¶ intro-01", "extra\n\nlines\n\n%%¶ intro-01", 1))
+    got = client.post("/api/papers/demo/blocks/preview", headers=H, json=unit)
+    assert got.status_code == 200 and [i["html"] for i in got.json()["items"]] == [row["cells"]["en"]["html"]]
+    assert "fig-img" in row["cells"]["en"]["html"]
+    gone = client.post("/api/papers/demo/blocks/preview", headers=H, json={**unit, "id": "nope"})
+    assert gone.status_code == 409

@@ -5,7 +5,7 @@
 // 一个阅读窗口由几部分组成：文档扩展（katex、figures……；带 attach 的扩展每个窗口一份，如已读、改动对比）、
 // 批注（DocNotes）、旁注（DocRail）与筛选（DocFilter）。各部分通过窗口上下文 win 读写本窗口，钩子：
 //   rowBadges / rowActions / headingActions / rowPrefix / foldMarks（渲染段头）、clicks（选择器 → 处理函数）、
-//   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / displayOptions（⋯ 中的筛选与显示）、afterFilter、load、rendered、viewChanged、
+//   onClick（复杂点击，处理了返回 true）、keys（单键）、filters / displayOptions（⋯ 中的筛选与显示）、afterFilter、load、beforeRender（重新载入后、重画前，可异步）、rendered、viewChanged、
 //   resized（窗口尺寸变了，拖分隔条松手后）、menuItems（收纳项）、dirty（关窗前确认）、destroy、provides；批注部件另发 notesChanged / noteFocus。
 // 段落 DOM id 在同一文档的多个窗口里会重复，所以一律在本窗口的 root 内查找，不用 document.getElementById。
 'use strict';
@@ -197,6 +197,9 @@
       try {
         const [docs, payload] = await Promise.all([env.docsOf(st.pid), env.loadDocument(st.pid, st.doc, st.base),
           ...parts.map((p) => p.load && p.load())]);
+        if (request !== loadId) return;
+        // 正在输入的编辑器先收尾（等输入法组字结束），重画才不会打断它。
+        for (const p of parts) if (p.beforeRender) await p.beforeRender();
         if (request !== loadId) return;
         data = ordered(payload);
         fillPicker(docs);
@@ -498,7 +501,7 @@
       if (row) revealRow(row);
       // 目标所在段放得下时从段首显示（图表的锚点在图注末尾），否则对准锚点本身。
       const fits = row && row.offsetHeight < scroller.clientHeight - 32;
-      win.scrollTo(fits ? row : el);
+      win.scrollTo(row && (fits || !el.getClientRects().length) ? row : el);  // 锚点在被预览替下的原文里时没有位置
       if (row) win.flash(row);
       saveAnchor();
     }

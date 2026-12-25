@@ -1,5 +1,5 @@
 """浏览器端：按块编辑（插件 block-edit，static/shell/ext/block-edit.js）。段头“源码”与 s 键在原位打开编辑器，
-输入后预览刷新，Ctrl+S 只写回这一块并重新载入；打开后磁盘上被改过时显示冲突对比、可覆盖；文档顶部的导言默认折叠、
+输入后段落原来的位置就是预览（没有第三块），Ctrl+S 只写回这一块并重新载入；打开后磁盘上被改过时显示冲突对比、可覆盖；文档顶部的导言默认折叠、
 可按块编辑；文档重新载入后编辑器与草稿挂回原块（磁盘变了则进入冲突对比），离开页面前提示未保存草稿；
 手机上经段落操作条打开、编辑器占满宽度且操作条收起。只用 tests/fixtures/demo-repo 的临时副本。"""
 
@@ -48,13 +48,13 @@ def test_edit_preview_save(browser, demo):
     row = page.locator(f"{ROOT} > .row[data-pid='intro-01']")
     row.hover()
     row.locator(".act-source").click()
-    page.wait_for_selector(f"{ROOT} .bedit .bedit-preview .content")
+    page.wait_for_selector(f"{ROOT} .bedit .cm-content")
     assert "保存会直接写回原 .tex 文件" in page.locator(".bedit-note").inner_text()
     assert page.locator(".bedit-tabs button").all_inner_texts() == ["中文源码", "英文源码"]
     assert page.locator(".bedit-tabs button[aria-pressed=true]").inner_text() == "中文源码"  # 双栏默认中文
     page.locator(".bedit-tabs button[data-tab='1']").click()
     type_at_start(page, "Carefully, ")
-    wait_until(page, "document.querySelector('.bedit-preview').textContent.includes('Carefully, Reviewers')")
+    wait_until(page, "document.querySelector('.cell.en.live')?.textContent.includes('Carefully, Reviewers')")
     page.keyboard.press("Control+s")
     wait_until(page, f"!document.querySelector('{ROOT} .bedit') && document.querySelector(\"{ROOT} > .row[data-pid='intro-01'] .cell.en\")"
                      "?.textContent.includes('Carefully')")
@@ -106,7 +106,7 @@ def test_preamble_box(browser, demo):
     page.locator(f"{ROOT} .pre-langs button[data-lang=en]").click()
     page.locator(f"{ROOT} .pre-unit .pre-edit").first.click()
     page.wait_for_selector(f"{ROOT} .pre-unit .bedit .cm-content")
-    assert "保存后重新渲染全文" in page.locator(".bedit-preview").inner_text()
+    assert "保存后重新渲染全文" in page.locator(".bedit-note").inner_text()
     page.locator(".bedit .cm-content").first.click()
     page.keyboard.press("Control+End")
     page.keyboard.type("\\usepackage{bm}\n")
@@ -192,5 +192,257 @@ def test_close_workspace_confirms_unsaved(browser, demo):
     accept[0] = True
     assert page.evaluate("Tiling.closeWorkspace(1)") == 1
     assert page.evaluate("Object.keys(Tiling.state.windows).length") == 0
+    assert not errors
+    ctx.close()
+
+
+# ---------------------------------------------------------------- 原位预览
+def open_source(page, pid):
+    row = page.locator(f"{ROOT} > .row[data-pid='{pid}']")
+    row.hover()
+    row.locator(".act-source").click()
+    page.wait_for_selector(f"{ROOT} > .row[data-pid='{pid}'] .bedit .cm-content")
+    page.wait_for_timeout(100)
+    return row
+
+
+def shown(page, pid, lang="zh"):
+    """这一段这种语言现在看得见的文字（每种语言只应有一格）。"""
+    return page.evaluate("""([sel, lang]) => [...document.querySelectorAll(`${sel} :is(.cells, .heading-cells) > [data-lang=${lang}]`)]
+        .filter((e) => e.getClientRects().length).map((e) => e.innerText.trim())""", [f"{ROOT} > .row[data-pid='{pid}']", lang])
+
+
+def replace_all(page, text):
+    page.locator(".bedit .cm-content").first.click()
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text(text)
+
+
+def wait_live(page, text):
+    wait_until(page, f"[...document.querySelectorAll('.live')].some((e) => e.textContent.includes({text!r}))")
+
+
+def test_two_layers_then_cancel(browser, demo):
+    """上面原位置是预览、下面是源码，没有第三层；取消后恢复原文，不留预览。"""
+    url, root = demo
+    ctx, page, errors = open_doc(browser, url)
+    before = page.locator(f"{ROOT} > .row[data-pid='intro-01'] .cells").inner_html()
+    path = root / "zh/sections/intro.tex"
+    disk = path.read_text()
+    row = open_source(page, "intro-01")
+    page.wait_for_timeout(600)
+    assert page.locator(".live").count() == 0  # 还没改：上面就是已保存的原文
+    type_at_start(page, "现在")
+    wait_live(page, "现在审阅者")
+    assert row.locator(":scope > .bedit").count() == 1 and page.locator(".bedit .content, .bedit-preview").count() == 0
+    assert shown(page, "intro-01") == ["现在审阅者把中文稿与英文稿并排阅读。"]
+    assert page.evaluate("document.querySelector('.live').getBoundingClientRect().bottom <= document.querySelector('.bedit').getBoundingClientRect().top")
+    assert "未保存的预览" in page.locator(".bedit-note").inner_text()
+    page.once("dialog", lambda d: d.accept())
+    page.keyboard.press("Escape")
+    wait_until(page, f"!document.querySelector('{ROOT} .bedit')")
+    assert page.locator(".live, .has-live, .bedit-on, .bedit-swap").count() == 0
+    assert page.locator(f"{ROOT} > .row[data-pid='intro-01'] .cells").inner_html() == before
+    assert path.read_text() == disk
+    assert not errors
+    ctx.close()
+
+
+def test_save_matches_preview(browser, demo):
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url)
+    open_source(page, "intro-02")
+    replace_all(page, "新规则为\n\\begin{equation}\ny = x^2 .\n\\end{equation}\n")
+    wait_live(page, "新规则为")
+    preview = shown(page, "intro-02")
+    page.keyboard.press("Control+s")
+    wait_until(page, f"!document.querySelector('{ROOT} .bedit') && !document.querySelector('.live')")
+    assert shown(page, "intro-02") == preview and "新规则为" in preview[0]
+    assert not errors
+    ctx.close()
+
+
+def test_failed_preview_keeps_last(browser, demo):
+    """请求失败、渲染不出内容、公式没写完：都保留上一次可用的预览，编辑器里就地报错；改好后提示消失。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url)
+    open_source(page, "intro-04")
+    replace_all(page, "可用的一版 $a+b$。\n")
+    wait_live(page, "可用的一版")
+    good = shown(page, "intro-04")
+    status = page.locator(".bedit-status .warn")
+    for bad in ("坏的 $\\frac{a$。\n", "\\begin{itemize}\n"):
+        replace_all(page, bad)
+        status.wait_for()
+        assert "预览失败" in status.inner_text() and shown(page, "intro-04") == good
+        assert "500" not in status.inner_text()
+    page.route("**/blocks/preview*", lambda route: route.abort())
+    replace_all(page, "断网时的一版。\n")
+    page.wait_for_timeout(700)
+    assert "预览失败" in status.inner_text() and shown(page, "intro-04") == good
+    page.unroute("**/blocks/preview*")
+    replace_all(page, "修好了。\n")
+    wait_live(page, "修好了")
+    assert status.count() == 0
+    replace_all(page, "")
+    wait_live(page, "没有可见内容")  # 真的删空：说明这一块没有内容，而不是报错
+    assert not errors
+    ctx.close()
+
+
+def test_ime_not_interrupted(browser, demo):
+    """组字期间不刷新预览、不重画文档；上屏后刷新，焦点、光标与撤销都在。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url)
+    open_source(page, "intro-01")
+    page.locator(".bedit .cm-content").click()
+    page.keyboard.press("Control+Home")
+    cdp = ctx.new_cdp_session(page)
+    calls: list[str] = []
+    page.on("request", lambda r: calls.append(r.url) if "blocks/preview" in r.url else None)
+    for text in ("n", "ni", "ni h"):
+        cdp.send("Input.imeSetComposition", {"text": text, "selectionStart": len(text), "selectionEnd": len(text)})
+        page.wait_for_timeout(400)
+    page.evaluate(f"window.__old = document.querySelector(\"{ROOT} > .row[data-pid='intro-01']\"); Tiling.env.reloadDoc('demo', 'main')")
+    page.wait_for_timeout(800)
+    assert not calls and page.locator(".live").count() == 0
+    assert page.evaluate("window.__old.isConnected")  # 重新载入等组字结束
+    cdp.send("Input.insertText", {"text": "你好"})
+    wait_until(page, "!window.__old.isConnected")
+    wait_live(page, "你好审阅者")
+    assert page.evaluate("document.activeElement.closest('.bedit') !== null")
+    page.keyboard.type("，")
+    wait_live(page, "你好，审阅者")
+    for _ in range(4):
+        page.keyboard.press("Control+z")
+    wait_until(page, "!document.querySelector('.live')")  # 撤销回原文：预览自动撤下
+    assert shown(page, "intro-01") == ["审阅者把中文稿与英文稿并排阅读。"]
+    assert not errors
+    ctx.close()
+
+
+def test_typing_line_stays(browser, demo):
+    """上方预览变高、变矮时，编辑器在屏幕上的位置不动。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url, viewport={"width": 1200, "height": 420})
+    open_source(page, "intro-04")
+    page.evaluate("(b => { b.scrollTop = b.scrollHeight })(document.querySelector('.bedit').closest('.win-body') || document.querySelector('.doc-root').parentElement)")
+    page.evaluate("document.querySelector('.bedit').scrollIntoView({ block: 'center' })")
+    page.wait_for_timeout(200)
+    top = "document.querySelector('.bedit-cm').getBoundingClientRect().top"
+    page.locator(".bedit .cm-content").click()
+    was = page.evaluate(top)
+    page.keyboard.press("Control+Home")
+    page.keyboard.insert_text("长" * 300)
+    wait_live(page, "长长长")
+    page.wait_for_timeout(200)
+    assert page.locator(".live").bounding_box()["height"] > 80
+    assert abs(page.evaluate(top) - was) <= 1.5
+    page.keyboard.press("Control+z")
+    wait_until(page, "!document.querySelector('.live')")
+    page.wait_for_timeout(200)
+    assert abs(page.evaluate(top) - was) <= 1.5
+    assert not errors
+    ctx.close()
+
+
+def test_other_language_in_single_view(browser, demo):
+    """中文视图里编辑英文源码：原位置换成英文，切回中文或取消后复原；标题照样原位预览。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url)
+    page.click(".win[data-id=w1] button[data-view=zh]")
+    open_source(page, "intro-01")
+    page.locator(".bedit-tabs button[data-tab='1']").click()
+    assert shown(page, "intro-01", "zh") == [] and shown(page, "intro-01", "en")[0].startswith("Reviewers")
+    type_at_start(page, "Now ")
+    wait_live(page, "Now Reviewers")
+    page.locator(".bedit-tabs button[data-tab='0']").click()
+    assert shown(page, "intro-01", "en") == [] and len(shown(page, "intro-01", "zh")) == 1
+    page.click(".win[data-id=w1] button[data-view=dual]")
+    assert shown(page, "intro-01", "en")[0].startswith("Now") and len(shown(page, "intro-01", "zh")) == 1
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".bedit-cancel").click()
+    assert page.locator(".live, .has-live, .bedit-swap").count() == 0
+    open_source(page, "intro-00")
+    replace_all(page, "\\section{绪论}\n")
+    wait_live(page, "绪论")
+    assert shown(page, "intro-00") == ["1.绪论"] and page.locator("h2.live").count() == 1
+    assert not errors
+    ctx.close()
+
+
+def test_block_spanning_rows(browser, demo):
+    """标题写在上一段的源码后面：两行同属一块，各自原位预览；从标题再点“源码”回到已打开的编辑器。"""
+    url, root = demo
+    path = root / "zh/sections/intro.tex"
+    path.write_text(path.read_text() + "\n\\subsection{小节}\n")
+    ctx, page, errors = open_doc(browser, url)
+    open_source(page, "intro-04")
+    replace_all(page, "正文改了。\n\n\\subsection{小节}\n")
+    wait_live(page, "正文改了")
+    assert page.locator(".live").count() == 1  # 标题没变，不进入预览
+    replace_all(page, "正文改了。\n\n\\subsection{新小节}\n")
+    wait_live(page, "新小节")
+    assert page.locator(".row.heading .live").count() == 1 and shown(page, "intro-04") == ["正文改了。"]
+    head = page.locator(f"{ROOT} > .row.heading", has=page.locator(".live"))
+    head.hover()
+    head.locator(".act-source").click()
+    page.wait_for_selector("text=这一处与已打开的源码是同一块")
+    assert page.locator(".bedit").count() == 1
+    assert not errors
+    ctx.close()
+
+
+def test_notes_during_preview(browser, demo):
+    """预览里仍有的引文照样画线；预览文字不能当引文（只能记整段批注）；取消后引文复原。"""
+    url, _ = demo
+    ctx, page, errors = open_doc(browser, url)
+    page.evaluate("""() => Tiling.env.api('papers/demo/annotations', { method: 'POST',
+        body: { para_id: 'intro-01', lang: 'zh', quote: '并排阅读', text: '核对' } }).then(() => Tiling.env.review('demo').refreshNotes())""")
+    wait_until(page, "document.querySelector('mark.qmark')")
+    open_source(page, "intro-01")
+    type_at_start(page, "今天")
+    wait_live(page, "今天审阅者")
+    assert page.locator(".live mark.qmark").inner_text() == "并排阅读"
+    page.locator(".live .content").select_text()
+    page.wait_for_timeout(500)
+    assert page.locator("#sel-note").is_hidden()
+    page.locator(f"{ROOT} > .row[data-pid='intro-01'] .act-note").click()
+    assert page.locator(".note-editor .note-quote, .note-editor blockquote").count() == 0
+    page.keyboard.press("Escape")
+    replace_all(page, "全换掉了。\n")
+    wait_live(page, "全换掉了")
+    assert page.locator(".live mark").count() == 0 and page.locator(".note.no-quote-match").count() == 0
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".bedit-cancel").click()
+    assert page.locator("mark.qmark").inner_text() == "并排阅读"
+    assert not errors
+    ctx.close()
+
+
+def test_preview_with_diff_and_reload(browser, demo):
+    """“对比”开着时预览优先，取消后对比还在；两段同时打开，保存一段后另一段的草稿与预览、光标都在。"""
+    url, root = demo
+    path = root / "zh/sections/intro.tex"
+    path.write_text(path.read_text().replace("每一段都带", "每段都带"))
+    ctx, page, errors = open_doc(browser, url)
+    row = page.locator(f"{ROOT} > .row[data-pid='intro-04']")
+    row.hover()
+    row.locator(".act-diff").click()
+    assert row.locator(".cell.zh ins.d, .cell.zh del.d").first.is_visible()
+    open_source(page, "intro-04")
+    type_at_start(page, "试试")
+    wait_live(page, "试试每段")
+    assert shown(page, "intro-04") == ["试试每段都带一个稳定的编号。"]
+    first = open_source(page, "intro-01")
+    first.locator(".cm-content").click()
+    page.keyboard.press("Control+Home")
+    page.keyboard.type("先存")
+    page.keyboard.press("Control+s")
+    wait_until(page, f"document.querySelectorAll('{ROOT} .bedit').length === 1 && document.querySelector(\"{ROOT} > .row[data-pid='intro-01'] .cell.zh:not(.live)\").textContent.includes('先存')")
+    assert shown(page, "intro-04") == ["试试每段都带一个稳定的编号。"] and page.locator(".live").count() == 1
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".bedit-cancel").click()
+    assert "试试" not in path.read_text() and "先存" in path.read_text() and page.locator(".live").count() == 0
     assert not errors
     ctx.close()
