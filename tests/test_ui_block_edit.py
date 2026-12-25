@@ -650,3 +650,56 @@ def test_click_scrolls_source_into_view(browser, long_demo):
     assert page.locator(".sent-hit").count() == 0
     assert not errors
     ctx.close()
+
+
+def test_abstract_keywords_and_parts(browser, demo):
+    """环境的开头结尾不进编辑框；一块在中间断开时分成几页，点正文到对应的那一页；没配对的环境不能保存。"""
+    url, root = demo
+    main, intro = root / "zh/main.tex", root / "zh/sections/intro.tex"
+    for path, text, words in ((main, "本文研究它。", "甲，乙。"), (root / "main.tex", "We study it.", "alpha, beta.")):
+        path.write_text(path.read_text().replace(
+            "\\begin{document}\n", "\\begin{document}\n\\begin{abstract}\n%%¶ sum-01\n" + text
+            + "\n\\end{abstract}\n\n\\begin{IEEEkeywords}\n\n%%¶ sum-02\n" + words + "\n\\end{IEEEkeywords}\n\n", 1))
+    for path, one, two in ((intro, "先说总的情况。", "再说第一条。"), (root / "sections/intro.tex", "In general.", "First item.")):
+        path.write_text(path.read_text() + f"\n%%¶ intro-90\n{one}\n\\begin{{itemize}}\n\\item {two}\n%%¶ intro-91\n\\item Z\n\\end{{itemize}}\n")
+    ctx, page, errors = open_doc(browser, url)
+    content = page.locator(f"{ROOT} .bedit .cm-content")
+    for pid, zh, en in (("sum-01", "本文研究它。", "We study it."), ("sum-02", "甲，乙。", "alpha, beta.")):
+        open_source(page, pid)
+        assert content.inner_text().strip() == zh
+        page.locator(".bedit-tabs button[data-tab='1']").click()
+        assert content.inner_text().strip() == en
+        page.locator(".bedit-cancel").click()
+        wait_until(page, f"!document.querySelector('{ROOT} .bedit')")
+    # 改关键词：预览在原位置，保存后只有这一行变
+    open_source(page, "sum-02")
+    before = main.read_text()
+    type_at_start(page, "丙，")
+    wait_live(page, "丙，甲")
+    page.keyboard.press("Control+s")
+    wait_until(page, f"!document.querySelector('{ROOT} .bedit')")
+    assert main.read_text() == before.replace("甲，乙", "丙，甲，乙")
+    # 中间断开的块
+    page.wait_for_selector(f"{ROOT} > .row[data-pid='intro-90']")
+    open_source(page, "intro-90")
+    assert page.locator(".bedit-tabs button").all_inner_texts() == ["中文源码（1/2）", "中文源码（2/2）", "英文源码（1/2）", "英文源码（2/2）"]
+    assert content.inner_text().strip() == "先说总的情况。"
+    click_text(page, "intro-90", "第一条")
+    wait_until(page, "document.querySelector('.bedit-tabs button[aria-pressed=true]').textContent === '中文源码（2/2）'")
+    assert content.inner_text().strip() == "\\item 再说第一条。"
+    before = intro.read_text()
+    page.keyboard.press("Control+End")
+    page.keyboard.type("改了。")
+    wait_live(page, "改了。")
+    assert "先说总的情况" in page.locator(f"{ROOT} .cell.zh.live").first.inner_text()
+    page.keyboard.type("\\end{itemize}")
+    page.keyboard.press("Control+s")
+    wait_until(page, "document.querySelector('.bedit-status').textContent.includes('没有配对')")
+    assert intro.read_text() == before
+    page.keyboard.press("Control+a")
+    page.keyboard.type("\\item 再说第一条。改了。")
+    page.keyboard.press("Control+s")
+    wait_until(page, f"!document.querySelector('{ROOT} .bedit')")
+    assert intro.read_text() == before.replace("再说第一条。", "再说第一条。改了。")
+    assert not errors
+    ctx.close()

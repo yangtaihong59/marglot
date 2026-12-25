@@ -237,6 +237,8 @@
       return { n: bad.length, why: bad.length ? bad[0].title : '' };
     }
 
+    const sameBlock = (a, b) => a.kind === 'body' && b.kind === 'body' && a.file === b.file && a.lang === b.lang && a.id === b.id;
+
     // 一个编辑器的预览。pid 为它所在的段；states[i].items 是第 i 页最近一次可用的渲染结果。
     function livePreview({ pid, at, box, line, tabs, states, current }) {
       const here = () => at.pid === win.pid && at.doc === win.doc && win.data;
@@ -247,6 +249,9 @@
       let gap = 0;
       let width = 0;
       let top = 0;
+      // 同一块分成的几段都会渲染整块：正在编辑的那段优先，其次是有预览的，再次是排在前面的。
+      const rank = (k) => (k === current() ? 2 : 0) + (states[k].items ? 1 : 0);
+      const front = (a, b) => rank(a) > rank(b) || (rank(a) === rank(b) && a < b);
       const measure = () => {
         top = line.getBoundingClientRect().top;
         gap = first ? top - first.getBoundingClientRect().top : 0;
@@ -271,6 +276,7 @@
         for (const { t, s, i, list } of all) {
           const lang = t.unit.lang;
           const show = i === current() && !win.viewState.langs.includes(lang);
+          if (tabs.some((x, k) => k !== i && sameBlock(x.unit, t.unit) && front(k, i))) continue;  // 同一块的几段：只画一份
           const parts = assign(list, s.items);
           list.forEach((r, k) => { const live = paintRow(r, lang, parts[k], show); if (live) lives.push(live); });
         }
@@ -364,9 +370,20 @@
       // 移到正文里点中的那一处：换到那种语言的页、放光标、亮一下所在的句子。只改选区，不进撤销记录。组字期间不动。
       // quiet：点的是链接、引用、批注等另有动作的地方，不抢焦点、不滚动页面。
       function locate(point, quiet = false) {
-        const i = tabs.findIndex((t) => t.preview && t.unit.lang === point.lang);
-        if (i < 0 || view.composing) return false;
-        const hit = live.find(i, point, textOf(i));
+        if (view.composing) return false;
+        let i = -1;
+        let hit = null;
+        // 一块分成几段时拿整块源码去对，落在哪一段就到哪一页；落在段之间的结构里就不算。
+        for (const k of tabs.map((t, n) => n).filter((n) => tabs[n].preview && tabs[n].unit.lang === point.lang)) {
+          const [head, tail] = tabs[k].unit.around || ['', ''];
+          const src = textOf(k);
+          const h = live.find(k, point, head + src + tail);
+          if (!h || h.pos < head.length || h.pos > head.length + src.length) continue;
+          const cut = (n) => Math.min(Math.max(n - head.length, 0), src.length);
+          i = k;
+          hit = { pos: cut(h.pos), from: cut(h.from), to: cut(h.to) };
+          break;
+        }
         if (!hit) return false;
         if (i !== cur) show(i, !quiet);
         view.dispatch({ selection: { anchor: hit.pos } });
@@ -676,7 +693,8 @@
           env.toast('这一处与已打开的源码是同一块');
           return;
         }
-        const tabs = got.map((g, i) => ({ label: `${LANG_NAME[langs[i]]}源码`, unit: g.unit, preview: true }));
+        const tabs = got.flatMap((g, i) => g.units.map((u, k) => ({
+          label: `${LANG_NAME[langs[i]]}源码${g.units.length > 1 ? `（${k + 1}/${g.units.length}）` : ''}`, unit: u, preview: true })));
         const seen = new Set();
         for (const g of got) {
           for (const u of g.related) {
@@ -688,7 +706,9 @@
         const want = point && langs.includes(point.lang) ? point.lang
           : ((win.viewState && win.viewState.langs) || []).find((l) => langs.includes(l)) || langs[0];
         if (point) point.used = true;
-        const handle = await openEditor(box, tabs, Math.max(0, langs.indexOf(want)), (saved, wide) => {
+        const mine = got[Math.max(0, langs.indexOf(want))].unit;
+        const first = tabs.findIndex((t) => t.unit.lang === mine.lang && t.unit.start === mine.start && t.unit.file === mine.file);
+        const handle = await openEditor(box, tabs, first, (saved, wide) => {
           rows.delete(pid);
           afterSave(at, saved, wide);
         }, pid, point);

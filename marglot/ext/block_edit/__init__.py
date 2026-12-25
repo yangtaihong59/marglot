@@ -4,6 +4,9 @@
 - ``body``：正文里渲染出来的块（段落、公式、图表、标题行）。区间是这一块所在 ``%%¶`` 编号行的下一行到下一编号行
   （或文件末尾）之前，即 lang_sync 计算段落指纹的那段源码；文件开头第一个编号行之前的文字（如节标题）
   自成一块（id 为空）。编号行本身不在区间里，所以编辑不会改动编号。
+  区间里若有不成对的环境边界（``\\begin{abstract}`` 在编号行之前、``\\end{abstract}`` 在之后），它们连同两侧的空行、
+  整行注释属于块与块之间的结构，不进编辑框（见 editable）；边界落在中间时，两侧的正文各成一段（part），各自编辑。
+  段落指纹与编号仍按整段区间算，不受影响。
 - ``preamble``：导言区（主文件 ``\\begin{document}`` 之前）与导言区 ``\\input`` 的本地文件，按空行切成若干块。
 - ``file``：被块或导言引用的共享文件整份（如 shared/tables/*.tex 的表体），中英两稿都引用时标 ``shared``。
 
@@ -102,6 +105,103 @@ def marker_span(lines: list[str], pid: str | None, is_main: bool) -> tuple[int, 
     return None
 
 
+VERBATIM_ENVS = {"verbatim", "verbatim*", "lstlisting", "minted", "comment"}
+BOUNDARY = re.compile(r"\\(begin|end)\s*\{([^{}\n]+)\}")
+# 只含这些的一段没有可编辑的正文：标签、版面命令、\input 与参考文献等
+FILLER = re.compile(
+    r"\\renewcommand\*?\s*\{?\\arraystretch\}?\s*\{[^{}]*\}|\\(?:label|input|include|bibliography|bibliographystyle|vspace|hspace)\*?\s*\{[^{}]*\}|\\setlength\s*\{?\\\w+\}?\s*\{[^{}]*\}"
+    r"|\\(?:centering|maketitle|clearpage|cleardoublepage|newpage|appendix|balance|small|footnotesize|scriptsize|normalsize|par|noindent"
+    r"|raggedright|raggedleft|toprule|midrule|bottomrule|hline|tableofcontents|frontmatter|mainmatter|backmatter|smallskip|medskip|bigskip|FloatBarrier|IEEEpeerreviewmaketitle)(?![A-Za-z])")
+
+
+def blank_out(text: str) -> str:
+    """注释换成等长空格（位置不变），\\% 不算注释。"""
+    return "".join((kept := uncomment(line.rstrip("\r\n"))) + " " * (len(line.rstrip("\r\n")) - len(kept))
+                   + line[len(line.rstrip("\r\n")):] for line in text.splitlines(keepends=True))
+
+
+def args_end(code: str, i: int) -> int:
+    """\\begin{X} 之后紧跟着的各组 [..]、{..} 参数的结束位置；括号不配对的那一组不算。"""
+    while m := re.compile(r"[ \t]*([\[{])").match(code, i):
+        want, depth, j = {"[": "]", "{": "}"}[m[1]], 0, m.end()
+        while j < len(code) and (depth or code[j] != want):
+            if code[j] == "\\":
+                j += 1
+            elif code[j] in "{}":
+                depth += 1 if code[j] == "{" else -1
+                if depth < 0:
+                    return i
+            j += 1
+        if j >= len(code):
+            return i
+        i = j + 1
+    return i
+
+
+def loose_ends(text: str) -> list[tuple[int, int, str, str]]:
+    """不成对的环境边界：(起, 止（含参数）, begin|end, 环境名)。注释、转义的 \\\\begin 与 verbatim 类环境里的文字不算。"""
+    code = blank_out(text)
+    opened: list[tuple[int, int, str, str]] = []
+    loose: list[tuple[int, int, str, str]] = []
+    pos = 0
+    while m := BOUNDARY.search(code, pos):
+        pos = m.end()
+        k = m.start()
+        while k and code[k - 1] == "\\":
+            k -= 1
+        if (m.start() - k) % 2:
+            continue
+        kind, name = m[1], m[2].strip()
+        if kind == "begin":
+            if name in VERBATIM_ENVS:  # 里面是原样文字：直接跳到它的结束处（注释符在里面也是文字，所以查原文）
+                close = text.find(f"\\end{{{name}}}", m.end())
+                if close >= 0:
+                    pos = close + len(name) + 6
+                    continue
+            opened.append((m.start(), args_end(code, m.end()), kind, name))
+            pos = m.end()
+            continue
+        at = next((i for i in range(len(opened) - 1, -1, -1) if opened[i][3] == name), None)
+        if at is None:
+            loose.append((m.start(), m.end(), kind, name))
+        else:
+            loose += opened[at + 1:]  # 里面没关上的
+            del opened[at:]
+    return sorted(loose + opened)
+
+
+def segments(text: str) -> list[tuple[int, int, bool]]:
+    """一块源码在不成对的环境边界处断开成的各段：(起, 止, 有没有正文)，字符区间，已去掉边界两侧的空行与整行注释。
+    没有不成对的边界时就是整块。段的序号按边界数，改段里的文字不会让它变。"""
+    loose = loose_ends(text)
+    if not loose:
+        return [(0, len(text), True)]
+    code = blank_out(text)
+    edges = [(0, 0), *((a, b) for a, b, _, _ in loose), (len(text), len(text))]
+    out = []
+    for k, ((_, a), (b, _)) in enumerate(zip(edges, edges[1:])):
+        b = max(a, b)
+        real = bool(FILLER.sub("", code[a:b]).strip())
+        if k:  # 前面是边界：它那一行剩下的空白，与其后的空行、注释行
+            while (nl := code.find("\n", a, b)) >= 0 and not code[a:nl].strip():
+                a = nl + 1
+        if k < len(loose):  # 后面是边界
+            stop = b
+            while (nl := code.rfind("\n", a, b)) >= 0 and not code[nl + 1:b].strip():
+                b = nl
+            if b < stop:
+                b += 1  # 末行自己的换行留在段里
+        out.append((a, b, real))
+    if not any(real for _, _, real in out):  # 整块都是 \\bibliography、\\input 之类：照样能编辑
+        out = [(a, b, bool(code[a:b].strip())) for a, b, _ in out]
+    return out
+
+
+def editable(text: str) -> list[tuple[int, int, int]]:
+    """一块源码里可以编辑的各段：(序号, 起, 止)。只有标签、版面命令的段不算（除非整块都是）。"""
+    return [(k, a, b) for k, (a, b, real) in enumerate(segments(text)) if real]
+
+
 def chunks(lines: list[str], start: int, end: int) -> list[tuple[int, int]]:
     """导言区按空行切块：块够 CHUNK_MIN 行后在下一处空行之后切开；短区域整块。"""
     if end - start <= SINGLE_MAX:
@@ -196,10 +296,30 @@ def sources(pipe: Pipeline) -> Sources:
     return src
 
 
-def unit(src: Sources, kind: str, lang: str, rel: str, lines: list[str], span: tuple[int, int], **extra) -> dict:
-    s, e = span
-    return {"kind": kind, "lang": lang, "file": rel, "start": s + 1, "end": e + 1, "text": "".join(lines[s:e]),
-            "shared": src.shared(rel), **extra}
+def unit(src: Sources, kind: str, lang: str, rel: str, full: str, span: tuple[int, int], **extra) -> dict:
+    return {"kind": kind, "lang": lang, "file": rel, **placed(full, span), "shared": src.shared(rel), **extra}
+
+
+def placed(full: str, span: tuple[int, int]) -> dict:
+    """文件里 [a, b) 这段字符的行号（end 为末行的下一行）与文字。"""
+    a, b = span
+    start, text = full.count("\n", 0, a) + 1, full[a:b]
+    return {"start": start, "end": start + text.count("\n") + (bool(text) and not text.endswith("\n")), "text": text}
+
+
+def chars(lines: list[str], span: tuple[int, int]) -> tuple[int, int]:
+    """行区间换成字符区间。"""
+    a = sum(map(len, lines[: span[0]]))
+    return a, a + sum(map(len, lines[span[0]: span[1]]))
+
+
+def body_units(src: Sources, lang: str, rel: str, lines: list[str], span: tuple[int, int], bid: str | None) -> list[dict]:
+    """一块正文可编辑的各段；分成几段时带上段两侧、同一块里的源码（页面按整块对照正文与源码）。"""
+    full = "".join(lines)
+    s, e = chars(lines, span)
+    parts = editable(full[s:e])
+    around = lambda a, b: {"around": [full[s:s + a], full[s + b:e]]} if len(parts) > 1 else {}  # noqa: E731
+    return [unit(src, "body", lang, rel, full, (s + a, s + b), id=bid, part=k, **around(a, b)) for k, a, b in parts]
 
 
 def preamble_units(src: Sources, lang: str) -> list[dict]:
@@ -208,13 +328,13 @@ def preamble_units(src: Sources, lang: str) -> list[dict]:
         lines = src.lines(rel)
         end = begin_line(lines) if src.is_main(rel, lang) else None
         for index, span in enumerate(chunks(lines, 0, len(lines) if end is None else end)):
-            out.append(unit(src, "preamble", lang, rel, lines, span, index=index))
+            out.append(unit(src, "preamble", lang, rel, "".join(lines), chars(lines, span), index=index))
     return out
 
 
 def file_unit(src: Sources, rel: str) -> dict:
-    lines = src.lines(rel)
-    return unit(src, "file", src.lang_of(rel), rel, lines, (0, len(lines)))
+    full = "".join(src.lines(rel))
+    return unit(src, "file", src.lang_of(rel), rel, full, (0, len(full)))
 
 
 def related(src: Sources, lang: str, text: str) -> list[dict]:
@@ -229,25 +349,43 @@ def related(src: Sources, lang: str, text: str) -> list[dict]:
     return [file_unit(src, rel) for rel in files]
 
 
-def locate(src: Sources, spec: dict) -> tuple[list[str], tuple[int, int] | None]:
-    """按单元的身份（编号、导言块序号、整份文件）在磁盘上重新找到它现在的区间。"""
+def locate(src: Sources, spec: dict) -> tuple[str, tuple[int, int] | None]:
+    """按单元的身份（编号与第几段、导言块序号、整份文件）在磁盘上重新找到它现在的字符区间；连同文件全文返回。"""
     rel, lang, kind = spec["file"], spec["lang"], spec["kind"]
     lines = src.lines(rel)
+    full = "".join(lines)
     if kind == "file":
-        return lines, (0, len(lines))
+        return full, (0, len(full))
     if kind == "preamble":
         end = begin_line(lines) if src.is_main(rel, lang) else None
         spans = chunks(lines, 0, len(lines) if end is None else end)
         index = int(spec.get("index") or 0)
-        return lines, (spans[index] if 0 <= index < len(spans) else None)
-    return lines, marker_span(lines, spec.get("id"), src.is_main(rel, lang))
+        return full, (chars(lines, spans[index]) if 0 <= index < len(spans) else None)
+    span = marker_span(lines, spec.get("id"), src.is_main(rel, lang))
+    if span is None:
+        return full, None
+    s, e = chars(lines, span)
+    parts = segments(full[s:e])
+    k = spec.get("part")
+    if k is None:  # 没说第几段：第一段正文
+        k = next((k for k, (_, _, real) in enumerate(parts) if real), None)
+    if k is None or not 0 <= int(k) < len(parts):
+        return full, None
+    return full, (s + parts[int(k)][0], s + parts[int(k)][1])
 
 
-def write_span(path: Path, lines: list[str], span: tuple[int, int], text: str) -> None:
-    s, e = span
-    if text and not text.endswith("\n") and (e < len(lines) or "".join(lines[s:e]).endswith("\n")):
-        text += "\n"
-    out = "".join(lines[:s]) + text + "".join(lines[e:])
+def splice(full: str, span: tuple[int, int], text: str) -> str:
+    """把 [a, b) 换成 text，其余逐字节不变；需要时补上末尾换行，免得后面的内容接到这一行（或行尾注释）上。"""
+    a, b = span
+    if text and not text.endswith("\n"):
+        own_line = full[a:b].endswith("\n") or (a == b and b < len(full) and full[a - 1:a] in ("", "\n"))
+        last = text.rsplit("\n", 1)[-1]
+        if own_line or (b < len(full) and uncomment(last) != last):
+            text += "\n"
+    return full[:a] + text + full[b:]
+
+
+def write_text(path: Path, out: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
@@ -357,8 +495,11 @@ def routes(app, services, auto: AutoCompile) -> None:
         if found is None:
             raise HTTPException(404, f"{rel}:{line} 不在正文块里")
         s, e, bid = found
-        item = unit(src, "body", lang, rel, lines, (s, e), id=bid)
-        return {"unit": item, "related": related(src, lang, item["text"])}
+        units = body_units(src, lang, rel, lines, (s, e), bid)
+        if not units:
+            raise HTTPException(404, "这里只有环境的开头或结尾，没有可以单独编辑的正文")
+        item = next((u for u in units if line < u["end"]), units[-1])
+        return {"unit": item, "units": units, "related": related(src, lang, "".join(lines[s:e]))}
 
     @app.get("/api/papers/{pid}/blocks/preamble")
     def preamble(pid: str, doc: str | None = None) -> dict:
@@ -377,16 +518,17 @@ def routes(app, services, auto: AutoCompile) -> None:
             raise HTTPException(400, f"{rel} 不是本文档{lang}稿的正文文件")
         lines = src.lines(rel)
         if payload.get("kind") == "body":  # 给了单元身份：按编号在磁盘上重新定位（别处插删行后行号会移）
-            _, span = locate(src, {**payload, "file": rel, "lang": lang})
+            full, span = locate(src, {**payload, "file": rel, "lang": lang})
             if span is None:
                 raise HTTPException(409, "磁盘上已找不到这一块")
-            s, e = span
+            s, e = marker_span(lines, payload.get("id"), src.is_main(rel, lang))  # 取回整块的条目：编号行起，下一编号行前
         else:
             s, e = int(payload["start"]) - 1, int(payload["end"]) - 1
-        if not 0 <= s <= e <= len(lines):
-            raise HTTPException(400, "区间不合法")
-        new = text if not text or text.endswith("\n") else text + "\n"
-        overlay = OverlayProvider(src.root, rel, "".join(lines[:s]) + new + "".join(lines[e:]))
+            if not 0 <= s <= e <= len(lines):
+                raise HTTPException(400, "区间不合法")
+            full, span = "".join(lines), chars(lines, (s, e))
+        new = splice(full, span, text)
+        overlay = OverlayProvider(src.root, rel, new)
         source, attach = pipe.hook("doc.source"), pipe.hook("doc.assets")
         env = source(pipe, overlay, lang)
         # 图片照常显示：登记在本次请求自己的 pipe 上，不影响文档的登记表与版本指纹（新换的图保存后才能取到）。
@@ -397,7 +539,7 @@ def routes(app, services, auto: AutoCompile) -> None:
             raise HTTPException(422, str(exc) or type(exc).__name__) from exc
         lang_root = src.lang_roots[lang]
         local = rel.removeprefix(lang_root + "/") if lang_root else rel
-        last = s + new.count("\n")  # 区间末行（1 起）
+        last = e + new.count("\n") - full.count("\n")  # 区间末行（1 起）
         items = [{"type": it.type, "html": it.html, "level": it.level, "number": it.number}
                  for it in rendered.items if it.file == local and s <= it.line <= last]
         return {"items": items}
@@ -416,19 +558,23 @@ def routes(app, services, auto: AutoCompile) -> None:
         path = src.path(rel)
         if not src.allowed(rel):
             raise HTTPException(403, f"{rel} 不是本文档引用的源文件")
-        lines, span = locate(src, spec)
-        current = "".join(lines[span[0]:span[1]]) if span else None
-        now = {**spec, "start": span[0] + 1, "end": span[1] + 1, "text": current} if span else None
+        full, span = locate(src, spec)
+        now = {**spec, **placed(full, span)} if span else None
+        current = now["text"] if now else None
         if current != base and not (payload.get("force") and span):
             return JSONResponse({"detail": "磁盘上的这一块在你打开之后被改过" if span else "磁盘上已找不到这一块",
                                  "current": now}, status_code=409)
         if payload.get("check"):  # 只核对（页面重新载入后挂回编辑器时用），不写
             return {"unit": now}
+        loose = loose_ends(text) if spec["kind"] == "body" else []
+        if loose:  # 编辑框里本来没有落单的边界；写进去会与块外的重复（如升级前打开的旧草稿）或拆散环境，force 也不行
+            names = "、".join(f"\\{kind}{{{name}}}" for _, _, kind, name in loose)
+            raise HTTPException(422, f"{names} 没有配对。环境的开头和结尾要在同一个编辑框里成对出现，请补全或删掉后再保存")
         before = render_stats(get_built(state, None, False, False))
-        write_span(path, lines, span, text)
+        write_text(path, splice(full, span, text))
         after = render_stats(get_built(state, None, False, True))
-        lines, span = locate(src, spec)
-        saved = {**spec, "start": span[0] + 1, "end": span[1] + 1, "text": "".join(lines[span[0]:span[1]])} if span else None
+        full, span = locate(src, spec)
+        saved = {**spec, **placed(full, span)} if span else None
         out = {"unit": saved, "shared": src.shared(rel), "before": before, "after": after}
         if payload.get("compile"):
             out["compile"] = schedule(pid, state.doc_id, src.langs if src.shared(rel) else [str(spec["lang"])])
