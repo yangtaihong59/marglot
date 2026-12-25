@@ -43,7 +43,7 @@
     // 没有提示时省去说明行。diff 为空时下面照常显示正文。
     function fillDiff(el, key, legend, diff) {
       const row = win.rowOf(el);
-      for (const cell of el.querySelectorAll('.cells > .cell')) {
+      for (const cell of el.querySelectorAll('.cells > .cell:not(.live)')) {
         const lang = cell.dataset.lang;
         const rcell = row.cells && row.cells[lang];
         if (!rcell) continue;
@@ -69,10 +69,13 @@
       el.classList.toggle('view-diff', !!key);
       for (const div of el.querySelectorAll('.cells > .cell > .diff[data-key]')) div.hidden = div.dataset.key !== key;
       const btn = el.querySelector('.act-diff');
-      if (btn) btn.setAttribute('aria-pressed', String(key === (isChanged(win.rowOf(el)) ? 'base' : 'read')));
+      if (btn) btn.setAttribute('aria-pressed', String(key === keyOf(el)));
       const mark = el.querySelector('.act-readdiff');
       if (mark) mark.setAttribute('aria-expanded', String(key === 'read'));
+      tell();
     }
+    const tell = () => win.part('livePreview')?.diffChanged();
+    const keyOf = (el) => (!isChanged(win.rowOf(el)) && isStale(win.rowOf(el)) ? 'read' : 'base');  // “对比”按钮开合的是哪一种
     function setDiff(el, on) {
       if (on) {
         if (!hasDiff(el, 'base')) fillDiff(el, 'base', '', win.rowOf(el).diff || {});
@@ -82,10 +85,8 @@
     // 本轮改过的段显示本轮对比；只是读后有改动的段显示读后对比。两者同一位置、同一渲染。
     function toggleRow(el) {
       const row = win.rowOf(el);
-      if (!isChanged(row)) {
-        if (isStale(row)) reading().toggleReadDiff(el);
-        return;
-      }
+      if (keyOf(el) === 'read') { reading().toggleReadDiff(el); return; }
+      if (!isChanged(row) && !el.classList.contains('has-bedit')) return;
       const on = !isOpen(el, 'base');
       el.dataset.manualDiff = on ? '1' : '';
       setDiff(el, on);
@@ -102,7 +103,7 @@
       if (!el) return;
       if (el.dataset.diff) { closeRow(el); return; }
       const row = win.rowOf(el);
-      if (row.type !== 'block' || row.deleted || (!isChanged(row) && !isStale(row))) { env.toast('这一段没有可对比的改动'); return; }
+      if (!el.classList.contains('has-bedit') && (row.type !== 'block' || row.deleted || (!isChanged(row) && !isStale(row)))) { env.toast('这一段没有可对比的改动'); return; }
       toggleRow(el);
     }
     function closeAll() {
@@ -126,11 +127,42 @@
         const d = (hint === base && await pending) || await paraDiff(pid, base);
         if (!el.isConnected) return false;
         fillDiff(el, key, head, d.diff || {});
+        readBases.set(el, { base, head });
+        tell();
       } catch (err) {
         fillDiff(el, key, `<span class="warn">${esc(err.message)}</span>`, null);
       }
       return true;
     }
+
+    // 服务 editDiff（给按块编辑的原位预览用）：预览要不要带修订标记、相对哪个基准，与这几行当前打开的对比完全一致。
+    const readBases = new WeakMap();  // 行 → 读后对比用的 { base, head }
+    const editDiff = {
+      // 同一块源码的几行（标题没有自己的对比，跟着同块的段走）。没开对比、或读时版本还没找到时为 null。
+      baseFor(els) {
+        const el = els.find((x) => x.dataset.diff);
+        if (el && el.dataset.diff === 'read') return readBases.get(el) || null;
+        const b = win.data.header.base;
+        return (el || showDiff) && !b.disabled && b.commit ? { base: b.commit, head: '' } : null;
+      },
+      // 没改过的段平时没有“对比”按钮；编辑时补上，编辑器关掉就撤走。
+      editing(el, on) {
+        const at = el.querySelector(':scope > .row-head .row-actions');
+        const own = at?.querySelector('.act-diff');
+        if (on && at && !own) {
+          const btn = document.createElement('template');
+          btn.innerHTML = DIFF_BTN;
+          btn.content.firstChild.dataset.edit = '1';
+          at.insertBefore(btn.content, at.querySelector('.act-source'));
+        } else if (!on && own?.dataset.edit) { own.remove(); closeRow(el); }
+      },
+      // 文档重画前后：手动打开的对比接着开（换了基准就按新基准）。
+      keep: (el) => (el.dataset.manualDiff === '1' ? 'base' : el.dataset.manualReadDiff === '1' ? 'read' : ''),
+      reopen(el, key) {
+        if (key === 'read' && isStale(win.rowOf(el))) reading().setReadDiff(el, true, { manual: true });
+        else if (key) { el.dataset.manualDiff = '1'; setDiff(el, true); }
+      },
+    };
 
     // ---------------------------------------------------------------- 批注“改前 / 改后”：批注那一轮提交时（快照）与现在的差异
     function noteBase(note) {
@@ -217,6 +249,7 @@
           if (showDiff) { if (!el.hidden) reading().setReadDiff(el, true); } else if (el.dataset.manualReadDiff !== '1') reading().setReadDiff(el, false);
         }
       }
+      tell();
     }
 
     // 段落重新标为已读后，只因“读后有改动”而显示的对比按钮跟着隐藏（各窗口同步）。
@@ -242,7 +275,7 @@
 
     return {
       rendered,
-      provides: { paraDiff: { set: setParaDiff, isOpen } },
+      provides: { paraDiff: { set: setParaDiff, isOpen }, editDiff },
       rowBadges: badge,
       rowActions: (row) => (isChanged(row) ? DIFF_BTN : (isStale(row) ? READ_DIFF_BTN : '')),
       clicks: { '.act-diff': (el) => toggleRow(el) },

@@ -419,6 +419,21 @@
         const art = !note.quote && rowEl.querySelector(`.note[data-id="${note.id}"]`);
         if (art) art.classList.toggle('q-en', note.lang === rightLang());
       }
+      markPreview(rowEl, list);
+    }
+    // 源码编辑的原位预览（.live）里仍逐字找得到的引文照样画线，只供显示。匹配状态以已保存的正文为准，找不到就不画，旁注退回对齐段首。
+    function markPreview(rowEl, list = byPara.get(rowEl.dataset.pid) || []) {
+      for (const live of rowEl.querySelectorAll('.live')) {
+        Q().clear(live);
+        for (const note of list.filter((n) => n.quote && (!n.lang || n.lang === live.dataset.lang)).sort((a, b) => b.quote.length - a.quote.length || a.id - b.id)) {
+          const hit = Q().find(live, note.quote);
+          if (!hit) continue;
+          for (const m of Q().wrap(hit, 'qmark', String(note.id))) {
+            if (!noteVisible(note)) m.classList.add('dim');
+            if (String(hover) === String(note.id)) m.classList.add('active');
+          }
+        }
+      }
     }
     function markLive(rowEl, lang, quote) {
       contentRoots(rowEl).forEach((r) => Q().clear(r, true));
@@ -886,7 +901,8 @@
     }
     const cellOf = (node) => {
       const el = node && (node.nodeType === 1 ? node : node.parentElement);
-      return el ? el.closest('.cells > .cell[data-lang], .heading-cells > [data-lang]') : null;
+      const cell = el && el.closest('.cells > .cell[data-lang], .heading-cells > [data-lang]');
+      return cell && !cell.classList.contains('live') ? cell : null;  // 预览里的文字还没保存，不能当引文
     };
     // 选区落在本窗口的段落里时记下引文（跨段：引文取第一段里选中的部分，段落列表为起止之间的可见段）。
     function readSelection(range) {
@@ -992,6 +1008,7 @@
         notes: {
           visible: noteVisible,
           marksFor,
+          previewChanged(rowEl) { markPreview(rowEl); tell('notesChanged'); },
           jumpReplied: (dir = 1) => jumpNotes(dir, 'replied'),
           show: showNote,
         },

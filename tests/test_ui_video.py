@@ -42,6 +42,11 @@ def sample(page):
     return base64.b64decode(encoded)
 
 
+def menu(page, label):
+    page.locator(".win.focused .win-more").click()
+    page.locator(".menu-commands button", has_text=label).click()
+
+
 def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
     page = browser.new_page(viewport={"width": 1280, "height": 940})
     page.set_default_timeout(4500)
@@ -75,7 +80,7 @@ def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
             page.mouse.move(box["x"] + box["width"] * .43, box["y"] + box["height"] * .63, steps=4)
             page.mouse.up()
         page.once("dialog", lambda d: d.dismiss())
-        pane.locator("[data-do=reload]").click()
+        menu(page, "重新扫描视频版本")
         assert pane.locator(".vr-text").input_value()
         pane.locator(".vr-save").click()
         pane.locator(".vr-track button").click()
@@ -137,7 +142,7 @@ def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
         page.keyboard.insert_text("保持其他圆的位置。")
         reply.dispatch_event("keydown", {"key": "Enter", "code": "Enter", "isComposing": True})
         assert reply.input_value() == "补充\n保持其他圆的位置。"
-        pane.locator('[data-do=notes]').click()
+        menu(page, "刷新批注")
         page.wait_for_load_state("networkidle")
         assert reply.input_value() == "补充\n保持其他圆的位置。"
         pane.locator("[data-action=accept]").click()
@@ -155,7 +160,7 @@ def test_video_browser(browser, demo_cfg, tmp_path, capsysbinary):
         pane.locator("[data-do=respond]").click()
         pane.locator("[data-action=reply]").wait_for()
         film.write_bytes(film.read_bytes() + b"new")
-        pane.locator("[data-do=reload]").click()
+        menu(page, "重新扫描视频版本")
         pane.locator(".vr-version option", has_text="旧版").wait_for(state="attached")
         assert pane.locator(".vr-notes article").count() == 0
         pane.locator(".vr-version").select_option(uid)
@@ -224,19 +229,24 @@ def test_video_studio(browser, demo_cfg, tmp_path):
         page.click("#launch-btn")
         page.click('#launcher-list li:has-text("视频审阅")')
         pane = page.locator(".vr-pane")
-        pane.locator(".vr-picker").click()
+        page.locator(".win-tools .vr-picker").click()
         pane.locator(".vr-filter").fill("trajectory-09")
         assert pane.locator(".vr-option").count() == 1
         pane.locator(".vr-filter").press("Enter")
-        pane.locator(".vr-picker b", has_text="trajectory-09").wait_for()
+        page.locator(".vr-picker .picker-label", has_text="trajectory-09").wait_for()
         wait_until(page, "document.querySelector('video').readyState >= 2")
         wait_until(page, """(() => {
             const c = document.querySelector('.vr-thumbs');
             return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
         })()""")
-        pane.locator(".vr-sidebar").click()
+        page.locator(".win-tools .vr-sidebar").click()
         assert pane.locator(".vr-inspector").is_hidden()
-        pane.locator(".vr-sidebar").click()
+        # 控件只占标题栏一行，画面紧接标题栏。
+        assert page.evaluate("""() => {
+          const y = s => document.querySelector(s).getBoundingClientRect();
+          return y('.vr-stage').top - y('.win-head').bottom;
+        }""") < 2
+        page.locator(".win-tools .vr-sidebar").click()
         pane.locator(".vr-speed").select_option("1.5")
         assert pane.locator("video").evaluate("v=>v.playbackRate") == 1.5
         box = pane.locator(".vr-timeline").bounding_box()

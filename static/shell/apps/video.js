@@ -39,9 +39,7 @@
       const { body, env } = host;
       const { esc } = env;
       const paths = {
-        film: 'M3 4h18v16H3zM3 9h18M7 4v5m5-5v5m5-5v5',
-        down: 'M6 9l6 6 6-6', reload: 'M20 10a8 8 0 1 0 0 5M20 4v6h-6',
-        add: 'M5 12h14M12 5v14', sidebar: 'M3 4h18v16H3zM15 4v16',
+        sidebar: 'M3 4h18v16H3zM15 4v16',
         play: 'M7 4l12 8-12 8z', pause: 'M8 5v14m8-14v14',
         prev: 'M5 5v14M19 5L9 12l10 7z', next: 'M19 5v14M5 5l10 7-10 7z',
         mute: 'M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12',
@@ -53,26 +51,23 @@
       };
       const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
       const control = (key, title, glyph = key, extra = '') =>
-        `<button class="vr-icon vr-${key === 'notes' ? 'refresh' : key}" data-do="${key}" title="${title}" aria-label="${title}">${icon(glyph)}${extra}</button>`;
+        `<button class="vr-icon vr-${key}" data-do="${key}" title="${title}" aria-label="${title}">${icon(glyph)}${extra}</button>`;
+      // 本窗控件都在标题栏一行里，重新扫描、添加视频等低频操作在 ⋯ 菜单（menuItems）。
+      host.tools.innerHTML = `
+        <button type="button" class="picker doc-picker vr-picker" data-do="picker" aria-expanded="false" title="切换视频版本">
+          <span class="picker-label win-current">选择视频</span></button>
+        <span class="spacer"></span>
+        <button type="button" class="ib vr-share" data-do="share" aria-expanded="false" title="复制视频链接" aria-label="复制视频链接" hidden>${icon('link')}</button>
+        <button type="button" class="ib vr-sidebar" data-do="sidebar" aria-expanded="true" title="显示或收起批注" hidden>
+          ${icon('sidebar')}<span class="vr-word">批注</span><span class="vr-count"></span></button>`;
       body.innerHTML = `
       <div class="vr-pane">
-        <div class="vr-bar">
-          <button class="vr-picker vr-icon" data-do="picker" aria-expanded="false" title="搜索视频版本">
-            ${icon('film')}<b>选择视频</b><small></small>${icon('down')}
-          </button>
-          <select class="vr-version" tabindex="-1" aria-label="视频版本"></select>
-          ${control('reload', '重新扫描视频版本') }
-          ${control('add', '添加视频')}
-          <details class="vr-links" hidden>
-            <summary class="vr-icon" title="复制视频链接" aria-label="复制视频链接">${icon('link')}</summary>
-            <div class="vr-pop">
-              <div class="vr-row"><span>当前时间</span>${copyOptions('time')}</div>
-              <div class="vr-row vr-range"><label>从 <input class="vr-from" type="number" min="0" step="0.001"> 秒</label>
-                <label>到 <input class="vr-until" type="number" min="0" step="0.001"> 秒</label>${copyOptions('range')}</div>
-              <div class="vr-row"><span>整个视频</span>${copyOptions('whole')}</div>
-            </div>
-          </details>
-          ${control('sidebar', '显示或收起批注')}
+        <select class="vr-version" tabindex="-1" aria-label="视频版本"></select>
+        <div class="vr-links vr-pop" role="group" aria-label="复制视频链接" hidden>
+          <div class="vr-row"><span>当前时间</span>${copyOptions('time')}</div>
+          <div class="vr-row vr-range"><label>从 <input class="vr-from" type="number" min="0" step="0.001"> 秒</label>
+            <label>到 <input class="vr-until" type="number" min="0" step="0.001"> 秒</label>${copyOptions('range')}</div>
+          <div class="vr-row"><span>整个视频</span>${copyOptions('whole')}</div>
         </div>
         <div class="vr-browser vr-pop" hidden>
           <input type="search" class="vr-filter" placeholder="搜索文件名、版本或日期" aria-label="搜索视频版本">
@@ -81,6 +76,7 @@
         <form class="vr-row vr-add-form" hidden>
           <input required placeholder="video/其他版本.mp4" aria-label="论文内视频相对路径">
           <button class="btn primary">添加</button>
+          <button class="btn ghost" type="button" data-do="add-cancel">取消</button>
         </form>
         <div class="vr-msg" role="status"></div>
         <div class="vr-grid">
@@ -123,10 +119,6 @@
             </div>
           </section>
           <section class="vr-inspector">
-            <div class="vr-row vr-heading">
-              <strong class="vr-count"></strong><small>按时间排列</small>
-              ${control('notes', '刷新批注','reload')}
-            </div>
             <form class="vr-compose" hidden>
               <div class="vr-row">
                 <strong></strong>
@@ -145,7 +137,8 @@
         </div>
       </div>`;
       const pane = body.firstElementChild;
-      const $ = (q) => pane.querySelector(q);
+      const $ = (q) => host.tools.querySelector(q) || pane.querySelector(q);
+      const lock = (on) => { pane.inert = host.tools.inert = on; };
       const video = $('video'), canvas = $('canvas'), seek = $('.vr-seek');
       const select = $('.vr-version'), form = $('.vr-compose'), player = $('.vr-player');
       let pid = host.state.pid || env.paper(), version, notes = [], selected, draft, tool, drawing, serial = 0, dead = false, busy = false;
@@ -257,7 +250,8 @@
         noteText.dispatchEvent(new Event('input'));
         canvas.classList.toggle('editing', !!next);
         seek.disabled = $('.vr-play').disabled = $('.vr-start').disabled = !!next;
-        for (const b of pane.querySelectorAll('.vr-prev,.vr-next,.vr-in,.vr-out,.vr-clear,.vr-preview,.vr-sidebar')) b.disabled = !!next;
+        $('.vr-sidebar').disabled = !!next;
+        for (const b of pane.querySelectorAll('.vr-prev,.vr-next,.vr-in,.vr-out,.vr-clear,.vr-preview')) b.disabled = !!next;
         if (next) {
           sidebar(true);
           $('.vr-inspector').scrollTop = 0;
@@ -295,9 +289,20 @@
         browser.hidden = !show;
         $('.vr-picker').setAttribute('aria-expanded', String(show));
         if (show) {
+          share(false);
           filter.value = '';
+          filter.placeholder = '搜索 ' + select.length + ' 个版本的文件名或日期';
           options();
           filter.focus();
+        }
+      }
+      const links = $('.vr-links');
+      function share(show) {
+        links.hidden = !show;
+        $('.vr-share').setAttribute('aria-expanded', String(show));
+        if (show) {
+          picker(false);
+          links.querySelector('button').focus();
         }
       }
       filter.oninput = options;
@@ -312,7 +317,7 @@
       };
       function dismiss(ev) {
         if (!browser.hidden && !browser.contains(ev.target) && !$('.vr-picker').contains(ev.target)) picker(false);
-        if (!$('.vr-links').contains(ev.target)) $('.vr-links').open = false;
+        if (!links.hidden && !links.contains(ev.target) && !$('.vr-share').contains(ev.target)) share(false);
       }
       document.addEventListener('pointerdown', dismiss);
       const line = $('.vr-timeline'), from = $('.vr-from'), until = $('.vr-until');
@@ -464,11 +469,13 @@
         symbol('mute', quiet ? 'silent' : 'mute', quiet ? '取消静音' : '静音');
         $('.vr-volume').value = quiet ? 0 : video.volume;
       };
-      pane.onkeydown = e => {
+      pane.onkeydown = host.tools.onkeydown = e => {
         if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-        if (e.key === 'Escape' && (!browser.hidden || $('.vr-links').open)) {
+        if (e.key === 'Escape' && (!browser.hidden || !links.hidden)) {
+          const entry = browser.hidden ? $('.vr-share') : $('.vr-picker');
           picker(false);
-          $('.vr-links').open = false;
+          share(false);
+          entry.focus();
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -494,7 +501,8 @@
       }
       function render() {
         const replies = new Map([...pane.querySelectorAll('.vr-reply')].map((el) => [el.closest('article').dataset.id, el.value]));
-        $('.vr-count').textContent = '批注  ·  ' + notes.length;
+        $('.vr-count').textContent = notes.length;
+        $('.vr-sidebar').setAttribute('aria-label', '显示或收起批注，共 ' + notes.length + ' 条');
         frames.disconnect();
         $('.vr-notes').innerHTML = notes.map((n) => {
           const closed = n.status === 'closed';
@@ -607,7 +615,7 @@
       async function open(target = {}, add) {
         if (!discard()) { select.value = version?.id || ''; return false; }
         const token = ++serial;
-        pane.inert = true;
+        lock(true);
         video.pause();
         const next = target.pid || env.paper();
         message('正在读取视频版本…');
@@ -616,7 +624,6 @@
           const result = await env.api(base(next), add ? { method: 'POST', body: { path: add } } : {});
           if (dead || token !== serial) return;
           pid = next;
-          host.setObject(env.paperName(pid));
           picker(false);
           if (add) $('.vr-add-form').hidden = true;
           // 切换整篇论文时，窗口壳只改 pid，旧版本、时间和批注均不能带到新论文。
@@ -629,21 +636,20 @@
           stopSampling();
           previews.length = 0;
           strip.width = 0;
-          $('.vr-picker b').textContent = version ? (version.available ? '' : '旧版 · ') + version.path.split('/').pop() : '选择视频';
-          $('.vr-picker small').textContent = select.length + ' 版';
+          $('.vr-picker .picker-label').textContent = version ? (version.available ? '' : '旧版 · ') + version.path.split('/').pop() : '选择视频';
+          $('.vr-picker').title = version ? version.path + '（点按切换，共 ' + select.length + ' 版）' : '切换视频版本';
           sidebar(target.note || !version?.available || !(target.folded ?? grid.classList.contains('collapsed')));
           selected = null;
           notes = [];
           compose(null);
           player.hidden = !version?.available;
-          $('.vr-sidebar').hidden = $('.vr-links').hidden = player.hidden;
-          $('.vr-heading').hidden = !version;
-          $('.vr-links').open = false;
+          $('.vr-sidebar').hidden = $('.vr-share').hidden = player.hidden;
+          share(false);
           $('.vr-grid').classList.toggle('archive', player.hidden);
           video.removeAttribute('src');
           video.load();
           render();
-          if (!version) return message(wanted ? '没有找到指定版本。' : '将 MP4 放入论文的 video/out/ 后刷新，或添加 video/ 下的其他视频。');
+          if (!version) return message(wanted ? '没有找到指定版本。' : '将 MP4 放入论文的 video/out/，再从标题栏 ⋯ 选「重新扫描视频版本」。video/ 下的其他视频用「添加视频…」。');
           queuedTime = Number.isFinite(target.time) ? Math.max(0, target.time) : 0;
           segment = !target.note && target.end > queuedTime ? { start: queuedTime, end: target.end } : null;
           from.value = segment ? String(queuedTime) : '';
@@ -661,7 +667,7 @@
             message(e.message);
           }
           return false;
-        } finally { if (token === serial) pane.inert = false; }
+        } finally { if (token === serial) lock(false); }
       }
 
       video.onloadedmetadata = () => {
@@ -726,7 +732,7 @@
       async function write(url, data, article, transition) {
         if (busy) return;
         busy = true;
-        pane.inert = true;
+        lock(true);
         try {
           const note = transition
             ? await cards.transition(env, pid, article.dataset.id, transition, { version: version.id })
@@ -738,7 +744,7 @@
           await refresh(article ? null : note.id);
           if (transition) env.activity.notify(pid, note, transition === 'close' ? '批注已完结' : '已撤回完结');
         } catch (e) { fail(e); }
-        finally { busy = false; pane.inert = false; }
+        finally { busy = false; lock(false); }
       }
       form.onsubmit = (ev) => {
         ev.preventDefault();
@@ -783,7 +789,7 @@
         try { compose({ start: sec(video.currentTime), marks: [], frame: snapshot() }); }
         catch (e) { fail(e); }
       }
-      pane.onclick = (ev) => {
+      pane.onclick = host.tools.onclick = (ev) => {
         const b = ev.target.closest('button');
         if (!b || busy) return;
         if (b.dataset.version) {
@@ -804,6 +810,7 @@
             if (!video.volume) video.volume = 1;
             break;
           case 'picker': picker(browser.hidden); break;
+          case 'share': share(links.hidden); break;
           case 'sidebar': sidebar(grid.classList.contains('collapsed')); host.save(); break;
           case 'fullscreen':
             if (document.fullscreenElement === pane) document.exitFullscreen().catch(fail);
@@ -853,10 +860,8 @@
             b.textContent = layer.hidden ? '显示标记' : '查看原图';
             break;
           }
+          case 'add-cancel': $('.vr-add-form').hidden = true; break;
           case 'undo': draft.marks.pop(); paint(); break;
-          case 'add': $('.vr-add-form').hidden = !$('.vr-add-form').hidden; $('.vr-add-form input').focus(); break;
-          case 'notes': refresh().catch(fail); break;
-          case 'reload': open({ pid }); break;
         }
       };
       // 链接新开窗口时，宿主会在创建后立即 open，避免再读一次默认版本。
@@ -866,6 +871,12 @@
       queueMicrotask(() => { if (!dead && !serial) open(host.state); });
       return {
         open, serialize: location, dirty,
+        menuItems: () => [
+          ...(!$('.vr-share').hidden && !$('.vr-share').offsetWidth ? [{ label: '复制视频链接…', run: () => share(true) }] : []),
+          { label: '刷新批注', disabled: !version, run: () => { if (!busy) refresh().catch(fail); } },
+          { label: '重新扫描视频版本', run: () => { if (!busy) open({ pid }); } },
+          { label: '添加视频…', run: () => { $('.vr-add-form').hidden = false; $('.vr-add-form input').focus(); } },
+        ],
         destroy() {
           dead = true;
           stopSampling();

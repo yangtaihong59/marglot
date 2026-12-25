@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import tbl
-from marglot.ext.block_edit import body_span, chunks, marker_span
+from marglot.ext.block_edit import body_span, chunks, editable, loose_ends, marker_span, splice
 from marglot.server import create_app
 
 H = {"X-Paper-Review": "1"}
@@ -278,3 +278,141 @@ def test_auto_compile_retries_when_document_is_busy():
     while time.time() < end and auto.status(("p", "d"))["state"] != "idle":
         time.sleep(0.02)
     assert calls == [["zh"], ["zh"]] and auto.status(("p", "d"))["last"]["ok"]
+
+
+def test_preview_relocates_and_keeps_figures(demo):
+    """预览按编号重新定位（别处插行后不会渲染错块），图片与页面上一致，且不改文档的图片登记。"""
+    client, root = demo
+    (root / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    path = root / "sections/intro.tex"
+    path.write_text(path.read_text() + "%%¶ fig-01\n\\begin{figure}\\includegraphics{fig}\\caption{A}\\end{figure}\n")
+    row = row_of(client, "fig-01")
+    unit = block(client, row, "en")["unit"]
+    path.write_text(path.read_text().replace("%%¶ intro-01", "extra\n\nlines\n\n%%¶ intro-01", 1))
+    got = client.post("/api/papers/demo/blocks/preview", headers=H, json=unit)
+    assert got.status_code == 200 and [i["html"] for i in got.json()["items"]] == [row["cells"]["en"]["html"]]
+    assert "fig-img" in row["cells"]["en"]["html"]
+    gone = client.post("/api/papers/demo/blocks/preview", headers=H, json={**unit, "id": "nope"})
+    assert gone.status_code == 409
+
+
+def cut(text):
+    return [text[a:b] for _, a, b in editable(text)]
+
+
+@pytest.mark.parametrize("text, parts", [
+    ("Plain.\n\n", ["Plain.\n\n"]),                                                       # 没有边界：一个字节都不动
+    ("Text.\n\\end{abstract}\n\n\\begin{IEEEkeywords}\n\n", ["Text.\n"]),                 # 摘要
+    ("\nwords.\n\\end{IEEEkeywords}\n\n\\input{sections/a}\n\n", ["\nwords.\n"]),        # 关键词，后面是各节的 \\input
+    ("Text. \\end{abstract}\n", ["Text. "]),                                              # 正文与 \\end 同一行
+    ("\\begin{foo}[t]{x}\n% note\n\nText.\n", ["Text.\n"]),                               # 参数、相邻的注释与空行
+    ("Text.\n\n% note\n\\end{foo} % tail\n", ["Text.\n"]),
+    ("A\n\\begin{equation}\nx\n\\end{equation}\nB\n", ["A\n\\begin{equation}\nx\n\\end{equation}\nB\n"]),
+    ("A\n\\begin{itemize}\n\\item x\n\\end{itemize}\n\\end{foo}\n", ["A\n\\begin{itemize}\n\\item x\n\\end{itemize}\n"]),
+    ("A % \\end{foo}\n% \\begin{foo}\nB\n", ["A % \\end{foo}\n% \\begin{foo}\nB\n"]),          # 注释里的不算
+    ("A\\\\begin{foo}\n", ["A\\\\begin{foo}\n"]),                                            # 换行 \\\\ 后面的字
+    ("\\begin{verbatim}\n\\end{foo} %\n\\end{verbatim}\n\\end{bar}\n",
+     ["\\begin{verbatim}\n\\end{foo} %\n\\end{verbatim}\n"]),
+    ("A\n\\begin{foo}\nB\n\\begin{bar}\nC\n", ["A\n", "B\n", "C\n"]),                       # 边界在中间：分段
+    ("A\n\\begin{table}[t]\n\\centering\\small\n\\renewcommand{\\arraystretch}{1.1}\n", ["A\n"]),
+    ("\\bibliography{refs}\n\\end{document}\n", ["\\bibliography{refs}\n"]),                 # 整块都是命令：仍可编辑
+])
+def test_loose_boundaries_stay_outside(text, parts):
+    assert cut(text) == parts
+    assert not any(loose_ends(p) for p in parts)
+    for _, a, b in editable(text):
+        assert splice(text, (a, b), text[a:b]) == text
+
+
+def test_splice_keeps_outside():
+    text = "One. \\end{abstract}\nrest\n"
+    span = editable(text)[0][1:]
+    assert splice(text, span, "Two.") == "Two.\\end{abstract}\nrest\n"
+    assert splice(text, span, "Two. % why") == "Two. % why\n\\end{abstract}\nrest\n"           # 行尾注释不能吞掉 \\end
+    assert splice("a\nb\n", (0, 2), "x") == "x\nb\n"
+
+
+def abstract_demo(root):
+    """两种语言各加一段摘要与关键词，环境边界跨着编号行。"""
+    for rel, text, words in (("main.tex", "We study it.", "alpha, beta."), ("zh/main.tex", "本文研究它。", "甲，乙。")):
+        p = root / rel
+        p.write_text(p.read_text().replace("\\begin{document}\n", "\\begin{document}\n\\begin{abstract}\n%%¶ sum-01\n" + text
+                     + "\n\\end{abstract}\n\n\\begin{IEEEkeywords}\n\n%%¶ sum-02\n" + words + "\n% keep\n\\end{IEEEkeywords}\n\n", 1))
+
+
+def test_abstract_and_keywords(demo):
+    client, root = demo
+    abstract_demo(root)
+    for lang, rel, text, words in (("en", "main.tex", "We study it.\n", "alpha, beta.\n"),
+                                   ("zh", "zh/main.tex", "本文研究它。\n", "甲，乙。\n")):
+        for bid, want in (("sum-01", text), ("sum-02", words)):
+            unit = block(client, row_of(client, bid), lang)["unit"]
+            path = root / rel
+            before = path.read_bytes()
+            assert unit["text"] == want and unit["id"] == bid
+            assert "".join(path.read_text().splitlines(True)[unit["start"] - 1:unit["end"] - 1]) == want
+            res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": want, "text": want})
+            assert res.status_code == 200 and path.read_bytes() == before
+            new = want.replace(want[0], "Z" + want[0], 1)
+            shown = client.post("/api/papers/demo/blocks/preview", headers=H, json={**unit, "text": new}).json()["items"]
+            assert len(shown) == 1 and "Z" in shown[0]["html"]
+            res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": want, "text": new})
+            assert res.status_code == 200 and res.json()["unit"]["text"] == new
+            assert path.read_bytes() == before.replace(want.encode(), new.encode(), 1)
+
+
+def test_old_draft_cannot_duplicate_boundaries(demo):
+    client, root = demo
+    abstract_demo(root)
+    path = root / "main.tex"
+    unit = block(client, row_of(client, "sum-01"), "en")["unit"]
+    before = path.read_bytes()
+    # 升级前打开的编辑器：没有 part，草稿里还带着 \\end{abstract} 与下一个 \\begin
+    old = {k: v for k, v in unit.items() if k != "part"}
+    base = "We study it.\n\\end{abstract}\n\n\\begin{IEEEkeywords}\n\n"
+    body = {"unit": old, "base": base, "text": base.replace("it", "that")}
+    res = client.put("/api/papers/demo/blocks", headers=H, json=body)
+    assert res.status_code == 409 and res.json()["current"]["text"] == "We study it.\n"
+    res = client.put("/api/papers/demo/blocks", headers=H, json={**body, "force": True})
+    assert res.status_code == 422 and "\\end{abstract}" in res.json()["detail"]
+    assert path.read_bytes() == before
+
+
+def test_parts_of_one_block(demo):
+    client, root = demo
+    path = root / "sections/intro.tex"
+    path.write_text(path.read_text() + "\n%%¶ intro-90\nFirst.\n\\begin{itemize}\n\\item one\n%%¶ intro-91\n\\item two\n\\end{itemize}\n")
+    got = client.get("/api/papers/demo/blocks", params={"lang": "en", "file": "sections/intro.tex",
+                     "line": path.read_text().splitlines().index("%%¶ intro-90") + 1}).json()
+    assert [u["text"] for u in got["units"]] == ["First.\n", "\\item one\n"] and got["unit"] == got["units"][0]
+    second = got["units"][1]
+    assert "".join([second["around"][0], second["text"], second["around"][1]]) == "First.\n\\begin{itemize}\n\\item one\n"
+    before = path.read_text()
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": second, "base": second["text"], "text": "\\item 1\n"})
+    assert res.status_code == 200 and path.read_text() == before.replace("\\item one\n", "\\item 1\n")
+    # 清空一段后，另一段仍按原来的序号找得到
+    first = got["units"][0]
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": first, "base": "First.\n", "text": ""})
+    assert res.status_code == 200
+    res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": second, "base": "\\item 1\n", "text": "\\item one\n"})
+    assert res.status_code == 200 and path.read_text() == before.replace("First.\n", "")
+
+
+def test_preview_marks_revisions(demo):
+    """给了对比基准时每条带 diff，与保存后页面“对比”给出的完全相同；删空的段由 gone 条目带出整段。"""
+    client, root = demo
+    row = row_of(client, "intro-01")
+    unit = block(client, row, "en")["unit"]
+    base = client.get("/api/papers/demo/document").json()["header"]["base"]["commit"]
+    ask = lambda text, **kw: client.post("/api/papers/demo/blocks/preview", headers=H,  # noqa: E731
+                                         json={**unit, "text": text, "keys": [row["key"]], **kw}).json()["items"]
+    new = unit["text"].replace("side by side", "together")
+    assert "diff" not in ask(new)[0]
+    got = ask(new, base=base)[0]
+    assert '<del class="d">side by side</del><ins class="d">together</ins>' in got["diff"] and "<ins" not in got["html"]
+    assert ask(unit["text"], base=base)[0]["diff"] is None                      # 没改：不标
+    gone = [i for i in ask("", base=base) if i.get("diff")]
+    assert len(gone) == 1 and gone[0]["diff"].startswith('<del class="d">Reviewers') and not gone[0]["html"]
+    client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": unit["text"], "text": new})
+    assert row_of(client, "intro-01")["diff"]["en"] == got["diff"]
+    assert client.post("/api/papers/demo/blocks/preview", headers=H, json={**unit, "text": new, "base": "-x"}).status_code == 400
