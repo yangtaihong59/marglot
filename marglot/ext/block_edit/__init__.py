@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from ...document import Pipeline
+from ...document import Pipeline, block_diff, item_keys
 from ...plugins import Plugin, PluginContext
 from ...providers import WorktreeProvider
 from ...server import json_body
@@ -469,6 +469,22 @@ def render_stats(built) -> dict:
                    "unresolved_cites": len(render[lang]["unresolved_cites"])} for lang in render}
 
 
+def marked(found: list, keys: list[str], old: dict, has_base: bool, differ, lang: str) -> list[dict]:
+    """预览条目的修订标记：found 是 [(键, 条目)]，old 是基准里 {键: 条目}，用页面“对比”的同一个 differ 比较。
+    keys 是页面上这一块原有的各行；编辑中删空、而基准里有的那些补一个 gone 条目，按原来的次序插回去。"""
+    def diff(key, item):
+        return block_diff(key, {lang: item}, {lang: old}, has_base, differ)["diff"].get(lang)
+
+    out = [(key, {"diff": diff(key, item)}) for key, item in found]
+    for n, key in enumerate(keys):
+        if key in old and all(k != key for k, _ in out):
+            at = next((i + 1 for k in reversed(keys[:n]) for i, (have, _) in enumerate(out) if have == k), 0)
+            item = old[key]
+            out.insert(at, (key, {"gone": True, "type": item.type, "html": "", "level": item.level, "number": "",
+                                  "diff": diff(key, None)}))
+    return [extra for _, extra in out]
+
+
 def routes(app, services, auto: AutoCompile) -> None:
     registry, cfg, get_built = services["registry"], services["cfg"], services["get_built"]
     compile_hook = registry.plugins.hook("doc.compile")
@@ -508,7 +524,8 @@ def routes(app, services, auto: AutoCompile) -> None:
 
     @app.post("/api/papers/{pid}/blocks/preview")
     async def preview(pid: str, request: Request, doc: str | None = None) -> dict:
-        """正文块预览：把编辑中的文字放回原区间，渲染这种语言，取回落在该区间（含编号行）里的条目。"""
+        """正文块预览：把编辑中的文字放回原区间，渲染这种语言，取回落在该区间（含编号行）里的条目。
+        给了 base（对比基准）时，每条另带 diff：基准 → 编辑中文字的修订标记，没有改动为 null。"""
         payload = await json_body(request)
         pipe = pipe_for(pid, doc)
         src = sources(pipe)
@@ -540,9 +557,21 @@ def routes(app, services, auto: AutoCompile) -> None:
         lang_root = src.lang_roots[lang]
         local = rel.removeprefix(lang_root + "/") if lang_root else rel
         last = e + new.count("\n") - full.count("\n")  # 区间末行（1 起）
-        items = [{"type": it.type, "html": it.html, "level": it.level, "number": it.number}
-                 for it in rendered.items if it.file == local and s <= it.line <= last]
-        return {"items": items}
+        found = [(key, it) for key, it in zip(item_keys(rendered.items), rendered.items)
+                 if it.file == local and s <= it.line <= last]
+        items = [{"type": it.type, "html": it.html, "level": it.level, "number": it.number} for _, it in found]
+        ref, base_hook = payload.get("base"), pipe.hook("doc.base")
+        if not ref or base_hook is None:
+            return {"items": items}
+        if not isinstance(ref, str) or len(ref) > 200 or ref.startswith("-"):
+            raise HTTPException(400, "对比基准不合法")
+        state = registry.state(pid, doc)
+        based = base_hook(Pipeline(state.paper, state.repo, state.doc, False, state.state_dir, ref, state.plugins, ext=state.ext))
+        old = {code: dict(zip(item_keys(r.items), r.items)) for code, r in based["rendered"].items()}
+        extras = marked(found, [str(k) for k in payload.get("keys") or []], old.get(lang, {}), bool(old), rendered.differ, lang)
+        rest = iter(items)
+        return {"items": [x if x.get("gone") else {**next(rest), **x} for x in extras], "base": ref,
+                "base_note": based["note"] or based["error"]}
 
     @app.put("/api/papers/{pid}/blocks")
     async def save(pid: str, request: Request, doc: str | None = None):

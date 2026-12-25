@@ -148,7 +148,7 @@
 
     // ---------------------------------------------------------------- 原位预览
     // 已保存的单元格不改动，只藏起来（.has-live），旁边放一份同样外壳的 .live 显示编辑中的内容；取消时删掉 .live 即恢复，
-    // 批注、证据与对比始终挂在已保存的原文上。源码块可能对应页面上的几行（标题跟在上一段的源码后面、整份没有编号的文件），
+    // 批注与证据始终挂在已保存的原文上；“对比”开着时预览自己带修订标记（见 diffBase）。源码块可能对应页面上的几行（标题跟在上一段的源码后面、整份没有编号的文件），
     // 所以按“首尾相同、只换中间”把渲染出的条目分回各行，没变的行不进入预览。
 
     // 与 pid 同在一个源码块（同一文件、两个编号行之间）的各行，按源码顺序。
@@ -164,6 +164,17 @@
       const to = Math.min(Infinity, ...marks.filter((n) => n > at.line));
       return list.filter(({ c }) => c.line >= from && c.line < to)
         .map(({ row, i, c }) => ({ row, c, el: win.root.querySelector(`:scope > .row[data-index="${i}"]`) }));
+    }
+    // 这一块现在该不该带修订标记：与“对比”当前的开合、基准一致（见 diff-view 的 editDiff）；不带时为 null。
+    function diffBase(pid, lang) {
+      const els = unitRows(pid, lang).map(({ el }) => el).filter(Boolean);
+      return win.part('editDiff')?.baseFor(els.sort((a, b) => (b.dataset.pid === pid) - (a.dataset.pid === pid))) || null;
+    }
+    // 一次渲染结果按现在的“对比”取要画的条目：关着时只要正文（删空的不算），开着时换成带标记的。
+    function dressed(s, want) {
+      if (!s.items) return null;
+      const on = want && s.base0;
+      return s.items.filter((it) => on || !it.gone).map((it) => (on && it.diff ? { ...it, mark: it.diff } : it));
     }
     // 各行该显示的条目；null 为与页面上已有的相同。多出的条目并入相邻的行，少了的行给空数组。
     function assign(list, items) {
@@ -184,7 +195,7 @@
     }
     const painted = new WeakMap();  // .live → 画它用的 HTML（没变就不重画）
     // 画一行里的一种语言；items 为 null 时恢复已保存的内容。show：单语视图里正编辑另一种语言，这一行暂时换成显示它。
-    function paintRow({ row, el }, lang, items, show) {
+    function paintRow({ row, el }, lang, items, show, legend = '') {
       const holder = el.querySelector(':scope > .cells, :scope > .heading-cells');
       const of = (cls) => holder.querySelector(`:scope > [data-lang="${lang}"]${cls}`);
       let src = of(':not(.live)');
@@ -199,8 +210,8 @@
       let live = null;
       if (src && items) {
         const one = items.length === 1 && items[0];
-        const cell = row.type === 'heading' && one && one.type === 'heading' ? { ...row, level: one.level, cells: { [lang]: { html: one.html, number: one.number } } }
-          : { type: 'block', cells: { [lang]: { html: items.map((it) => itemHtml(it, esc)).join('') || '<div class="muted">（这一块渲染后没有可见内容）</div>' } } };
+        const cell = row.type === 'heading' && one && one.type === 'heading' ? { ...row, level: one.level, cells: { [lang]: { html: one.mark || one.html, number: one.number } } }
+          : { type: 'block', cells: { [lang]: { html: (legend && items.some((it) => it.mark) ? `<div class="diff-legend">${legend}</div>` : '') + items.map((it) => itemHtml(it.mark ? { ...it, html: it.mark } : it, esc)).join('') || '<div class="muted">（这一块渲染后没有可见内容）</div>' } } };
         const html = window.DocRender.langCellHtml(cell, lang, win);
         if (old && painted.get(old) === html) live = old;
         else {
@@ -277,8 +288,9 @@
           const lang = t.unit.lang;
           const show = i === current() && !win.viewState.langs.includes(lang);
           if (tabs.some((x, k) => k !== i && sameBlock(x.unit, t.unit) && front(k, i))) continue;  // 同一块的几段：只画一份
-          const parts = assign(list, s.items);
-          list.forEach((r, k) => { const live = paintRow(r, lang, parts[k], show); if (live) lives.push(live); });
+          const want = diffBase(pid, lang);
+          const parts = assign(list, dressed(s, want));
+          list.forEach((r, k) => { const live = paintRow(r, lang, parts[k], show, want ? want.head : ''); if (live) lives.push(live); });
         }
         ro.disconnect();
         lives.forEach((x) => ro.observe(x));
@@ -447,18 +459,24 @@
         }
       }
 
-      async function preview(i = cur) {
+      // “对比”开着时请服务端带上修订标记。redo：只是对比开合或换了基准，编辑中的源码又正好渲染不出来时，
+      // 用上一次可用的源码重算标记。
+      async function preview(i = cur, redo = '') {
         const [t, s] = [tabs[i], states[i]];
         if (!t.preview) return;
         const mine = (s.seq = (s.seq || 0) + 1);
-        const src = textOf(i);
-        const say = (why) => { if (i === cur) { failed = !!why; status(why && `预览失败：${esc(why)}。上方保留上一次可用的内容。`, true); } };
+        const src = redo || textOf(i);
+        const want = diffBase(pid, t.unit.lang)?.base || '';
+        const say = (why) => {
+          if (why && want && want !== s.base0 && s.src && s.src !== src) preview(i, s.src);
+          if (redo) return; if (i === cur) { failed = !!why; status(why && `预览失败：${esc(why)}。上方保留上一次可用的内容。`, true); } };
         try {
-          const { items } = await env.api(`papers/${at.pid}/blocks/preview${docQuery(at)}`, { method: 'POST', body: { ...t.unit, text: src } });
+          const { items } = await env.api(`papers/${at.pid}/blocks/preview${docQuery(at)}`, {
+            method: 'POST', body: { ...t.unit, text: src, ...(want ? { base: want, keys: unitRows(pid, t.unit.lang).map(({ row }) => row.key) } : {}) } });
           if (closed || mine !== s.seq) return;
           if (view.composing) { arm(); return; }
           if (src !== s.base) {
-            if (src.replace(/(^|[^\\])%.*/g, '$1').trim() && !items.some((it) => hasContent(it.html))) { say('这段源码暂时渲染不出内容'); return; }
+            if (src.replace(/(^|[^\\])%.*/g, '$1').trim() && !items.some((it) => !it.gone && hasContent(it.html))) { say('这段源码暂时渲染不出内容'); return; }
             // 只查换掉的条目：比原来多出公式错误，就是公式还没写完
             const key = (it) => itemHtml(it, esc);
             const [was, now] = [new Set((s.items || []).map(key)), new Set(items.map(key))];
@@ -466,6 +484,8 @@
             if (err.n > mathErrors((s.items || []).filter((it) => !now.has(key(it))), t.unit.lang).n) { say(`公式不完整或有误（${err.why}）`); return; }
           }
           s.items = items;
+          s.base0 = want;  // 标记相对的基准（没带标记为空）
+          s.src = src;
           paint();
           if (failed) say('');
         } catch (err) {
@@ -549,8 +569,10 @@
         if (box.isConnected) win.keepPosition(box.closest('.doc-root > .row'));
         if (saved) live.keep(); else live.clear();
         view.destroy();
-        box.parentElement?.classList.remove('has-bedit');
+        const host = box.parentElement;
+        host?.classList.remove('has-bedit');
         box.remove();
+        if (host?.matches('.row')) win.part('editDiff')?.editing(host, false);
         win.restorePosition();
         LIVE.delete(handle);
         onDone(saved, wide);
@@ -584,9 +606,19 @@
         while (view.composing && !closed) await new Promise((r) => setTimeout(r, 50));
         return !closed && view.hasFocus;
       }
+      // “对比”开合或换了基准：关掉时马上去掉标记，打开时先请服务端比完再换上。只重画预览，不碰编辑器。
+      let marks = '';
+      function diffChanged() {
+        if (closed || at.pid !== win.pid || at.doc !== win.doc || !win.data) return;
+        const now = [...new Set(tabs.filter((t) => t.preview).map((t) => t.unit.lang))].map((l) => diffBase(pid, l)?.base || '').join('|');
+        if (now === marks) return;
+        marks = now;
+        paint();
+        tabs.forEach((t, i) => { if (t.preview && (i === cur || states[i].items)) preview(i); });
+      }
       const edits = (u) => tabs.some((t) => t.preview && t.unit.file === u.file && t.unit.lang === u.lang && t.unit.id === u.id);
       const covers = (el, lang) => tabs.some((t) => t.preview && t.unit.lang === lang) && unitRows(pid, lang).some((r) => r.el === el);
-      const handle = { dirty, recheck, repaint, settled, edits, covers, locate, focus: () => view.focus(), win, at };
+      const handle = { dirty, recheck, repaint, settled, edits, covers, locate, diffChanged, focus: () => view.focus(), win, at };
       LIVE.add(handle);
 
       $('.bedit-tabs').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-tab]'); if (b) show(+b.dataset.tab); });
@@ -713,6 +745,9 @@
           afterSave(at, saved, wide);
         }, pid, point);
         rows.set(pid, { box, handle });
+        const now = win.rowElOf(pid);
+        if (now) win.part('editDiff')?.editing(now, true);
+        noteDiff(rows.get(pid), pid);
       } catch (err) {
         box.innerHTML = `<div class="warn">打不开源码：${esc(err.message)}</div>`;
         setTimeout(() => { if (box.parentElement) box.parentElement.classList.remove('has-bedit'); box.remove(); }, 4000);
@@ -724,13 +759,22 @@
       el.classList.add('has-bedit');
     }
 
+    // 记下手动打开的对比，重画后接着开（重画时旧的行可能已经先清掉了，所以开合时就记）。
+    function noteDiff(open, pid) {
+      const el = win.rowElOf(pid);
+      if (el && el.contains(open.box)) open.diff = win.part('editDiff')?.keep(el) || '';
+    }
     // 文档重新渲染后：打开着的编辑器（连同草稿）挂回同一块并核对磁盘；那一块不在了（或换了文档）就放在最上方。
     function reattach() {
-      for (const [pid, { box, handle }] of rows) {
+      for (const [pid, open] of rows) {
+        const { box, handle } = open;
         const same = handle.at.pid === win.pid && handle.at.doc === win.doc;
         const el = same && win.rowElOf(pid);
-        if (el) place(el, box);
-        else {
+        if (el) {
+          place(el, box);
+          win.part('editDiff')?.editing(el, true);
+          if (open.diff) win.part('editDiff')?.reopen(el, open.diff);
+        } else {
           win.root.prepend(box);
           box.dataset.orphan = `${handle.at.doc} · ${pid}`;
         }
@@ -794,7 +838,7 @@
 
 
     return {
-      provides: { editingRow: () => win.root.querySelector(':scope > .row.has-bedit:focus-within') || win.root.querySelector(':scope > .row.has-bedit') },
+      provides: { livePreview: { diffChanged() { rows.forEach(noteDiff); for (const { handle } of rows.values()) handle.diffChanged(); } }, editingRow: () => win.root.querySelector(':scope > .row.has-bedit:focus-within') || win.root.querySelector(':scope > .row.has-bedit') },
       // 正文块与导言里打开着的编辑器有未保存的修改
       dirty: () => [...rows.values(), ...(preamble ? [...preamble.querySelectorAll('.bedit')].map((ed) => ({ handle: ed.handle })) : [])]
         .some(({ handle }) => handle && handle.dirty()),

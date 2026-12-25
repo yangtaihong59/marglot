@@ -421,7 +421,7 @@ def test_notes_during_preview(browser, demo):
 
 
 def test_preview_with_diff_and_reload(browser, demo):
-    """“对比”开着时预览优先，取消后对比还在；两段同时打开，保存一段后另一段的草稿与预览、光标都在。"""
+    """“对比”开着时预览带修订标记，取消后对比还在；两段同时打开，保存一段后另一段的草稿、预览与对比都在。"""
     url, root = demo
     path = root / "zh/sections/intro.tex"
     path.write_text(path.read_text().replace("每一段都带", "每段都带"))
@@ -433,16 +433,17 @@ def test_preview_with_diff_and_reload(browser, demo):
     open_source(page, "intro-04")
     type_at_start(page, "试试")
     wait_live(page, "试试每段")
-    assert shown(page, "intro-04") == ["试试每段都带一个稳定的编号。"]
+    assert shown(page, "intro-04") == ["每一试试每段都带一个稳定的编号。"]  # 删去的“每一”与新增的“试试每”都在
     first = open_source(page, "intro-01")
     first.locator(".cm-content").click()
     page.keyboard.press("Control+Home")
     page.keyboard.type("先存")
     page.keyboard.press("Control+s")
     wait_until(page, f"document.querySelectorAll('{ROOT} .bedit').length === 1 && document.querySelector(\"{ROOT} > .row[data-pid='intro-01'] .cell.zh:not(.live)\").textContent.includes('先存')")
-    assert shown(page, "intro-04") == ["试试每段都带一个稳定的编号。"] and page.locator(".live").count() == 1
+    assert page.locator(".live").count() == 1 and page.locator(".live :is(ins.d, del.d)").count() >= 2
     page.once("dialog", lambda d: d.accept())
     page.locator(".bedit-cancel").click()
+    assert row.locator(".cell.zh .diff ins.d, .cell.zh .diff del.d").first.is_visible()
     assert "试试" not in path.read_text() and "先存" in path.read_text() and page.locator(".live").count() == 0
     assert not errors
     ctx.close()
@@ -701,5 +702,151 @@ def test_abstract_keywords_and_parts(browser, demo):
     page.keyboard.press("Control+s")
     wait_until(page, f"!document.querySelector('{ROOT} .bedit')")
     assert intro.read_text() == before.replace("再说第一条。", "再说第一条。改了。")
+    assert not errors
+    ctx.close()
+
+
+# ---------------------------------------------------------------- “对比”开着时，预览带修订标记
+MARKS = """() => [...document.querySelectorAll('.live')].filter((e) => e.getClientRects().length)
+    .flatMap((e) => [...e.querySelectorAll('ins.d, del.d')]).map((e) => (e.tagName === 'INS' ? '+' : '-') + e.textContent)"""
+
+
+def wait_marks(page, want):
+    wait_until(page, f"JSON.stringify(({MARKS})()) === JSON.stringify({want!r})")
+
+
+def test_preview_shows_revisions(browser, long_demo):
+    """没改过的段：编辑时才有“对比”按钮；开着时预览标出删改并随输入更新，关掉即干净；光标、撤销、滚动不动；
+    写错时保留上一次的标记；点划掉的字回到删除发生处；取消后按钮撤走。"""
+    url, root = long_demo
+    import subprocess
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "base"], check=True)
+    ctx, page, errors = open_doc(browser, url)
+    page.evaluate("Tiling.env.instance('w1').win.setBase('HEAD')")
+    wait_until(page, "Tiling.env.instance('w1').win.data.header.base.ref === 'HEAD'")
+    wait_until(page, f"!!document.querySelector(\"{ROOT} > .row[data-pid='intro-04']\")")
+    row = page.locator(f"{ROOT} > .row[data-pid='intro-04']")
+    assert row.locator(".act-diff").count() == 0
+    open_source(page, "intro-04")
+    assert row.locator(".act-diff").count() == 1
+    src = page.evaluate(SPOT)["src"]
+    mine = src.replace("重点", "要点", 1).replace("$a+b$", "$a-b$", 1)
+    replace_all(page, mine)
+    wait_live(page, "要点")
+    assert page.evaluate(MARKS) == []  # 对比关着：干净
+    spot = page.evaluate(SPOT)
+    row.locator(".act-diff").click()
+    wait_until(page, f"({MARKS})().length >= 4")
+    marks = page.evaluate(MARKS)
+    assert [m[0] for m in marks].count("-") == 2 and any("重" in m for m in marks if m[0] == "-") and any("要" in m for m in marks if m[0] == "+")
+    assert page.locator(".live del.d .katex").count() == 1 and page.locator(".live ins.d .katex").count() == 1  # 公式整体比较
+    now = page.evaluate(SPOT)
+    assert now["pos"] == spot["pos"] and now["src"] == mine
+    # 点划掉的公式：光标到换上的公式那里
+    page.locator(".live del.d .katex-html").first.click(force=True)
+    page.wait_for_timeout(300)
+    got = page.evaluate(SPOT)
+    assert abs(got["pos"] - got["src"].index("$a-b$")) <= len("$a-b$") and got["lit"].startswith("乙句给出")
+    # 随输入更新；写错时保留上一次
+    page.locator(".bedit .cm-content").click()
+    page.keyboard.press("Control+Home")
+    page.keyboard.type("新词")
+    wait_until(page, f"({MARKS})().includes('+新词')")
+    before = page.evaluate(MARKS)
+    good = page.evaluate(SPOT)["src"]
+    replace_all(page, "坏的 $\\frac{a$。\n" + good)
+    wait_until(page, "document.querySelector('.bedit-status').textContent.includes('预览失败')")
+    assert page.evaluate(MARKS) == before
+    row.locator(".act-diff").click()  # 写错时关掉再打开，仍是上一次可用的内容
+    wait_marks(page, [])
+    row.locator(".act-diff").click()
+    wait_until(page, f"JSON.stringify(({MARKS})()) === JSON.stringify({before!r})")
+    replace_all(page, good)
+    # 关掉：马上干净，草稿不动
+    draft = page.evaluate(SPOT)["src"]
+    row.locator(".act-diff").click()
+    wait_marks(page, [])
+    assert page.evaluate(SPOT)["src"] == draft and page.locator(".live").count() == 1
+    page.locator(".bedit .cm-content").focus()  # 撤销记录还在，能一直退回原文
+    for _ in range(12):
+        page.keyboard.press("Control+z")
+    assert page.evaluate(SPOT)["src"] == src
+    page.keyboard.type("丁")
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".bedit-cancel").click()
+    assert row.locator(".act-diff").count() == 0 and page.locator(".live").count() == 0
+    assert not errors
+    ctx.close()
+
+
+def test_revisions_follow_base_and_deletion(browser, demo):
+    """编辑途中换基准：草稿在、对比接着开、按新基准重标；整段删空时整段划掉；双语各比各的；标题也标。"""
+    url, root = demo
+    path = root / "zh/sections/intro.tex"
+    path.write_text(path.read_text().replace("每一段都带", "每段都带"))
+    ctx, page, errors = open_doc(browser, url)
+    row = page.locator(f"{ROOT} > .row[data-pid='intro-04']")
+    row.hover()
+    row.locator(".act-diff").click()
+    open_source(page, "intro-04")
+    page.keyboard.press("Control+Home")
+    page.keyboard.type("甲")
+    wait_until(page, f"({MARKS})().some((m) => m[0] === '-')")
+    import subprocess
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "two"], check=True)
+    page.evaluate("Tiling.env.instance('w1').win.setBase('HEAD')")
+    wait_marks(page, ["+甲"])
+    assert page.evaluate(SPOT)["src"].startswith("甲每段")
+    # 英文页各比各的
+    page.locator(".bedit-tabs button[data-tab='1']").click()
+    type_at_start(page, "Indeed, ")
+    wait_until(page, f"(({MARKS})()).some((m) => m.startsWith('+Indeed'))")
+    assert "+甲" in page.evaluate(MARKS)
+    # 整段删空
+    page.locator(".bedit-tabs button[data-tab='0']").click()
+    replace_all(page, "")
+    wait_until(page, f"({MARKS})().includes('-每段都带一个稳定的编号。')")
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".bedit-cancel").click()
+    # 标题：勾了“展开改动对比”时一样标
+    heading = page.locator(f"{ROOT} > .row.heading").first
+    heading.scroll_into_view_if_needed()
+    heading.hover()
+    heading.locator(".act-source").click()
+    page.wait_for_selector(".bedit .cm-content")
+    heading.locator(".act-diff").click()
+    page.locator(".bedit .cm-content").click()
+    page.keyboard.press("Control+Home")
+    for _ in range(len("\\section{")):
+        page.keyboard.press("ArrowRight")
+    page.keyboard.type("新")
+    wait_marks(page, ["+新"])
+    assert heading.locator(".live ins.d").inner_text() == "新"
+    assert not errors
+    ctx.close()
+
+
+def test_preview_follows_read_diff(browser, demo):
+    """只是“读后有改动”的段：对比相对的是标为已读时的版本，预览也按它标。"""
+    import subprocess
+    url, root = demo
+    git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)  # noqa: E731
+    path = root / "zh/sections/intro.tex"
+    ctx, page, errors = open_doc(browser, url)
+    row = page.locator(f"{ROOT} > .row[data-pid='intro-04']")
+    row.hover()
+    row.locator(".act-read").click()
+    wait_until(page, f"document.querySelector(\"{ROOT} > .row[data-pid='intro-04']\").className.includes('is-read')")
+    path.write_text(path.read_text().replace("每一段都带", "每段都带"))
+    git("commit", "-qam", "after read")
+    page.evaluate("Tiling.env.instance('w1').win.setBase('HEAD')")
+    wait_until(page, f"!!document.querySelector(\"{ROOT} > .row[data-pid='intro-04'] .act-diff[data-readdiff]:not([hidden])\")")
+    open_source(page, "intro-04")
+    row.locator(".act-diff").click()
+    wait_until(page, f"document.querySelector(\"{ROOT} > .row[data-pid='intro-04']\").dataset.diff === 'read'")
+    page.locator(".bedit .cm-content").click()
+    page.keyboard.press("Control+End")
+    page.keyboard.type("乙")
+    wait_until(page, f"({MARKS})().some((m) => m.startsWith('+') && m.includes('乙')) && ({MARKS})().some((m) => m.startsWith('-'))")
     assert not errors
     ctx.close()

@@ -396,3 +396,23 @@ def test_parts_of_one_block(demo):
     assert res.status_code == 200
     res = client.put("/api/papers/demo/blocks", headers=H, json={"unit": second, "base": "\\item 1\n", "text": "\\item one\n"})
     assert res.status_code == 200 and path.read_text() == before.replace("First.\n", "")
+
+
+def test_preview_marks_revisions(demo):
+    """给了对比基准时每条带 diff，与保存后页面“对比”给出的完全相同；删空的段由 gone 条目带出整段。"""
+    client, root = demo
+    row = row_of(client, "intro-01")
+    unit = block(client, row, "en")["unit"]
+    base = client.get("/api/papers/demo/document").json()["header"]["base"]["commit"]
+    ask = lambda text, **kw: client.post("/api/papers/demo/blocks/preview", headers=H,  # noqa: E731
+                                         json={**unit, "text": text, "keys": [row["key"]], **kw}).json()["items"]
+    new = unit["text"].replace("side by side", "together")
+    assert "diff" not in ask(new)[0]
+    got = ask(new, base=base)[0]
+    assert '<del class="d">side by side</del><ins class="d">together</ins>' in got["diff"] and "<ins" not in got["html"]
+    assert ask(unit["text"], base=base)[0]["diff"] is None                      # 没改：不标
+    gone = [i for i in ask("", base=base) if i.get("diff")]
+    assert len(gone) == 1 and gone[0]["diff"].startswith('<del class="d">Reviewers') and not gone[0]["html"]
+    client.put("/api/papers/demo/blocks", headers=H, json={"unit": unit, "base": unit["text"], "text": new})
+    assert row_of(client, "intro-01")["diff"]["en"] == got["diff"]
+    assert client.post("/api/papers/demo/blocks/preview", headers=H, json={**unit, "text": new, "base": "-x"}).status_code == 400
