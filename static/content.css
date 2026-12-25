@@ -531,8 +531,15 @@ body.legend-hidden .legend-show { display: inline-block; }
   letter-spacing: -.01em;
   transition: color var(--dur-1) var(--ease);
 }
-.pid:hover { color: var(--accent); background: var(--accent-soft); }
+.pid[data-copy] { cursor: pointer; }
+.pid[data-copy]:hover { color: var(--accent); background: var(--accent-soft); }
 body.hide-ids .pid { display: none; }
+/* 触屏：段号点一下即复制编号。用透明伪元素把点按区撑到 44 px 高，不改行高、不放大高亮底色；
+   只向上撑（段与段之间有 30 px 以上空白），向下只撑 3 px，不压住正文首行（轻点正文是选中这一段） */
+@media (pointer: coarse) {
+  .row-head .pid[data-copy] { position: relative; }
+  .row-head .pid[data-copy]::after { content: ""; position: absolute; inset: -23px -4px -3px; }
+}
 
 /* 徽标：小圆点着色 + 次要色文字。颜色由 --badge-c（文字/语义）与 --badge-dot（圆点）指定。 */
 .badges { display: inline-flex; gap: 2px var(--s-3); flex-wrap: wrap; align-items: center; min-width: 0; }
@@ -1418,8 +1425,7 @@ dialog p { margin: 0 0 var(--s-2); }
 
   .row.heading { padding-top: var(--s-8); }
   .row-head { min-height: 26px; }
-  /* 段落编号在触屏上不是链接（轻点段落头即选中这一段）；“批注 n / 历史批注”把点按区撑到 44 px 而不改行高 */
-  .row-head .pid { pointer-events: none; }
+  /* 段落编号在平板上不跳转：轻点即复制编号并选中这一段（doc.js / touch.js）；“批注 n / 历史批注”把点按区撑到 44 px 而不改行高 */
   .note-count, .hist-count { min-height: 44px; margin-block: -10px; padding-inline: var(--s-2); }
   .fold-toggle { min-height: 44px; align-items: center; }
   .note .link { min-height: 44px; min-width: 44px; padding: 0 var(--s-2); display: inline-flex; align-items: center; justify-content: center; }

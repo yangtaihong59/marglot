@@ -95,7 +95,10 @@
     if (isChanged(row)) cls.push('is-changed');
     const where = docLangs(view.data).filter((l) => cellOf(row, l)).map((l) => `${labelOf(view.data, l)} ${cellOf(row, l).file}:${cellOf(row, l).line}`).join('\n');
     const label = row.unmarked ? '未编号' : pidOf(row);
-    const head = `<div class="row-head"><a class="pid" href="#${esc(rowDomId(row, i))}" title="${esc(where)}">${esc(label)}</a>` +
+    // 段号点击即复制纯编号（data-copy）；未编号段没有可复制的编号，不给 href，显示为不可点的普通文字。
+    const copy = row.unmarked ? '' : ` href="#${esc(rowDomId(row, i))}" data-copy="${esc(pidOf(row))}"`;
+    const tip = row.unmarked ? where : (where ? where + '\n' : '') + '点击复制段号';
+    const head = `<div class="row-head"><a class="pid"${copy} title="${esc(tip)}">${esc(label)}</a>` +
       `<span class="badges">${collect(parts, 'rowBadges', row, view)}</span>` +
       (row.deleted ? '' : `<span class="row-actions">${collect(parts, 'rowActions', row, view)}</span>`) + '</div>';
     return `<section class="${cls.join(' ')}" data-index="${i}" data-pid="${esc(pidOf(row))}" id="${esc(rowDomId(row, i))}">` +

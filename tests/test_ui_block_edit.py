@@ -850,3 +850,51 @@ def test_preview_follows_read_diff(browser, demo):
     wait_until(page, f"({MARKS})().some((m) => m.startsWith('+') && m.includes('乙')) && ({MARKS})().some((m) => m.startsWith('-'))")
     assert not errors
     ctx.close()
+
+
+# ---------------------------------------------------------------- 与段头的其他操作并存
+def test_pid_copy_while_editing(browser, demo):
+    """源码开着时点段号：只复制编号，光标、草稿与预览不动；没改过的段有“对比”，双向引用默认不显示，没有对齐按钮。"""
+    ctx, page, errors = open_doc(browser, demo[0], viewport={"width": 1400, "height": 900},
+                                 permissions=["clipboard-read", "clipboard-write"])
+    row = open_source(page, "intro-01")
+    type_at_start(page, "草稿")
+    wait_live(page, "草稿审阅者")
+    was = page.evaluate(SPOT)
+    row.locator("a.pid").click()
+    wait_until(page, "document.querySelector('#toast')?.textContent.includes('已复制 intro-01')")
+    now = page.evaluate(SPOT)
+    assert page.evaluate("navigator.clipboard.readText()") == "intro-01"
+    assert (now["src"], now["pos"], now["lit"]) == (was["src"], was["pos"], "")
+    assert page.locator(".live").count() == 1 and page.locator(".row.flash").count() == 0
+    row.hover()
+    assert row.locator(".act-diff").is_visible() and row.locator(".act-source").is_visible()
+    assert row.locator(".act-crossrefs").is_hidden() and page.locator(".act-align, .act-prefer").count() == 0
+    assert click_text(page, "intro-01", "并排")["src"].startswith("草稿")  # 点完段号，点正文照常定位
+    spot = page.evaluate(SPOT)
+    assert spot["src"][spot["pos"]:].startswith("并排")
+    assert not errors
+    ctx.close()
+
+
+def test_tablet_taps_while_editing(browser, demo):
+    """平板上源码开着：轻点预览定位到源码、不弹操作条；轻点段号复制编号并选中这一段。"""
+    ctx, page, errors = open_doc(browser, demo[0], viewport={"width": 820, "height": 1180}, screen={"width": 820, "height": 1180},
+                                 is_mobile=True, has_touch=True, permissions=["clipboard-read", "clipboard-write"])
+    row = page.locator(f"{ROOT} > .row[data-pid='intro-01']")
+    row.locator(".row-head .badges").tap(position={"x": 1, "y": 1})
+    page.locator("#pbar button[data-act='.act-source']").tap()
+    page.wait_for_selector(".bedit .cm-content")
+    page.wait_for_timeout(400)
+    cell = row.locator(".cell.zh p, .cell.zh .content").first
+    box = cell.bounding_box()
+    page.touchscreen.tap(box["x"] + 60, box["y"] + 12)
+    page.wait_for_timeout(200)
+    assert page.evaluate(SPOT)["pos"] > 0 and page.locator("#pbar").is_hidden()
+    at = page.evaluate(SPOT)["pos"]
+    row.locator("a.pid").tap()
+    wait_until(page, "document.querySelector('#toast')?.textContent.includes('已复制 intro-01')")
+    page.wait_for_selector("#pbar:not([hidden])")
+    assert row.evaluate("(e) => e.classList.contains('p-selected')") and page.evaluate(SPOT)["pos"] == at
+    assert not errors
+    ctx.close()

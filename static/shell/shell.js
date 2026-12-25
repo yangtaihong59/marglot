@@ -524,11 +524,14 @@
     ta.value = text;
     ta.setAttribute('readonly', '');
     ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    const back = document.activeElement;   // 复制完把焦点还回去，键盘用户不丢位置
     document.body.append(ta);
     ta.select();
+    ta.setSelectionRange(0, text.length);   // iOS Safari 只认 setSelectionRange
     let ok = false;
     try { ok = document.execCommand('copy'); } catch { ok = false; }
     ta.remove();
+    if (back && back !== document.body && back.focus) back.focus({ preventScroll: true });
     return ok;
   }
 

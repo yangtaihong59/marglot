@@ -569,7 +569,14 @@
       }
       for (const p of parts) if (p.onClick && p.onClick(ev, t, rowEl)) return;
       const self = t.closest('a.pid');
-      if (self) { ev.preventDefault(); jump(self.getAttribute('href').slice(1)); return; }
+      if (self) {
+        ev.preventDefault();
+        // 点段号：只复制纯编号（如 res-17），不跳转；拖选文字时不复制。未编号段没有可复制的编号，点了什么也不做
+        // （渲染成无 href 的普通文字）。平板上轻点段头同时选中本段，由 touch.js 处理。
+        const sel = window.getSelection();
+        if (self.dataset.copy && (!sel || sel.isCollapsed)) copyPid(self.dataset.copy);
+        return;
+      }
       const img = t.closest('img[data-zoom], img.fig-img');
       if (img) { zoom(img.getAttribute('src')); return; }
       const fig = t.closest('.fig-pdf.fig-ready');
@@ -615,6 +622,7 @@
     }
 
     // 图全屏：桌面点任意处关闭；触屏可双指缩放（zoom.js）。
+    const copyPid = (id) => env.copyText(id).then((ok) => (ok ? env.toast(`已复制 ${id}`) : env.toast(`复制失败，请手动选择：${id}`, true)));
     const zoom = (src) => window.Zoom.open({ src, touch: env.mode() !== 'desk' });
 
     // ---------------------------------------------------------------- 标题栏：文档切换、视图
