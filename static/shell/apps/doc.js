@@ -189,29 +189,83 @@
     // ---------------------------------------------------------------- 载入与渲染
     // 在菜单内连续切换对比基准时，只显示最后一次选择的结果。
     let loadId = 0;
-    async function load() {
+    let loading = false;
+    let skippedPublication = null;
+    let deferredPublication = null;
+    // 正在打开、输入或提交的编辑器也要留在原处，包括输入法尚未确认的文字。
+    const hasInput = () => root.querySelector('.bedit, .note-editor, .followup-form') || dirty();
+
+    function deferRefresh(publication) {
+      const text = publication ? '有一批新稿待同步。请先保存或关闭当前编辑，草稿已保留。'
+        : '请先保存或关闭当前编辑，再重新载入。草稿已保留。';
+      if (!publication || deferredPublication !== publication) {
+        showBanner(text);
+        env.toast(text);
+      }
+      deferredPublication = publication;
+    }
+
+    function syncPublished(version, previous) {
+      const publication = version.publication;
+      if (data !== previous || !publication || publication === data.publication || publication === skippedPublication) return;
+      if (version.signature === data.signature) {
+        skippedPublication = publication;
+        if (deferredPublication) showBanner(data.header.base.note || '');
+        deferredPublication = null;
+        return;
+      }
+      return load(publication);
+    }
+
+    async function load(publication) {
+      const refreshing = publication !== undefined;  // 空串表示手动重新载入
+      if (refreshing) {
+        if (loading || !scroller.isConnected) return;
+        if (hasInput()) { deferRefresh(publication); return; }
+      }
       if (root.contains(env.tooltip.anchor)) env.tooltip.hide();
       const request = ++loadId;
+      loading = true;
       // 原文档重载时保留旧正文。换成短占位会让浏览器滚到 0，异步 scroll 还会清掉阅读位置。
-      if (!held) root.innerHTML = '<div class="loading">正在载入…</div>';
+      if (!held && !refreshing) root.innerHTML = '<div class="loading">正在载入…</div>';
       try {
-        const [docs, payload] = await Promise.all([env.docsOf(st.pid), env.loadDocument(st.pid, st.doc, st.base),
+        const document = refreshing ? env.refreshDocument(st.pid, st.doc, st.base, publication)
+          : env.loadDocument(st.pid, st.doc, st.base);
+        const [docs, payload] = await Promise.all([env.docsOf(st.pid), document,
           ...parts.map((p) => p.load && p.load())]);
-        if (request !== loadId) return;
+        if (request !== loadId || (refreshing && !scroller.isConnected)) return;
         // 正在输入的编辑器先收尾（等输入法组字结束），重画才不会打断它。
         for (const p of parts) if (p.beforeRender) await p.beforeRender();
-        if (request !== loadId) return;
+        if (request !== loadId || (refreshing && !scroller.isConnected)) return;
+        if (refreshing) {
+          if (hasInput()) { deferRefresh(publication); return; }
+          keepPosition();
+        }
         data = ordered(payload);
         fillPicker(docs);
         const lower = host.menu?.querySelector('.menu-app');
         if (lower && !lower.querySelector('.doc-display')) filter.menuSettings(lower);
-        render();
+        skippedPublication = deferredPublication = null;
         showBanner(data.header.base.note || '');
         showIssues();
+        render();
       } catch (err) {
         if (request !== loadId) return;
+        if (refreshing) {
+          if (publication && err.status === 409) {
+            skippedPublication = publication;
+            if (deferredPublication) showBanner(data.header.base.note || '');
+            deferredPublication = null;
+          } else {
+            showBanner(`载入失败：${err.message}`);
+            if (!publication) env.toast(err.message, true);
+          }
+          return;
+        }
         releasePosition();
         root.innerHTML = `<div class="doc-error">载入失败：${env.esc(err.message)}</div>`;
+      } finally {
+        if (request === loadId) loading = false;
       }
     }
 
@@ -222,11 +276,10 @@
       return source ? { ...payload, rows: payload.rows.slice().sort((a, b) => (a.source_order ?? 0) - (b.source_order ?? 0)) } : payload;
     }
 
-    // 窗口顶部的提示条（对比基准说明、稿件已更新）：action 给出时带一个按钮。
-    function showBanner(text, action = '', fn = null) {
+    // 窗口顶部的提示条（对比基准、待同步、载入失败）。
+    function showBanner(text) {
       banner.hidden = !text;
-      banner.innerHTML = text ? `<span>${env.esc(text)}</span>` + (action ? `<button class="btn small" type="button">${env.esc(action)}</button>` : '') : '';
-      if (action) banner.querySelector('button').addEventListener('click', fn, { once: true });
+      banner.textContent = text;
     }
 
     // 解析问题：渲染器没认出的环境 / 宏、降级为源码的表格（两种语言合计）。有就常驻一条提示，“定位”依次跳到文中的淡色标记处。
@@ -635,6 +688,7 @@
       }
       selectRow(null);
       st.doc = nextDoc;
+      skippedPublication = deferredPublication = null;
       const sel = host.tools.querySelector('select');
       if (sel.querySelector(`option[value="${CSS.escape(nextDoc)}"]`)) {
         sel.value = nextDoc;
@@ -678,7 +732,7 @@
       env.emit('doc', { id: host.id, kind: 'view' });
     }
 
-    // 重新载入（重新解析之后、点了“稿件已更新”提示条）与改了行顺序的设置：保持阅读位置重画。
+    // 重新载入（例如重新解析之后）与改了行顺序的设置：保持阅读位置重画。
     const offs = [
       env.on('reload', (e) => {
         if (e.pid !== st.pid || (e.doc && e.doc !== st.doc)) return;
@@ -699,27 +753,28 @@
       resized: () => { each('resized'); restoreAnchor(); },
       dirty,
       menuItems: () => {
+        const commands = [{ label: '重新载入', run: () => load('') }, ...parts.flatMap((p) => p.menuItems?.() || [])];
         const row = selectedRow() || visibleRow();
         if (!isBrief && row && shareLabel) {
           const [, lang, label] = shareLabel;
-          return [...parts.flatMap((p) => p.menuItems?.() || []),
-            ...env.linkMenu({ kind: 'label', paper: st.pid, doc: st.doc, lang, label }, label)];
+          return [...commands, ...env.linkMenu({ kind: 'label', paper: st.pid, doc: st.doc, lang, label }, label)];
         }
         const para = row?.dataset.pid?.startsWith('~') ? undefined : row?.dataset.pid;
         const link = isBrief ? { kind: 'brief', brief: st.doc, para } : { kind: 'paper', paper: st.pid, doc: st.doc, para };
-        return [...parts.flatMap((p) => p.menuItems?.() || []), ...env.linkMenu(link, para || st.doc)];
+        return [...commands, ...env.linkMenu(link, para || st.doc)];
       },
       menuSettings: filter.menuSettings,
       setView,
       switchDoc,
       win,
-      showBanner,
+      syncPublished,
       keys: Object.assign({}, ...parts.map((p) => p.keys || {})),
       // 顶栏与底栏用：本窗口的论文、文档、行、阅读进度与字数统计（对应扩展关闭或未载入时为 null）。
       info: () => ({ pid: st.pid, doc: st.doc, name: host.tools.querySelector('.picker-label').textContent, base: st.base, data, rows: data ? data.rows : [],
         progress: provided.reading && data ? provided.reading.progress() : null,
         counts: provided.counts && data ? provided.counts.summary() : null }),
       destroy() {
+        loadId++;
         if (root.contains(env.tooltip.anchor)) env.tooltip.hide();
         releasePosition();
         closeUnkMenu();

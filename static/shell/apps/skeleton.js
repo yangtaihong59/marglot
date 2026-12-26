@@ -1,4 +1,4 @@
-// 插件 skeleton 的前端：应用“骨架”（三个视图：主旨 = 作者的 story.md，可新建和编辑；文本 = 全文主张 → 节 → 段 → 句逐级折叠；
+// 插件 skeleton 的前端：应用“骨架”（顺读看段落衔接；主旨 = 作者的 story.md，可新建和编辑；文本 = 全文主张 → 节 → 段 → 句逐级折叠；
 // 导图 = 同一棵树画成横向思维导图。文本与导图共用盲读对照与问题筛选。跟随焦点阅读窗口，点段跳到正文）
 // 与文档扩展（段头的段作用徽标；段首一行淡色的骨架主张 = 页边对照，可在阅读 ⋯ 的“显示”组关闭，点它跳到骨架该段）。
 // 数据：skeleton 提供骨架视图，skeleton/story 提供主旨文件的读取与编辑。
@@ -75,14 +75,64 @@
   }
   const statusCls = (st) => (st === 'error' ? 'bad' : st === 'warn' ? 'warn' : '');
 
+  // ---------------------------------------------------------------- 篇幅与定稿锁
+  const lockSvg = (on) => '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">' +
+    `<rect x="3" y="7" width="10" height="7" rx="1.5"${on ? ' fill="currentColor"' : ''}/><path d="M5.2 7V4.8a2.8 2.8 0 0 1 5.6 0${on ? 'V7' : ''}"/></svg>`;
+  const altered = (l) => !!(l?.changed?.length || l?.added?.length);
+  const lockTip = (l) => `已定稿，${l.by}，${new Date(l.at).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}` + (l.reason ? `\n${l.reason}` : '') + (altered(l) ? '\n锁定后文字有改动' : '');
+  const unitOf = (lang) => (lang === 'zh' ? '字' : '词');
+  const spanOf = (r) => (r.min != null && r.max != null ? `${r.min}–${r.max}` : r.max != null ? `≤${r.max}` : r.min != null ? `≥${r.min}` : '');
+  const LEN_CLS = { 偏短: 'is-under', 偏长: 'is-over', 已定稿: 'is-locked' };
+  const pctOf = (r) => `${r.pct > 0 ? '+' : ''}${r.pct}%`;
+  // 差额：“多 120 字，约 +15%”。差得很少时算合适，仍写在悬停提示里
+  const gapOf = (r, lang) => (r.diff ? `${r.diff > 0 ? '多' : '少'} ${Math.abs(r.diff)} ${unitOf(lang)}，约 ${pctOf(r)}` : '');
+  function lengthTip(row, len, name) {
+    const lang = len.counted;
+    const now = `${name}现有 ${row.now} ${unitOf(lang)}` + (row.words != null ? `，合英文 ${row.words} 词` : '');
+    const range = spanOf(row) && row.state !== '已定稿'
+      ? [`${row.hard ? '硬上限' : '同类论文常见'} ${spanOf(row)} ${unitOf(lang)}` + (row.target ? `，中位 ${row.target}` : ''), [row.state, gapOf(row, lang)].filter(Boolean).join('，')] : [row.state];
+    const ref = row.items_ref;
+    return [now, ...range,
+      ...(row.items ? [`${row.items.length} 条${ref ? `，常见 ${ref.min}–${ref.max} 条` : ''}。每条 ${row.items.join('、')} ${unitOf(lang)}${row.item_ref ? `，常见 ${spanOf(row.item_ref)}` : ''}`] : []),
+      ...(row.typical ? [`同类段常见 ${spanOf(row.typical)} ${unitOf(lang)}`] : []),
+      ...(row.share ? [`占 ${Math.round(row.share * 100)}%`] : []),
+      ...Object.entries(row.langs || {}).map(([l, o]) => [`${l} 稿现有 ${o.now} ${unitOf(l)}`, spanOf(o) && `参考 ${spanOf(o)}`, gapOf(o, l)].filter(Boolean).join('，')),
+    ].filter(Boolean).join('\n');
+  }
+  // 骨架窗口与阅读窗口共用。compact 用于阅读窗口的节标题旁，不画字数条
+  function lengthHtml(row, len, name, compact = false) {
+    if (!row || (!row.now && !row.state)) return '';
+    const ranged = row.state !== '已定稿' && !!spanOf(row);
+    const scale = Math.max(row.now, row.max || row.min || 1) / 100;
+    const bar = ranged && !compact ? `<i style="--now:${row.now / scale}%;--lo:${(row.min || 0) / scale}%;--hi:${(row.max || row.now) / scale}%"></i>` : '';
+    const off = row.state === '偏长' || row.state === '偏短';
+    const verdict = !ranged ? (row.long ? '长段' : '') : off ? `${row.diff > 0 ? '多' : '少'} ${Math.abs(row.diff)} ${unitOf(len.counted)} · ${pctOf(row)}` : row.state;
+    return `<span class="skel-len ${LEN_CLS[row.state] || (row.long ? 'is-over' : '')}" title="${esc(lengthTip(row, len, name))}">${bar}` +
+      `<span class="skel-now">${row.now} ${unitOf(len.counted)}${ranged ? `<span class="skel-span"> / ${spanOf(row)}</span>` : ''}</span>${verdict ? `<b>${verdict}</b>` : ''}</span>`;
+  }
+
   // ---------------------------------------------------------------- 文档扩展：段头徽标与页边对照
   const MARGIN_PREF = 'plugin:skeleton:margin';
+  const LENGTH_PREF = 'plugin:skeleton:lengths';
   window.Tiling.docExt('skeleton', {
     attach(win) {
       let data = null;
       let index = new Map();
       const setMargin = (on) => win.scroller.classList.toggle('skel-margin-off', !on);
       setMargin(env.prefs.get(MARGIN_PREF, true));
+      const setLengths = (on) => win.scroller.classList.toggle('skel-lengths-on', on);
+      setLengths(env.prefs.get(LENGTH_PREF, false));
+      // 节标题按 \label 或标题文字对应骨架的节。摘要没有标题，数字放在它的第一段
+      function sectionLength(row) {
+        const len = data.length;
+        if (!len) return '';
+        const cells = Object.values(row.cells || {}).filter(Boolean);
+        const sec = row.type === 'heading'
+          ? len.sections.find((r) => cells.some((c) => c.anchor === r.ref || c.text === r.title))
+          : len.sections.find((r) => r.ref === 'front' && r.paras.find((id) => len.paras[id].now) === String(row.id));
+        const own = row.type !== 'heading' && !sec && spanOf(len.paras[row.id] || {}) ? len.paras[row.id] : null;
+        return sec || own ? `<span class="skel-rowlen">${lengthHtml(sec || own, len, sec ? sec.title || sec.ref : String(row.id), true)}</span>` : '';
+      }
       return {
         async load() {
           // 文档的 render 也要等待骨架。选择器换文档时先通知旁窗。
@@ -92,11 +142,14 @@
         },
         rowBadges(row) {
           const hit = row.id && index.get(String(row.id));
-          if (!hit) return '';
+          const held = data.locks?.paras[row.id];
+          const lock = held ? `<span class="badge skel-locked${altered(held) ? ' bad' : ''}" title="${esc(lockTip(held))}">${lockSvg(true)}${altered(held) ? '锁后有改' : '已锁'}</span>` : '';
+          const size = sectionLength(row);
+          if (!hit) return size + lock;
           const st = (data.paras[row.id] || {}).status;
           const issues = ((data.paras[row.id] || {}).issues || []).map((i) => `[${LEVEL_NAME[i.level]}] ${i.message}`);
           const tip = [hit.para.claim || (NO_CLAIM.includes(hit.para.role) ? hit.para.role : '（缺 claim）'), ...issues].join('\n');
-          return `<span class="badge skel-role ${statusCls(st)}" title="${esc(tip)}">${esc(hit.para.role || '?')}</span>`;
+          return `<span class="badge skel-role ${statusCls(st)}" title="${esc(tip)}">${esc(hit.para.role || '?')}</span>${size}${lock}`;
         },
         rowPrefix(row) {
           const hit = row.id && index.get(String(row.id));
@@ -107,11 +160,17 @@
         displayOptions: () => ({
           order: 70,
           html: '<label class="check set-row"><span>骨架主张</span>' +
-            `<input type="checkbox" class="skel-margin-on"${win.scroller.classList.contains('skel-margin-off') ? '' : ' checked'}></label>`,
-          bind: (box) => box.querySelector('.skel-margin-on').addEventListener('change', (ev) => {
-            env.prefs.set(MARGIN_PREF, ev.target.checked);
-            setMargin(ev.target.checked);
-          }),
+            `<input type="checkbox" class="skel-margin-on"${win.scroller.classList.contains('skel-margin-off') ? '' : ' checked'}></label>` +
+            (data?.length ? '<label class="check set-row"><span>各节篇幅对照</span>' +
+              `<input type="checkbox" class="skel-lengths-box"${win.scroller.classList.contains('skel-lengths-on') ? ' checked' : ''}></label>` : ''),
+          bind: (box) => {
+            for (const [cls, pref, set] of [['.skel-margin-on', MARGIN_PREF, setMargin], ['.skel-lengths-box', LENGTH_PREF, setLengths]]) {
+              box.querySelector(cls)?.addEventListener('change', (ev) => {
+                env.prefs.set(pref, ev.target.checked);
+                set(ev.target.checked);
+              });
+            }
+          },
         }),
       };
     },
@@ -132,7 +191,7 @@
   });
 
   const LEVEL_DEPTH = { section: 0, subsection: 1, subsubsection: 2 };
-  const TABS = [['story', '主旨'], ['text', '文本'], ['mind', '导图']];
+  const TABS = [['story', '主旨'], ['text', '文本'], ['mind', '导图'], ['flow', '顺读']];
   const SECTION_FLOW = [['takes', '接'], ['gives', '交']];
   const homesOf = (h) => (Array.isArray(h) ? h : h != null && h !== '' ? [h] : []);  // 选填字段：一个值或列表（段的 home、supports 等）
   const worst = (list) => ['error', 'warn', 'info'].find((lv) => list.some((i) => i.level === lv));
@@ -209,6 +268,7 @@
     let folds = { text: new Set(), mind: new Set() };  // 各视图里与默认状态相反的节点，每篇论文每个文档一份
     let foldsFor = null;
     let mindView = null;   // 导图的平移缩放 { x, y, k }；null = 下次绘制时适应窗口
+    let sheet = null;      // 树里展开的小表单（解锁、套用画像）{ form, key }，重画后放回原位
     let mindBox = { w: 0, h: 0 };  // 导图内容的包围盒（适应窗口用）
     let onlyIssues = !!env.prefs.get('plugin:skeleton:onlyIssues', false);
     let showAnn = !!env.prefs.get('plugin:skeleton:annotations', false);
@@ -235,7 +295,7 @@
 
     function dirty() {
       const editor = card.querySelector('textarea');
-      return !!editor && editor.value !== editor.defaultValue;
+      return (!!editor && editor.value !== editor.defaultValue) || !!sheet?.form.querySelector('textarea')?.value.trim();
     }
     async function follow(refresh = false) {
       const f = env.focusedDoc();
@@ -249,7 +309,8 @@
       if (src && !refresh && previous?.pid === src.pid && previous.doc === src.doc) return;
       const id = ++loadId;
       if (!src || !previous || docKey() !== foldsFor) {
-        data = story = null;
+        app.querySelector('dialog.skel-step')?.close();
+        data = story = sheet = null;
         blindReports = {};
         blindLang = (src?.win?.viewState?.langs || [])[0] || 'zh';
         clearStory();
@@ -284,7 +345,7 @@
           // 首选报告还在请求时是 undefined，确认缺失（null）才改用另一份。
           const other = otherOf(blindLang);
           if (blindReports[blindLang] === null && blindReports[other]) blindLang = other;
-          if (data?.skeleton && before !== blindReport() && tab !== 'story') render();
+          if (data?.skeleton && before !== blindReport() && tab !== 'story' && tab !== 'flow') render();
         });
       }
       const next = await main;
@@ -368,10 +429,10 @@
         TABS.map(([k, label]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${label}` +
           (k === 'story' && storyStale() ? '<span class="skel-tab-stale" title="骨架待对齐">●</span>' : '') + '</button>').join('') + '</span>' : '';
       let actions = '';
-      if (!viewingStory) {
+      if (!viewingStory && tab !== 'flow') {
         const label = `只看有问题的，共 ${data.issues.length} 个问题`;
         actions = `<button type="button" class="btn small skel-filter" title="${label}" aria-label="${label}" aria-pressed="${onlyIssues}">问题 ${data.issues.length}</button>`;
-      } else if (story && !story.error) {
+      } else if (viewingStory && story && !story.error) {
         if (card.querySelector('form')) {
           actions = '<button type="button" class="btn small primary" data-story="save">保存</button>' +
             '<button type="button" class="btn small ghost" data-story="cancel">取消</button>';
@@ -390,7 +451,7 @@
       const storyView = tab === 'story' && !!data.skeleton;
       card.hidden = !!data.skeleton && !storyView;
       tree.hidden = storyView;
-      legend.innerHTML = !card.hidden || !blindReport() ? '' : blindLegend();
+      legend.innerHTML = !card.hidden || tab === 'flow' || !blindReport() ? '' : blindLegend();
       if (data.error) { tree.innerHTML = `<p class="doc-error">骨架载入失败，${esc(data.error)}</p>`; return; }
       if (!data.skeleton) {
         tree.innerHTML = `<p class="muted skel-empty">这个文档还没有骨架文件（${esc(data.file)}）。用命令生成空骨架：<br>` +
@@ -398,9 +459,273 @@
         return;
       }
       if (storyView) return;
+      if (tab === 'flow') { renderFlow(); return; }
       app.classList.toggle('ann', showAnn);
       if (tab === 'mind') { tree.innerHTML = mindShell(); drawMind(); }
       else tree.innerHTML = introHtml() + sectionTree(data.skeleton.sections).map(nodeHtml).join('');
+      if (sheet) placeSheet();
+    }
+
+    // ---- 定稿锁与套用画像：表单在条目下方展开
+    const lockTarget = (key) => ({ [key[0] === 's' ? 'section' : 'para']: key.slice(2) });
+    const lockOf = (key) => data.locks?.[key[0] === 's' ? 'sections' : 'paras'][key.slice(2)];
+    // 节的锁看本节增删和节内各段
+    const tampered = (key) => altered(lockOf(key)) || (key[0] === 's' && !!lockOf(key) &&
+      Object.values(data.locks.paras).some((l) => l.section === key.slice(2) && altered(l)));
+    function lockHtml(key, name) {
+      const held = lockOf(key);
+      const tip = held ? `${lockTip(held)}\n点击解锁或重新锁定` : `锁定${name}`;
+      return `<button type="button" class="skel-lock${held ? ' on' : ''}${tampered(key) ? ' bad' : ''}" data-lock="${esc(key)}"` +
+        ` title="${esc(tip)}" aria-label="${held ? '已锁定 ' : '锁定 '}${esc(name)}" aria-pressed="${!!held}">${lockSvg(held)}</button>`;
+    }
+    const lockButton = (key) => tree.querySelector(`[data-lock="${CSS.escape(key)}"]`);
+    function placeSheet() {
+      if (sheet.key === 'budget') { tree.prepend(sheet.form); return; }
+      const row = lockButton(sheet.key)?.closest('summary, .skel-para');
+      if (!row) return;
+      const box = row.parentElement;
+      if (row.tagName === 'SUMMARY' && box.matches('.skel-sec')) { box.open = true; row.after(sheet.form); }
+      else (row.tagName === 'SUMMARY' ? box : row).after(sheet.form);
+    }
+    function closeSheet() {
+      if (!sheet) return;
+      const { form, key } = sheet;
+      sheet = null;
+      form.remove();
+      lockButton(key)?.focus({ preventScroll: true });
+    }
+    function openSheet(key, form) {
+      closeSheet();
+      form.classList.add('skel-sheet');
+      sheet = { key, form };
+      placeSheet();
+      form.scrollIntoView({ block: 'nearest' });
+    }
+    // 写入后重载这篇文档，骨架与正文的锁标记一起更新
+    async function post(path, body, done) {
+      const at = src;
+      const got = await env.api(`papers/${encodeURIComponent(at.pid)}/skeleton/${path}?doc=${encodeURIComponent(at.doc)}`, { method: 'POST', body });
+      env.toast(done(got));
+      env.emit('reload', { pid: at.pid, doc: at.doc });
+    }
+    async function submitSheet(form, send) {
+      const controls = [...form.querySelectorAll('button, select, input, textarea')].filter((el) => !el.disabled);
+      const status = form.querySelector('.doc-error');
+      controls.forEach((el) => { el.disabled = true; });
+      status.hidden = true;
+      try {
+        await send();
+        if (sheet?.form === form) closeSheet();
+      } catch (err) {
+        status.textContent = err.message;
+        status.hidden = false;
+        controls.forEach((el) => { el.disabled = false; });
+      }
+    }
+    async function clickLock(btn) {
+      const key = btn.dataset.lock;
+      const held = lockOf(key);
+      if (!held) {
+        btn.disabled = true;
+        try {
+          await post('lock', lockTarget(key), (got) => `已锁定 ${got.locked.length} 段`);
+        } catch (err) {
+          env.toast(err.message, true);
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (sheet?.key === key) { closeSheet(); return; }
+      const form = document.createElement('form');
+      const changed = tampered(key);
+      form.innerHTML = (changed ? '<div class="seg" role="group" aria-label="处理方式"><button type="button" data-do="unlock" aria-pressed="true">解锁</button>' +
+        '<button type="button" data-do="lock" aria-pressed="false">按现在的文字重新锁定</button></div>' : '') + '<p class="doc-error" role="status" hidden></p>';
+      let action = 'unlock';
+      form.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-do]');
+        if (!b) return;
+        action = b.dataset.do;
+        form.querySelectorAll('[data-do]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      });
+      const input = window.Composer(form, { label: '理由', placeholder: changed ? '写下理由' : '解锁理由', action: '确认', cancel: closeSheet });
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        submitSheet(form, () => post(action, { ...lockTarget(key), reason: input.value.trim() },
+          (got) => (action === 'lock' ? '已重新锁定' : `已解锁 ${got.unlocked.length} 段`)));
+      });
+      openSheet(key, form);
+      input.focus({ preventScroll: true });
+    }
+
+    const guessPart = (ref, parts) => (ref === 'front' ? 'abstract' in parts && 'abstract'
+      : Object.keys(parts).find((k) => ref.toLowerCase().includes(k.slice(0, 5)))
+        || ('results_analysis' in parts && /result/i.test(ref) && 'results_analysis')
+        || ('experiments' in parts && /eval|experiment/i.test(ref) && 'experiments')) || '';
+    async function openProfile() {
+      const key = docKey();
+      const at = src;
+      let got;
+      try {
+        got = await env.api(`papers/${encodeURIComponent(at.pid)}/skeleton/budget?doc=${encodeURIComponent(at.doc)}`);
+      } catch (err) { env.toast(err.message, true); return; }
+      if (!src || docKey() !== key || tab !== 'text') return;
+      const form = document.createElement('form');
+      form.setAttribute('aria-label', '套用期刊画像');
+      form.innerHTML = '<label class="skel-map"><span>期刊画像</span><select name="profile">' +
+        got.profiles.map((p) => `<option value="${esc(p.name)}">${esc(p.title)}</option>`).join('') + '</select></label><p class="muted"></p><div></div>' +
+        '<label class="check"><input type="checkbox" name="overwrite"><span>覆盖已有预算</span></label>' +
+        '<p class="doc-error" role="status" hidden></p>' +
+        '<div class="skel-sheet-bar"><button type="button" class="btn ghost" data-close>取消</button><button type="submit" class="btn primary">套用</button></div>';
+      const chosen = () => got.profiles.find((p) => p.name === form.elements.profile.value);
+      const rows = form.querySelector('div');
+      const fill = () => {
+        const { parts, sample, method_note: note } = chosen();
+        form.querySelector('p').textContent = [sample?.source, note].filter(Boolean).join('。');
+        rows.innerHTML = got.sections.map((s) => `<label class="skel-map"><span>${esc(s.title || s.ref)}</span><select data-ref="${esc(s.ref)}"><option value="">不设</option>` +
+          Object.entries(parts).map(([k, v]) => `<option value="${esc(k)}"${guessPart(s.ref, parts) === k ? ' selected' : ''}>${esc(v.title || k)}</option>`).join('') + '</select></label>').join('');
+      };
+      fill();
+      form.elements.profile.addEventListener('change', fill);
+      form.querySelector('[data-close]').addEventListener('click', closeSheet);
+      form.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeSheet(); });
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const mapping = Object.fromEntries([...rows.querySelectorAll('select')].filter((x) => x.value).map((x) => [x.dataset.ref, x.value]));
+        submitSheet(form, () => post('budget', { profile: chosen().name, mapping, overwrite: form.elements.overwrite.checked },
+          (r) => `已写入 ${Object.keys(r.written).length} 处预算` + (r.skipped.length ? `，保留已有的 ${r.skipped.length} 处` : '')));
+      });
+      openSheet('budget', form);
+      form.elements.profile.focus({ preventScroll: true });
+    }
+    function totalHtml() {
+      const len = data.length;
+      if (!len) return '';
+      const source = len.journal ? `<span title="${esc([len.journal, len.source].filter(Boolean).join('\n'))}">区间为同类论文常见范围，只作参考</span>` : '';
+      const left = len.locked_words && len.left != null ? `<span>已定稿 ${len.locked_words}，剩余额度 ${len.left}，未定稿现有 ${len.open_now}</span>` : '';
+      return `<div class="skel-total"><b>全文</b>${lengthHtml(len, len, '全文')}${left}${source}</div>`;
+    }
+
+    // 顺读和逐段盲读分开打开。读完所选范围才取作者与读者的对照。
+    function renderFlow() {
+      const rows = data.views.flow;
+      if (!rows) {
+        tree.innerHTML = '<p class="muted">当前服务尚未加载顺读功能。服务更新后刷新页面即可使用。</p>';
+        return;
+      }
+      const refs = new Map(data.skeleton.sections.map((s) => [s.ref, s.title || s.ref]));
+      for (const r of rows) if (!refs.has(r.section)) refs.set(r.section, r.title);
+      tree.innerHTML = '<form class="skel-sequence">' +
+        '<select aria-label="顺读范围" name="section"><option value="">全文</option>' +
+        [...refs].map(([ref, name]) => `<option value="${esc(ref)}">${esc(name)}</option>`).join('') + '</select>' +
+        '<button class="btn small" type="button" data-plan>看作者思路</button>' +
+        '<button class="btn small" type="button" data-edges>读段落首尾</button>' +
+        '<div class="skel-step-start"><select name="lang" aria-label="盲读语言">' +
+        blindLangs().map((l) => `<option value="${esc(l)}"${l === skelLang() ? ' selected' : ''}>${esc(BLIND_LANG[l])}</option>`).join('') +
+        '</select><input name="session" aria-label="盲读会话名" placeholder="盲读会话名" required>' +
+        '<button class="btn small primary">逐段盲读</button></div></form>' +
+        '<div class="skel-sequence-results"><p class="muted">顺着每段留下的问题，读下一段怎样开头。想先盲读，可以直接输入会话名，每读一段记下自己的疑问。用相同的范围、语言和名称可以继续或回看。</p></div>';
+      const form = tree.querySelector('.skel-sequence');
+      const results = tree.querySelector('.skel-sequence-results');
+      let mode;
+      const show = (choice) => {
+        mode = choice;
+        const ref = form.elements.section.value;
+        const selection = rows.filter((r) => !ref || r.path.includes(ref));
+        form.querySelector('[data-plan]').setAttribute('aria-pressed', mode === 'plan');
+        form.querySelector('[data-edges]').setAttribute('aria-pressed', mode === 'edges');
+        results.innerHTML = !mode ? '' : flowHtml(selection, mode === 'edges');
+      };
+      form.querySelector('[data-plan]').onclick = () => show('plan');
+      form.querySelector('[data-edges]').onclick = () => show('edges');
+      form.onchange = (ev) => { if (ev.target.tagName === 'SELECT' && (mode || results.querySelector('article'))) show(mode); };
+      form.onsubmit = (ev) => {
+        ev.preventDefault();
+        const params = new URLSearchParams(new FormData(form));
+        params.set('doc', src.doc);
+        show(null);
+        openSteps(`papers/${encodeURIComponent(src.pid)}/skeleton/`, params, results);
+      };
+    }
+
+    function flowHtml(rows, edges = false) {
+      const line = (label, text, cls = '') => text ? `<p class="${cls}"><span>${esc(label)}</span>${esc(text)}</p>` : '';
+      let last;
+      return rows.filter((r) => !edges || r.lead).map((r, index) => {
+        const heading = last === r.section ? '' : `<h3>${esc(r.title)}</h3>`;
+        last = r.section;
+        const link = r.planned ? esc(r.id) : `<button type="button" data-para="${esc(r.id)}">${esc(r.id)}</button>`;
+        if (edges) return heading + `<article>${link}${esc(r.lead)}` +
+          (r.lead === r.tail ? '' : `<p>… ${esc(r.tail)}</p>`) + '</article>';
+        const main = r.focus || r.learns || (!r.stale && r.claim) || r.lead;
+        const a = r.read;
+        const limits = (r.stop_after ? line('停笔', `第${r.stop_after}句`) : '') + line('留后', r.defer.join(' · '));
+        const incoming = r.incoming.filter((q) => q.id !== rows[index - 1]?.id);
+        const warnings = r.issues.filter((i) => i.code !== 'reader_overrun' ||
+          !r.issues.some((other) => other.code === 'reader_deferred' && other.sentence === i.sentence));
+        return heading + '<article>' +
+          incoming.map((q) => line('接 ' + q.id, q.question, 'skel-question')).join('') +
+          `<div>${link}${r.planned ? ' 〔待写〕' : r.stale ? ' <em>骨架过期</em>' : ''} <strong>${esc(main)}</strong></div>` +
+          line('读前', r.expects) + (r.focus ? line('读后', r.learns) : '') +
+          (r.lead !== main && (r.incoming.length || r.read) ? line('首句', r.lead, 'skel-original') : '') +
+          line('讲到这里', r.stop_when) +
+          (limits ? `<details><summary>展开取舍</summary>${limits}</details>` : '') +
+          warnings.map((issue) => line('核对', issue.message, 'skel-attention')).join('') +
+          line('先铺垫', r.bridge) + line(r.answer_at ? '→ ' + r.answer_at : '接下来', r.next, 'skel-question') +
+          (a ? '<aside>' + line('实读', a.learns) +
+            (a.next ? line('实际疑问', a.next + ' → ' + (a.answered_at || '本次未解'), a.answered_at ? '' : 'skel-attention') : '') +
+            line('卡住的地方', a.why, 'skel-attention') + '</aside>' : '') + '</article>';
+      }).join('') || '<p class="muted">所选范围没有论证段。</p>';
+    }
+
+    function openSteps(base, params, results) {
+      const dlg = document.createElement('dialog');
+      dlg.className = 'skel-step';
+      dlg.setAttribute('aria-label', '逐段盲读');
+      dlg.innerHTML = '<button type="button" class="btn small ghost" data-end>退出</button><div>正在读稿…</div><p role="alert"></p>';
+      dlg.querySelector('[data-end]').onclick = () => dlg.close();
+      dlg.onclose = () => dlg.remove();
+      app.append(dlg);
+      dlg.showModal();
+      const body = dlg.querySelector('div');
+      const error = dlg.querySelector('[role=alert]');
+      async function advance(response) {
+        error.textContent = '';
+        const button = body.querySelector('button');
+        if (button) button.disabled = true;
+        try {
+          const page = await env.api(base + 'blind-step?' + params, response && { method: 'POST', body: response });
+          if (!dlg.open) return;
+          if (page.done) {
+            body.textContent = '读完了，正在对照…';
+            const rows = await env.api(base + 'flow?' + params);
+            if (!dlg.open) return;
+            results.innerHTML = `<p>${esc(params.get('session'))} · 已读完 ${page.count} 段，${Object.keys(page.pending).length} 个问题在本次阅读中未解。</p>` + flowHtml(rows);
+            dlg.close();
+            return;
+          }
+          const pending = Object.entries(page.pending);
+          body.innerHTML = `<h3>${esc(page.title)} · ${page.count + 1} / ${page.total}</h3>` +
+            `<p class="skel-step-text">${esc(page.sentences.join(params.get('lang') === 'zh' ? '' : ' '))}</p>` +
+            '<form><label>这一段读懂了什么？<textarea name="learns" rows="2" required></textarea></label>' +
+            (pending.length ? '<fieldset><legend>这段解答了哪些疑问？</legend>' +
+              pending.map(([id, q]) => `<label><input type="checkbox" name="resolved" value="${esc(id)}"> ${esc(q)}</label>`).join('') + '</fieldset>' : '') +
+            '<label>读到这里，接下来想知道什么？<textarea name="next" rows="2" placeholder="没有可以留空"></textarea></label>' +
+            '<label>哪里打断了思路？<textarea name="why" rows="2" placeholder="可记下那句话或当时的困惑"></textarea></label>' +
+            `<button class="btn primary">${page.count + 1 === page.total ? '提交并对照' : '记下并读下一段'}</button></form>`;
+          body.querySelector('form').onsubmit = (ev) => {
+            ev.preventDefault();
+            const f = new FormData(ev.target);
+            advance({ id: page.id, token: page.token, learns: f.get('learns'), next: f.get('next'), why: f.get('why'), resolved: f.getAll('resolved') });
+          };
+          dlg.scrollTop = 0;
+          body.querySelector('textarea').focus({ preventScroll: true });
+        } catch (err) {
+          if (!body.querySelector('form')) body.textContent = '逐段盲读';
+          error.textContent = err.message;
+          if (button) button.disabled = false;
+        }
+      }
+      advance();
     }
 
     function mindTools() {
@@ -409,7 +734,7 @@
     }
 
     function menuItems() {
-      if (!data?.skeleton || tab === 'story') return [];
+      if (!data?.skeleton || tab === 'story' || tab === 'flow') return [];
       const para = tree.querySelector('.skel-flash[data-para]')?.dataset.para;
       const items = src ? env.linkMenu({ kind: 'skeleton', paper: src.pid, doc: src.doc, para }, '论证骨架') : [];
       const toggle = (label, checked, run) => items.push({ label, checked, run });
@@ -422,6 +747,7 @@
         env.prefs.set('plugin:skeleton:annotations', showAnn);
         app.classList.toggle('ann', showAnn);
       });
+      if (tab === 'text') items.push({ label: '套用期刊画像', run: openProfile });
       if (!blindReports[blindLang]) {
         items.push({ info: Object.keys(blindReports).length < blindLangs().length ? '正在载入盲读报告…' : '暂无盲读报告。可用 skeleton blind-compare --reader reader.json 生成后重新载入。' });
       } else {
@@ -466,7 +792,7 @@
     function introHtml() {
       const sk = data.skeleton;
       const qs = data.views.by_question;
-      return `<div class="skel-thesis">${esc(sk.thesis || '（未写 thesis）')}${dotHtml(globalIssues())}</div>` +
+      return `<div class="skel-thesis">${esc(sk.thesis || '（未写 thesis）')}${dotHtml(globalIssues())}</div>` + totalHtml() +
         readerHtml(blindReport()?.thesis) +
         (homesOf(sk.parts).length ? `<div class="skel-sec-outline">${outlineHtml(sk)}</div>` : '') +
         (qs.length ? `<ul class="skel-qs">${qs.map(({ q, text }) => `<li><b>${esc(q)}</b> ${esc(text)}</li>`).join('')}</ul>` : '') +
@@ -505,6 +831,8 @@
     // 选填支撑链与要点：全文 / 节的 parts（答案拆成几部分）、段的 points（本段要点），紧凑小字
     function outlineHtml(x) {
       const parts = [];
+      if (x.focus) parts.push(`重点 ${esc(x.focus)}`);
+      if (x.stop_when) parts.push(`讲到 ${esc(x.stop_when)}`);
       if (homesOf(x.parts).length) parts.push(`分：${esc(partList(x.parts, ' · '))}`);
       if (homesOf(x.points).length) parts.push(`要点：${homesOf(x.points).map((v, k) => `<b>${k + 1}</b> ${esc(v)}`).join(' · ')}`);
       return parts.length ? `<span class="skel-outline">${parts.join('；')}</span>` : '';
@@ -523,7 +851,8 @@
       return `<details class="skel-sec d${LEVEL_DEPTH[sec.level] || 0}" data-open="s:${esc(sec.ref)}"${onlyIssues || isOpen('text', 's:' + sec.ref, true) ? ' open' : ''}>` +
         `<summary><span class="skel-title">${esc(title)}</span>` +
         `<span class="skel-ann">${qTags(sec.answers)}${sec.summary ? '<span class="skel-sum" title="总结性节（摘要/前置、引言、结论）">总结性</span>' : ''}` +
-        `${sec.ref !== title ? `<span class="skel-ref">${esc(sec.ref)}</span>` : ''}</span>${dotHtml(secIssues(sec.ref))}` +
+        `${sec.ref !== title ? `<span class="skel-ref">${esc(sec.ref)}</span>` : ''}</span>${dotHtml(secIssues(sec.ref))}<span class="skel-gauge">${lengthHtml(data.length?.sections.find((r) => r.ref === sec.ref), data.length, title)}` +
+        `${(sec.paras || []).length || inner ? lockHtml('s:' + sec.ref, title) : ''}</span>` +
         (sec.answer ? `<span class="skel-answer">${esc(sec.answer)}</span>` : '') + '</summary>' +
         issuesHtml(secIssues(sec.ref)) + qa + outline + paras.map(paraHtml).join('') + inner + '</details>';
     }
@@ -553,7 +882,8 @@
         `${citesHtml(p.cites)}</span><span class="skel-ann">${linksHtml(p)}${outlineHtml(p)}</span>`;
       const headHtml = `<span class="skel-rb rc-${esc(p.role || 'none')}">${esc(p.role || '?')}</span>` +
         `<span class="skel-pbody"><span class="skel-claim" title="${esc(tip)}">${p.planned ? '<span class="skel-planned-tag" title="骨架里先写、尚无正文的段">待写</span>' : ''}` +
-        `${esc(p.claim || (NO_CLAIM.includes(p.role) ? '—' : '（缺 claim）'))}</span>${readerHtml(reading?.reader)}${checks}${ann}${issuesHtml(paraIssues(p.id))}</span>${dotHtml(paraIssues(p.id))}`;
+        `${esc(p.claim || (NO_CLAIM.includes(p.role) ? '—' : '（缺 claim）'))}</span>${readerHtml(reading?.reader)}${checks}${ann}${issuesHtml(paraIssues(p.id))}</span>${dotHtml(paraIssues(p.id))}` +
+        (p.planned || (paraIssues(p.id).some((i) => i.code === 'unknown_para') && !lockOf('p:' + p.id)) ? '' : `<span class="skel-gauge">${lengthHtml(data.length?.paras[p.id], data.length, p.id)}${lockHtml('p:' + p.id, p.id)}</span>`);
       const cls = p.planned ? 'skel-para skel-planned' : 'skel-para';
       const sents = p.sentences || [];
       if (!sents.length) return `<div class="${cls}" data-para="${esc(p.id)}">${headHtml}</div>${notes}`;
@@ -823,6 +1153,8 @@
       }
     });
     host.body.addEventListener('click', (ev) => {
+      const lock = ev.target.closest('[data-lock]');
+      if (lock) { ev.preventDefault(); clickLock(lock); return; }
       const node = ev.target.closest('.skel-mn');
       if (node) { if (!dragged) clickMindNode(node, ev); return; }
       const t = ev.target.closest('[data-para]');

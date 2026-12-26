@@ -219,22 +219,10 @@ def test_settings_font_size_width_ids_synced(live_url, browser):
     ctx.close()
 
 
-# ---------------------------------------------------------------- 轮询：稿件更新提示条、批注被别处改了
+# ---------------------------------------------------------------- 轮询：批注被别处改了
 
-def test_poll_banner_and_remote_notes(live_url, browser):
-    """20 秒轮询：/version 签名变了时提示“重新载入”，点后重载并去掉提示；批注被别处改了时直接刷新。"""
+def test_poll_remote_notes(live_url, browser):
     ctx, page, errors = open_shell(browser, live_url)
-    page.route("**/api/papers/example/version*", lambda route: route.fulfill(
-        status=200, content_type="application/json", body=json.dumps({"signature": "changed-elsewhere"})))
-    page.evaluate("Tiling.env.poll()")
-    banner = f"{W1} .doc-banner:not([hidden])"
-    page.wait_for_selector(banner)
-    assert "已更新" in page.inner_text(banner)
-    page.unroute("**/api/papers/example/version*")
-    page.click(f"{banner} button")
-    page.wait_for_selector(f"{W1} .doc-banner", state="hidden")
-    page.wait_for_selector(f"{W1} .row")
-
     post_note(live_url, para_id="intro-03", lang="zh", category="措辞", text="别处写的批注")
     page.evaluate("Tiling.env.poll()")
     page.wait_for_selector(f'{ROWS}[data-pid="intro-03"] .note:has-text("别处写的批注")')

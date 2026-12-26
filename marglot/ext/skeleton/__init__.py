@@ -1,10 +1,11 @@
 """内置插件 skeleton：论文的论证骨架（全文 → 节 → 段 → 句），存于稿件目录的 skeleton.yaml（只对中文主稿）。
 
-- 命令行（也是 MCP 工具）：``skeleton extract | check | show | story | zoom | trace | refresh | blind-pack | blind-compare | dismiss``；
-- HTTP：``GET /api/papers/{pid}/skeleton``、``GET /api/papers/{pid}/skeleton/blind``、``GET/POST/PUT /api/papers/{pid}/skeleton/story``；
+- 命令行（也是 MCP 工具）：``skeleton extract | check | show | flow | blind-step | story | zoom | trace | refresh | blind-pack | blind-compare | dismiss | budget | budget-apply | locks | lock | unlock``；
+- HTTP：``GET /api/papers/{pid}/skeleton``、``GET /api/papers/{pid}/skeleton/blind``、``GET/POST/PUT /api/papers/{pid}/skeleton/story``、
+  ``POST /api/papers/{pid}/skeleton/lock|unlock``、``GET/POST /api/papers/{pid}/skeleton/budget``；
 - 前端：应用“骨架”、段头的段作用徽标与段首的骨架主张（页边对照）（static/shell/apps/skeleton.js、static/skeleton.css）。
 
-正文只读。骨架文件由人或 AI 编辑，主旨文件 story.md 由作者编辑。格式见 docs/skeleton.md。
+正文只读。骨架文件由人或 AI 编辑，主旨文件 story.md 由作者编辑，定稿锁存于 skeleton-locks.yaml。格式见 docs/skeleton.md。
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from fastapi import Body, HTTPException
 from ...output import emit, navigated, read_step
 from ...plugins import McpAction, Plugin, PluginContext
 from ...store import Store
-from . import blind, inventory, reading, story, zoom
+from . import blind, budget, desk, flow, inventory, lock, reading, steps as blind_steps, story, zoom
 from . import skeleton as sk
 from .churn import churn
 from .queries import check, comparison, help_step, step
@@ -50,28 +51,35 @@ def payload(doc, filename: str, state_dir: Path, repo: Path, paper: str, section
         return {"skeleton": None, "file": path.name, "paras": {}, "issues": [], "views": None}
     if sections is None:
         sections = sk.parse_doc(doc, sk.skeleton_lang(skel))
+    flow_rows = flow.build(skel, sections)
     rounds = Store.submitted_rounds(state_dir / "annotations.sqlite", paper)
     issues = sk.check(skel, sections, sk.parse_doc(doc, "en") if "en" in doc.langs() and sk.skeleton_lang(skel) != "en" else None,
-                      blind=read_blind(state_dir, doc.id), merged=merges(doc), churn=churn(doc, repo, rounds))
+                      blind=read_blind(state_dir, doc.id), merged=merges(doc), churn=churn(doc, repo, rounds),
+                      flow_rows=flow_rows)
     issues += story.check(skel, story.payload(story.read(path.with_name("story.md")), skel))
+    extras, more = desk.extras(doc, path, skel)
+    issues += more
     issues.sort(key=lambda i: sk.LEVELS.index(i["level"]))
     views = {**sk.views(skel), "reading": reading.reading(skel), "map": reading.argument_map(skel),
+             "flow": flow_rows,
              "issues": reading.ordered_issues(skel, issues, sections)}
-    return {"skeleton": skel, "file": path.name, "paras": sk.para_status(issues), "issues": issues, "views": views}
+    return {"skeleton": skel, "file": path.name, "paras": sk.para_status(issues), "issues": issues, "views": views,
+            **extras}
 
 
 def add_parser(sub, add_common) -> None:
     p = sub.add_parser("skeleton", help="论证骨架：extract 生成空骨架、check 检查、show 打印大纲 / 按问题 / 主张索引、"
                                         "zoom 按层级逐块看、trace 从段与句追到主场、refresh 刷新句级骨架、"
-                                        "blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架、dismiss 标记盲读误报、"
-                                        "story 查看主旨、inventory 对象清单与候选建议")
+                                        "flow 顺读、blind-step 逐段盲读、blind-pack 导出盲读阅读包、blind-compare 对照读者作答与骨架、dismiss 标记盲读误报、"
+                                        "story 查看主旨、inventory 对象清单与候选建议、"
+                                        "budget 看篇幅预算、budget-apply 套期刊画像、locks 看定稿锁、lock / unlock 锁定与解锁")
     add_common(p)
     p.add_argument("action", choices=("extract", "check", "show", "zoom", "trace", "refresh",
-                                      "blind-pack", "blind-compare", "dismiss", "story", "inventory"))
+                                      "blind-pack", "blind-compare", "blind-step", "flow", "dismiss", "story", "inventory", *desk.ACTIONS))
     p.add_argument("--paper", required=True)
     p.add_argument("--doc", default="main")
     p.add_argument("--section", default=None,
-                   help="按节定位（节的 \\label，无 label 时为标题文字；blind-pack 含其子节）")
+                   help="按节定位（节的 \\label，无 label 时为标题文字；flow、blind-step、blind-pack 与 lock 含子节，摘要写 摘要）")
     p.add_argument("--level", type=int, choices=(0, 1, 2, 3), default=0,
                    help="zoom：0 列节块（--block 全文 看顶层问答）、1 一节、2 一段、3 一段原文（逐句核对）")
     p.add_argument("--block", default=None, help="zoom / blind-pack：照抄目录中的块编号，保留拆块号")
@@ -79,16 +87,22 @@ def add_parser(sub, add_common) -> None:
     p.add_argument("--leads", action="store_true", help="zoom --level 1：串看节内各论证段的首句")
     p.add_argument("--out", default=None, help="blind-pack：分块导出到这个目录（每块一个文件，便于每块单独派读者）")
     p.add_argument("--reread", action="store_true", help="blind-pack：只导出含需重读段或有合并来源段的节")
+    p.add_argument("--session", help="blind-step 盲读会话名，flow 用同名会话对照实读")
+    p.add_argument("--response", help="blind-step 作答 JSON，含 id、token、learns，可选 next、resolved、why")
     p.add_argument("--reader", action="append", default=None,
                    help="blind-compare：传 reader.json 合并作答并覆盖报告，可重复；省略只读已存报告")
     p.add_argument("--lang", default="zh",
-                   help="blind-pack / blind-compare：读哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
+                   help="盲读及其对照使用哪种语言的稿（en 为里程碑英文盲读，仍与中文骨架对照）")
     p.add_argument("--sentences", action="store_true", help="extract：每段切句，每句给原文前 20 字作提示")
-    p.add_argument("--para", help="段编号，show 按段读句级计划；dismiss：读着散用段编号，断裂用段编号/后一句编号")
-    p.add_argument("--reason", help="dismiss：判定为误报的理由")
+    p.add_argument("--para", help="段编号，show 按段读句级计划；budget / locks / lock / unlock 选一段；dismiss：读着散用段编号，断裂用段编号/后一句编号")
+    p.add_argument("--reason", help="dismiss：判定为误报的理由；unlock 与内容变动后的 lock：理由，须引用用户原话")
+    p.add_argument("--by", help="lock / unlock：操作人，默认终端里为用户，其余为 Agent")
+    p.add_argument("--profile", help="budget-apply：内置画像名或 YAML 文件路径，省略则列出内置画像")
+    p.add_argument("--map", action="append", metavar="节=部分", help="budget-apply：节对应画像的哪个部分，可重复，省略则列出两边")
+    p.add_argument("--overwrite", action="store_true", help="budget-apply：覆盖已有预算，默认跳过")
     p.add_argument("--write", action="store_true", help="refresh：更新该段指纹，句数变动时重建句级骨架")
     p.add_argument("--suggest", action="store_true", help="inventory：从表格首列和带 label 的节标题列候选对象（只打印、不写文件）")
-    p.add_argument("--json", action="store_true", help="check / inventory：输出 JSON")
+    p.add_argument("--json", action="store_true", help="check / flow / inventory / budget：输出 JSON")
     story_opts = p.add_mutually_exclusive_group()
     story_opts.add_argument("--init", action="store_true", help="story：新建 story.md 模板")
     story_opts.add_argument("--ack", action="store_true", help="story：记录已对齐的主旨指纹")
@@ -116,6 +130,11 @@ def mcp_actions():
         "refresh": action("refresh(paper,para) write*", "para write", "比对句级计划。write 更新骨架。", required=("para",)),
         "extract": action("extract(paper)", "section para sentences", "从正文列节。section、para 交集生成 YAML，"
                           "sentences 带每句前 20 字。"),
+        "flow": action("flow(paper)", "section para session lang json", "按正文顺序看读者的问题和段落的取舍。"
+                       "para 对读段尾与下段首句。完成盲读后用同一 session、section、lang 对照。"),
+        "blind-step": action("blind-step(paper,session) response*", "section session lang response",
+                             "逐段盲读。首次不传 response。交卷时传含 id、token、learns 的 JSON 字符串，"
+                             "可写 next、resolved（解答了哪些段的问题）和 why。", required=("session",)),
         "blind-pack": action("blind-pack(paper) out*", "section block lang reread out", "只给读者正文包。"
                              "section 含子节，block 取目录中的原块，out 分块写文件。"),
         "blind-compare": action("blind-compare(paper) reader* 覆盖", "section para lang reader",
@@ -124,6 +143,17 @@ def mcp_actions():
         "dismiss": action("dismiss*(paper,para,reason)", "para reason lang", "只标中文盲读误报。para 为段号或段号/后一句序号。",
                           {"reason": "前句已给条件"}, ("para", "reason")),
         "inventory": action("inventory(paper)", "suggest json", "对象清单出现位置与次数；suggest 从表首列和带 label 节标题列候选。"),
+        "budget": action("budget", "section para json", "改稿前先看：各节现有字数、目标区间、差多少。section 给这一节的预算、现状与已锁段。",
+                         {"section": "sec:intro"}),
+        "budget-apply": action("budget-apply profile map*", "profile map overwrite",
+                               "把期刊画像套成预算初值。先只传 profile 看两边，map 由用户定，已有预算默认跳过。",
+                               {"profile": "tnnls", "map": ["sec:intro=introduction"]}),
+        "locks": action("locks", "section para", "列定稿锁。para 查锁定时原文与现在的差异。"),
+        "lock": action("lock*(section|para)", "section para reason", "用户说定稿才锁。锁后改动会让 check 报错，"
+                       "重锁已改内容须经用户同意并给 reason。", {"section": "sec:intro"}),
+        "unlock": action("unlock*(section|para,reason)", "section para reason",
+                         "Agent 不得自行解锁。须先经用户同意，reason 引用用户原话。",
+                         {"section": "sec:intro", "reason": "用户说：引言再改一次"}, ("reason",)),
     }
 
 
@@ -203,6 +233,17 @@ def run_show(skel, args):
     return emit(navigated(text, [target], args), hint="用 --section 选节或 --para 选段。")
 
 
+def flow_view(doc, skel, state, section=None, para=None, session=None, lang="zh"):
+    language = sk.skeleton_lang(skel)
+    sections = sk.parse_doc(doc, language)
+    if session is None:
+        return flow.select(flow.build(skel, sections), section, para)
+    source = sections if lang == language else sk.parse_doc(doc, lang)
+    answers = blind_steps.read(state, doc.id, lang, section, session, source, report=True)
+    rows = flow.build(skel, source, reading=True, primary=sections if lang != language else None)
+    return flow.select(rows, section, para, answers)
+
+
 def setup(ctx: PluginContext) -> None:
     filename = ctx.config.get("file", "skeleton.yaml")
 
@@ -233,6 +274,8 @@ def setup(ctx: PluginContext) -> None:
 
     def run(cfg, paper, args) -> int:
         doc = paper.doc(args.doc)
+        if args.response is not None and args.action != "blind-step":
+            raise ValueError("--response 只用于 blind-step")
         if args.leads and args.level != 1:
             raise ValueError("--leads 只用于 --level 1")
         if args.action == "extract":
@@ -242,6 +285,13 @@ def setup(ctx: PluginContext) -> None:
         if args.action == "inventory" and args.suggest:
             return emit(inventory.format_suggest(sk.parse_doc(doc), as_json=args.json))
         state = paper.state_dir(args.state_dir)
+        if args.action == "blind-step":
+            answer = json.loads(args.response) if args.response is not None else None
+            if args.response is not None and not isinstance(answer, dict):
+                raise ValueError("--response 需要 JSON 对象")
+            result = blind_steps.read(state, doc.id, args.lang, args.section, args.session,
+                                      sk.parse_doc(doc, args.lang), answer)
+            return emit(json.dumps(result, ensure_ascii=False) + "\n")
         if args.action == "blind-compare":
             saved = blind_file(state, doc.id, args.lang)
             if not args.reader:
@@ -254,6 +304,10 @@ def setup(ctx: PluginContext) -> None:
         path = sk.skeleton_path(doc, filename)
         if not path.is_file() and (args.action != "story" or args.ack):
             raise FileNotFoundError(f"没有骨架文件 {path}；先用 skeleton extract 生成")
+        if args.action == "flow":
+            rows = flow_view(doc, sk.load(path), state, args.section, args.para, args.session, args.lang)
+            return emit(json.dumps(rows, ensure_ascii=False) + "\n" if args.json else flow.describe(rows, bool(args.para)),
+                        hint="用 --section 选节，或用 --para 对读段尾与下一段首句。")
         if args.action == "story":
             return run_story(path, args)
         if args.action == "refresh":
@@ -305,6 +359,9 @@ def setup(ctx: PluginContext) -> None:
         if args.action == "inventory":
             return emit(inventory.format_inventory(sk.load(path), sk.parse_doc(doc), as_json=args.json,
                                                    chains_fn=sk.chains, depth_fn=sk.depth))
+        if args.action in desk.ACTIONS:
+            by = args.by or ("用户" if os.environ.get("MARGLOT_CALLER") != "mcp" and sys.stdin.isatty() else "Agent")
+            return desk.run(args, doc, path, by)
         sections = sk.parse_doc(doc)
         res = payload(doc, filename, state, cfg.repo, paper.name, sections)
         code = int(any(i["level"] == "error" for i in res["issues"]))
@@ -320,6 +377,34 @@ def setup(ctx: PluginContext) -> None:
         @app.get("/api/papers/{pid}/skeleton/blind")
         def skeleton_blind(pid: str, doc: str | None = None, lang: str = "zh") -> dict:
             return {"report": read_blind(registry.state_dir(pid), registry.doc(pid, doc).id, lang)}
+
+        def advance(pid, doc, lang, section, session, response=None):
+            target = registry.doc(pid, doc)
+            try:
+                return blind_steps.read(registry.state_dir(pid), target.id, lang, section, session,
+                                        sk.parse_doc(target, lang), response)
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(400, str(exc)) from None
+
+        @app.get("/api/papers/{pid}/skeleton/blind-step")
+        def current(pid: str, session: str, doc: str | None = None, lang: str = "zh", section: str | None = None):
+            return advance(pid, doc, lang, section, session)
+
+        @app.post("/api/papers/{pid}/skeleton/blind-step")
+        def submit(pid: str, session: str, response: dict, doc: str | None = None, lang: str = "zh", section: str | None = None):
+            return advance(pid, doc, lang, section, session, response)
+
+        @app.get("/api/papers/{pid}/skeleton/flow")
+        def get_flow(pid: str, doc: str | None = None, section: str | None = None, para: str | None = None,
+                     session: str | None = None, lang: str = "zh"):
+            target = registry.doc(pid, doc)
+            skel = sk.load(sk.skeleton_path(target, filename))
+            if skel is None:
+                raise HTTPException(404, "没有骨架文件")
+            try:
+                return flow_view(target, skel, registry.state_dir(pid), section, para, session, lang)
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(400, str(exc)) from None
 
         @app.get("/api/papers/{pid}/skeleton/story")
         def get_story(pid: str, doc: str | None = None) -> dict:
@@ -340,6 +425,53 @@ def setup(ctx: PluginContext) -> None:
             path = sk.skeleton_path(registry.doc(pid, doc), filename)
             path.with_name("story.md").write_bytes(text.encode("utf-8"))
             return story.payload(text, sk.load(path))
+
+        def opened(pid, doc):
+            found = registry.doc(pid, doc)
+            path = sk.skeleton_path(found, filename)
+            skel = sk.load(path)
+            if skel is None:
+                raise HTTPException(404, "没有骨架文件")
+            return path, skel, desk.languages(found)
+
+        def change_lock(change, pid, doc, reason, para, section) -> dict:
+            if bool(para) == bool(section):
+                raise HTTPException(400, "给出一段或一节")
+            try:
+                return change(*opened(pid, doc), "用户（网页）", reason, para=para, section=section)
+            except KeyError as e:
+                raise HTTPException(404, e.args[0]) from None
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from None
+
+        @app.post("/api/papers/{pid}/skeleton/lock")
+        def post_lock(pid: str, doc: str | None = None, para: str = Body(""), section: str = Body(""), reason: str = Body("")) -> dict:
+            return change_lock(lock.lock, pid, doc, reason, para, section)
+
+        @app.post("/api/papers/{pid}/skeleton/unlock")
+        def post_unlock(pid: str, doc: str | None = None, para: str = Body(""), section: str = Body(""), reason: str = Body("")) -> dict:
+            return change_lock(lock.unlock, pid, doc, reason, para, section)
+
+        @app.get("/api/papers/{pid}/skeleton/budget")
+        def get_budget(pid: str, doc: str | None = None) -> dict:
+            """套用画像要用的两边：内置画像与各顶层节的现有字数。"""
+            _, skel, by_lang = opened(pid, doc)
+            rep = budget.report(skel, by_lang, set())
+            return {"profiles": budget.profiles(), "sections": [r for r in rep["sections"] if not r["depth"]]}
+
+        @app.post("/api/papers/{pid}/skeleton/budget")
+        def post_budget(pid: str, doc: str | None = None, profile: str = Body(), mapping: dict[str, str] = Body(),
+                        overwrite: bool = Body(False)) -> dict:
+            path, _, by_lang = opened(pid, doc)
+            found = next((p for p in budget.profiles() if p["name"] == profile), None)
+            if found is None:
+                raise HTTPException(404, "没有这份画像")
+            try:
+                return budget.apply(path, found, mapping, by_lang, overwrite)
+            except KeyError as e:
+                raise HTTPException(404, e.args[0]) from None
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from None
 
     def resolve(registry, link):
         paper = registry.paper(link["paper"])
@@ -387,4 +519,5 @@ def setup(ctx: PluginContext) -> None:
 
 
 SKELETON = Plugin(name="skeleton", display_name="论证骨架", category="写作质量", version="1", default=False, summary="论证骨架：全文 → 节 → 段 → 句的主张与关系（命令行、接口、应用“骨架”与段头徽标）",
-                  setup=setup, capabilities=("write:<稿件目录>/story.md", "write:骨架中的目标段或 story（仅命令行）"))
+                  setup=setup, capabilities=("write:<稿件目录>/story.md", "write:逐段盲读会话（paper-session）", "write:骨架中的目标段或 story（仅命令行）",
+                                              "write:骨架中的 budget 字段", "write:<稿件目录>/skeleton-locks.yaml"))

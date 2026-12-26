@@ -56,7 +56,7 @@ marglot export --config marglot/config.toml --paper example --print md
 marglot reply --config marglot/config.toml --paper example --id 1 --status replied --reply "Yes, all three exponents are 2 in both versions."
 ```
 
-This reply leaves the equation unchanged. If you edit the `.tex` files, run `marglot rebuild --config marglot/config.toml --paper example` to refresh the text. An AI assistant can also read and reply to comments via [MCP](docs/guide/mcp.md).
+This reply leaves the equation unchanged. If you edit the `.tex` files, run `marglot rebuild --config marglot/config.toml --paper example` to check the result, then run `marglot sync-reader --config marglot/config.toml --paper example` to update open reading windows. An AI assistant can also read and reply to comments via [MCP](docs/guide/mcp.md).
 
 </details>
 
