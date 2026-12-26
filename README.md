@@ -50,7 +50,7 @@ marglot export --config config.toml --paper example --print md
 marglot reply --config config.toml --paper example --id 1 --status replied --reply "两边三个指数均为 2。"
 ```
 
-本例只核对公式。如果你还修改了源文件，运行 `marglot rebuild --config config.toml --paper example` 刷新正文。
+本例只核对公式。如果你还修改了源文件，先运行 `marglot rebuild --config config.toml --paper example` 检查解析结果，再用 `marglot sync-reader --config config.toml --paper example` 更新已打开的阅读窗口。
 
 </details>
 
@@ -68,7 +68,7 @@ marglot reply --config config.toml --paper example --id 1 --status replied --rep
 | 上次读完之后，哪几段又改了？ | [阅读窗口](docs/guide/ui.md)把改过的段落重新标为未读。按 <kbd>↓</kbd> 跳到下一处，按 <kbd>←</kbd> 对比，按 <kbd>→</kbd> 标为已读。 |
 | 这句话在成稿里排在哪里？ | 编译时启用 SyncTeX，按住 <kbd>Alt</kbd> 单击，在[正文和 PDF](docs/public/readme/pdf-synctex.webp)之间相互定位。 |
 | 引用的论文能支持这个结论吗？ | 打开已登记的[文献 PDF](docs/pdf-evidence.md)，对照摘录、译文与评价，回到本文核对措辞。 |
-| 从方法到结论，论证有没有跳步？ | 展开[论证骨架](docs/skeleton.md)，从章节追到段落和句子。[查看示例图](docs/public/readme/skeleton.webp) |
+| 从方法到结论，论证有没有跳步？ | 展开[论证骨架](docs/skeleton.md)，从章节追到段落和句子，也可以顺读、逐段盲读、核对篇幅和锁定定稿。[查看示例图](docs/public/readme/skeleton.webp) |
 | AI 助手有哪些事需要我决定？ | 在[简报](docs/guide/briefs.md)里看待决定事项与正式任务，从[站内链接](docs/guide/links.md)回到对应段落或批注。 |
 
 按 <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> 打开[本地搜索](docs/search.md)。首次使用时点按钮建立索引。要一起审阅配图或演示片段，可在「设置 → 插件」开启[图片审阅](docs/image-review.md)或[视频审阅](docs/video-review.md)，两项默认关闭。

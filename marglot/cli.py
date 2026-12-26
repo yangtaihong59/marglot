@@ -1,4 +1,4 @@
-"""命令行：serve / export / reply / rebuild / dedupe / init-docs / list / note / round / reads / ui / plugins / mcp。
+"""命令行：serve / export / reply / rebuild / sync-reader / dedupe / init-docs / list / note / round / reads / ui / plugins / mcp。
 
 用法（在源码仓库根目录，安装后也可直接使用 marglot）：
   python -m marglot serve   --paper my-paper --port 8790
@@ -7,6 +7,7 @@
   python -m marglot reply   --paper my-paper --batch replies.json
   python -m marglot rebuild --paper my-paper [--doc supp | --all] [--compile] [--base zh-en-sync/6]
   python -m marglot rebuild --all-papers                     # 全部论文的全部文档
+  python -m marglot sync-reader --paper my-paper            # 整批改完后同步已打开的阅读页
   python -m marglot init-docs --paper example [--write] # 生成 paper-review.toml（文档清单）
   python -m marglot links <list|describe|make|check> [--json]  # 只读通用链接目录
   python -m marglot list [--json]                             # 论文与各自的文档
@@ -48,7 +49,7 @@ from .output import compact, emit, navigated, read_step
 from .notes_cli import add_note, add_round, run_note, run_round
 from .plugins import CliCommand, McpAction, PluginError, PluginHost, available_plugins
 from .store import StoreError
-from .ui_cli import add_reads, add_ui, run_reads, run_ui
+from .ui_cli import add_reads, add_ui, call, run_reads, run_ui, server_url
 from .upgrade import add_upgrade, run_upgrade
 
 
@@ -92,6 +93,12 @@ def add_rebuild(sub, add_common) -> None:
     rebuild.add_argument("--json", action="store_true", help="每文档一行摘要，cache 下的 stats、document、report 分别指向统计、文档和回执文件")
 
 
+def add_sync(sub, add_common) -> None:
+    sync = sub.add_parser("sync-reader", help="整批改稿并检查后，让已打开的阅读页同步这篇论文")
+    add_common(sync)
+    sync.add_argument("--paper", required=True, help="要同步的论文（编号或目录名）")
+
+
 def add_list(sub, add_common) -> None:
     listing = sub.add_parser("list", help="列出论文与各自的文档")
     add_common(listing)
@@ -119,6 +126,7 @@ CORE_COMMANDS = (CliCommand("serve", add_serve, None, "", 10, mcp=False),
                  CliCommand("rebuild", add_rebuild, None, "", 40, group="paper", actions={
                      "rebuild": McpAction("重建 rebuild*(paper|all_papers) 写缓存，可编译并通知",
                                           "指定 paper，默认 main，all 取该论文全部文档。all_papers 重建所有论文。", {"paper": "demo"})}),
+                 CliCommand("sync-reader", add_sync, None, "", 41, mcp=False),
                  CliCommand("note", add_note, None, "", 80, group="note", actions={
                      "list": McpAction("批注 list(paper)"),
                      "show": McpAction("show(paper,id)"),
@@ -342,6 +350,10 @@ def _run_command(args, parse_host: PluginHost, *, raw_argv: list[str] | None = N
             return serve(cfg, paper, args, raw_argv=raw_argv)
         if args.command == "rebuild":
             return rebuild(cfg, paper, args, host)
+        if args.command == "sync-reader":
+            result = call(server_url(cfg, args.state_dir, paper=paper), f"papers/{paper.id}/sync", {})
+            message = "已通知阅读页同步" if result["changed"] else "这批稿件已通知阅读页同步"
+            return emit(f"{paper.id}：{message}")
         args.mcp_instructions = host.mcp_instructions
         args.receipt = host.receipt
         if args.command == "note":

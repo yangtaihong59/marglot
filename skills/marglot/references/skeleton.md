@@ -23,6 +23,16 @@
 - 建模板用 MCP `skeleton(action="extract",paper="P")` 看正文目录，同动作加 `section="sec:intro"` 取本节 YAML，或用 `para="intro-01",sentences=true` 取该段指纹和句提示。保存全稿用 `python -m marglot skeleton extract --paper P --sentences > draft.yaml`，勿覆盖人工骨架。
 - 统筹用 `blind-pack --out DIR` 分发文件，独立读者只读分配的包。统筹收齐后用一次 `blind-compare --reader R`，多份重复传 `--reader`，MCP 传数组。复查用 `blind-compare --section sec:intro` 或 `blind-compare --para intro-01`，省略 reader 只读已存报告。英文从出包到复查都加 `--lang en`。
 
+## 顺着读者的疑问检查文气
+
+用 `flow --section sec:intro` 连读各段，再用 `flow --para ID` 对读上一段末句、本段、下一段首句。先问自己读到这里最想知道什么，下一段开头能不能接住。如果中间突然多出一个定义或指标，试着略过它再连读一次。删去后如果推理缺了一步，就保留。能顺下来且不损失必要条件，再考虑后移。
+
+在确实需要取舍的段落选填 `reader.expects`（带着什么问题来）、`reader.learns`（读懂什么）、`reader.next`（接下来想知道什么）。只写其中一项也行。问题可以留到 `reader.answer_at` 指定的后文段号，在 `reader.bridge` 写明中间为什么要铺垫。不要在正文逐段加设问或过渡句。
+
+`focus` 写这一段最想让人记住的一点，`stop_when` 说明讲到哪儿就够了，`defer` 记下留给后文的内容。只有明确的 `stop_after` 句序号和 `defer` 中的 `{match: 校准日期, to: 实验设置}` 会触发正文定位。查看 `reader_wait`、`reader_overrun`、`reader_deferred` 时先连读，再判断是否值得改。摘要、引言、结论各自选择重点，只有显式的 `summary_questions` 才检查整块覆盖。不要为了覆盖所有问题把收束句写成清单。
+
+逐段盲读时，独立读者只用 `blind-step --section S --session NAME`，每次提交 `--response` JSON 字符串，照抄刚收到的 `id` 与 `token`，用 `learns` 记下读到的意思。`next` 记录当下的疑问，`resolved` 列出本段解答的未解问题来源段号，`why` 记录思路被打断的地方。后面三项可省。读到 `done: true` 后，作者用 `flow --section S --session NAME` 对照。范围、语言、会话名保持一致，换读者用新名称。已经看过骨架的人可以顺读，勿把自己的预测当成独立读者的反馈。
+
 ## 命令
 
 ```bash
@@ -33,8 +43,14 @@ python -m marglot skeleton story   --paper P [--doc main] [--init | --ack]  # �
 python -m marglot skeleton zoom    --paper P --level 0|1|2|3 [--block <节ref或段编号>] [--ends]   # 金字塔逐级审读，不给 --block 列出该层全部块与字数
 python -m marglot skeleton trace   --paper P --para ID      # 从段与句的 cites 追到主场，同时查看正文直接引用
 python -m marglot skeleton refresh --paper P --para ID [--write]  # 并排看现有句级计划和当前切句
+python -m marglot skeleton flow       --paper P [--section sec:x] [--para ID] [--session NAME] [--json]
+python -m marglot skeleton blind-step --paper P --session NAME [--section sec:x] [--response JSON]
 python -m marglot skeleton blind-pack    --paper P [--section sec:x] [--lang en] [--out <目录>]   # 只含正文的阅读包
 python -m marglot skeleton blind-compare --paper P [--reader reader.json …] [--lang en] [--para ID]
+python -m marglot skeleton budget  --paper P [--section sec:x]    # 预算、现状、哪些段已锁
+python -m marglot skeleton budget-apply --paper P --profile tnnls [--map 节=部分 …]   # 套用期刊画像，省略 --map 先列出两边
+python -m marglot skeleton locks   --paper P [--para ID]          # 定稿锁，选一段看原文与改前改后
+python -m marglot skeleton lock    --paper P --section sec:x      # 用户说定稿时锁定，unlock 须加 --reason
 python -m marglot skeleton dismiss --paper P --para meth-01/2 --reason "前句已给出比较条件"
 ```
 
@@ -55,6 +71,14 @@ python -m marglot skeleton dismiss --paper P --para meth-01/2 --reason "前句�
 2. 改完 `rebuild`，再 `skeleton check`：`stale` 表示段落正文变了、骨架没跟上，按新正文更新该段的 claim，并换上新指纹（已有句级计划，用 `refresh --write`；仅维护段级时，用 `extract --section <节>` 查看新 `zh:` 值）。
 3. 骨架里的观点只设一个主场（`home`），别处用 `cites` 引用，不要在多段重复主张。
 
+## 篇幅与定稿
+
+1. 改一节前先跑 `skeleton budget --section <节>`。状态为“合适”就不为字数改动。区间是同类论文的常见范围，只作参考，标明硬上限的除外。与用户讨论篇幅时，贴 `skeleton budget` 的整张表。
+2. 偏长时按内容取舍：看列出的最长段和支撑不明的段，提出删哪段、合并哪段或挪去补充材料，由用户定。不要逐句压缩。
+3. 已锁的段不改，包括全文统一用词、润色和同步译文。确有必要时把原句和拟改句给用户看，**得到同意后**才能 `unlock --reason "用户原话"`，改完经用户确认再锁。重新锁定同样须经同意。
+4. 改完跑 `skeleton check`。出现 `lock_changed` 时，用 `skeleton locks --para ID` 取回锁定时的原文并恢复，不要靠重新锁定消除报错。
+5. 节与画像部分的对应关系由用户定。`budget-apply` 跳过已有预算，用户明确要求才加 `--overwrite`。
+
 ## 网页
 
-应用“骨架”（`ui open --app skeleton`）有“主旨 / 文本 / 导图”三个视图：主旨视图显示 `story.md` 全文，作者可在此新建和编辑，骨架待对齐时标签带橙点；文本和导图都可叠加盲读对照，已有中英文结果时可切换。正文段头显示 role 小徽标，下一行淡色显示该段的骨架主张。改了骨架文件后，在阅读窗口点更新提示条或重新载入即可刷新。
+应用“骨架”（`ui open --app skeleton`）有“主旨 / 文本 / 导图 / 顺读”四个视图。顺读可选看作者思路、读首尾或逐段盲读。主旨视图显示 `story.md` 全文，作者可在此新建和编辑，骨架待对齐时标签带橙点；文本和导图都可叠加盲读对照，已有中英文结果时可切换。正文段头显示 role 小徽标，下一行淡色显示该段的骨架主张。改了骨架文件后，在阅读窗口的「⋯」菜单选择「重新载入」即可刷新。

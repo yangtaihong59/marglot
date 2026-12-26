@@ -71,3 +71,4 @@ packages = [
 
 [tool.setuptools.package-data]
 "marglot.static" = ["**/*"]
+"marglot.ext.skeleton" = ["profiles/*.yaml"]
