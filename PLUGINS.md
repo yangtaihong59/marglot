@@ -158,7 +158,7 @@ window.Tiling.docExt('hello-x', {
 
 `builds` 仅执行论文清单里声明的编译命令。`block-edit` 保存时会写回原 `.tex`，有编译命令时默认自动重编。双语稿默认使用随包脚本，单语稿不运行检查、不显示同步徽标。
 
-默认启用的只读插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
+默认启用、不改稿件的插件 `skeleton`（论证骨架，`marglot/ext/skeleton/`）是“命令行 + 接口 + 应用 + 文档扩展”同在一个插件里的小例子：前端脚本与样式经 `ctx.add_script` / `ctx.add_style` 登记，配置命名空间 `[plugins.skeleton]`（`file`，默认 `skeleton.yaml`），格式见 `docs/skeleton.md`。`GET /api/plugins` 列出全部插件、启用状态、钩子、命令和外部命令声明。
 
 ## 让命令加入 MCP 领域
 

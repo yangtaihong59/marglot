@@ -143,6 +143,8 @@ class LiveApp:
         self.stamp = self.file_stamp()
         self.values = plugin_settings.read(self.path) if overrides is None else overrides
         self.remote = remote.Remote()
+        self.published: dict[str, tuple[str, dict[str, str]]] = {}
+        self.publish_lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self.boot_id = secrets.token_hex(8)
         self.update_checker = update_check.BackgroundChecker(on_result=self._push_update)
@@ -543,8 +545,29 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
 
         return lambda raw: catalog.inline(raw, base)
 
+    @app.post("/api/papers/{pid}/sync")
+    def sync_paper(pid: str) -> dict:
+        if pid == BRIEFS_PAPER_ID:
+            raise HTTPException(404, "简报不需要整批同步")
+        paper = registry.paper(pid)
+        with live.publish_lock:
+            fingerprints = {doc.id: registry.state(paper.id, doc.id).content_signature() for doc in paper.docs()[0]}
+            previous = live.published.get(paper.id)
+            changed = previous is None or previous[1] != fingerprints
+            if changed:
+                live.published[paper.id] = (secrets.token_hex(12), fingerprints)
+            return {"paper": paper.id, "changed": changed, "publication": live.published[paper.id][0]}
+
+    def check_publication(state: PaperState, publication: str) -> None:
+        # 只载入发布时的版本，避免休眠页面醒来时读到下一批正在编辑的稿件。
+        current = live.published.get(state.paper.id)
+        if (current is None or current[0] != publication
+                or current[1].get(state.doc_id) != state.content_signature()):
+            raise HTTPException(409, "稿件已有新的改动，请在整批改完后重新同步")
+
     @app.get("/api/papers/{pid}/document")
-    def document(request: Request, pid: str, base: str | None = None, supp: int = 0, refresh: int = 0, doc: str | None = None) -> Response:
+    def document(request: Request, pid: str, base: str | None = None, supp: int = 0, refresh: int = 0,
+                 doc: str | None = None, publication: str | None = None) -> Response:
         if pid == BRIEFS_PAPER_ID:
             if not doc:
                 raise HTTPException(400, "缺少简报 id（doc 参数）")
@@ -559,9 +582,15 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
         state = registry.state(pid, doc)
         if base and (len(base) > 200 or base.startswith("-")):
             raise HTTPException(400, "基准 ref 不合法")
+        published = live.published.get(state.paper.id)
+        if publication is not None:
+            check_publication(state, publication)
         built = get_built(state, base, bool(supp), bool(refresh))
+        if publication is not None:
+            check_publication(state, publication)
         payload = dict(built.doc)
         payload["signature"] = built.signature
+        payload["publication"] = published[0] if published else None
         store = registry.store(pid)
         payload["round"] = store.current_round()
         for extra in host.hooks("document.payload"):  # 插件给的附加字段
@@ -580,7 +609,9 @@ def _build_app(live: LiveApp, plugins, table) -> FastAPI:
                 raise store_error(exc) from None
             return {"signature": brief_signature(brief)}
         state = registry.state(pid, doc)
-        return {"signature": state.current_signature(base or None, bool(supp))}
+        published = live.published.get(state.paper.id)
+        return {"signature": state.current_signature(base or None, bool(supp)),
+                "publication": published[0] if published else None}
 
     def need_compiler(compile_: int) -> None:
         if compile_ and host.hook("doc.compile") is None:

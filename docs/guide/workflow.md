@@ -78,7 +78,7 @@ python -m marglot reply --paper my-paper --id 12 --status replied --reply "已�
 
 作者写批注或点“再改”后，状态为 `open`（待处理）。回复后转为 `replied`（待确认），作者点“接受”后整串转为 `closed`（已完结）。未采纳时，单条加 `--declined`，批量在条目中写 `"declined": true`。网页和 Markdown 都会在回复旁标注“未采纳”。
 
-改完稿后执行 `rebuild` 重新解析（页面也会每 20 秒检查一次稿件变化并提示“重新载入”）：
+改完这一批稿件的所有语言后，执行 `rebuild` 重新解析并检查统计：
 
 ```bash
 python -m marglot rebuild --paper my-paper            # 正文
@@ -86,7 +86,7 @@ python -m marglot rebuild --paper my-paper --all      # 这篇论文的全部文
 python -m marglot rebuild --all-papers                # 全部论文
 ```
 
-`rebuild` 会打印解析统计：段数、对齐数、单侧编号、未识别的宏、未解析的引用、降级的表格、本轮修改数等，是改稿后快速自查的好办法。
+`rebuild` 会打印解析统计：段数、对齐数、单侧编号、未识别的宏、未解析的引用、降级的表格、本轮修改数等。检查通过后执行一次 `python -m marglot sync-reader --paper my-paper`。这篇论文的阅读窗口会在下一次轮询时自动更新，保留当前位置和语言视图。打开的编辑或批注草稿会暂缓同步，保存或关闭后继续。改稿期间也可从阅读窗口的「⋯ → 重新载入」主动查看磁盘上的版本。
 
 ## 6. 看改动，接受或再改
 

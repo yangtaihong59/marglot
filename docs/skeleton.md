@@ -15,7 +15,7 @@
 
 Markdown 必填标题是 `## 一句话主旨`，取其下第一段非空文字。模板还提供“写给谁、他们卡在哪”“故事怎么展开”“要回答的问题与预期答案”“不讲什么”“定调用语”。其余小标题可以省略、改名或增补。模板的填写提示放在 HTML 注释里。
 
-用 `skeleton story --paper P [--doc main]` 读全文，缺文件时退出码为 2。作者可以加 `--init` 创建模板，或在网页骨架应用的“主旨”视图点击“新建”。“主旨”与“文本”“导图”并列，显示全文；骨架待对齐时标签上有橙点。点击“编辑”后保存会立即刷新。还没有骨架文件时没有视图切换，主旨直接显示在提示上方。
+用 `skeleton story --paper P [--doc main]` 读全文，缺文件时退出码为 2。作者可以加 `--init` 创建模板，或在网页骨架应用的“主旨”视图点击“新建”。“主旨”与“文本”“导图”“顺读”并列，显示全文；骨架待对齐时标签上有橙点。点击“编辑”后保存会立即刷新。还没有骨架文件时没有视图切换，主旨直接显示在提示上方。
 
 作者改了主旨后，先对照 `story.md` 核对并更新骨架的 `thesis`、`frame`、`questions`，再运行 `skeleton story --paper P --ack`。该命令把当前主旨文件的指纹写到骨架顶层 `story`。文件缺失、未写一句话主旨、指纹待确认和词面差异分别由下表的四个 `story_*` 检查项提示。指纹待确认时，网页也显示“骨架待对齐”。
 
@@ -38,6 +38,7 @@ sections:
   title: 引言               # 显示用（extract 写入）
   level: section            # section / subsection / subsubsection（extract 写入；front 为 section）
   summary: true             # 可选：总结性节（摘要/前置、引言、结论）
+  summary_questions: [Q1]   # 可选，指定本节需要覆盖的问题，all 选全部
   answers: [Q1]             # 可选：本节服务全文的哪些问题（子节继承）
   question: 这节回答什么    # 只含子节、自身无段落的父节可省略 question / answer
   answer: 一句话结论
@@ -111,6 +112,60 @@ sections:
 **图表块与元信息**：以 `figure` / `table` 环境开头的编号块不是论证段落：`extract` 不写出，`check` 不报它未覆盖；若写进骨架，段 role 可用“图表”。标题、作者、关键词等段用“元信息”。这两种 role 不要求 claim。只有直接含论证段的节要求 question，只含子节的父节不要求。
 
 **段指纹**：段的中文源码（编号行之后，到下一个编号行、节标题或文件末尾为止）去掉 `%` 注释、合并空白、去首尾空白后，取 sha256 的前 8 位。段级 `zh` 与正文不一致时，`check` 仍报 `stale`。有句级计划且 `sentences_sha` 缺失或与正文不同时，`check` 报 `sentences_stale`，跳过该计划的 warn / info，词表和引用等 error 继续检查。网页文本给每条过期句子加“过期”小标，文本和导图都把句子变淡。
+
+## 顺读
+
+先把相邻两段放在一起。读完第一段，自己最想追问什么？带着这句话读第二段的开头。有时接不上，是因为第一段在已经说清的地方又多走了几句。
+
+在“骨架 → 顺读”选一节。“读段落首尾”只排现稿的首末句，“看作者思路”按阅读顺序排段落的重点和疑问。点段号回到正文。命令行可用以下两种读法。
+
+```bash
+python -m marglot skeleton flow --paper my-paper --section sec:intro
+python -m marglot skeleton flow --paper my-paper --para res-06
+```
+
+第一条含子节，第二条把上段末句、本段和下段首句放在一起。加 `--json` 可取结构化结果。已有段按正文排序，待写段按骨架插入。旧骨架也能用，段落没有计划或旧主张已过期时可直接读现稿首句。看到“骨架过期”时，先核对作者计划与现稿。
+
+### 只在容易失去重点的地方写计划
+
+例如，一节先比较两种测量方案的误差，接着比较耗时。读者看完误差结果后可能会问哪种方案更快。可以在这一段的 YAML 中记下这个问题，并指向回答它的段落。
+
+```yaml
+focus: 重复测量能否降低误差
+reader:
+  expects: 多测几次会更准吗？
+  learns: 重复测量降低了样本中的误差
+  next: 误差降低后需要多花多少时间？
+  answer_at: res-02
+stop_when: 读者知道两种方案的误差如何比较
+defer:
+  - 测量仪器的说明放在实验设置
+  - {match: 校准日期, to: 实验设置}
+```
+
+这些字段全部选填，写一条 `reader.next` 就能看出它落到哪里。疑问是读者心里的话，正文可以直接往下讲。省略 `answer_at` 时，把疑问带给下一论证段。隔段再答时，`answer_at` 指向真正接住问题的段号，`reader.bridge` 可以说清中间几段为什么值得等。末段可以留白，开放问题也可以留在末尾。
+
+`focus` 写这一段最值得读者记住的一点，`stop_when` 写讲到什么程度就够了。`defer` 可用普通文字记下要移去哪里。只有显式的 `{match, to}` 才查现稿中的字面词，忽略大小写，标出第一次出现的位置。明确知道该在哪里停笔时可另写 `stop_after: 6`，以 Marglot 的切句为准。原文指纹变化后跳过旧的停笔位置，仍可核对字面词。出现这些提示时，通读前后句再决定要不要动笔。
+
+摘要、引言和结论可各有侧重。`summary: true` 只标明节的性质。需要核对覆盖时，在该节写 `summary_questions: [Q1]` 或 `summary_questions: all`。按整节及其子节的段、句 `answers` 合计，即使要求全部覆盖，也允许收束句只讲一个重点。
+
+### 逐段盲读
+
+让没看过骨架的读者在“顺读”里直接填会话名，选范围和语言，点“逐段盲读”。提交本段感受才显示下一段。遇到前面留下的问题，读到答案时勾选即可。读完后，对照作者预计留下的问题和读者真正想问的事，留意读者在哪里分心、到哪一段才得到解答。
+
+独立读者也可以只用 `blind-step`。首次调用不带 `--response`，返回当前段、进度和读者自己的未解问题。下一次在相同命令后加 `--response`，其中 `id` 和 `token` 原样取自上次输出。
+
+```bash
+python -m marglot skeleton blind-step --paper my-paper --section sec:intro --session first
+python -m marglot skeleton blind-step --paper my-paper --section sec:intro --session first \
+  --response '{"id":"intro-01","token":"替换为本次返回值","learns":"作者用重复测量估计误差","next":"测量条件是否一致？"}'
+# done 为 true 后，作者再看对照
+python -m marglot skeleton flow --paper my-paper --section sec:intro --session first
+```
+
+`learns` 用自己的话写，没读懂也可以直说。`next` 可留空。`resolved` 填这段解答的未解问题的来源段号，例如 `["intro-01"]`。`why` 可记下打断思路的一句。跨几段再解答也能追溯。MCP 的 `response` 是 JSON 字符串。HTTP 用 `GET` 和 `POST /api/papers/{pid}/skeleton/blind-step`，后者直接提交作答对象。完成后用 `GET /api/papers/{pid}/skeleton/flow`。两者都用查询参数 `session`、`doc`、`lang`、`section`。
+
+会话按论文、文档、语言、范围和名称区分，首次交卷时写入状态目录的 `skeleton/steps.sqlite`。重用同一组参数可续读或回看。读过的版本或顺序有变时换会话名重读。会话独立于 `blind-compare` 的整块报告。工具不做语义评分。
 
 ## 对象清单
 
@@ -203,6 +258,7 @@ sections:
 
 写改审前先读 `skeleton story` 全文。MCP 调用 `skeleton(action="help",topic="show")` 查参数。带导航的结果可直接回放一项 `nextSteps`，已知节或段可直达。
 
+- [顺读与逐段盲读](#顺读) 用 `flow` 和 `blind-step` 检查段落之间的衔接。
 - `show` 列各层节和直属段数。加 `--section S` 看节问答、承接和直属段，用 `--para P` 读一段的句级计划。问题和主张目录用 MCP 的 `view="question"`、`view="claims"`，按节查看时保留跨节主场段号。三种视图都能按段查，节和段同时指定时取交集。
 - `check --json` 列全篇分级和各 code 数、按节计数及无法归节的问题。`--section S` 看位置和节级消息，`--para P` 看原问题，两者取交集。选区有独立命中数，退出码看全篇。
 - `extract` 和 `blind-pack` 在终端与 MCP 默认列目录，管道与文件默认取完整 YAML 或 Markdown。前者选节只含直属段，可加 `--para P`。后者选节含子节，可用 `--block B` 取一份分块原件。普通输出超过 32,768 B 整份拒发，缩小选区或直接写到普通文件。勿覆盖手写骨架。
@@ -244,6 +300,11 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | `skeleton zoom --paper P --level 3 --block ID --ends` | 保留原有句序、编号和骨架对照。纯文本不超过 28 字的句子完整显示，长句显示前 14 字…后 14 字 |
 | `skeleton refresh --paper P --para ID [--write]` | 并排显示现有句级计划和当前原文切句，提示取前 20 字。带 `--write` 更新本段两种指纹；没有句级计划的段只更新段指纹，不新建句块。句数变动时，提示相同的旧句整条保留（含 `point`、`answers`），只换 `hint` |
 | `skeleton inventory --paper P [--doc main] [--suggest] [--json]` | 列出 `objects:` 中每个对象在各类节里的首次出现位置与出现次数表。带 `--suggest` 时从表格首列和带 `\label` 的节标题提取候选对象，只打印、不写文件（MCP 对应 `skeleton` 工具的 `action: inventory`） |
+| `skeleton budget --paper P [--section sec:x \| --para ID] [--json]` | 篇幅对照表：现有字数、折合英文词、参考区间和差额，每节一行。给一节时另列各段字数、已锁的段和偏长时的取舍建议，改稿前先看它 |
+| `skeleton budget-apply --paper P [--profile 名或文件] [--map 节=部分 …] [--overwrite]` | 套用期刊画像生成预算初值，见「篇幅预算」 |
+| `skeleton locks --paper P [--section sec:x \| --para ID]` | 列出定稿锁。选定范围后显示锁定时的原文和改前改后 |
+| `skeleton lock --paper P (--section sec:x \| --para ID) [--reason 理由] [--by 谁]` | 锁定。内容改过后重新锁定须写理由 |
+| `skeleton unlock --paper P (--section sec:x \| --para ID) --reason 理由 [--by 谁]` | 解锁，须经用户同意 |
 
 `PYTHONPATH` 若带有无关路径，用 `env -u PYTHONPATH python -m marglot …`。
 
@@ -259,6 +320,10 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | error | `unknown_role` / `unknown_rel` / `unknown_level` | 段或句的 role、句的 rel、节的 level 不在词表内 |
 | error | `missing_claim` | 段缺 claim（图表、元信息除外） |
 | error | `unknown_para` | 骨架里的段在正文中不存在 |
+| error | `lock_changed` | 已定稿的段在锁定后被改、被删，或整节锁里多了新段 |
+| warn | `length_over` | 全文、节或段超出篇幅上限 |
+| info | `length_under` | 节或段不足篇幅下限 |
+| info | `length_basis` | 稿件没有预算所用的语言，又没写 `convert`，不能判断长短 |
 | error | `duplicate_home` | 同一 home key 出现两次（观点只设一个主场） |
 | error | `dangling_cite` | 段或句 cites 的 key 没有对应的 home |
 | error | `unknown_question` | 节、段或句的 answers 引用了 questions 里没有的编号 |
@@ -283,11 +348,14 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 | info | `list_only` | 疑点：≥4 句的句子级段落，已填的句间 rel 只有展开 / 并列，没有因此、因为、对比、让步、递进——可能只有罗列、没有推理 |
 | info | `unframed_parallel` | 疑点：连续 ≥3 项并列（首项后接 rel=并列），首项及其前没有框架或主张句——可能缺一句点明这些并列项是什么 |
 | warn | `part_unsupported` | 全文或节写了 `parts`，某部分没有任何段或直接子节的 `supports` 指向它：答案的这一部分可能没有展开 |
-| warn | `summary_missing` | 总结性顶层块（摘要/前置、引言、结论各自，含其子节）的段 / 句 answers 合起来没覆盖全文某个问题：“&lt;块&gt; 未总结 Qn”（块内一个 answers 都没标时不查） |
+| error | `summary_scope` | 总结范围指向未知问题，或该节未标为总结性节 |
+| warn | `summary_missing` | 作者在 `summary_questions` 指定的问题在整块的段、句 `answers` 里都没有出现 |
+| error | `reader_plan` / `reader_target` | 顺读字段格式不对，或指定的接答段没有对应疑问、段号无效或位置不在后文 |
+| info | `reader_wait` | 指定的接答段和发问段之间还有其他段，未说明中间的铺垫 |
+| info | `reader_overrun` / `reader_deferred` | 现稿超过作者标出的停笔位置，或出现了作者明确要留给后文的词 |
 | warn | `point_missing` | 段写了 `points` 与句子，某要点没有句子的 `point` 指向它：要点没写进正文 |
 | warn | `unknown_point` | 句的 `point` 不是本段 `points` 的序号或文字 |
 | info | `orphan_para` | 疑点：节写了 `parts`，段的 `supports` 既未指向其中的分点，也没有用本段允许的全局编号：这段可能没挂到本节结论上（孤段）；路标、元信息、图表段豁免 |
-| info | `summary_roundup` | 疑点：总结性块里同时回答 ≥2 个问题的主张 / 小结句（收束句）没提其余问题 |
 | info | `extra_sentence` | 疑点：段写了 `points`，句未标 `point` 且 role 不是过渡 / 框架：可能不对应任何要点（可删候选） |
 | info | `long_point` | 疑点：某要点由 ≥4 句服务：这个要点可能写长了 |
 | info | `wordy` | 疑点：段写了 `points`，正文字数（纯文本、去空白）/ 要点数 > 120：这段可能写长了 |
@@ -322,6 +390,54 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
 
 `blind-pack --reread` 只导出含 `reread` 或 `merged_para` 段的节，保留节内的阅读上下文，可以加 `--out` 分块。
 `zoom --level 1 --block <节 ref> --leads` 并排呈现节问和各论证段的第一句。沿段首句读一遍，由读者判断能否串起论证。
+
+## 篇幅预算
+
+把目标期刊各部分的常见篇幅写进骨架，写每一节时都能看到现在多少、同类论文一般多少、差多少，据此决定写多详细。区间是参考，不是限制，只有写了 `hard: true` 的才是硬上限。不写 `budget` 时，检查、命令和网页都与原来一样。
+
+```yaml
+budget: {journal: 某期刊, source: 自己统计的 20 篇, lang: en, min: 5200, target: 6400, max: 7400, convert: {zh: 1.5}}   # 全文
+sections:
+- ref: sec:intro
+  budget: {min: 800, target: 870, max: 1010, convert: {zh: 1.6}, para: {min: 60, max: 150, long: 190}}   # 含子节
+  paras:
+  - id: intro-08
+    budget: {min: 90, target: 120, max: 160, items: {min: 3, max: 4}, item: {min: 25, max: 47}}           # 贡献列表
+```
+
+- **计数**：只算正文段落。图注表注、表格、公式另计，命令、引用、公式不计词，`role: 元信息` 的段不计。中文数汉字，英文数词。阅读窗口底栏的字数含标题、图注和夹杂的英文词，所以比这里大。
+- **语言**：数字一律按投稿语言 `lang`（默认 `en`）填写。长短按骨架的语言判断，也就是正在写的那种。中文稿的区间由 `convert` 折算，`convert: {zh: 1.5}` 表示每个英文词合 1.5 个汉字。节里没写时用上级节的，再用全文的，都没写就用本稿两种语言的全文字数比。命令和网页同时列出中文字数、折合英文词数、折成中文字数的区间和差额，英文稿按原区间另列一栏。
+- **字段**：`min`、`target`、`max` 都可省。只写 `target` 时，区间取其上下 15%。没写预算的子节和段只显示现有字数和占比。
+- **段落**：节的 `para` 给出这一部分常见的段落长度，超过 `long` 的段标“长段”，不进检查结果。列表段可写 `items`（条数）和 `item`（每条词数）。
+- **提醒**：超出区间 5% 以上才提醒，差一点不提醒。投稿须知规定的上限写 `hard: true`，超一个词也提醒，并且另按投稿语言的稿件核对一次。
+- **偏长时**：列出本节最长的三段和骨架里没写明支撑什么的段（段与句都没有 `answers`、`supports`、`home`），供选择删哪段、合并哪段或挪去补充材料。不要靠逐句压缩凑字数。
+
+`skeleton budget --paper P` 输出一张 Markdown 表，可直接贴进对话或简报，MCP 的 `action: budget` 输出同一张表。
+
+### 期刊画像
+
+画像是一份可跨论文复用的 YAML，记录某期刊已发表论文各部分的中位数、四分位区间、有效篇数和来源。内置 `tnnls` 在 `marglot/ext/skeleton/profiles/tnnls.yaml`，由 arXiv 上公开的 LaTeX 源码统计，只算正文段落。自己调研的期刊照它写一份，用文件路径传入。
+
+```bash
+python -m marglot skeleton budget-apply --paper P                      # 列出内置画像
+python -m marglot skeleton budget-apply --paper P --profile tnnls      # 列出画像的部分和本稿的节
+python -m marglot skeleton budget-apply --paper P --profile tnnls --map front=abstract --map sec:intro=introduction --map intro-08=contributions
+```
+
+套用只写入 `budget` 一行，骨架其余文字和注释不动。已有预算的节和段跳过并列出，加 `--overwrite` 才覆盖。多个节对应同一部分时，按现有字数分配。写入的是初值，之后可直接改骨架。
+
+画像采用正文段落的词数（`method: prose`）。自行统计时，请使用 LaTeX 源码计数。内置画像用双语稿件各自的正文总字数估算折算比例，有实测比例时可以在骨架中设置 `convert`。
+
+## 定稿锁
+
+一节改定后锁住，之后再有改动，`check` 会报错并列出改前改后。可锁一段、一节（含子节）或摘要（`--section 摘要`）。
+
+- 锁文件是骨架同目录的 `<骨架文件名>-locks.yaml`，记录每段各语言的原文、指纹、字数、时间、锁定人和理由，应随稿件提交。不要手改。
+- 换行、空白和段落换位置不算改动。锁定段被删、整节锁里新增段落会报错。只比较锁定时已有的语言，之后新增的译文不报。
+- 锁定的节显示“已定稿”，不再提醒长短，按实际字数占用全文预算。`budget` 另列剩余额度和未定稿部分的现有字数。
+- 解锁必须写理由。锁定后又改过的内容，重新锁定也必须写理由，旧原文留在 `history`。解开整节锁中的一段，其余段仍锁着。
+- **锁属于用户。Agent 须先经用户同意才能解锁或重新锁定，理由里引用用户原话。** 命令行在非终端环境默认记为 Agent，MCP 一律记为 Agent。
+- 锁不拦截对 `.tex` 的编辑，改动靠 `check` 查出。通过 `\input` 引入的外部文件内容不在原文记录内。
 
 ## 金字塔逐级审读（zoom）
 
@@ -368,4 +484,6 @@ python -m marglot skeleton blind-compare --paper my-paper --lang en --reader rea
   - “读着散”可在文本展开理由；断裂标在后一句前，展开可见理由及前后原句。导图段节点有对应角标，展开后用红线连接断裂的相邻句。句号无法确认对齐时，断裂留在段的对照里（英文报告用骨架的 `rel` / `link` 确认句数对齐）。开启对照时，“只看有问题的”也保留“可能读偏”“读着散”或“有断裂”的段。
   - 浏览器里记着的旧页签（包括盲读）回到文本。
 - 文档扩展：正文段头显示该段 role 小徽标，悬停看 claim 与问题；有 error / warn 的段徽标为红 / 橙。段头下另有一行淡色小字“骨架 · &lt;claim&gt;”（页边对照；超长省略，悬停展开），点它打开骨架应用、在文本视图里展开该段所在节并闪烁该段；在阅读 ⋯ → 显示取消勾选“骨架主张”可关闭本窗的页边对照（新窗口沿用最近的选择）。它经文档扩展的 `rowPrefix` 钩子实现：段旁的右侧栏归批注旁注所有、扩展点不提供左侧页边，所以放在段头下而非侧栏；PDF 应用（页面图像）不显示。
-- 改了骨架文件后，在阅读窗口点更新提示条或重新载入即可刷新。
+- 改了骨架文件后，在阅读窗口的「⋯」菜单选择「重新载入」即可刷新。
+- 篇幅与定稿锁：骨架写了预算时，文本视图顶部显示全文字数条，每节右侧显示现有字数、参考区间和“合适”“多 283 字”“少 120 字”，展开后每段也有字数，过长的标“长段”。悬停看折合英文词、中位数和英文稿的情况。阅读窗口 ⋯ → 显示 → “各节篇幅对照”可把同样的数字放到节标题上方，默认关闭。⋯ 菜单的“套用期刊画像”可对应节与部分并写入预算。点节或段旁的锁即锁定，点已锁的锁写理由后解锁，内容改过的可重新锁定。蓝锁为已定稿，红锁为锁定后有改动，正文段头同时显示“已锁”或“锁后有改”。
+- 接口：`GET / POST /api/papers/{pid}/skeleton/budget?doc=main` 查看和套用画像，`POST /api/papers/{pid}/skeleton/lock`、`…/unlock` 接收 `{para 或 section, reason}`。

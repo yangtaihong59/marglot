@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,7 @@ def blind_demo(demo_cfg, tmp_path, browser, request):
             sent.update(role="主张" if not i else "解释", gist=sent["hint"])
             if i:
                 sent["rel"] = "展开"
+    section["paras"][0].update(reader={"next": "作者预期的疑问"}, focus="先确定参照", stop_when="知道比较基准")
     if getattr(request, "param", False):
         skeleton.update(frame={"F": "统一测量"}, questions={"Q1": {"q": "怎样复测", "a": "同一设置"}, "Q2": "怎样比较"},
                         parts=["F", "Q1", "Q2"])
@@ -137,11 +139,11 @@ def launch_blind_demo(page, url):
     page.wait_for_selector(".win-tools .skel-tabs")
 
 
-def test_only_two_tabs_without_blind_report(blind_demo):
+def test_tabs_without_blind_report(blind_demo):
     page, url, _ = blind_demo
     launch_blind_demo(page, url)
     tabs = page.eval_on_selector_all(".win-tools .skel-tabs button", "els => els.map((e) => e.textContent)")
-    assert tabs == ["主旨", "文本", "导图"]
+    assert tabs == ["主旨", "文本", "导图", "顺读"]
     assert page.get_attribute(".win-tools .skel-tabs [data-tab=text]", "aria-pressed") == "true"
     page.wait_for_load_state("networkidle")
     expect(skeleton_menu(page, "盲读对照")).to_have_count(0)
@@ -448,10 +450,13 @@ def test_issue_marks_in_both_views(browser, skeleton_url):
     assert page.locator(f"{APP} .skel-dot").count() > 0
     title = page.get_attribute(f"{APP} .skel-dot >> nth=0", "title")
     assert title.startswith("[")
+    # 按当前稿件的标记逐段核对，问题总数随改稿而变。
+    ids = "(els) => els.map(e => (e.dataset.para || e.querySelector('summary').dataset.para))"
+    flagged = page.locator(f"{APP} .skel-para:has(.skel-dot)").evaluate_all(ids)
     # “只看有问题的”：只留有问题的节 / 段，并把问题文字直接展开。
     page.click(FILTER)
     wait_until(page, f"document.querySelectorAll('{APP} .skel-issue').length > 0")
-    assert 0 < page.locator(f"{APP} .skel-para").count() < 5
+    assert page.locator(f"{APP} .skel-para").evaluate_all(ids) == flagged
     page.click(".win-tools .skel-tabs [data-tab=mind]")
     page.wait_for_selector(f"{APP} .skel-mn")
     assert page.locator(f"{APP} .skel-mdot").count() > 0
@@ -546,3 +551,106 @@ def test_skeleton_progressive_loading_and_document_change(browser, skeleton_url)
     expect(page.locator(".skel-story")).not_to_contain_text("上一份文档")
     assert not errors
     ctx.close()
+
+
+def test_flow_and_step_by_step_reading(blind_demo):
+    page, url, output = blind_demo
+    launch_blind_demo(page, url)
+    page.locator(".win-tools [data-tab=flow]").click()
+    page.get_by_label("顺读范围").select_option("sec:measure")
+    page.get_by_label("盲读会话名").fill("试读")
+    start = page.get_by_role("button", name="逐段盲读")
+    results = page.locator(".skel-sequence-results")
+    expect(results).not_to_contain_text("作者预期的疑问")
+    start.click()
+    dialog = page.get_by_role("dialog", name="逐段盲读")
+    expect(dialog).to_contain_text("首次测量")
+    expect(dialog).not_to_contain_text("复测")
+    expect(dialog).not_to_contain_text("作者预期的疑问")
+    dialog.locator("[name=learns]").fill("有一个基准")
+    dialog.locator("[name=next]").fill("怎么比较？")
+    dialog.get_by_text("记下并读下一段").click()
+    expect(dialog).to_contain_text("复测采用")
+    dialog.get_by_text("退出").click()
+    start.click()
+    expect(dialog).to_contain_text("复测采用")
+    dialog.locator("[name=learns]").fill("同一设置")
+    dialog.locator("[name=why]").fill("还在等比较方法")
+    dialog.get_by_text("记下并读下一段").click()
+    expect(dialog).to_contain_text("取得复测值")
+    dialog.get_by_label("怎么比较？").check()
+    dialog.locator("[name=learns]").fill("与基准比")
+    dialog.get_by_text("记下并读下一段").click()
+    expect(dialog).to_contain_text("原始记录")
+    dialog.locator("[name=learns]").fill("存档")
+    dialog.get_by_text("提交并对照").click()
+    expect(dialog).to_have_count(0)
+    expect(results).to_contain_text("作者预期的疑问")
+    expect(results).to_contain_text("怎么比较？ → blind-03")
+    expect(results).to_contain_text("还在等比较方法")
+    page.get_by_text("看作者思路").click()
+    expect(results).to_contain_text("先确定参照")
+    expect(results).to_contain_text("知道比较基准")
+    expect(results).not_to_contain_text("有一个基准")
+    page.get_by_text("读段落首尾").click()
+    expect(results).not_to_contain_text("作者预期的疑问")
+    expect(results).to_contain_text("然后与基准比较")
+    assert not output.exists()
+
+
+def test_budget_and_lock_from_the_window(blind_demo, demo_cfg):
+    """套用画像、锁定一节、锁后改动、写理由解锁；没设预算也没锁时界面不多出字数。"""
+    page, url, _ = blind_demo
+    intro = demo_cfg.paper("demo").doc().lang_dir("zh") / "sections" / "intro.tex"
+    launch_blind_demo(page, url)
+    expect(page.locator(".skel-total")).to_have_count(0)
+    expect(page.locator(".skel-locked")).to_have_count(0)
+
+    skeleton_menu(page, "套用期刊画像").click()
+    page.locator('.skel-sheet select[data-ref="sec:measure"]').select_option(index=1)
+    page.click(".skel-sheet [type=submit]")
+    expect(page.locator(".skel-total")).to_be_visible()
+
+    page.click('[data-lock="s:sec:measure"]')
+    expect(page.locator(".win[data-id=w1] .skel-locked")).to_have_text(["已锁"] * 4)
+    expect(page.locator(f"{APP} [data-lock][aria-pressed=true]")).to_have_count(5)
+
+    intro.write_text(intro.read_text(encoding="utf-8").replace("首次测量", "第一次测量"), encoding="utf-8")
+    page.reload(wait_until="networkidle")
+    expect(page.locator(".win[data-id=w1] .skel-locked.bad")).to_have_text(["锁后有改"])
+
+    page.click('[data-lock="p:blind-01"]')
+    submit = page.locator(".skel-sheet .composer-submit, .skel-sheet [type=submit]").last
+    expect(submit).to_be_disabled()
+    page.fill(".skel-sheet textarea", "作者要改开头")
+    submit.click()
+    expect(page.locator('[data-lock="p:blind-01"]')).to_have_attribute("aria-pressed", "false")
+    expect(page.locator('[data-lock="p:blind-02"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator(".win[data-id=w1] .skel-locked")).to_have_count(3)
+
+
+def test_length_against_the_range(blind_demo, demo_cfg):
+    """骨架窗口直接写出差多少；阅读窗口的节标题旁默认不显示，勾选后显示并记住。"""
+    page, url, _ = blind_demo
+    path = sk.skeleton_path(demo_cfg.paper("demo").doc(), "skeleton.yaml")
+    skel = yaml.safe_load(path.read_text(encoding="utf-8"))
+    # 四段共 39 字，超出 30 字上限 9 字；第三段 13 字，超过长段界线
+    skel["sections"][0]["budget"] = {"min": 10, "target": 20, "max": 30, "convert": {"zh": 1}, "para": {"min": 5, "max": 10, "long": 12}}
+    path.write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    launch_blind_demo(page, url)
+
+    gauge = page.locator('details[data-open="s:sec:measure"] > summary .skel-len')
+    expect(gauge).to_have_class(re.compile("is-over"))
+    expect(gauge.locator(".skel-now")).to_have_text("39 字 / 10–30")
+    expect(gauge.locator("b")).to_have_text("多 9 字 · +30%")
+    expect(page.locator(f"{APP} .skel-len b", has_text="长段")).to_have_count(1)
+
+    beside = page.locator(".win[data-id=w1] .skel-rowlen")
+    expect(beside).to_have_count(1)
+    expect(beside).to_be_hidden()
+    page.click(".win[data-id=w1] .win-more")
+    page.locator("#win-menu .skel-lengths-box").check()
+    expect(beside).to_be_visible()
+    expect(beside).to_contain_text("多 9 字 · +30%")
+    page.reload(wait_until="networkidle")
+    expect(page.locator(".win[data-id=w1] .skel-rowlen")).to_be_visible()

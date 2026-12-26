@@ -53,6 +53,8 @@ def test_tools_follow_command_registry(demo_config, tmp_path):
     names = [t["name"] for t in box.list()]
     base = {"note", "round", "ui", "reads", "paper", "system", "brief", "links"}
     assert set(names) == base | {"skeleton", "evidence", "style"}
+    skeleton = next(t for t in box.list() if t["name"] == "skeleton")
+    assert {"flow", "blind-step"} <= set(skeleton["inputSchema"]["properties"]["action"]["enum"])
     demo_config.write_text(demo_config.read_text() + '\n[plugins]\nenable = []\n')
     assert {t["name"] for t in mcp.Toolbox(demo_config).list()} == base
     evidence = {t["name"]: t for t in box.list()}["evidence"]

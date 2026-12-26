@@ -62,4 +62,4 @@ python -m marglot serve --repo <临时稿件仓库> --state-dir <临时目录> -
 
 - “论文不在白名单中”：`--paper` 指的目录必须在 `--repo` 根目录下一层，且有 `paper-review.toml` 或 `manuscript/main.tex`、`manuscript-ieee/main.tex`；否则在 `config.toml` 写 `[[papers]]`（见 `onboard.md`）。
 - 端口占用：加 `--next-free`，或换端口。
-- 改了稿页面不刷新：页面每 20 秒检查一次并提示“重新载入”；`rebuild` 会立即通知页面。
+- 整批改稿并通过检查后，执行一次 `python -m marglot sync-reader --paper <论文>`。打开的阅读页会在下一次轮询时同步（前台约 20 秒内）。若使用隔离实例，`--state-dir` 要与服务一致。阅读窗口「⋯ → 重新载入」可主动查看磁盘上的版本。

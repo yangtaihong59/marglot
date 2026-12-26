@@ -80,11 +80,11 @@ def add_ui(sub, add_common) -> None:
     p.add_argument("--workspace", type=int, default=None, choices=range(1, 10), help="指定工作区 1–9（默认复用已有简报工作区或空工作区）")
 
 
-def server_url(cfg, state_dir: Path | None) -> str:
+def server_url(cfg, state_dir: Path | None, *, paper=None) -> str:
     """运行中的服务的地址（serve 在每篇论文的状态目录里写 server.json）。"""
-    for paper in cfg.papers:
+    for candidate in cfg.papers if paper is None else (paper,):
         try:
-            info = json.loads((paper.state_dir(state_dir) / "server.json").read_text(encoding="utf-8"))
+            info = json.loads((candidate.state_dir(state_dir) / "server.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         host = info.get("host", "127.0.0.1")

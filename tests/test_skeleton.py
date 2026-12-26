@@ -1126,7 +1126,12 @@ def test_check_summary_coverage(paper):
     front, intro = skel["sections"][0], skel["sections"][1]
     assert found(skel, ms, "summary_missing") == []    # 块内一个 answers 都没标：不查
     front["paras"][1]["answers"] = ["Q1"]
-    intro["summary"] = True                            # 引言块含子节“贡献”；各块分别统计
+    intro["summary"] = True
+    assert found(skel, ms, "summary_missing") == []    # 只选一个重点，不默认要求全文覆盖
+    front["summary_questions"] = ["Q1"]
+    assert found(skel, ms, "summary_missing") == []
+    front["summary_questions"] = "all"
+    intro["summary_questions"] = ["Q1", "Q2"]          # 引言块含子节“贡献”；各块分别统计
     assert found(skel, ms, "summary_missing") == [
         ("warn", "summary_missing", None, None, "前置 未总结 Q2（泛化）：块内没有段或句的 answers 含 Q2"),
         ("warn", "summary_missing", None, None, "引言 未总结 Q2（泛化）：块内没有段或句的 answers 含 Q2")]
@@ -1135,14 +1140,12 @@ def test_check_summary_coverage(paper):
     front["paras"][1]["answers"] = ["Q1", "Q2"]
     assert found(skel, ms, "summary_missing") == []
 
-    skel["questions"]["Q3"] = "可解释"                # 收束句：主张 / 小结句同时回答 ≥2 个问题而漏了其余
-    sents = intro["paras"][1]["sentences"]
-    sents[0]["answers"] = ["Q1", "Q2"]
-    sents[1]["answers"] = ["Q1", "Q2"]                 # 证据句不算收束句
-    assert found(skel, ms, "summary_roundup") == [
-        ("info", "summary_roundup", "intro-02", 1, "第 1 句像收束句（回答 Q1、Q2），但没提 Q3 可解释")]
-    intro["summary"] = False                           # 非总结性节不查
-    assert found(skel, ms, "summary_roundup") == []
+    skel["questions"]["Q3"] = "可解释"
+    intro["summary_questions"] = "all"
+    intro["paras"][1]["sentences"][0]["answers"] = ["Q1", "Q2"]
+    assert found(skel, ms, "summary_roundup") == []     # 覆盖只看整块
+    intro["summary_questions"] = ["Q4"]
+    assert found(skel, ms, "summary_scope")[0][0] == "error"
 
 
 def test_check_points(paper, monkeypatch):
@@ -1425,7 +1428,7 @@ def test_stale_sentences_keep_errors_and_body_checks(paper, old_sha):
     plan["sentences_zh"] = next(p.sha for s in sections for p in s.paras if p.id == "intro-02")
     fresh = {i["code"] for i in sk.check(skel, sections, en) if i.get("para") == "intro-02"}
     assert {"sentence_count", "missing_rel", "no_claim_sentence", "list_only", "unframed_parallel",
-            "point_missing", "extra_sentence", "question_mismatch", "summary_roundup"} <= fresh
+            "point_missing", "extra_sentence", "question_mismatch"} <= fresh
 
 
 def test_refresh_previews_and_writes_only_requested_paragraph(paper, capsys):
@@ -2533,3 +2536,136 @@ def test_split_sentences_spanish_marks_and_decimal_comma():
     text = "La tasa fue 3,5 por ciento. ¿Cada idioma es igual? ¡Sí! El Dr. Pérez lo confirmó."
     assert split_sentences(text, "es") == ["La tasa fue 3,5 por ciento.", "¿Cada idioma es igual?", "¡Sí!", "El Dr. Pérez lo confirmó."]
     assert split_sentences("Fin.¿Otra? Sí.", "es") == ["Fin.", "¿Otra?", "Sí."]
+
+
+def test_reader_flow_uses_source_order_and_only_explicit_boundaries(paper):
+    from marglot.ext.skeleton import flow
+
+    _, ms = paper
+    skel = filled(ms)
+    sec = skel["sections"][1]
+    first, second = sec["paras"]
+    first.update(reader={"expects": "为什么要换？", "learns": "代价高", "next": "如何降代价？", "answer_at": "intro-03"},
+                 focus="交代代价", stop_when="知道代价高", stop_after=1,
+                 defer=["复杂度推导放在附录", {"match": "代价", "to": "方法节"}])
+    secs = parse(ms / "zh" / "main.tex")
+    issues = sk.check(skel, secs)
+    assert {(i["code"], i.get("sentence")) for i in issues} == {
+        ("reader_wait", None), ("reader_overrun", 2), ("reader_deferred", 2)}
+    assert all(i["level"] == "info" and i["para"] == "intro-01" for i in issues)
+    first["reader"]["bridge"] = "先介绍思路"
+    assert "reader_wait" not in {i["code"] for i in sk.check(skel, secs)}
+    sec["paras"] = [second, first]   # 骨架顺序已旧，现稿为准
+    result = flow.select(flow.build(skel, secs), section="sec:intro")
+    assert [r["id"] for r in result] == ["intro-01", "intro-02", "intro-03"]
+    assert result[2]["incoming"] == [{"id": "intro-01", "question": "如何降代价？"}]
+    assert result[0]["following"]["lead"] == "我们提出新方法；"
+    assert "先介绍思路" in flow.describe(result)
+    first["zh"] = "00000000"
+    first["reader"]["answer_at"] = "intro-01"
+    names = {i["code"] for i in sk.check(skel, secs)}
+    assert "reader_target" in names and "reader_overrun" not in names
+    first.update(reader="坏格式", focus=["跑偏"], defer=[{"match": "x"}], stop_after=True)
+    assert [i["code"] for i in sk.check(skel, secs)].count("reader_plan") == 4
+
+
+def test_flow_planned_and_legacy_cli(paper, capsys):
+    config, ms = paper
+    skel = filled(ms)
+    intro = skel["sections"][1]
+    intro["paras"][0]["reader"] = {"next": "怎么算？"}
+    intro["paras"].insert(1, dict(id="future", planned=True, focus="算一次看看", claim="只算一半",
+                                  reader={"learns": "少了一半", "next": "能更快吗？"}))
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    args = ["skeleton", "flow", "--config", str(config), "--paper", "x"]
+    code, out = run(capsys, *args, "--section", "sec:intro")
+    assert code == 0 and out.index("怎么算？") < out.index("〔待写〕") < out.index("少了一半") < out.index("[intro-02]")
+    assert "intro-03" in out and "fig-01" not in out and "res-01" not in out
+    code, out = run(capsys, *args, "--para", "intro-02", "--json")
+    row, = json.loads(out)
+    assert row["incoming"][0]["id"] == "future"
+    assert row["following"]["lead"] == "贡献一。"
+    assert run(capsys, *args, "--para", "nosuch")[0] == 2
+
+
+def test_blind_steps_cli_mcp_and_report(paper, tmp_path, capsys):
+    config, ms = paper
+    state = tmp_path / "state"
+    args = ["--paper", "x", "--config", str(config), "--state-dir", str(state), "--section", "sec:intro", "--session", "one"]
+
+    def advance(**answer):
+        extra = ["--response", json.dumps(answer)] if answer else []
+        code, out = run(capsys, "skeleton", "blind-step", *args, *extra)
+        assert code == 0
+        return json.loads(out)
+
+    first = advance()   # 无需骨架文件
+    assert first["total"] == 3 and first["id"] == "intro-01" and first["pending"] == {}
+    assert not (state / "x" / "skeleton" / "steps.sqlite").is_file()
+    assert "新方法" not in str(first) and "intro-02" not in str(first)
+    skel = filled(ms)
+    skel["sections"][1]["paras"][0]["reader"] = {"next": "骨架的预期"}
+    path = ms / "skeleton.yaml"
+    path.write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    before = path.read_bytes()
+    box = mcp.Toolbox(config, None, state)
+    keys = {"paper": "x", "section": "sec:intro", "session": "one"}
+    response = json.dumps(dict(id=first["id"], token=first["token"], learns="费时", next="怎样加快？"))
+    res = box.call("skeleton", dict(keys, action="blind-step", response=response))
+    assert not res["isError"] and json.loads(res["content"][0]["text"]) == advance()
+    second = advance()
+    assert second["id"] == "intro-02" and "骨架的预期" not in str(second) and "贡献一" not in str(second)
+    assert second["pending"] == {"intro-01": "怎样加快？"}
+    assert run(capsys, "skeleton", "blind-step", *args, "--response", response)[0] == 2  # 重放
+    assert run(capsys, "skeleton", "flow", *args)[0] == 2
+    third = advance(id=second["id"], token=second["token"], learns="有办法", why="插了一句结果")
+    assert third["pending"] == second["pending"]
+    end = advance(id=third["id"], token=third["token"], learns="只算一半", resolved=["intro-01"], next="还有吗？")
+    assert end == {"done": True, "count": 3, "total": 3, "pending": {"intro-03": "还有吗？"}}
+    result = box.call("skeleton", dict(keys, action="flow", json=True))
+    assert not result["isError"]
+    rows = json.loads(result["content"][0]["text"])
+    assert rows[0]["next"] == "骨架的预期" and rows[0]["read"]["answered_at"] == "intro-03"
+    assert rows[1]["read"]["why"] == "插了一句结果" and rows[2]["read"]["answered_at"] is None
+    assert before == path.read_bytes() and not (state / "x" / "skeleton" / "blind-main.json").exists()
+
+
+def test_blind_step_http_version_and_isolation(paper, tmp_path):
+    config, ms = paper
+    app = create_app(configmod.load(config), "x", tmp_path / "state")
+    url = "/api/papers/x/skeleton/blind-step?section=sec:intro&session=a"
+    with TestClient(app, base_url="http://127.0.0.1", headers={"X-Paper-Review": "1"}) as client:
+        first = client.get(url).raise_for_status().json()
+        response = dict(id=first["id"], token=first["token"], learns="代价")
+        assert client.post(url, json=dict(response, learns=" ")).status_code == 400
+        assert client.post(url, json=dict(response, resolved=["intro-02"])).status_code == 400
+        assert client.post(url + "b", json=response).status_code == 400
+        assert client.post(url, json=response).raise_for_status().json()["id"] == "intro-02"
+        assert client.get(url + "b").json()["id"] == first["id"]
+        assert client.get(url.replace("sec:intro", "sec:res")).json()["count"] == 0
+        path = ms / "zh" / "sections" / "intro.tex"
+        path.write_text(INTRO.replace("贡献一。", "贡献二。"), encoding="utf-8")
+        assert client.get(url).status_code == 400
+        path.write_text(INTRO, encoding="utf-8")
+        assert client.get(url).json()["id"] == "intro-02"
+
+
+def test_blind_step_english_keeps_english_text_and_chinese_plan(paper, tmp_path):
+    config, ms = paper
+    write_en(ms)
+    skel = filled(ms)
+    skel["sections"][1]["paras"][0].update(reader={"next": "怎样加快？"}, stop_after=1)
+    (ms / "skeleton.yaml").write_text(yaml.safe_dump(skel, allow_unicode=True), encoding="utf-8")
+    app = create_app(configmod.load(config), "x", tmp_path / "state")
+    url = "/api/papers/x/skeleton/blind-step?section=sec:intro&session=s&lang=en"
+    with TestClient(app, base_url="http://127.0.0.1", headers={"X-Paper-Review": "1"}) as client:
+        page = client.get(url).raise_for_status().json()
+        assert page["sentences"][0] == "Filters matter."
+        for _ in range(page["total"]):
+            response = dict(id=page["id"], token=page["token"], learns="要点")
+            page = client.post(url, json=response).raise_for_status().json()
+        assert page["done"]
+        assert client.get(url.replace("lang=en", "lang=zh")).json()["count"] == 0
+        first = client.get(url.replace("blind-step", "flow")).raise_for_status().json()[0]
+        assert first["lead"] == "Filters matter." and first["next"] == "怎样加快？"
+        assert not first["stale"] and not first["issues"]

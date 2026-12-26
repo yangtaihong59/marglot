@@ -994,7 +994,7 @@
     return {
       load: () => store().loadNotes(),
       dirty: () => [...root.querySelectorAll('.note-editor textarea, .followup-form textarea')].some((t) => t.value !== t.defaultValue)
-        || [...decDrafts.values()].some((d) => Boolean(d.comment && d.comment.trim())),
+        || [...decDrafts.values()].some((d) => d.selected.size > 0 || d.comment.trim()),
       menuItems: () => {
         const commands = env.mode() === 'tablet' && !nav.offsetWidth ? noteCommands() : [];
         if (sticky != null && findNote(sticky)) {

@@ -66,7 +66,7 @@ env = { PYTHONPATH = "/path/to/marglot" }
 | list、rebuild、init_docs | paper | list、rebuild、init-docs |
 | doctor、plugins、init_config | system | doctor、plugins、init-config |
 | 新增写作倾向 | style | list、show、sources、add、edit、move、delete、lock、promote |
-| evidence、skeleton | 各自同名 | 沿用原业务动作 |
+| evidence、skeleton | 各自同名 | 沿用原业务动作，skeleton 另有 flow、blind-step、budget、budget-apply、locks、lock、unlock |
 
 例如旧 `ui_close_workspace(n=2)` 改用 `ui(action="close-workspace",n=2)`。参数用 argparse 的 dest，
 如 `state_dir`、`print_format`、`tags`、`paras`、`reader`，后三个为数组。清单只列合并后的字段，

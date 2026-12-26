@@ -122,11 +122,26 @@
   const once = (key, fn) => { if (!cache.has(key)) cache.set(key, fn().catch((err) => { cache.delete(key); throw err; })); return cache.get(key); };
   const docsOf = (pid) => once('docs:' + pid, () => api(`papers/${pid}/docs`).then((d) => d.docs));
   // base：对比基准（缺省为后端默认）；不同基准是不同的载入结果。
-  function loadDocument(pid, doc, base = '') {
+  function fetchDocument(pid, doc, base, publication) {
     const q = new URLSearchParams();
     if (doc && (doc !== 'main' || pid === '_briefs')) q.set('doc', doc);
     if (base) q.set('base', base);
-    return once(`doc:${pid}:${doc}:${base}`, () => api(`papers/${pid}/document?${q}`));
+    if (publication) q.set('publication', publication);
+    return api(`papers/${pid}/document?${q}`);
+  }
+  function loadDocument(pid, doc, base = '') {
+    return once(`doc:${pid}:${doc}:${base}`, () => fetchDocument(pid, doc, base));
+  }
+  const refreshes = new Map();
+  function refreshDocument(pid, doc, base, publication) {
+    const loaded = `doc:${pid}:${doc}:${base}`;
+    const key = `${loaded}:${publication}`;
+    if (!refreshes.has(key)) {
+      cache.delete(loaded);
+      cache.delete('docs:' + pid);
+      refreshes.set(key, fetchDocument(pid, doc, base, publication).finally(() => refreshes.delete(key)));
+    }
+    return refreshes.get(key);
   }
   // 重新载入一篇文档（doc 为空时是这篇论文的全部文档）：丢掉缓存，打开着它的窗口收到 'reload' 后重载。
   function reloadDoc(pid, doc = '') {
@@ -218,7 +233,7 @@
     sheet: null,          // 手机底部面板里的窗口 { id, temp }；temp 为面板专门开的（收起即关窗），否则是借来显示的已有窗口
   };
   const env = {
-    hasLaunchIcon, api, esc, prefs, fmtTime, toast, tooltip, docsOf, loadDocument, reloadDoc, on, emit, exts: EXTS, capabilities, attachReader,
+    hasLaunchIcon, api, esc, prefs, fmtTime, toast, tooltip, docsOf, loadDocument, refreshDocument, reloadDoc, on, emit, exts: EXTS, capabilities, attachReader,
     persist: () => persist(),
     plugins: enabledPlugins(),
     paperName: (pid) => paperName(pid),

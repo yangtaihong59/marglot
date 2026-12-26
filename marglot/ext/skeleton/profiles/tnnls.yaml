@@ -1,0 +1,43 @@
+# 期刊画像：某期刊已发表论文各部分的篇幅。可跨论文复用，套用命令见 docs/skeleton.md「篇幅预算」。
+schema: marglot.journal-profile.v1
+name: tnnls
+title: IEEE Transactions on Neural Networks and Learning Systems
+lang: en
+method: prose  # 只计正文段落，与 length.py 同一种数法
+method_note: 只算正文段落的词数，由 arXiv LaTeX 源码统计，图表、图注、公式、引用和参考文献不计
+sample:
+  size: 88
+  source: 88 篇 TNNLS 论文的 arXiv 版（不含综述）
+parts:  # median、q1、q3 为词数，n 为有这一部分的篇数。para 为段落长度，items 为条数
+  abstract: {title: 摘要, max: 250, hard: true, median: 206, q1: 174, n: 87}  # 250 是投稿须知的上限，样本 q3 为 233
+  introduction:
+    {title: 引言, median: 872, q1: 755, q3: 1050, n: 87,
+     para: {median: 90, q1: 53, q3: 139, p90: 188}}
+  contributions:
+    {title: 贡献列表, median: 120, q1: 95, q3: 170, n: 65,
+     items: {median: 3, q1: 3, q3: 4}, item: {median: 33, q1: 24, q3: 48}}
+  related:
+    {title: 相关工作, median: 726, q1: 523, q3: 998, n: 62,
+     para: {median: 95, q1: 57, q3: 149, p90: 203}}
+  method:
+    {title: 方法（含问题描述与预备知识）, median: 2028, q1: 1554, q3: 2659, n: 88,
+     para: {median: 62, q1: 35, q3: 98, p90: 140}}
+  setup:
+    {title: 实验设置, median: 610, q1: 456, q3: 833, n: 62,
+     para: {median: 63, q1: 36, q3: 107, p90: 154}}
+  results:
+    {title: 主要结果, median: 1096, q1: 677, q3: 1457, n: 72,
+     para: {median: 77, q1: 46, q3: 121, p90: 167}}
+  analysis:
+    {title: 分析、消融与讨论, median: 750, q1: 412, q3: 1124, n: 63,
+     para: {median: 87, q1: 56, q3: 132, p90: 176}}
+  results_analysis:
+    {title: 结果与分析合计, median: 1815, q1: 1232, q3: 2229, n: 62,
+     para: {median: 77, q1: 46, q3: 121, p90: 167}}
+  experiments:
+    {title: 实验合计（设置、结果、分析）, median: 2432, q1: 1576, q3: 2904, n: 87,
+     para: {median: 77, q1: 46, q3: 121, p90: 167}}
+  conclusion:
+    {title: 结论, median: 188, q1: 142, q3: 254, n: 82,
+     para: {median: 98, q1: 59, q3: 138, p90: 177}}
+  total: {title: 全文（摘要至结论）, median: 6324, q1: 5091, q3: 7300, n: 88}

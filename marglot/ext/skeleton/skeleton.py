@@ -24,7 +24,6 @@ NO_CLAIM = ("图表", "元信息")  # 不要求 claim 的段 role（图表块；
 SIGNPOST = "路标"              # 不要求“主张”句
 UNSUPPORTED = (SIGNPOST, *NO_CLAIM)  # 不要求 supports 挂到本节 parts 的段 role
 UNPOINTED = ("过渡", "框架")         # 段写了 points 时，不要求对应要点的句 role
-ROUNDUP = ("主张", "小结")           # 总结性块里同时回答 ≥2 个问题的这类句子视为收束句
 LONG_POINT = 4                       # 一个要点由这么多句服务时提示“可能写长了”
 WORDY_CHARS = 120                    # 段正文字数 / 要点数超过它时提示“可能写长了”
 HINT_CHARS = 20
@@ -35,6 +34,9 @@ PART_ID = re.compile(r"[FQ][A-Za-z0-9_-]*")
 
 HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 Marglot 文档的“论证骨架”一节。
 # 节 level：{"、".join(SECTION_LEVELS)}；answers：本节服务的问题；summary: true 为总结性节（摘要/前置、引言、结论）
+# 总结性节只检查显式指定的 summary_questions（例如 [Q1] 或 all），不要求收束句逐一列举
+# 顺读选填 reader（expects、learns、next，隔段接答可写 answer_at、bridge）
+# 本段的取舍可写 focus、stop_when、defer。仅当明确知道写到第几句时标 stop_after
 # 段 role：{"、".join(PARA_ROLES)}
 # 句 role：{"、".join(SENTENCE_ROLES)}；rel（与上一句的关系，首句可省）：{"、".join(RELS)}
 # 选填承接：节 takes / gives（接过什么 / 交出什么）、takes_from（接自哪节或哪个问题，默认上一个非旁支节）、branch: true（旁支）；段 from（与上一段的关系：{"、".join(FROM_RELS)}）、
@@ -42,6 +44,7 @@ HEADER = f"""# 论证骨架（{SCHEMA}）。说明见 Marglot 文档的“论证
 # 选填支撑链：全文 parts 用 frame（F/F1…）或 questions（Q1…）的编号；节的 parts 与 supports 可用自由文本或编号
 # 句级骨架按需写；sentences_sha 记录写句级时的段指纹
 # 选填要点：段 points（本段要写的几个要点），句 point（要点序号或文字）；段 planned: true 为骨架里先写、尚无正文的段
+# 选填篇幅：全文、节、段都可写 budget: {{min, target, max}}（只算正文段落），全文另可写 journal、source、lang
 """
 
 
@@ -417,7 +420,7 @@ def _check_blind(report: dict, actual: dict[str, Para], issues: list[dict]) -> N
 
 def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
           blind: dict | None = None, merged: dict[str, list[str]] | None = None,
-          churn: dict[str, int] | None = None) -> list[dict]:
+          churn: dict[str, int] | None = None, flow_rows: list[dict] | None = None) -> list[dict]:
     """检查骨架，附英文句数对照（en）与最近一次中文盲读的问题（blind）。"""
     issues: list[dict] = []
     actual, owners = {}, {}
@@ -486,6 +489,10 @@ def check(skel: dict, sections: list[Section], en: list[Section] | None = None,
     _hint_sections(skel, issues, stale_sents)
     _check_parts(skel, issues)
     _check_summaries(skel, issues, stale_sents)
+    if flow_rows is None:
+        from . import flow
+        flow_rows = flow.build(skel, sections)
+    issues.extend(i for row in flow_rows for i in row["issues"])
     inventory.check_objects(skel, sections, issues, issue_fn=issue, chains_fn=chains, depth_fn=depth)
     inventory.check_roles(skel, sections, issues, stale_sents, issue_fn=issue, chains_fn=chains)
     if en is not None:
@@ -692,31 +699,30 @@ def _check_parts(skel: dict, issues: list[dict]) -> None:
 
 
 def _check_summaries(skel: dict, issues: list[dict], stale_sents: set[str]) -> None:
-    """总结覆盖：每个总结性顶层块（摘要、引言、结论各自）的段 / 句 answers 合起来要覆盖全文全部问题（块内一个都没标时不查）；
-    块内同时回答 ≥2 个问题的主张 / 小结句视为收束句，漏了问题给 info。"""
+    """只在作者指定的范围内查整块覆盖。允许收束句只讲其中一点。"""
     qs = {key: question_text(value) for key, value in (skel.get("questions") or {}).items()}
-    blocks: dict[int, tuple[dict, set]] = {}
+    blocks = {}
     for sec, chain in chains(skel):
-        top = next((s for s in chain if s.get("summary")), None)
-        if top is None:
-            continue
-        got = blocks.setdefault(id(top), (top, set()))[1]
-        for p in sec.get("paras") or []:
-            got |= set(as_list(p.get("answers")))
-            if str(p.get("id", "")) in stale_sents:
+        if "summary_questions" in sec and not sec.get("summary"):
+            issues.append(issue("error", "summary_scope", "summary_questions 只用于 summary 为 true 的节",
+                                section=sec.get("ref", "")))
+        for top in chain:
+            if not top.get("summary") or "summary_questions" not in top:
                 continue
-            for k, s in enumerate(p.get("sentences") or [], 1):
-                ans = as_list(s.get("answers"))
-                got |= set(ans)
-                miss = [q for q in qs if q not in ans]
-                if s.get("role") in ROUNDUP and len(ans) >= 2 and miss:
-                    issues.append(issue("info", "summary_roundup", f"第 {k} 句像收束句（回答 {'、'.join(ans)}），"
-                                        f"但没提 {'、'.join(f'{q} {qs[q]}' for q in miss)}",
-                                        para=str(p.get("id", "")), sentence=k))
+            got = blocks.setdefault(id(top), (top, set()))[1]
+            for p in sec.get("paras") or []:
+                got.update(as_list(p.get("answers")))
+                if str(p.get("id", "")) not in stale_sents:
+                    for sentence in p.get("sentences") or []:
+                        got.update(as_list(sentence.get("answers")))
     for top, got in blocks.values():
         name = top.get("title") or top.get("ref", "")
-        for q in qs:
-            if got and q not in got:
+        scope = top["summary_questions"]
+        for q in qs if scope == "all" else as_list(scope):
+            if not isinstance(q, str) or q not in qs:
+                issues.append(issue("error", "summary_scope", f"{name} 的 summary_questions 含未知问题 {q}",
+                                    section=top.get("ref", "")))
+            elif q not in got:
                 issues.append(issue("warn", "summary_missing", f"{name} 未总结 {q}（{qs[q]}）：块内没有段或句的 answers 含 {q}",
                                     section=top.get("ref", "")))
 
@@ -878,6 +884,10 @@ def outline_text(x: dict, labels: dict[str, str]) -> str:
     out = ""
     if x.get("parts"):
         out += f" ｛分：{' · '.join(labels.get(v, str(v)) for v in as_list(x['parts']))}｝"
+    if x.get("focus"):
+        out += f" ｛重点 {x['focus']}｝"
+    if x.get("stop_when"):
+        out += f" ｛讲到 {x['stop_when']}｝"
     if x.get("points"):
         out += f" ｛要点：{' · '.join(f'{k} {v}' for k, v in enumerate(as_list(x['points']), 1))}｝"
     return out + (" 〔待写〕" if x.get("planned") else "")

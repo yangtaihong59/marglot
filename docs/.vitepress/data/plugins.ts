@@ -145,7 +145,7 @@ export const plugins: PluginInfo[] = [
   // 写作质量
   {
     name: 'skeleton', displayName: '论证骨架', tier: 'extension', category: '写作质量', default: 'optional',
-    summary: '全文 → 节 → 段 → 句的主张与关系、主旨 `story.md`、盲读对照与应用“骨架”。',
+    summary: '全文 → 节 → 段 → 句的主张与关系、主旨 `story.md`、盲读对照、篇幅预算、定稿锁与应用“骨架”。',
     hooks: ['命令 skeleton', '路由 /api/papers/{pid}/skeleton…', '前端'],
   },
   {
